@@ -1,10 +1,10 @@
 import Std.Time
-import Common.Json
+import Common.Deriving
 
 namespace Common
 
 structure DeletedAt where
   value : Option Std.Time.Timestamp := none
-  deriving Repr, BEq, DecidableEq, ToJsonTransparent, FromJsonTransparent
+  deriving Primitive
 
 end Common

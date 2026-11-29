@@ -8,7 +8,7 @@ structure Membership where
   userId : UserId
   tenantId : TenantId
   permissions : List String := []
-  deriving Repr, BEq, DecidableEq, Lean.ToJson, Lean.FromJson
+  deriving Common.Model
 
 def Membership.userRel : Common.Relation Membership User :=
   { name := "user", cardinality := .one }

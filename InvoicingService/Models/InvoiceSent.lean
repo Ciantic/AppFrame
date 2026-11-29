@@ -10,7 +10,7 @@ namespace InvoicingService
 
 structure InvoiceSentId where
   value : Common.Uuid
-  deriving Repr, BEq, DecidableEq, Common.ToJsonTransparent, Common.FromJsonTransparent
+  deriving Common.Primitive
 
 structure InvoiceSent where
   id : InvoiceSentId
@@ -37,7 +37,7 @@ structure InvoiceSent where
   netAmount : Money
   taxAmount : Money
   totalAmount : Money
-  deriving Repr, BEq, Lean.ToJson, Lean.FromJson
+  deriving Common.Model
 
 def InvoiceSent.tenantRel : Common.Relation InvoiceSent UserService.Tenant :=
   { name := "tenant", cardinality := .one }

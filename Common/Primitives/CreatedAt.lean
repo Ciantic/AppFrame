@@ -1,10 +1,10 @@
 import Std.Time
-import Common.Json
+import Common.Deriving
 
 namespace Common
 
 structure CreatedAt where
   value : Std.Time.Timestamp
-  deriving Repr, BEq, DecidableEq, ToJsonTransparent, FromJsonTransparent
+  deriving Primitive
 
 end Common

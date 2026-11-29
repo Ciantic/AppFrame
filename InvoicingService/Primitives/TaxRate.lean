@@ -4,6 +4,6 @@ namespace InvoicingService
 
 structure TaxRate where
   value : Float
-  deriving Repr, BEq, Common.ToJsonTransparent, Common.FromJsonTransparent
+  deriving Common.Primitive
 
 end InvoicingService

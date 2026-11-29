@@ -1,9 +1,9 @@
-import Common.Json
+import Common.Deriving
 
 namespace Common
 
 structure LanguageCode where
   value : String
-  deriving Repr, BEq, DecidableEq, ToJsonTransparent, FromJsonTransparent
+  deriving Primitive
 
 end Common

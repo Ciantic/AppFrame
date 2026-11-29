@@ -5,7 +5,7 @@ namespace InvoicingService
 
 structure CustomerId where
   value : Common.Uuid
-  deriving Repr, BEq, DecidableEq, Common.ToJsonTransparent, Common.FromJsonTransparent
+  deriving Common.Primitive
 
 structure Customer where
   id : CustomerId
@@ -20,6 +20,6 @@ structure Customer where
   createdAt : Common.CreatedAt
   updatedAt : Common.UpdatedAt
   version : Common.Version := {}
-  deriving Repr, BEq, DecidableEq, Lean.ToJson, Lean.FromJson
+  deriving Common.Model
 
 end InvoicingService
