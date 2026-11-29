@@ -39,6 +39,14 @@ structure InvoiceSent where
   totalAmount : Money
   deriving Common.Model, Postgres.Table
 
+instance : Common.Validation.Validatable InvoiceSent where
+  validate x :=
+    (fun valid _ => valid)
+      <$> Common.Validation.validateFields x
+      <*> Common.Validation.field "dueDate"
+            (Common.Validation.check (x.issueDate <= x.dueDate)
+              "invalid_due_date" "dueDate must be on or after issueDate" x)
+
 def InvoiceSent.tenantRel : Common.Relation InvoiceSent UserService.Tenant :=
   { name := "tenant", cardinality := .one }
 

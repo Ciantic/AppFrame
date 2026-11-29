@@ -151,4 +151,22 @@ def main : IO Unit := do
   let sentDdl := Postgres.Ddl.emitCreateTable (Postgres.Table.schema InvoicingService.InvoiceSent)
   if !sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"" then
     throw <| IO.userError s!"FAIL [Postgres.Ddl InvoiceSent]:\n{sentDdl}"
+
+  if !(Common.Validation.validate sent).isOk then
+    throw <| IO.userError "FAIL [InvoiceSent valid]"
+  let laterTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 86400
+  let invalidSent : InvoicingService.InvoiceSent := {
+    sent with
+      customerEmail := { value := "not-an-email" }
+      issueDate := laterTs
+      dueDate := ts
+  }
+  match Common.Validation.validate invalidSent with
+  | .ok _ => throw <| IO.userError "FAIL [InvoiceSent invalid]: expected errors"
+  | .errors errs =>
+    if errs.size != 2 ||
+       errs[0]!.field != some "customerEmail" || errs[0]!.code != "invalid_email" ||
+       errs[1]!.field != some "dueDate" || errs[1]!.code != "invalid_due_date" then
+      throw <| IO.userError s!"FAIL [InvoiceSent invalid]: unexpected errors: {repr errs}"
+
   IO.println "InvoicingService tests passed."

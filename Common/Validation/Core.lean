@@ -68,4 +68,13 @@ class Validatable (α : Type) where
 def validate [Validatable α] (x : α) : Validate α :=
   Validatable.validate x
 
+class ValidateFields (α : Type) where
+  validateFields : α → Validate α
+
+def validateFields [ValidateFields α] (x : α) : Validate α :=
+  ValidateFields.validateFields x
+
+instance (priority := low) [ValidateFields α] : Validatable α where
+  validate := ValidateFields.validateFields
+
 end Common.Validation

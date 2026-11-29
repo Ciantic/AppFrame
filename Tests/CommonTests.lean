@@ -11,6 +11,20 @@ private structure ContactModel where
   wrapped : ContactEmailWrapper
   deriving Common.Model
 
+private structure DateRangeModel where
+  email : Common.EmailAddress
+  startDay : Nat
+  endDay : Nat
+  deriving Common.Model
+
+private instance : Common.Validation.Validatable DateRangeModel where
+  validate x :=
+    (fun valid _ => valid)
+      <$> Common.Validation.validateFields x
+      <*> Common.Validation.field "endDay"
+            (Common.Validation.check (x.startDay <= x.endDay)
+              "invalid_range" "endDay must be >= startDay" x)
+
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     (label : String) (x : α) : IO Unit := do
   match Lean.fromJson? (Lean.toJson x) with
@@ -132,5 +146,17 @@ def main : IO Unit := do
     assertTrue "ContactModel primary field" (errs[0]!.field == some "primary" && errs[0]!.code == "invalid_email")
     assertTrue "ContactModel secondary field" (errs[1]!.field == some "secondary" && errs[1]!.code == "invalid_email")
     assertTrue "ContactModel wrapped field" (errs[2]!.field == some "wrapped" && errs[2]!.code == "invalid_email")
+
+  -- Cross-field Validatable override composing validateFields
+  let validRange : DateRangeModel := { email := { value := "ok@example.com" }, startDay := 1, endDay := 5 }
+  assertTrue "DateRangeModel valid" ((Common.Validation.validate validRange).isOk)
+
+  let invalidRange : DateRangeModel := { email := { value := "bad" }, startDay := 10, endDay := 5 }
+  match Common.Validation.validate invalidRange with
+  | .ok _ => throw <| IO.userError "FAIL [DateRangeModel invalid]: expected errors"
+  | .errors errs =>
+    assertTrue "DateRangeModel error count" (errs.size == 2)
+    assertTrue "DateRangeModel email field" (errs[0]!.field == some "email" && errs[0]!.code == "invalid_email")
+    assertTrue "DateRangeModel endDay field" (errs[1]!.field == some "endDay" && errs[1]!.code == "invalid_range")
 
   IO.println "Common tests passed."
