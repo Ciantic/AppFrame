@@ -1,6 +1,6 @@
 name = "TestBackend"
 version = "0.1.0"
-defaultTargets = ["TestBackend"]
+defaultTargets = ["test-backend"]
 
 [[require]]
 name = "Common"
@@ -15,5 +15,5 @@ name = "UserService"
 path = "../UserService"
 
 [[lean_exe]]
-name = "TestBackend"
+name = "test-backend"
 root = "Main"

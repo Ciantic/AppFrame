@@ -1,5 +1,6 @@
 name = "AppFrame"
 version = "0.1.0"
+testDriver = "tests"
 
 [[require]]
 name = "Common"
@@ -16,3 +17,7 @@ path = "UserService"
 [[require]]
 name = "TestBackend"
 path = "TestBackend"
+
+[[lean_exe]]
+name = "tests"
+root = "Tests"

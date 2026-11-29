@@ -2,4 +2,4 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-lake exe TestBackend "$@"
+lake exe test-backend "$@"
