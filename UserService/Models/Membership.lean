@@ -1,3 +1,4 @@
+import Common
 import UserService.Models.User
 import UserService.Models.Tenant
 
@@ -8,5 +9,14 @@ structure Membership where
   tenantId : TenantId
   permissions : List String := []
   deriving Repr, BEq, DecidableEq
+
+def Membership.userRel : Common.Relation Membership User :=
+  { name := "user", cardinality := .one }
+
+def Membership.tenantRel : Common.Relation Membership Tenant :=
+  { name := "tenant", cardinality := .one }
+
+def User.membershipsRel : Common.Relation User Membership :=
+  { name := "memberships", cardinality := .many }
 
 end UserService

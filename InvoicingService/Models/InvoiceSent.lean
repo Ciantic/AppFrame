@@ -39,4 +39,10 @@ structure InvoiceSent where
   totalAmount : Money
   deriving Repr, BEq
 
+def InvoiceSent.tenantRel : Common.Relation InvoiceSent UserService.Tenant :=
+  { name := "tenant", cardinality := .one }
+
+def InvoiceSent.invoiceRel : Common.Relation InvoiceSent Invoice :=
+  { name := "invoice", cardinality := .one }
+
 end InvoicingService

@@ -26,4 +26,15 @@ def main : IO Unit := do
   }
   if user.userName != "alice" || role.name != "Admin" || membership.permissions.length != 2 then
     throw <| IO.userError "FAIL [UserService User/Role/Membership]"
+  let userWithMemberships : Common.WithIncludes UserService.User [⟨UserService.User.membershipsRel⟩] := {
+    entity := user
+    included := [membership]
+  }
+  let membershipWithRefs : Common.WithIncludes UserService.Membership
+      [⟨UserService.Membership.userRel⟩, ⟨UserService.Membership.tenantRel⟩] := {
+    entity := membership
+    included := (user, tenant)
+  }
+  if userWithMemberships.included.length != 1 || membershipWithRefs.included.2.name != "Acme Corp" then
+    throw <| IO.userError "FAIL [UserService relations]"
   IO.println "UserService tests passed."

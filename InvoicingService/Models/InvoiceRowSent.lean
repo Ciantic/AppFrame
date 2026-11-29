@@ -23,4 +23,7 @@ structure InvoiceRowSent where
   totalAmount : Money := { amount := 0.0 }
   deriving Repr, BEq
 
+def InvoiceSent.rowsRel : Common.Relation InvoiceSent InvoiceRowSent :=
+  { name := "rows", cardinality := .many, includable := true }
+
 end InvoicingService

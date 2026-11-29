@@ -1,4 +1,5 @@
 import Common.Primitives
+import Common.Relations
 
 namespace Common
 

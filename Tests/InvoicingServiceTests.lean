@@ -89,4 +89,16 @@ def main : IO Unit := do
   if seller.version != 0 || customer.version != 0 || invoice.version != 0 || row.version != 0 ||
      sent.number != "INV001" || rowSent.quantity != 2.0 then
     throw <| IO.userError "FAIL [InvoicingService models]"
+  let invoiceWithDetails : Common.WithIncludes InvoicingService.Invoice
+      [⟨InvoicingService.Invoice.customerRel⟩, ⟨InvoicingService.Invoice.rowsRel⟩] := {
+    entity := invoice
+    included := (some customer, [row])
+  }
+  let customerWithInvoices : Common.WithIncludes InvoicingService.Customer
+      [⟨InvoicingService.Customer.invoicesRel⟩] := {
+    entity := customer
+    included := [invoice]
+  }
+  if invoiceWithDetails.included.2.length != 1 || customerWithInvoices.included.length != 1 then
+    throw <| IO.userError "FAIL [InvoicingService relations]"
   IO.println "InvoicingService tests passed."

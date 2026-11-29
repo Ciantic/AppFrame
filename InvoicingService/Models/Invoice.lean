@@ -30,4 +30,16 @@ structure Invoice where
   version : Int64 := 0
   deriving Repr, BEq
 
+def Invoice.tenantRel : Common.Relation Invoice UserService.Tenant :=
+  { name := "tenant", cardinality := .one }
+
+def Invoice.customerRel : Common.Relation Invoice Customer :=
+  { name := "customer", cardinality := .optionalOne, includable := true }
+
+def Customer.invoicesRel : Common.Relation Customer Invoice :=
+  { name := "invoices", cardinality := .many, includable := true }
+
+def Invoice.sellerRel : Common.Relation Invoice Seller :=
+  { name := "seller", cardinality := .optionalOne }
+
 end InvoicingService

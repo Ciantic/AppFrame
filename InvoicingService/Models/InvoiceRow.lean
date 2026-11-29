@@ -27,4 +27,7 @@ structure InvoiceRow where
   version : Int64 := 0
   deriving Repr, BEq
 
+def Invoice.rowsRel : Common.Relation Invoice InvoiceRow :=
+  { name := "rows", cardinality := .many, includable := true }
+
 end InvoicingService
