@@ -1,3 +1,6 @@
+import Std.Time
+import Lean.Data.Json
+
 namespace Postgres
 
 /-- Base PostgreSQL column types. -/
@@ -94,5 +97,21 @@ instance [PgType α] : PgType (Option α) where
 
 /-- Marker typeclass identifying a tenant key type (e.g. `TenantId`). -/
 class PgTenantKey (α : Type) : Prop
+
+instance : PgType String where pgType := .text
+instance : PgType Bool where pgType := .boolean
+instance : PgType Float where pgType := .float8
+instance : PgType Float32 where pgType := .float4
+instance : PgType Int16 where pgType := .int2
+instance : PgType Int32 where pgType := .int4
+instance : PgType Int64 where pgType := .int8
+instance : PgType ByteArray where pgType := .bytea
+instance : PgType Std.Time.Timestamp where pgType := .timestamptz
+instance : PgType Std.Time.PlainDateTime where pgType := .timestamp
+instance : PgType Std.Time.PlainDate where pgType := .date
+instance : PgType Std.Time.PlainTime where pgType := .time
+instance : PgType Lean.Json where pgType := .jsonb
+instance {α : Type} : PgType (List α) where pgType := .jsonb
+instance {α : Type} : PgType (Array α) where pgType := .jsonb
 
 end Postgres

@@ -20,6 +20,6 @@ structure Customer where
   createdAt : Common.CreatedAt
   updatedAt : Common.UpdatedAt
   version : Common.Version := {}
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 end InvoicingService

@@ -8,7 +8,7 @@ structure Membership where
   userId : UserId
   tenantId : TenantId
   permissions : List String := []
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 def Membership.userRel : Common.Relation Membership User :=
   { name := "user", cardinality := .one }

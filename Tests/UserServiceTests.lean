@@ -52,4 +52,13 @@ def main : IO Unit := do
   assertJsonRoundtrip "UserService.User" user
   assertJsonRoundtrip "UserService.Role" role
   assertJsonRoundtrip "UserService.Membership" membership
+  let tenantSchema := Postgres.Table.schema UserService.Tenant
+  if tenantSchema.name != "tenants" || tenantSchema.primaryKey != ["id"] ||
+     tenantSchema.ownerTenantColumn != none then
+    throw <| IO.userError "FAIL [UserService.Tenant Postgres.Table]"
+  let membershipSchema := Postgres.Table.schema UserService.Membership
+  if membershipSchema.name != "memberships" ||
+     membershipSchema.primaryKey != ["userId", "tenantId"] ||
+     membershipSchema.foreignKeys.length != 2 then
+    throw <| IO.userError "FAIL [UserService.Membership Postgres.Table]"
   IO.println "UserService tests passed."

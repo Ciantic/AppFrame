@@ -122,4 +122,27 @@ def main : IO Unit := do
   assertJsonRoundtrip "InvoicingService.InvoiceRow" row
   assertJsonRoundtrip "InvoicingService.InvoiceSent" sent
   assertJsonRoundtrip "InvoicingService.InvoiceRowSent" rowSent
+  let customerSchema := Postgres.Table.schema InvoicingService.Customer
+  if customerSchema.name != "customers" ||
+     customerSchema.ownerTenantColumn != some "tenantId" ||
+     customerSchema.uniqueConstraints != [["tenantId", "id"]] then
+    throw <| IO.userError "FAIL [InvoicingService.Customer Postgres.Table]"
+  let invoiceSchema := Postgres.Table.schema InvoicingService.Invoice
+  let hasTenantScopedCustomerFk := invoiceSchema.foreignKeys.any fun fk =>
+    fk.columns == ["tenantId", "customerId"] &&
+    fk.refTable == "customers" &&
+    fk.refColumns == ["tenantId", "id"]
+  let hasTenantFk := invoiceSchema.foreignKeys.any fun fk =>
+    fk.columns == ["tenantId"] &&
+    fk.refTable == "tenants" &&
+    fk.refColumns == ["id"]
+  if invoiceSchema.name != "invoices" || !hasTenantScopedCustomerFk || !hasTenantFk then
+    throw <| IO.userError "FAIL [InvoicingService.Invoice Postgres.Table]"
+  let rowSchema := Postgres.Table.schema InvoicingService.InvoiceRow
+  let hasTenantScopedInvoiceFk := rowSchema.foreignKeys.any fun fk =>
+    fk.columns == ["tenantId", "invoiceId"] &&
+    fk.refTable == "invoices" &&
+    fk.refColumns == ["tenantId", "id"]
+  if rowSchema.name != "invoice_rows" || !hasTenantScopedInvoiceFk then
+    throw <| IO.userError "FAIL [InvoicingService.InvoiceRow Postgres.Table]"
   IO.println "InvoicingService tests passed."

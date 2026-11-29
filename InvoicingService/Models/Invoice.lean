@@ -28,7 +28,7 @@ structure Invoice where
   updatedAt : Common.UpdatedAt
   deletedAt : Common.DeletedAt := {}
   version : Common.Version := {}
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 def Invoice.tenantRel : Common.Relation Invoice UserService.Tenant :=
   { name := "tenant", cardinality := .one }
