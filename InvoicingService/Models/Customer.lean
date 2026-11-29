@@ -1,4 +1,3 @@
-import Std.Time
 import Common
 import UserService
 
@@ -18,9 +17,9 @@ structure Customer where
   eInvoiceAddress : Option String := none
   eInvoiceOperator : Option String := none
   language : Option Common.LanguageCode := none
-  createdAt : Std.Time.Timestamp
-  updatedAt : Std.Time.Timestamp
-  version : Int64 := 0
+  createdAt : Common.CreatedAt
+  updatedAt : Common.UpdatedAt
+  version : Common.Version := {}
   deriving Repr, BEq, DecidableEq
 
 end InvoicingService

@@ -24,10 +24,10 @@ structure Invoice where
   taxAmount : Money := { amount := 0.0 }
   totalAmount : Money := { amount := 0.0 }
   notes : Option String := none
-  createdAt : Std.Time.Timestamp
-  updatedAt : Std.Time.Timestamp
-  deletedAt : Option Std.Time.Timestamp := none
-  version : Int64 := 0
+  createdAt : Common.CreatedAt
+  updatedAt : Common.UpdatedAt
+  deletedAt : Common.DeletedAt := {}
+  version : Common.Version := {}
   deriving Repr, BEq
 
 def Invoice.tenantRel : Common.Relation Invoice UserService.Tenant :=

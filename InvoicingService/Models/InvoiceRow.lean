@@ -1,4 +1,3 @@
-import Std.Time
 import Common
 import UserService
 import InvoicingService.Primitives
@@ -22,9 +21,9 @@ structure InvoiceRow where
   netAmount : Money := { amount := 0.0 }
   taxAmount : Money := { amount := 0.0 }
   totalAmount : Money := { amount := 0.0 }
-  createdAt : Std.Time.Timestamp
-  updatedAt : Std.Time.Timestamp
-  version : Int64 := 0
+  createdAt : Common.CreatedAt
+  updatedAt : Common.UpdatedAt
+  version : Common.Version := {}
   deriving Repr, BEq
 
 def Invoice.rowsRel : Common.Relation Invoice InvoiceRow :=

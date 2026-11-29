@@ -17,8 +17,8 @@ def main : IO Unit := do
     name := "Seller Oy"
     businessId := "1234567-8"
     language := some { value := "fi" }
-    createdAt := ts
-    updatedAt := ts
+    createdAt := { value := ts }
+    updatedAt := { value := ts }
   }
   let customerId : InvoicingService.CustomerId := { value := { value := "01950000-0000-7000-8000-000000000003" } }
   let customer : InvoicingService.Customer := {
@@ -28,8 +28,8 @@ def main : IO Unit := do
     email := { value := "ap@customer.example" }
     address := "Main St 1"
     businessId := "7654321-0"
-    createdAt := ts
-    updatedAt := ts
+    createdAt := { value := ts }
+    updatedAt := { value := ts }
   }
   let invoiceId : InvoicingService.InvoiceId := { value := { value := "01950000-0000-7000-8000-000000000004" } }
   let invoice : InvoicingService.Invoice := {
@@ -38,8 +38,8 @@ def main : IO Unit := do
     number := some "INV001"
     customerId := some customerId
     sellerId := some sellerId
-    createdAt := ts
-    updatedAt := ts
+    createdAt := { value := ts }
+    updatedAt := { value := ts }
   }
   let row : InvoicingService.InvoiceRow := {
     id := { value := { value := "01950000-0000-7000-8000-000000000005" } }
@@ -50,8 +50,8 @@ def main : IO Unit := do
     unit := some "h"
     unitPrice := some money
     taxRate := some taxRate
-    createdAt := ts
-    updatedAt := ts
+    createdAt := { value := ts }
+    updatedAt := { value := ts }
   }
   let sentId : InvoicingService.InvoiceSentId := { value := { value := "01950000-0000-7000-8000-000000000006" } }
   let sent : InvoicingService.InvoiceSent := {
@@ -86,7 +86,8 @@ def main : IO Unit := do
     unitPrice := money
     taxRate := taxRate
   }
-  if seller.version != 0 || customer.version != 0 || invoice.version != 0 || row.version != 0 ||
+  if seller.version != { value := 0 } || customer.version != { value := 0 } ||
+     invoice.version != { value := 0 } || row.version != { value := 0 } ||
      sent.number != "INV001" || rowSent.quantity != 2.0 then
     throw <| IO.userError "FAIL [InvoicingService models]"
   let invoiceWithDetails : Common.WithIncludes InvoicingService.Invoice

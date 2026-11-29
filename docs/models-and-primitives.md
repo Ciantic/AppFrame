@@ -8,6 +8,10 @@ All models and primitives are currently plain Lean 4 `structure`s without databa
 - `Common.Uuid` (`value : String`) — `deriving Repr, BEq, DecidableEq`
 - `Common.EmailAddress` (`value : String`) — `deriving Repr, BEq, DecidableEq`
 - `Common.LanguageCode` (`value : String`) — `deriving Repr, BEq, DecidableEq`
+- `Common.Version` (`value : Int64 := 0`) — `deriving Repr, BEq, DecidableEq`
+- `Common.CreatedAt` (`value : Std.Time.Timestamp`) — `deriving Repr, BEq, DecidableEq`
+- `Common.UpdatedAt` (`value : Std.Time.Timestamp`) — `deriving Repr, BEq, DecidableEq`
+- `Common.DeletedAt` (`value : Option Std.Time.Timestamp := none`) — `deriving Repr, BEq, DecidableEq`
 
 ### `InvoicingService` (`InvoicingService/Primitives/`)
 - `InvoicingService.Money` (`amount : Float`) — `deriving Repr, BEq`
@@ -35,8 +39,8 @@ All models and primitives are currently plain Lean 4 `structure`s without databa
 - **Numeric types use `Float`**: `Money.amount`, `TaxRate.value`, `InvoiceRow.quantity`, and `InvoiceRowSent.quantity` use `Float` instead of fixed-point `Int` scaling. Because `Float` does not have `DecidableEq` in Lean 4, structures containing `Float` derive `Repr, BEq` only.
 - **`Uuid` as `String`**: `Common.Uuid` wraps `String` rather than a 128-bit representation.
 - **Dates, timestamps, and versions**:
-  - Timestamps (`createdAt`, `updatedAt`, `deletedAt`, `sentAt`, `InvoiceSent.issueDate`, `InvoiceSent.dueDate`) use `Std.Time.Timestamp`.
+  - Audit timestamps use `Common.CreatedAt`, `Common.UpdatedAt`, and `Common.DeletedAt` (wrapping `Std.Time.Timestamp`); other timestamps (`sentAt`, `InvoiceSent.issueDate`, `InvoiceSent.dueDate`) use `Std.Time.Timestamp`.
   - Calendar dates (`Invoice.issueDate`, `Invoice.dueDate`) use `Std.Time.PlainDate`.
-  - Optimistic concurrency `version` uses `Int64 := 0`.
+  - Optimistic concurrency `version` uses `Common.Version` (`value : Int64 := 0`).
 - **Minimal `User` and `Role`**: ASP.NET Identity columns are omitted; `User` has only `id`, `userName`, `email`, and `displayName`, and `Role` has `id` and `name`.
 - **No direct navigation fields**: Cyclic/EF navigation properties are represented separately via `Common.Relation` (see [relations.md](relations.md)).
