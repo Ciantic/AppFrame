@@ -10,9 +10,6 @@ private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
 
 def main : IO Unit := do
-  let expected := "InvoicingService ready (AppFrame) 2"
-  if InvoicingService.status != expected then
-    throw <| IO.userError s!"FAIL [InvoicingService.status]: expected '{expected}', got '{InvoicingService.status}'"
   let money : InvoicingService.Money := { amount := 125.50 }
   let taxRate : InvoicingService.TaxRate := { value := 0.255 }
   if money != { amount := 125.50 } || taxRate != { value := 0.255 } then

@@ -2,7 +2,25 @@ import Common
 import InvoicingService
 import UserService
 
-def main : IO Unit := do
-  IO.println Common.appName
-  IO.println InvoicingService.status
-  IO.println UserService.status
+private def allSchemas : List Postgres.TableSchema := [
+  Postgres.Table.schema UserService.Tenant,
+  Postgres.Table.schema UserService.User,
+  Postgres.Table.schema UserService.Role,
+  Postgres.Table.schema UserService.Membership,
+  Postgres.Table.schema InvoicingService.Seller,
+  Postgres.Table.schema InvoicingService.Customer,
+  Postgres.Table.schema InvoicingService.Invoice,
+  Postgres.Table.schema InvoicingService.InvoiceRow,
+  Postgres.Table.schema InvoicingService.InvoiceSent,
+  Postgres.Table.schema InvoicingService.InvoiceRowSent
+]
+
+def main (args : List String) : IO Unit := do
+  match args with
+  | ["--schema"] =>
+    IO.println (Postgres.Ddl.emitSchema allSchemas)
+  | [] | ["--help"] | ["-h"] =>
+    IO.println "Usage: test-backend [--schema | --help]"
+  | _ =>
+    IO.eprintln "Unknown arguments. Use --help for usage."
+    IO.Process.exit 1
