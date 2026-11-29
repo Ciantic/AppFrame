@@ -1,10 +1,13 @@
 name = "AppFrame"
 version = "0.1.0"
-defaultTargets = ["Common", "UserService", "InvoicingService", "test-backend"]
+defaultTargets = ["Common", "Postgres", "UserService", "InvoicingService", "test-backend"]
 testDriver = "tests"
 
 [[lean_lib]]
 name = "Common"
+
+[[lean_lib]]
+name = "Postgres"
 
 [[lean_lib]]
 name = "UserService"
