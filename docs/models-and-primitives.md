@@ -17,6 +17,9 @@ All models and primitives are plain Lean 4 `structure`s without database, valida
 - `Common.UpdatedAt` (`value : Std.Time.Timestamp`) — `deriving Repr, BEq, DecidableEq`
 - `Common.DeletedAt` (`value : Option Std.Time.Timestamp := none`) — `deriving Repr, BEq, DecidableEq`
 
+### `UserService` (`UserService/Primitives/`)
+- `UserService.SessionToken` (`value : String`) — `deriving Common.Primitive`
+
 ### `InvoicingService` (`InvoicingService/Primitives/`)
 - `InvoicingService.Money` (`amount : Float`) — `deriving Repr, BEq`
 - `InvoicingService.TaxRate` (`value : Float`) — `deriving Repr, BEq`
@@ -28,6 +31,7 @@ All models and primitives are plain Lean 4 `structure`s without database, valida
 - `User.lean`: `UserId` (`value : Common.Uuid`), `User` (`id`, `userName`, `email`, `displayName`)
 - `Role.lean`: `RoleId` (`value : Common.Uuid`), `Role` (`id`, `name`)
 - `Membership.lean`: `Membership` (`userId`, `tenantId`, `permissions : List String`)
+- `UserSession.lean`: `UserSessionId` (`value : Common.Uuid`), `UserSession` (`id`, `userId`, `tokenHash`, `expiresAt`, `revokedAt`, `createdAt`, `updatedAt`)
 
 ### `InvoicingService` (`InvoicingService/Models/`)
 - `Seller.lean`: `SellerId`, `Seller`

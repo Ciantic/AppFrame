@@ -58,4 +58,36 @@ def main : IO Unit := do
      membershipSchema.primaryKey != ["userId", "tenantId"] ||
      membershipSchema.foreignKeys.length != 2 then
     throw <| IO.userError "FAIL [UserService.Membership Postgres.Table]"
+  let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
+  let expires := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 3600
+  let sessionId : UserService.UserSessionId := { value := { value := "01950000-0000-7000-8000-000000000020" } }
+  let sessionToken : UserService.SessionToken := { value := "sha256-session-token-hash" }
+  if Lean.toJson sessionToken != Lean.Json.str "sha256-session-token-hash" then
+    throw <| IO.userError "FAIL [UserService.SessionToken transparent JSON]"
+  let session : UserService.UserSession := {
+    id := sessionId
+    userId := userId
+    tokenHash := sessionToken
+    expiresAt := expires
+    createdAt := { value := ts }
+    updatedAt := { value := ts }
+  }
+  assertJsonRoundtrip "UserService.UserSession" session
+  let userWithSessions : Common.WithIncludes UserService.User [⟨UserService.User.sessionsRel⟩] := {
+    entity := user
+    included := [session]
+  }
+  let sessionWithUser : Common.WithIncludes UserService.UserSession
+      [⟨UserService.UserSession.userRel⟩] := {
+    entity := session
+    included := user
+  }
+  if userWithSessions.included.length != 1 || sessionWithUser.included.userName != "alice" then
+    throw <| IO.userError "FAIL [UserService.UserSession relations]"
+  let sessionSchema := Postgres.Table.schema UserService.UserSession
+  if sessionSchema.name != "user_sessions" ||
+     sessionSchema.primaryKey != ["id"] ||
+     sessionSchema.ownerTenantColumn != none ||
+     sessionSchema.foreignKeys.length != 1 then
+    throw <| IO.userError "FAIL [UserService.UserSession Postgres.Table]"
   IO.println "UserService tests passed."

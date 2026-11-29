@@ -7,6 +7,7 @@ private def allSchemas : List Postgres.TableSchema := [
   Postgres.Table.schema UserService.User,
   Postgres.Table.schema UserService.Role,
   Postgres.Table.schema UserService.Membership,
+  Postgres.Table.schema UserService.UserSession,
   Postgres.Table.schema InvoicingService.Seller,
   Postgres.Table.schema InvoicingService.Customer,
   Postgres.Table.schema InvoicingService.Invoice,
