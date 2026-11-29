@@ -1,16 +1,17 @@
 import Lean.Data.Json
 import Common.Deriving.Basic
+import Common.Deriving.Validatable
 
 namespace Common
 
 /-- Marker for deriving `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`,
-and `DecidableEq` when supported. -/
+`Common.Validation.Validatable`, and `DecidableEq` when supported. -/
 def Model : Unit := ()
 
 private def mkModel (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   for declName in declNames do
     let declId := Lean.mkIdent declName
-    Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, Lean.ToJson, Lean.FromJson for $declId))
+    Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, Lean.ToJson, Lean.FromJson, Common.Validation.Validatable for $declId))
     Deriving.tryDeriveDecidableEq declId
   return true
 
