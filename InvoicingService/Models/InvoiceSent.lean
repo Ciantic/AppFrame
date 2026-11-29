@@ -37,7 +37,7 @@ structure InvoiceSent where
   netAmount : Money
   taxAmount : Money
   totalAmount : Money
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 def InvoiceSent.tenantRel : Common.Relation InvoiceSent UserService.Tenant :=
   { name := "tenant", cardinality := .one }

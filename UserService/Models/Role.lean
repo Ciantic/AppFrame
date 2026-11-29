@@ -9,6 +9,6 @@ structure RoleId where
 structure Role where
   id : RoleId
   name : String
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 end UserService

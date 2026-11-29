@@ -21,7 +21,7 @@ structure InvoiceRowSent where
   netAmount : Money := { amount := 0.0 }
   taxAmount : Money := { amount := 0.0 }
   totalAmount : Money := { amount := 0.0 }
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 def InvoiceSent.rowsRel : Common.Relation InvoiceSent InvoiceRowSent :=
   { name := "rows", cardinality := .many, includable := true }

@@ -11,6 +11,6 @@ structure User where
   userName : String
   email : Option Common.EmailAddress := none
   displayName : Option String := none
-  deriving Common.Model
+  deriving Common.Model, Postgres.Table
 
 end UserService
