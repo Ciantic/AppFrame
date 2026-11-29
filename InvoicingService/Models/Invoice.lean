@@ -9,7 +9,7 @@ namespace InvoicingService
 
 structure InvoiceId where
   value : Common.Uuid
-  deriving Repr, BEq, DecidableEq
+  deriving Repr, BEq, DecidableEq, Common.ToJsonTransparent, Common.FromJsonTransparent
 
 structure Invoice where
   id : InvoiceId
@@ -28,7 +28,7 @@ structure Invoice where
   updatedAt : Common.UpdatedAt
   deletedAt : Common.DeletedAt := {}
   version : Common.Version := {}
-  deriving Repr, BEq
+  deriving Repr, BEq, Lean.ToJson, Lean.FromJson
 
 def Invoice.tenantRel : Common.Relation Invoice UserService.Tenant :=
   { name := "tenant", cardinality := .one }

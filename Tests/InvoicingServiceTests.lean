@@ -1,5 +1,14 @@
 import InvoicingService
 
+private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
+    (label : String) (x : α) : IO Unit := do
+  match Lean.fromJson? (Lean.toJson x) with
+  | .ok y =>
+    if y != x then
+      throw <| IO.userError s!"FAIL [{label}]: JSON roundtrip mismatch"
+  | .error err =>
+    throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
+
 def main : IO Unit := do
   let expected := "InvoicingService ready (AppFrame) 2"
   if InvoicingService.status != expected then
@@ -102,4 +111,15 @@ def main : IO Unit := do
   }
   if invoiceWithDetails.included.2.length != 1 || customerWithInvoices.included.length != 1 then
     throw <| IO.userError "FAIL [InvoicingService relations]"
+  if Lean.toJson sellerId != Lean.Json.str "01950000-0000-7000-8000-000000000002" ||
+     Lean.toJson money != Lean.toJson (125.50 : Float) then
+    throw <| IO.userError "FAIL [InvoicingService transparent JSON]"
+  assertJsonRoundtrip "InvoicingService.Money" money
+  assertJsonRoundtrip "InvoicingService.TaxRate" taxRate
+  assertJsonRoundtrip "InvoicingService.Seller" seller
+  assertJsonRoundtrip "InvoicingService.Customer" customer
+  assertJsonRoundtrip "InvoicingService.Invoice" invoice
+  assertJsonRoundtrip "InvoicingService.InvoiceRow" row
+  assertJsonRoundtrip "InvoicingService.InvoiceSent" sent
+  assertJsonRoundtrip "InvoicingService.InvoiceRowSent" rowSent
   IO.println "InvoicingService tests passed."

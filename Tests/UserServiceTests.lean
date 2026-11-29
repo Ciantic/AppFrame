@@ -1,5 +1,14 @@
 import UserService
 
+private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
+    (label : String) (x : α) : IO Unit := do
+  match Lean.fromJson? (Lean.toJson x) with
+  | .ok y =>
+    if y != x then
+      throw <| IO.userError s!"FAIL [{label}]: JSON roundtrip mismatch"
+  | .error err =>
+    throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
+
 def main : IO Unit := do
   let expected := "UserService ready (AppFrame)"
   if UserService.status != expected then
@@ -37,4 +46,10 @@ def main : IO Unit := do
   }
   if userWithMemberships.included.length != 1 || membershipWithRefs.included.2.name != "Acme Corp" then
     throw <| IO.userError "FAIL [UserService relations]"
+  if Lean.toJson tenantId != Lean.Json.str "01950000-0000-7000-8000-000000000001" then
+    throw <| IO.userError "FAIL [UserService transparent Id JSON]"
+  assertJsonRoundtrip "UserService.Tenant" tenant
+  assertJsonRoundtrip "UserService.User" user
+  assertJsonRoundtrip "UserService.Role" role
+  assertJsonRoundtrip "UserService.Membership" membership
   IO.println "UserService tests passed."

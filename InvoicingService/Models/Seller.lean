@@ -5,7 +5,7 @@ namespace InvoicingService
 
 structure SellerId where
   value : Common.Uuid
-  deriving Repr, BEq, DecidableEq
+  deriving Repr, BEq, DecidableEq, Common.ToJsonTransparent, Common.FromJsonTransparent
 
 structure Seller where
   id : SellerId
@@ -18,6 +18,6 @@ structure Seller where
   createdAt : Common.CreatedAt
   updatedAt : Common.UpdatedAt
   version : Common.Version := {}
-  deriving Repr, BEq, DecidableEq
+  deriving Repr, BEq, DecidableEq, Lean.ToJson, Lean.FromJson
 
 end InvoicingService

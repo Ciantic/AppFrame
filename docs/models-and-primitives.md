@@ -1,6 +1,10 @@
 # Models and Primitives
 
-All models and primitives are currently plain Lean 4 `structure`s without database, validation, or serialization attributes.
+All models and primitives are plain Lean 4 `structure`s without database, validation, or endpoint attributes. JSON serialization/deserialization is derived directly on every primitive and model:
+
+- Single-field primitives and `*Id` wrappers derive `Common.ToJsonTransparent, Common.FromJsonTransparent` (from [Common/Json.lean](../Common/Json.lean)), so they serialize as their inner scalar value rather than `{"value": ...}`.
+- Multi-field models derive `Lean.ToJson, Lean.FromJson`.
+- [Common/Json.lean](../Common/Json.lean) provides `Lean.ToJson` / `Lean.FromJson` instances for `Int64`, `Std.Time.Timestamp` (ISO-8601 UTC), and `Std.Time.PlainDate` (`YYYY-MM-DD`).
 
 ## Primitives
 

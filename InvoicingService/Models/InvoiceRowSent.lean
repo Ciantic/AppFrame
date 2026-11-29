@@ -7,7 +7,7 @@ namespace InvoicingService
 
 structure InvoiceRowSentId where
   value : Common.Uuid
-  deriving Repr, BEq, DecidableEq
+  deriving Repr, BEq, DecidableEq, Common.ToJsonTransparent, Common.FromJsonTransparent
 
 structure InvoiceRowSent where
   id : InvoiceRowSentId
@@ -21,7 +21,7 @@ structure InvoiceRowSent where
   netAmount : Money := { amount := 0.0 }
   taxAmount : Money := { amount := 0.0 }
   totalAmount : Money := { amount := 0.0 }
-  deriving Repr, BEq
+  deriving Repr, BEq, Lean.ToJson, Lean.FromJson
 
 def InvoiceSent.rowsRel : Common.Relation InvoiceSent InvoiceRowSent :=
   { name := "rows", cardinality := .many, includable := true }
