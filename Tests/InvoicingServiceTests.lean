@@ -145,4 +145,13 @@ def main : IO Unit := do
     fk.refColumns == ["tenantId", "id"]
   if rowSchema.name != "invoice_rows" || !hasTenantScopedInvoiceFk then
     throw <| IO.userError "FAIL [InvoicingService.InvoiceRow Postgres.Table]"
+  let invoiceDdl := Postgres.Ddl.emitCreateTable invoiceSchema
+  if !invoiceDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoices\"" ||
+     !invoiceDdl.contains "\"id\" uuid NOT NULL DEFAULT uuidv7()" ||
+     !invoiceDdl.contains "FOREIGN KEY (\"tenantId\", \"customerId\") REFERENCES \"public\".\"customers\" (\"tenantId\", \"id\")" ||
+     !invoiceDdl.contains "CREATE INDEX IF NOT EXISTS \"ix_invoices_customerId\"" then
+    throw <| IO.userError s!"FAIL [Postgres.Ddl Invoice]:\n{invoiceDdl}"
+  let sentDdl := Postgres.Ddl.emitCreateTable (Postgres.Table.schema InvoicingService.InvoiceSent)
+  if !sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"" then
+    throw <| IO.userError s!"FAIL [Postgres.Ddl InvoiceSent]:\n{sentDdl}"
   IO.println "InvoicingService tests passed."
