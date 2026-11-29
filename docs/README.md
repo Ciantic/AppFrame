@@ -1,0 +1,29 @@
+# AppFrame Documentation
+
+`AppFrame` is a Lean 4 (`leanprover/lean4:v4.36.0`) domain and application-framework prototype modeled after `ExampleInvoicingApp`.
+
+## Contents
+
+- [Project Layout](project-layout.md) — Single root Lake package structure, module-to-path rules, and targets.
+- [Models and Primitives](models-and-primitives.md) — Inventory of `Common`, `UserService`, and `InvoicingService` types and current simplifications.
+- [Relations and Navigation](relations.md) — `Common.Relation`, `WithIncludes`, current relation placement, and open design options.
+
+## Future Design Notes
+
+- [SQL Schema & DDL](future/sql-schema.md) — Declarative `TableSchema`, PostgreSQL DDL emission, triggers, and replacing C# attributes.
+- [SQL Query & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and parameterized SQL builders.
+- [Navigations & Includes](future/navigations-and-includes.md) — Join metadata, nested `IncludeTree`, ergonomic accessors, and cyclic relation placement.
+- [Codegen, Auth, Batching & Primitives](future/codegen-and-runtime.md) — TypeScript/Zod emitter, tenant permissions, batching, and fixed-point primitives.
+
+## Common Commands
+
+```bash
+# Build all libraries and TestBackend
+lake build
+
+# Run all test suites (common-tests, invoicing-service-tests, user-service-tests)
+lake test
+
+# Run the TestBackend executable
+./run.sh
+```
