@@ -6,6 +6,8 @@
 
 - [Project Layout](project-layout.md) — Single root Lake package structure, module-to-path rules, and targets.
 - [Models and Primitives](models-and-primitives.md) — Inventory of `Common`, `UserService`, and `InvoicingService` types and current simplifications.
+- [Deriving and JSON](deriving-and-json.md) — `Common.Primitive`, `Common.Model`, transparent JSON derivers, and scalar JSON instances.
+- [PostgreSQL Schema & Table Deriving](postgres.md) — `Postgres.PgType`, `PgTypes`, `Column`, `TableSchema`, tenant-scoped keys, and `deriving Postgres.Table`.
 - [Relations and Navigation](relations.md) — `Common.Relation`, `WithIncludes`, current relation placement, and open design options.
 
 ## Future Design Notes

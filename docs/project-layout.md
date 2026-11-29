@@ -15,7 +15,7 @@ When `Common`, `UserService`, and `InvoicingService` were separate Lake sub-pack
 
 ## Targets (`lakefile.toml`)
 
-- **Libraries (`[[lean_lib]]`)**: `Common`, `UserService`, `InvoicingService`
+- **Libraries (`[[lean_lib]]`)**: `Common`, `Postgres`, `UserService`, `InvoicingService`
 - **Executables (`[[lean_exe]]`)**:
   - `test-backend` (`TestBackend.Main`)
   - `common-tests` (`Tests.CommonTests`)
@@ -32,12 +32,34 @@ AppFrame/
 ├── run.sh
 ├── Common.lean
 ├── Common/
+│   ├── Json.lean
+│   ├── Deriving.lean
+│   ├── Deriving/
+│   │   ├── Basic.lean
+│   │   ├── JsonTransparent.lean
+│   │   ├── Primitive.lean
+│   │   └── Model.lean
 │   ├── Relations.lean
 │   ├── Primitives.lean
 │   └── Primitives/
 │       ├── Uuid.lean
 │       ├── EmailAddress.lean
-│       └── LanguageCode.lean
+│       ├── LanguageCode.lean
+│       ├── Version.lean
+│       ├── CreatedAt.lean
+│       ├── UpdatedAt.lean
+│       └── DeletedAt.lean
+├── Postgres.lean
+├── Postgres/
+│   ├── PgType.lean
+│   ├── PgTypes.lean
+│   ├── PgTypes/          # 35 base PostgreSQL type wrappers
+│   ├── Column.lean
+│   ├── Table.lean
+│   ├── Deriving.lean
+│   └── Deriving/
+│       ├── PgType.lean
+│       └── Table.lean
 ├── UserService.lean
 ├── UserService/
 │   ├── Models.lean
