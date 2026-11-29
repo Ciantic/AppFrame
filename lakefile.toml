@@ -1,0 +1,18 @@
+name = "AppFrame"
+version = "0.1.0"
+
+[[require]]
+name = "Common"
+path = "Common"
+
+[[require]]
+name = "InvoicingService"
+path = "InvoicingService"
+
+[[require]]
+name = "UserService"
+path = "UserService"
+
+[[require]]
+name = "TestBackend"
+path = "TestBackend"

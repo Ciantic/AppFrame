@@ -1,0 +1,10 @@
+name = "InvoicingService"
+version = "0.1.0"
+defaultTargets = ["InvoicingService"]
+
+[[require]]
+name = "Common"
+path = "../Common"
+
+[[lean_lib]]
+name = "InvoicingService"

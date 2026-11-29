@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "Common",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../Common",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "InvoicingService",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

@@ -1,0 +1,6 @@
+name = "Common"
+version = "0.1.0"
+defaultTargets = ["Common"]
+
+[[lean_lib]]
+name = "Common"

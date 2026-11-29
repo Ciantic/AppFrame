@@ -1,0 +1,10 @@
+name = "UserService"
+version = "0.1.0"
+defaultTargets = ["UserService"]
+
+[[require]]
+name = "Common"
+path = "../Common"
+
+[[lean_lib]]
+name = "UserService"

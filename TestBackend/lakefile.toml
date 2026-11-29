@@ -1,0 +1,19 @@
+name = "TestBackend"
+version = "0.1.0"
+defaultTargets = ["TestBackend"]
+
+[[require]]
+name = "Common"
+path = "../Common"
+
+[[require]]
+name = "InvoicingService"
+path = "../InvoicingService"
+
+[[require]]
+name = "UserService"
+path = "../UserService"
+
+[[lean_exe]]
+name = "TestBackend"
+root = "Main"
