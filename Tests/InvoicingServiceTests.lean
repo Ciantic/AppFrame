@@ -1,0 +1,92 @@
+import InvoicingService
+
+def main : IO Unit := do
+  let expected := "InvoicingService ready (AppFrame) 2"
+  if InvoicingService.status != expected then
+    throw <| IO.userError s!"FAIL [InvoicingService.status]: expected '{expected}', got '{InvoicingService.status}'"
+  let money : InvoicingService.Money := { amount := 125.50 }
+  let taxRate : InvoicingService.TaxRate := { value := 0.255 }
+  if money != { amount := 125.50 } || taxRate != { value := 0.255 } then
+    throw <| IO.userError "FAIL [InvoicingService primitives]"
+  let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
+  let tenantId : UserService.TenantId := { value := { value := "01950000-0000-7000-8000-000000000001" } }
+  let sellerId : InvoicingService.SellerId := { value := { value := "01950000-0000-7000-8000-000000000002" } }
+  let seller : InvoicingService.Seller := {
+    id := sellerId
+    tenantId := tenantId
+    name := "Seller Oy"
+    businessId := "1234567-8"
+    language := some { value := "fi" }
+    createdAt := ts
+    updatedAt := ts
+  }
+  let customerId : InvoicingService.CustomerId := { value := { value := "01950000-0000-7000-8000-000000000003" } }
+  let customer : InvoicingService.Customer := {
+    id := customerId
+    tenantId := tenantId
+    name := "Customer Oy"
+    email := { value := "ap@customer.example" }
+    address := "Main St 1"
+    businessId := "7654321-0"
+    createdAt := ts
+    updatedAt := ts
+  }
+  let invoiceId : InvoicingService.InvoiceId := { value := { value := "01950000-0000-7000-8000-000000000004" } }
+  let invoice : InvoicingService.Invoice := {
+    id := invoiceId
+    tenantId := tenantId
+    number := some "INV001"
+    customerId := some customerId
+    sellerId := some sellerId
+    createdAt := ts
+    updatedAt := ts
+  }
+  let row : InvoicingService.InvoiceRow := {
+    id := { value := { value := "01950000-0000-7000-8000-000000000005" } }
+    tenantId := tenantId
+    invoiceId := invoiceId
+    description := some "Consulting"
+    quantity := some 2.0
+    unit := some "h"
+    unitPrice := some money
+    taxRate := some taxRate
+    createdAt := ts
+    updatedAt := ts
+  }
+  let sentId : InvoicingService.InvoiceSentId := { value := { value := "01950000-0000-7000-8000-000000000006" } }
+  let sent : InvoicingService.InvoiceSent := {
+    id := sentId
+    tenantId := tenantId
+    invoiceId := invoiceId
+    sentAt := ts
+    number := "INV001"
+    customerId := some customerId
+    customerName := customer.name
+    customerEmail := customer.email
+    customerAddress := customer.address
+    customerBusinessId := customer.businessId
+    sellerId := some sellerId
+    sellerName := seller.name
+    sellerBusinessId := seller.businessId
+    language := { value := "fi" }
+    issueDate := ts
+    dueDate := ts
+    notes := ""
+    netAmount := money
+    taxAmount := { amount := 32.0 }
+    totalAmount := { amount := 157.50 }
+  }
+  let rowSent : InvoicingService.InvoiceRowSent := {
+    id := { value := { value := "01950000-0000-7000-8000-000000000007" } }
+    tenantId := tenantId
+    invoiceSentId := sentId
+    description := "Consulting"
+    quantity := 2.0
+    unit := "h"
+    unitPrice := money
+    taxRate := taxRate
+  }
+  if seller.version != 0 || customer.version != 0 || invoice.version != 0 || row.version != 0 ||
+     sent.number != "INV001" || rowSent.quantity != 2.0 then
+    throw <| IO.userError "FAIL [InvoicingService models]"
+  IO.println "InvoicingService tests passed."

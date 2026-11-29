@@ -1,4 +1,6 @@
 import Common
+import InvoicingService.Primitives
+import InvoicingService.Models
 
 namespace InvoicingService
 

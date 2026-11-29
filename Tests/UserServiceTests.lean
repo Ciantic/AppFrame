@@ -1,0 +1,29 @@
+import UserService
+
+def main : IO Unit := do
+  let expected := "UserService ready (AppFrame)"
+  if UserService.status != expected then
+    throw <| IO.userError s!"FAIL [UserService.status]: expected '{expected}', got '{UserService.status}'"
+  let tenantId : UserService.TenantId := { value := { value := "01950000-0000-7000-8000-000000000001" } }
+  let tenant : UserService.Tenant := { id := tenantId, name := "Acme Corp" }
+  if tenant.name != "Acme Corp" || tenant != { id := tenantId, name := "Acme Corp" } then
+    throw <| IO.userError "FAIL [UserService.Tenant]"
+  let userId : UserService.UserId := { value := { value := "01950000-0000-7000-8000-000000000010" } }
+  let user : UserService.User := {
+    id := userId
+    userName := "alice"
+    email := some { value := "alice@example.com" }
+    displayName := some "Alice"
+  }
+  let role : UserService.Role := {
+    id := { value := { value := "01950000-0000-7000-8000-000000000011" } }
+    name := "Admin"
+  }
+  let membership : UserService.Membership := {
+    userId := userId
+    tenantId := tenantId
+    permissions := ["invoice:patch", "invoice:query"]
+  }
+  if user.userName != "alice" || role.name != "Admin" || membership.permissions.length != 2 then
+    throw <| IO.userError "FAIL [UserService User/Role/Membership]"
+  IO.println "UserService tests passed."

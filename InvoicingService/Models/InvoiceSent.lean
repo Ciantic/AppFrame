@@ -1,0 +1,42 @@
+import Std.Time
+import Common
+import UserService
+import InvoicingService.Primitives
+import InvoicingService.Models.Customer
+import InvoicingService.Models.Seller
+import InvoicingService.Models.Invoice
+
+namespace InvoicingService
+
+structure InvoiceSentId where
+  value : Common.Uuid
+  deriving Repr, BEq, DecidableEq
+
+structure InvoiceSent where
+  id : InvoiceSentId
+  tenantId : UserService.TenantId
+  invoiceId : InvoiceId
+  sentAt : Std.Time.Timestamp
+  number : String
+  customerId : Option CustomerId := none
+  customerName : String
+  customerEmail : Common.EmailAddress
+  customerAddress : String
+  customerBusinessId : String
+  customerEInvoiceAddress : Option String := none
+  customerEInvoiceOperator : Option String := none
+  sellerId : Option SellerId := none
+  sellerName : String
+  sellerBusinessId : String
+  sellerEInvoiceAddress : Option String := none
+  sellerEInvoiceOperator : Option String := none
+  language : Common.LanguageCode
+  issueDate : Std.Time.Timestamp
+  dueDate : Std.Time.Timestamp
+  notes : String
+  netAmount : Money
+  taxAmount : Money
+  totalAmount : Money
+  deriving Repr, BEq
+
+end InvoicingService

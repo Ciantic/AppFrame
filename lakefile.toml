@@ -1,22 +1,32 @@
 name = "AppFrame"
 version = "0.1.0"
+defaultTargets = ["Common", "UserService", "InvoicingService", "test-backend"]
 testDriver = "tests"
 
-[[require]]
+[[lean_lib]]
 name = "Common"
-path = "Common"
 
-[[require]]
-name = "InvoicingService"
-path = "InvoicingService"
-
-[[require]]
+[[lean_lib]]
 name = "UserService"
-path = "UserService"
 
-[[require]]
-name = "TestBackend"
-path = "TestBackend"
+[[lean_lib]]
+name = "InvoicingService"
+
+[[lean_exe]]
+name = "test-backend"
+root = "TestBackend.Main"
+
+[[lean_exe]]
+name = "common-tests"
+root = "Tests.CommonTests"
+
+[[lean_exe]]
+name = "invoicing-service-tests"
+root = "Tests.InvoicingServiceTests"
+
+[[lean_exe]]
+name = "user-service-tests"
+root = "Tests.UserServiceTests"
 
 [[lean_exe]]
 name = "tests"

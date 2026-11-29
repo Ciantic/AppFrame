@@ -1,4 +1,5 @@
 import Common
+import UserService.Models
 
 namespace UserService
 
