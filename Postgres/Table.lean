@@ -48,6 +48,8 @@ structure TableSchema where
   schemaName : String := "public"
   columns : List Column := []
   primaryKey : List String := []
+  ownerTenantColumn : Option String := none
+  rlsEnabled : Bool := false
   uniqueConstraints : List (List String) := []
   indexes : List Index := []
   foreignKeys : List ForeignKey := []

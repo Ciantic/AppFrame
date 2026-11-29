@@ -9,6 +9,7 @@ structure Column where
   nullable : Bool := false
   primaryKey : Bool := false
   unique : Bool := false
+  isOwnerTenant : Bool := false
   defaultSql : Option String := none
   generatedSql : Option String := none
   deriving Repr, BEq
@@ -19,6 +20,7 @@ namespace Column
 def of (α : Type) [PgType α] (name : String)
     (primaryKey : Bool := false)
     (unique : Bool := false)
+    (isOwnerTenant : Bool := false)
     (defaultSql : Option String := none)
     (generatedSql : Option String := none) : Column where
   name := name
@@ -26,6 +28,7 @@ def of (α : Type) [PgType α] (name : String)
   nullable := PgType.nullable α
   primaryKey := primaryKey
   unique := unique
+  isOwnerTenant := isOwnerTenant
   defaultSql := defaultSql
   generatedSql := generatedSql
 

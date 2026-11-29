@@ -92,4 +92,7 @@ instance [PgType α] : PgType (Option α) where
   pgType := PgType.pgType α
   nullable := true
 
+/-- Marker typeclass identifying a tenant key type (e.g. `TenantId`). -/
+class PgTenantKey (α : Type) : Prop
+
 end Postgres
