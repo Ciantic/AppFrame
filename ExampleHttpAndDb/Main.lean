@@ -12,26 +12,26 @@ structure DbInfo where
   path : String
   deriving Lean.ToJson
 
-@[HTTPText, HTTPRoute GET "/health"]
+@[http_route text get "/health"]
 def health : String :=
   "ok"
 
 -- Demonstrating direct dependency injection from AppState
-@[HTTPText, HTTPRoute GET "/example-query-pool"]
+@[http_route text get "/example-query-pool"]
 def exampleQueryViaPool (pool : SQLx.Pool) : IO String :=
   pool.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
     #[.text "Hello from HTTP + SQLx.Pool!"]
 
 -- Demonstrating derived dependency injection (SQLx.TxNestable is derived from Pool)
-@[HTTPText, HTTPRoute GET "/example-query-tx"]
+@[http_route text get "/example-query-tx"]
 def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String :=
   tx.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
     #[.text "Hello from HTTP + SQLx.TxNestable!"]
 
 -- Dependency injection and request parameter
-@[HTTPJson, HTTPRoute GET "/db-info"]
+@[http_route get "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
   let schema :=

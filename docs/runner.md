@@ -46,12 +46,14 @@ Handlers declare only the dependencies they need as parameters, without coupling
   - Custom extractors can short-circuit by returning a `Response` (for example, `400` or `401`) without calling the continuation `k`.
 - **Sharing `SQLx.Pool` across requests**: `SQLx.Pool` is an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `http_server_serve` promotes each route closure via `LeanShared` (`lean_mark_mt`). Extracting `SQLx.Pool` from `AppState` shares the pool handle across Tokio worker threads with no explicit clone FFI call.
 
-### Route & Codec Attributes (`@[HTTPText]`, `@[HTTPJson]`, `@[HTTPRoute]`)
+### Route & Codec Attribute (`@[http_route ...]`)
 
-- **`@[HTTPText]`**: Derives `<decl>.handler` returning `Response.text` for functions returning `String` or `IO String`.
-- **`@[HTTPJson]`**: Derives `<decl>.handler` returning `Response.json` for functions returning `α` or `IO α` (requiring `[Lean.ToJson α]`).
-- Both attributes inspect all explicit parameters `(xᵢ : Tᵢ)` in any order and synthesize `[FromRequest S Tᵢ]` for each, producing a polymorphic `{S : Type} [FromRequest S T₀] ... → Handler S`.
-- **`@[HTTPRoute <METHOD> "/path"]`** (method defaults to `GET`): Derives `<decl>.route : ... → Route S`, preserving any `S` and `[FromRequest ...]` binders from `<decl>.handler` (or `<decl>` directly if it already has type `Handler S`).
+- **`@[http_route (json|text)? <method> "/path" (validate := true|false)?]`**: Derives both `<decl>.handler : ... → Handler S` and `<decl>.route : ... → Route S` in a single attribute.
+  - **Codec** (optional, defaults to `json`):
+    - `text`: Returns `Response.text` for functions returning `String` or `IO String`, synthesizing `[FromRequest S Tᵢ]` for all explicit parameters.
+    - `json` (default): Returns `Response.json` for functions returning `α` or `IO α` (requiring `[Lean.ToJson α]`), synthesizing `[FromJsonRequest S Tᵢ]` for all explicit parameters.
+  - **JSON body extraction & validation**: For `json` routes, any parameter that does not resolve via `FromRequest S Tᵢ` (`Request` or `State.WithState S Tᵢ`) is decoded from `req.body` as JSON (`400 Bad Request` with `{"error": "invalid_json", "message": ...}` on parse/decode failure) and validated via `Common.Validation.Validatable` (`422 Unprocessable Entity` with `{"error": "validation_failed", "details": [...]}` on validation failure). Pass `(validate := false)` to opt out of `Validatable` for a specific route.
+  - **Method**: Case-insensitive HTTP method (`get`, `post`, `put`, `delete`, `patch`).
 - If a route requires a dependency not present in `AppState`, `Server.addRoute` fails at compile time with a typeclass synthesis error.
 
 ### Example & Executables
@@ -61,15 +63,15 @@ structure AppState where
   db : SQLx.Pool
   deriving State.FromState, SQLx.WithTxNestable
 
-@[HTTPText, HTTPRoute GET "/health"]
+@[http_route text get "/health"]
 def health : String :=
   "ok"
 
-@[HTTPText, HTTPRoute GET "/example-query-db"]
+@[http_route text get "/example-query-db"]
 def exampleQueryDb (tx : SQLx.TxNestable) : IO String :=
   tx.query "SELECT $1 AS greeting" #[.text "Hello from HTTP + SQLx.TxNestable!"]
 
-@[HTTPJson, HTTPRoute GET "/db-info"]
+@[http_route get "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := ...
 
 -- In main:

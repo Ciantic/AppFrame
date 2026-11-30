@@ -1,4 +1,6 @@
 import Lean.Data.Json
+import AppFrame.Common.Validation
+import AppFrame.Common.Deriving.Validatable
 import AppFrame.Runner.State
 import AppFrame.Runner.HTTPServer
 import AppFrame.Runner.SQLx
@@ -23,15 +25,36 @@ private structure TestDbPayload where
   schema : String
   deriving Lean.ToJson
 
-@[HTTPText, HTTPRoute GET "/test-static"]
+private structure TestCreateInput where
+  id : String
+  content : String
+  deriving Lean.FromJson
+
+private instance : Common.Validation.Validatable TestCreateInput where
+  validate x :=
+    TestCreateInput.mk
+      <$> Common.Validation.field "id" (Common.Validation.nonEmpty x.id)
+      <*> Common.Validation.field "content" (Common.Validation.trimmedNonEmpty x.content)
+
+private structure TestUnvalidatedInput where
+  note : String
+  deriving Lean.FromJson
+
+private structure TestCreateOutput where
+  id : String
+  content : String
+  schema : String
+  deriving Lean.ToJson
+
+@[http_route text get "/test-static"]
 private def testStaticText : String :=
   "static-ok"
 
-@[HTTPText, HTTPRoute GET "/test-db-text"]
+@[http_route text get "/test-db-text"]
 private def testDbText (pool : SQLx.Pool) : IO String :=
   pool.query "SELECT current_schema()::text AS schema"
 
-@[HTTPJson, HTTPRoute POST "/test-db-json"]
+@[http_route json post "/test-db-json"]
 private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : String) : IO TestDbPayload := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
   let rows ← match Lean.Json.parse raw with
@@ -42,7 +65,7 @@ private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : St
     | none => throw <| IO.userError "FAIL [testDbJson]: missing schema"
   pure { label, method := req.method, path := req.path, schema }
 
-@[HTTPText, HTTPRoute POST "/test-tx-insert"]
+@[http_route text post "/test-tx-insert"]
 private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String :=
   tx.withTx fun tx => do
     let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
@@ -51,13 +74,28 @@ private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO 
       throw <| IO.userError "intentional handler failure"
     tx.query "SELECT id, label FROM nest_test ORDER BY id"
 
-@[HTTPText, HTTPRoute POST "/test-tx-no-tx"]
+@[http_route text post "/test-tx-no-tx"]
 private def testTxNoTx (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String := do
   let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
     #[.int32 200, .text req.body]
   if req.body == "fail" then
     throw <| IO.userError "intentional handler failure without withTx"
   tx.query "SELECT id, label FROM nest_test ORDER BY id"
+
+@[http_route post "/test-json-input"]
+private def testJsonInput (input : TestCreateInput) (pool : SQLx.Pool) : IO TestCreateOutput := do
+  let raw ← pool.query "SELECT current_schema()::text AS schema"
+  let rows ← match Lean.Json.parse raw with
+    | .ok (.arr rs) => pure rs
+    | _ => throw <| IO.userError "FAIL [testJsonInput]: invalid JSON"
+  let schema ← match rows[0]?.bind (fun r => (r.getObjValAs? String "schema").toOption) with
+    | some s => pure s
+    | none => throw <| IO.userError "FAIL [testJsonInput]: missing schema"
+  pure { id := input.id, content := input.content, schema }
+
+@[http_route post "/test-json-unvalidated" (validate := false)]
+private def testJsonUnvalidated (input : TestUnvalidatedInput) : String :=
+  s!"unvalidated:{input.note}"
 
 private def parseRows (label : String) (jsonStr : String) : IO (Array Lean.Json) := do
   match Lean.Json.parse jsonStr with
@@ -345,6 +383,98 @@ def main : IO Unit := do
     let directRows ← parseRows "State.WithState direct" directWithState
     if directRows.size != 1 then
       throw <| IO.userError s!"FAIL [State.WithState direct]: expected 1 row, got {directRows.size}"
+
+    -- http_route JSON input parsing + Validatable + DI
+    let jsonInputRoute : HTTPServer.Route TestAppState := testJsonInput.route
+    let jsonOkRes ← jsonInputRoute.handler appState {
+      method := "POST"
+      path := "/test-json-input"
+      body := "{\"id\": \"item-1\", \"content\": \"hello\"}"
+    }
+    if jsonOkRes.status != 200 then
+      throw <| IO.userError s!"FAIL [http json ok]: expected 200, got {jsonOkRes.status}: {jsonOkRes.body}"
+    match Lean.Json.parse jsonOkRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http json ok]: invalid JSON '{jsonOkRes.body}': {err}"
+    | .ok j =>
+      expectField "http json ok" j "id" (Lean.Json.str "item-1")
+      expectField "http json ok" j "content" (Lean.Json.str "hello")
+      match j.getObjValAs? String "schema" with
+      | .error err =>
+        throw <| IO.userError s!"FAIL [http json ok]: missing schema: {err}"
+      | .ok s =>
+        if !s.startsWith "test_" then
+          throw <| IO.userError s!"FAIL [http json ok]: expected test_ schema, got '{s}'"
+
+    -- Malformed JSON syntax -> 400
+    let jsonSyntaxErrRes ← jsonInputRoute.handler appState {
+      method := "POST"
+      path := "/test-json-input"
+      body := "{bad"
+    }
+    if jsonSyntaxErrRes.status != 400 then
+      throw <| IO.userError s!"FAIL [http json syntax 400]: expected 400, got {jsonSyntaxErrRes.status}"
+    match Lean.Json.parse jsonSyntaxErrRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http json syntax 400]: invalid JSON '{jsonSyntaxErrRes.body}': {err}"
+    | .ok j =>
+      expectField "http json syntax 400" j "error" (Lean.Json.str "invalid_json")
+      match j.getObjValAs? String "message" with
+      | .ok _ => pure ()
+      | .error err => throw <| IO.userError s!"FAIL [http json syntax 400]: missing message: {err}"
+
+    -- Wrong JSON shape -> 400
+    let jsonShapeErrRes ← jsonInputRoute.handler appState {
+      method := "POST"
+      path := "/test-json-input"
+      body := "{\"id\": 123}"
+    }
+    if jsonShapeErrRes.status != 400 then
+      throw <| IO.userError s!"FAIL [http json shape 400]: expected 400, got {jsonShapeErrRes.status}"
+    match Lean.Json.parse jsonShapeErrRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http json shape 400]: invalid JSON '{jsonShapeErrRes.body}': {err}"
+    | .ok j =>
+      expectField "http json shape 400" j "error" (Lean.Json.str "invalid_json")
+
+    -- Validation failure -> 422 with structured ValidationError details
+    let jsonValErrRes ← jsonInputRoute.handler appState {
+      method := "POST"
+      path := "/test-json-input"
+      body := "{\"id\": \"\", \"content\": \"   \"}"
+    }
+    if jsonValErrRes.status != 422 then
+      throw <| IO.userError s!"FAIL [http json validation 422]: expected 422, got {jsonValErrRes.status}"
+    match Lean.Json.parse jsonValErrRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http json validation 422]: invalid JSON '{jsonValErrRes.body}': {err}"
+    | .ok j =>
+      expectField "http json validation 422" j "error" (Lean.Json.str "validation_failed")
+      match j.getObjValAs? (Array Common.Validation.ValidationError) "details" with
+      | .error err =>
+        throw <| IO.userError s!"FAIL [http json validation 422]: invalid details: {err}"
+      | .ok details =>
+        if details.size != 2 then
+          throw <| IO.userError s!"FAIL [http json validation 422]: expected 2 errors, got {details.size}"
+        if details[0]!.field != some "id" || details[1]!.field != some "content" then
+          throw <| IO.userError s!"FAIL [http json validation 422]: unexpected error fields {repr details}"
+
+    -- http_route (validate := false) opt-out
+    let jsonUnvalRoute : HTTPServer.Route TestAppState := testJsonUnvalidated.route
+    let unvalOkRes ← jsonUnvalRoute.handler appState {
+      method := "POST"
+      path := "/test-json-unvalidated"
+      body := "{\"note\": \"\"}"
+    }
+    if unvalOkRes.status != 200 || unvalOkRes.body != "\"unvalidated:\"" then
+      throw <| IO.userError s!"FAIL [http json unvalidated ok]: unexpected {repr unvalOkRes}"
+    let unvalBadRes ← jsonUnvalRoute.handler appState {
+      method := "POST"
+      path := "/test-json-unvalidated"
+      body := "{bad"
+    }
+    if unvalBadRes.status != 400 then
+      throw <| IO.userError s!"FAIL [http json unvalidated 400]: expected 400, got {unvalBadRes.status}"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start

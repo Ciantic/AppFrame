@@ -1,6 +1,7 @@
 import Lean
 import AppFrame.Runner.HTTPServer.Core
 import AppFrame.Runner.HTTPServer.Helpers
+import AppFrame.Runner.HTTPServer.Json
 
 namespace HTTPServer
 
@@ -27,18 +28,19 @@ private def isIOType (ty : Lean.Expr) : Lean.MetaM Bool := do
   let inner ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
   Lean.Meta.isDefEq ty (Lean.mkApp (Lean.mkConst ``IO) inner)
 
-private partial def withFromRequestInstances
-    (sFVar : Lean.Expr) (argTys : Array Lean.Expr) (idx : Nat) (insts : Array Lean.Expr)
-    (k : Array Lean.Expr → Lean.MetaM α) : Lean.MetaM α := do
+private partial def withExtractorInstances
+    (extractClass : Lean.Name) (sFVar : Lean.Expr) (argTys : Array Lean.Expr) (idx : Nat)
+    (insts : Array Lean.Expr) (k : Array Lean.Expr → Lean.MetaM α) : Lean.MetaM α := do
   if h : idx < argTys.size then
     let argTy := argTys[idx]
-    let instTy := Lean.mkApp2 (Lean.mkConst ``FromRequest) sFVar argTy
+    let instTy := Lean.mkApp2 (Lean.mkConst extractClass) sFVar argTy
     Lean.Meta.withLocalDecl (Lean.Name.appendIndexAfter `inst idx) .instImplicit instTy fun instFVar =>
-      withFromRequestInstances sFVar argTys (idx + 1) (insts.push instFVar) k
+      withExtractorInstances extractClass sFVar argTys (idx + 1) (insts.push instFVar) k
   else
     k insts
 
 private def buildDerivedHandler (decl : Lean.Name) (attrName : String)
+    (extractClass : Lean.Name) (bindFn : Lean.Name)
     (wrapReturn : Lean.Expr → Lean.Expr → Lean.MetaM Lean.Expr) : Lean.CoreM Unit := do
   let info ← Lean.getConstInfo decl
   let (ty, val) ← Lean.Meta.MetaM.run' do
@@ -54,7 +56,7 @@ private def buildDerivedHandler (decl : Lean.Name) (attrName : String)
           if retType.containsFVar xs[i]!.fvarId! then
             throwError "@[{attrName}] does not support dependent return types"
           argTys := argTys.push argTy
-        withFromRequestInstances sFVar argTys 0 #[] fun instFVars => do
+        withExtractorInstances extractClass sFVar argTys 0 #[] fun instFVars => do
           Lean.Meta.withLocalDecl `state .default sFVar fun stateFVar =>
             Lean.Meta.withLocalDecl `req .default (Lean.mkConst ``Request) fun reqFVar => do
               let callExpr := Lean.mkAppN fnExpr xs
@@ -64,7 +66,7 @@ private def buildDerivedHandler (decl : Lean.Name) (attrName : String)
                 let argTy := argTys[idx]!
                 let inst := instFVars[idx]!
                 let k ← Lean.Meta.mkLambdaFVars #[x] body
-                body ← Lean.Meta.mkAppOptM ``bindExtract #[sFVar, argTy, inst, stateFVar, reqFVar, k]
+                body ← Lean.Meta.mkAppOptM bindFn #[sFVar, argTy, inst, stateFVar, reqFVar, k]
               let handlerVal ← Lean.Meta.mkLambdaFVars #[stateFVar, reqFVar] body
               let handlerType := Lean.mkApp (Lean.mkConst ``Handler) sFVar
               let binders := #[sFVar] ++ instFVars
@@ -80,36 +82,48 @@ private def buildDerivedHandler (decl : Lean.Name) (attrName : String)
     safety := .safe
   }
 
-initialize Lean.registerBuiltinAttribute {
-  name := `HTTPText
-  descr := "Derive `<decl>.handler : ... → HTTPServer.Handler S` returning `Response.text` for `... → String` or `... → IO String`"
-  applicationTime := .afterCompilation
-  add := fun decl _stx _kind => do
-    buildDerivedHandler decl "HTTPText" fun callExpr retType => do
-      if ← Lean.Meta.isDefEq retType (Lean.mkConst ``String) then
-        Lean.Meta.mkAppM ``pureText #[callExpr]
-      else if ← Lean.Meta.isDefEq retType (Lean.mkApp (Lean.mkConst ``IO) (Lean.mkConst ``String)) then
-        Lean.Meta.mkAppM ``ioText #[callExpr]
-      else
-        throwError "@[HTTPText] expected return type `String` or `IO String`, got {retType}"
-}
-
-initialize Lean.registerBuiltinAttribute {
-  name := `HTTPJson
-  descr := "Derive `<decl>.handler : ... → HTTPServer.Handler S` returning `Response.json` for `... → α` or `... → IO α` (with `ToJson α`)"
-  applicationTime := .afterCompilation
-  add := fun decl _stx _kind => do
-    buildDerivedHandler decl "HTTPJson" fun callExpr retType => do
-      let liftFn := if (← isIOType retType) then ``ioJson else ``pureJson
-      Lean.Meta.mkAppM liftFn #[callExpr]
-}
-
 namespace Attr
-syntax (name := HTTPRoute) &"HTTPRoute" (ident)? str : attr
+syntax (name := http_route) &"http_route" ident (ident)? str ("(" &"validate" ":=" (&"true" <|> &"false") ")")? : attr
 end Attr
 
 private def validHttpMethods : List String :=
   ["GET", "POST", "PUT", "DELETE", "PATCH"]
+
+private def validCodecs : List String :=
+  ["json", "text"]
+
+private structure HttpRouteConfig where
+  codec : String
+  method : String
+  path : String
+  validate : Option Bool
+
+private def parseHttpRouteConfig (stx : Lean.Syntax) : Lean.CoreM HttpRouteConfig := do
+  let (codec, method) :=
+    match stx[2].getOptional? with
+    | none => ("json", stx[1].getId.toString.toUpper)
+    | some methodStx => (stx[1].getId.toString.toLower, methodStx.getId.toString.toUpper)
+  if !(codec ∈ validCodecs) then
+    throwError "invalid codec `{codec}` in @[http_route]; expected one of {validCodecs}"
+  if !(method ∈ validHttpMethods) then
+    throwError "invalid HTTP method `{method}` in @[http_route]; expected one of {validHttpMethods}"
+  let path ←
+    match stx[3].isStrLit? with
+    | some p => pure p
+    | none => throwError "invalid @[http_route] syntax; expected path string literal"
+  let validate ←
+    if stx[4].getNumArgs == 0 then
+      pure none
+    else
+      let valStx := stx[4][3]
+      let atom := if valStx.isAtom then valStx.getAtomVal else valStx[0].getAtomVal
+      match atom with
+      | "true" => pure (some true)
+      | "false" => pure (some false)
+      | _ => throwError "invalid @[http_route] syntax; expected (validate := true|false)"
+  if codec == "text" && validate.isSome then
+    throwError "@[http_route] option `(validate := ...)` is only supported for `json` routes"
+  return { codec, method, path, validate }
 
 private partial def withHandlerBinders (ty : Lean.Expr) (xs : Array Lean.Expr)
     (k : Array Lean.Expr → Lean.Expr → Lean.MetaM α) : Lean.MetaM α := do
@@ -123,36 +137,40 @@ private partial def withHandlerBinders (ty : Lean.Expr) (xs : Array Lean.Expr)
     | _ => k xs ty
 
 initialize Lean.registerBuiltinAttribute {
-  name := `HTTPRoute
-  descr := "Derive `<decl>.route : ... → HTTPServer.Route S` from `@[HTTPRoute GET \"/path\"]` or `@[HTTPRoute \"/path\"]`"
+  name := `http_route
+  descr := "Derive `<decl>.handler` and `<decl>.route` from `@[http_route (json|text)? <method> \"/path\" (validate := true|false)?]`"
   applicationTime := .afterCompilation
   add := fun decl stx _kind => do
-    let method ←
-      match stx[1].getOptional? with
-      | some methodStx =>
-        let m := methodStx.getId.toString.toUpper
-        if m ∈ validHttpMethods then
-          pure m
+    let cfg ← parseHttpRouteConfig stx
+    if cfg.codec == "text" then
+      buildDerivedHandler decl "http_route" ``FromRequest ``bindExtract fun callExpr retType => do
+        if ← Lean.Meta.isDefEq retType (Lean.mkConst ``String) then
+          Lean.Meta.mkAppM ``pureText #[callExpr]
+        else if ← Lean.Meta.isDefEq retType (Lean.mkApp (Lean.mkConst ``IO) (Lean.mkConst ``String)) then
+          Lean.Meta.mkAppM ``ioText #[callExpr]
         else
-          throwError "invalid HTTP method `{m}` in @[HTTPRoute]; expected one of {validHttpMethods}"
-      | none => pure "GET"
-    let path ←
-      match stx[2].isStrLit? with
-      | some p => pure p
-      | none => throwError "invalid @[HTTPRoute] syntax; expected @[HTTPRoute GET \"/path\"] or @[HTTPRoute \"/path\"]"
-    let env ← Lean.getEnv
+          throwError "@[http_route text] expected return type `String` or `IO String`, got {retType}"
+    else
+      let shouldValidate := cfg.validate.getD true
+      let (extractClass, bindFn) :=
+        if shouldValidate then
+          (``FromJsonRequest, ``bindExtractJson)
+        else
+          (``FromJsonRequestUnvalidated, ``bindExtractJsonUnvalidated)
+      buildDerivedHandler decl "http_route" extractClass bindFn fun callExpr retType => do
+        let liftFn := if (← isIOType retType) then ``ioJson else ``pureJson
+        Lean.Meta.mkAppM liftFn #[callExpr]
     let handlerName := Lean.Name.mkStr decl "handler"
-    let targetName := if env.contains handlerName then handlerName else decl
-    let targetInfo ← Lean.getConstInfo targetName
+    let targetInfo ← Lean.getConstInfo handlerName
     let (routeType, routeVal) ← Lean.Meta.MetaM.run' do
       withHandlerBinders targetInfo.type #[] fun xs retType => do
         let sMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
         if !(← Lean.Meta.isDefEq retType (Lean.mkApp (Lean.mkConst ``Handler) sMVar)) then
-          throwError "@[HTTPRoute] requires `{decl}` to have type `HTTPServer.Handler S`, or to be preceded by `@[HTTPText]` / `@[HTTPJson]`"
-        let targetExpr := Lean.mkConst targetName (targetInfo.levelParams.map Lean.Level.param)
+          throwError "@[http_route] internal error: `{handlerName}` does not have type `HTTPServer.Handler S`"
+        let targetExpr := Lean.mkConst handlerName (targetInfo.levelParams.map Lean.Level.param)
         let appliedHandler := Lean.mkAppN targetExpr xs
         let routeValBody ← Lean.Meta.mkAppOptM ``mkRoute
-          #[sMVar, some (Lean.mkStrLit method), some (Lean.mkStrLit path), some appliedHandler]
+          #[sMVar, some (Lean.mkStrLit cfg.method), some (Lean.mkStrLit cfg.path), some appliedHandler]
         let routeTypeBody := Lean.mkApp (Lean.mkConst ``Route) sMVar
         let fullVal ← Lean.Meta.mkLambdaFVars xs routeValBody
         let fullType ← Lean.Meta.mkForallFVars xs routeTypeBody

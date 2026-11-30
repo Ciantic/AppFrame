@@ -1,4 +1,5 @@
 import AppFrame.Runner
+import AppFrame.Common.Deriving.Model
 
 structure HelloInfo where
   message : String
@@ -7,20 +8,33 @@ structure HelloInfo where
   userAgent : String
   deriving Lean.ToJson
 
-@[HTTPText, HTTPRoute GET "/hello-world"]
+structure CreateInput where
+  id : String
+  content : String
+  deriving Lean.FromJson, Common.Validation.ValidateFields
+
+@[http_route text get "/hello-world"]
 def helloWorld : String :=
   "Hello, world!"
 
-@[HTTPJson, HTTPRoute GET "/something-else"]
+@[http_route post "/create-something"]
+def createSomething (input : CreateInput) : String :=
+  "Created: " ++ input.id ++ " (" ++ input.content ++ ")"
+
+@[http_route get "/something-else"]
 def somethingElse (req : HTTPServer.Request) : HelloInfo :=
   let userAgent := req.header "user-agent" |>.getD "unknown"
   HelloInfo.mk "Something else" req.method req.path userAgent
 
 def main : IO Unit := do
   let addr := "127.0.0.1:3000"
-  IO.println s!"Listening on http://{addr}/hello-world"
+  IO.println s!"Listening on:"
+  IO.println s!"http://{addr}/hello-world"
+  IO.println s!"http://{addr}/something-else"
+  IO.println s!"curl --json '\{ \"id\": \"1\", \"content\": \"test\" }' \"http://{addr}/create-something\""
   let server := HTTPServer.Server.new
     |>.addRoute helloWorld.route
     |>.addRoute somethingElse.route
+    |>.addRoute createSomething.route
     |>.getPure "/pure" (fun req => HTTPServer.Response.text s!"Pure response for {req.path}")
   server.serve addr
