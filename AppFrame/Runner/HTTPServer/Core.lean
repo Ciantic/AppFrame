@@ -1,3 +1,5 @@
+import AppFrame.Runner.State.Core
+
 namespace HTTPServer
 
 /-- An HTTP header name-value pair. -/
@@ -19,13 +21,6 @@ structure Response where
   body : String := ""
   deriving Repr, Inhabited
 
-/-- Typeclass for extracting a dependency `α` from application state `S`. -/
-class FromState (S : Type) (α : Type) where
-  fromState : S → α
-
-instance (priority := low) {S : Type} : FromState S S where
-  fromState s := s
-
 /-- Typeclass for scoped extraction of a handler parameter `α` from state `S` and `Request`. -/
 class FromRequest (S : Type) (α : Type) where
   withExtracted : S → Request → (α → IO Response) → IO Response
@@ -33,8 +28,8 @@ class FromRequest (S : Type) (α : Type) where
 instance {S : Type} : FromRequest S Request where
   withExtracted _ req k := k req
 
-instance (priority := low) {S α : Type} [FromState S α] : FromRequest S α where
-  withExtracted s _ k := k (FromState.fromState s)
+instance (priority := low) {S α : Type} [State.WithState S α] : FromRequest S α where
+  withExtracted s _ k := State.WithState.withState s k
 
 /-- A route handler producing an HTTP `Response` in `IO`. -/
 abbrev Handler (S : Type) := S → Request → IO Response

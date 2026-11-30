@@ -10,9 +10,20 @@
 - **`pgtest-server`** (`AppFrame/Runner/crates/pgtest-server`): Shared Podman-based PostgreSQL 18 test container with per-call isolated schemas, exposed via `AppFrame.Runner.PgtestServer`.
 - **`runner_ffi`** (`AppFrame/Runner/crates/runner_ffi`): Thin `staticlib` crate re-exporting all `extern "C"` FFI symbols from `http_server`, `sqlx_lean_lib`, and `pgtest-server` so Lake links a single Rust archive (`librunner_ffi.a`).
 
+## `AppFrame.Runner.State`
+
+`AppFrame.Runner.State` provides HTTP-agnostic dependency injection and scoped resource acquisition for application state structs:
+
+- **`State.FromState (S : Type) (α : Type)`**: Pure extraction of a dependency `α` from `S` (`fromState : S → α`). Includes a low-priority reflexive instance `FromState S S`.
+- **`State.WithState (S : Type) (α : Type)`**: Scoped acquisition of a dependency `α` from `S` (`withState : S → (α → IO β) → IO β`), allowing setup/teardown around an action (such as opening and committing/rolling back a transaction). Includes a low-priority fallback from `[FromState S α]`.
+- **`deriving State.FromState`**: Generates `FromState` instances for every non-dependent field whose type is unique within the structure. Fields whose type appears more than once are skipped so overlapping instances are never generated; wrap duplicate types (such as primary vs. read-replica pools) in distinct structures.
+- **SQLx derivations (`AppFrame.Runner.State.SQLx`)**:
+  - `WithState S SQLx.TxNestable` from `[FromState S SQLx.TxNestable]` runs the action inside a nested `SAVEPOINT` via `SQLx.TxNestable.withTx`.
+  - `WithState S SQLx.TxNestable` (`priority := 500`) from `[FromState S SQLx.Pool]` opens a top-level transaction via `SQLx.Pool.withTxNestable`.
+
 ## `AppFrame.Runner.HTTPServer`
 
-`HTTPServer` wraps Axum with a state-parameterized router and typeclass-based dependency injection for route handlers.
+`HTTPServer` wraps Axum with a state-parameterized router and typeclass-based dependency injection for route handlers, without coupling directly to `SQLx` or other resource crates.
 
 ### Server, Routes, and State
 
@@ -24,22 +35,15 @@
   - `Server.addRoute`, `Server.addRoutes`, `Server.route`, `Server.get`, `Server.post`, `Server.getPure`, and `Server.postPure` register routes while preserving `server.state`.
   - `Server.serve (addr := "127.0.0.1:3000")` binds `server.state` into each route handler closure and starts the Axum runtime.
 
-### Dependency Injection (`FromState` & `FromRequest`)
+### Request Extraction (`FromRequest`)
 
 Handlers declare only the dependencies they need as parameters, without coupling to a concrete `AppState` type:
 
-- **`FromState (S : Type) (α : Type)`**: Extracts a dependency `α` from `S` (`fromState : S → α`). Includes a low-priority reflexive instance `FromState S S`.
-- **`FromRequest (S : Type) (α : Type)`**: Scoped CPS extractor (`withExtracted : S → Request → (α → IO Response) → IO Response`), allowing extractors to run setup/teardown around the handler (such as opening and committing/rolling back a transaction). Built-in instances provide:
+- **`FromRequest (S : Type) (α : Type)`**: Scoped CPS extractor (`withExtracted : S → Request → (α → IO Response) → IO Response`). Built-in instances provide:
   - `FromRequest S Request` (passes the incoming `Request`).
-  - `FromRequest S α` from `[FromState S α]` (low-priority, extracts from `S`).
-  - `FromRequest S SQLx.TxNestable` (in `AppFrame.Runner.HTTPServer.SQLx`): if `S` provides `SQLx.TxNestable` (e.g., an outer batch transaction), runs the handler inside a nested `SAVEPOINT` via `TxNestable.withTx`; otherwise, if `S` provides `SQLx.Pool`, opens a top-level transaction via `Pool.withTxNestable`.
+  - `FromRequest S α` from `[State.WithState S α]` (low-priority universal bridge to `AppFrame.Runner.State`).
   - Custom extractors can short-circuit by returning a `Response` (for example, `400` or `401`) without calling the continuation `k`.
 - **Sharing `SQLx.Pool` across requests**: `SQLx.Pool` is an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `http_server_serve` promotes each route closure via `LeanShared` (`lean_mark_mt`). Extracting `SQLx.Pool` from `AppState` shares the pool handle across Tokio worker threads with no explicit clone FFI call.
-- **Multiple fields of the same type**: Because extraction is type-driven, wrap duplicate types (such as primary vs. read-replica pools) in distinct structures.
-
-### `deriving HTTPServer.FromState`
-
-Adding `deriving HTTPServer.FromState` to a structure generates `FromState` instances for every non-dependent field whose type is unique within the structure. Fields whose type appears more than once in the structure are skipped so overlapping instances are never generated.
 
 ### Route & Codec Attributes (`@[HTTPText]`, `@[HTTPJson]`, `@[HTTPRoute]`)
 
@@ -54,7 +58,7 @@ Adding `deriving HTTPServer.FromState` to a structure generates `FromState` inst
 ```lean
 structure AppState where
   db : SQLx.Pool
-  deriving HTTPServer.FromState
+  deriving State.FromState
 
 @[HTTPText, HTTPRoute GET "/health"]
 def health : String :=
@@ -79,7 +83,7 @@ SQLx.withPool url fun pool => do
 
 - `lake exe example-http-minimal` ([ExampleHttpMinimal/Main.lean](../ExampleHttpMinimal/Main.lean)) — minimal stateless HTTP server.
 - `lake exe example-sqlx-minimal` ([ExampleSQLxMinimal/Main.lean](../ExampleSQLxMinimal/Main.lean)) — minimal `SQLx.Pool` + `PgtestServer` query.
-- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — HTTP server with `AppState`, `deriving HTTPServer.FromState`, `SQLx.Pool`, and `PgtestServer` (or `DATABASE_URL`).
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — HTTP server with `AppState`, `deriving State.FromState`, `SQLx.Pool`, `SQLx.TxNestable`, and `PgtestServer` (or `DATABASE_URL`).
 
 ## `AppFrame.Runner.SQLx`
 

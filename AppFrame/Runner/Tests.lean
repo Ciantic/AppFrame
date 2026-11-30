@@ -1,6 +1,6 @@
 import Lean.Data.Json
+import AppFrame.Runner.State
 import AppFrame.Runner.HTTPServer
-import AppFrame.Runner.HTTPServer.SQLx
 import AppFrame.Runner.SQLx
 import AppFrame.Runner.PgtestServer
 
@@ -9,12 +9,12 @@ private structure TestAppState where
   label : String
   dupA : Nat
   dupB : Nat
-  deriving HTTPServer.FromState
+  deriving State.FromState
 
 private structure TestBatchState where
   db : SQLx.Pool
   tx : SQLx.TxNestable
-  deriving HTTPServer.FromState
+  deriving State.FromState
 
 private structure TestDbPayload where
   label : String
@@ -314,6 +314,13 @@ def main : IO Unit := do
     let afterOuterAbort ← parseRows "http tx batch after outer abort" (← pool.query "SELECT id FROM nest_test")
     if afterOuterAbort.size != 0 then
       throw <| IO.userError s!"FAIL [http tx batch after outer abort]: expected 0 rows, got {afterOuterAbort.size}"
+
+    -- Direct non-HTTP State.WithState usage
+    let directWithState ← State.WithState.withState appState fun (tx : SQLx.TxNestable) => do
+      tx.query "SELECT current_schema()::text AS schema"
+    let directRows ← parseRows "State.WithState direct" directWithState
+    if directRows.size != 1 then
+      throw <| IO.userError s!"FAIL [State.WithState direct]: expected 1 row, got {directRows.size}"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start
