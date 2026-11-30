@@ -1,9 +1,8 @@
 # Back-end application framework for Lean
 
-Purpose of this application is to showcase the database driven backend
-derivation with macros in Common, Postgres.
+Purpose of this application is to provide Application Framework for building backend database heavy applications in Lean.
 
-This is not an production app. Backwards-incompatible change should not try
+This is not in production. Backwards-incompatible change should not try
 preserve old behavior, and it should not reference outdated features in the
 docs.
 
