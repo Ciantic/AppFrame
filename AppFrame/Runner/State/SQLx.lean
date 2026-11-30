@@ -47,13 +47,13 @@ private def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Command.C
     if txFields.size == 1 then
       let fieldId := Lean.mkIdent txFields[0]!
       `(instance : State.WithState $declId SQLx.TxNestable where
-          withState s k := SQLx.TxNestable.withTx s.$fieldId k)
+          withState s k := k s.$fieldId)
     else if txFields.size > 1 then
       throwError "deriving SQLx.WithTxNestable: `{declName}` has multiple `SQLx.TxNestable` fields"
     else if poolFields.size == 1 then
       let fieldId := Lean.mkIdent poolFields[0]!
       `(instance : State.WithState $declId SQLx.TxNestable where
-          withState s k := SQLx.Pool.withTxNestable s.$fieldId k)
+          withState s k := k (SQLx.TxNestable.fromPool s.$fieldId))
     else if poolFields.size > 1 then
       throwError "deriving SQLx.WithTxNestable: `{declName}` has multiple `SQLx.Pool` fields"
     else

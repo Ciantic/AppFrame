@@ -18,8 +18,8 @@
 - **`State.WithState (S : Type) (α : Type)`**: Scoped acquisition of a dependency `α` from `S` (`withState : S → (α → IO β) → IO β`), allowing setup/teardown around an action (such as opening and committing/rolling back a transaction). Includes a low-priority fallback from `[FromState S α]`.
 - **`deriving State.FromState`**: Generates `FromState` instances for every non-dependent field whose type is unique within the structure. Fields whose type appears more than once are skipped so overlapping instances are never generated; wrap duplicate types (such as primary vs. read-replica pools) in distinct structures.
 - **`deriving SQLx.WithTxNestable`** (`AppFrame.Runner.State.SQLx`): Explicit opt-in derivation of `State.WithState S SQLx.TxNestable` for a state structure `S`:
-  - If `S` has a unique `SQLx.TxNestable` field, derives `State.WithState S SQLx.TxNestable` using `SQLx.TxNestable.withTx` (nested `SAVEPOINT`).
-  - Otherwise, if `S` has a unique `SQLx.Pool` field, derives `State.WithState S SQLx.TxNestable` using `SQLx.Pool.withTxNestable` (top-level transaction).
+  - If `S` has a unique `SQLx.TxNestable` field, derives `State.WithState S SQLx.TxNestable` passing `s.<field>` directly (so `withTx` inside the handler opens a nested `SAVEPOINT` if already in a transaction).
+  - Otherwise, if `S` has a unique `SQLx.Pool` field, derives `State.WithState S SQLx.TxNestable` using `SQLx.TxNestable.fromPool s.<field>` (queries run on the pool without starting a transaction unless `withTx` is called).
   - Otherwise, fails at compile time on the `deriving` clause.
 
 ## `AppFrame.Runner.HTTPServer`
@@ -96,7 +96,7 @@ SQLx.withPool url fun pool => do
   - `Pool.execute (sql : String) (params : Array SqlParam := #[]) : IO UInt64` returns `rows_affected`.
 - **Transactions**:
   - `Pool.begin` / `Pool.withTx` provide an opaque `SQLx.Tx` handle (`Tx.query`, `Tx.execute`, `Tx.commit`, `Tx.rollback`). `Pool.withTx` commits on normal return and rolls back automatically on error (or if dropped without committing).
-  - `Pool.withTxNestable` / `TxNestable` provide a nestable transaction handle (`TxNestable.query`, `TxNestable.execute`, `TxNestable.withTx`) that hides `commit`/`rollback` and uses PostgreSQL `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT` for arbitrary nesting.
+  - `Pool.withTxNestable` / `TxNestable` provide a nestable transaction handle (`TxNestable.fromPool`, `TxNestable.query`, `TxNestable.execute`, `TxNestable.withTx`) that hides `commit`/`rollback`. When backed by a `Pool`, queries run on the pool without starting a transaction until `withTx` is called; nested `withTx` calls use PostgreSQL `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT`.
 - **Typed Parameters (`SqlParam`)**: `.null`, `.bool`, `.int32`, `.int64`, `.float64`, `.text`, `.uuid`, `.timestamptz`, `.jsonb`.
 - **Column Decoding**: Decodes `BOOL`, `INT2`/`INT4`/`INT8`, `FLOAT4`/`FLOAT8`, `NUMERIC` (string), `JSON`/`JSONB`, text types, `UUID`, `TIMESTAMP`/`TIMESTAMPTZ`/`DATE`/`TIME`, `INTERVAL` (`{ months, days, microseconds }`), `BYTEA` (`\x...`), and array types (`TEXT[]`, `VARCHAR[]`, `INT4[]`, `INT8[]`, `BOOL[]`, `UUID[]`).
 

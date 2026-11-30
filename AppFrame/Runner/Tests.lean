@@ -43,11 +43,20 @@ private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : St
   pure { label, method := req.method, path := req.path, schema }
 
 @[HTTPText, HTTPRoute POST "/test-tx-insert"]
-private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String := do
+private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String :=
+  tx.withTx fun tx => do
+    let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
+      #[.int32 100, .text req.body]
+    if req.body == "fail" then
+      throw <| IO.userError "intentional handler failure"
+    tx.query "SELECT id, label FROM nest_test ORDER BY id"
+
+@[HTTPText, HTTPRoute POST "/test-tx-no-tx"]
+private def testTxNoTx (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String := do
   let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
-    #[.int32 100, .text req.body]
+    #[.int32 200, .text req.body]
   if req.body == "fail" then
-    throw <| IO.userError "intentional handler failure"
+    throw <| IO.userError "intentional handler failure without withTx"
   tx.query "SELECT id, label FROM nest_test ORDER BY id"
 
 private def parseRows (label : String) (jsonStr : String) : IO (Array Lean.Json) := do
@@ -255,7 +264,7 @@ def main : IO Unit := do
     expectField "TxNestable direct 0" nestRows[0]! "id" (Lean.toJson (1 : Int))
     expectField "TxNestable direct 1" nestRows[1]! "id" (Lean.toJson (2 : Int))
 
-    -- Route taking SQLx.TxNestable on TestAppState (opens top-level transaction per request)
+    -- Route taking SQLx.TxNestable on TestAppState (starts top-level transaction only when withTx is called)
     let txRoute : HTTPServer.Route TestAppState := testTxInsert.route
     let _ ← pool.execute "DELETE FROM nest_test"
     let okRes ← txRoute.handler appState { method := "POST", path := "/test-tx-insert", body := "top-ok" }
@@ -272,6 +281,21 @@ def main : IO Unit := do
     if topRows.size != 1 then
       throw <| IO.userError s!"FAIL [http tx top]: expected 1 committed row, got {topRows.size}"
     expectField "http tx top" topRows[0]! "label" (Lean.Json.str "top-ok")
+
+    -- Route taking SQLx.TxNestable without calling withTx does NOT start a transaction
+    let noTxRoute : HTTPServer.Route TestAppState := testTxNoTx.route
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let mut noTxFailed := false
+    try
+      let _ ← noTxRoute.handler appState { method := "POST", path := "/test-tx-no-tx", body := "fail" }
+    catch _ =>
+      noTxFailed := true
+    if !noTxFailed then
+      throw <| IO.userError "FAIL [http tx no-tx-fail]: expected exception"
+    let noTxRows ← parseRows "http tx no-tx" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    if noTxRows.size != 1 then
+      throw <| IO.userError s!"FAIL [http tx no-tx]: expected 1 persisted row without tx, got {noTxRows.size}"
+    expectField "http tx no-tx" noTxRows[0]! "id" (Lean.toJson (200 : Int))
 
     -- Same route on TestBatchState (uses outer TxNestable via savepoint, not Pool)
     let _ ← pool.execute "DELETE FROM nest_test"

@@ -141,37 +141,52 @@ def Pool.withTx (pool : Pool) (f : Tx → IO α) : IO α := do
     try tx.rollback catch _ => pure ()
     throw e
 
-/-- Opaque nestable transaction handle supporting savepoints without exposing `commit`/`rollback`. -/
+private inductive TxNestableInner where
+  | pool (pool : Pool)
+  | tx (tx : Tx) (depth : Nat)
+
+/-- Opaque nestable transaction handle supporting lazy transactions and savepoints without exposing `commit`/`rollback`. -/
 structure TxNestable where
-  private tx : Tx
-  private depth : Nat := 0
+  private inner : TxNestableInner
 
-/-- Execute a parameterized PostgreSQL query inside a nestable transaction and return rows as JSON. -/
+/-- Wrap a `Pool` as a lazy `TxNestable` that runs queries on the pool until `withTx` is called. -/
+def TxNestable.fromPool (pool : Pool) : TxNestable :=
+  { inner := .pool pool }
+
+/-- Execute a parameterized PostgreSQL query and return rows as JSON. -/
 def TxNestable.query (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO String :=
-  self.tx.query sql params
+  match self.inner with
+  | .pool p => p.query sql params
+  | .tx t _ => t.query sql params
 
-/-- Execute a parameterized PostgreSQL statement inside a nestable transaction and return affected rows. -/
+/-- Execute a parameterized PostgreSQL statement and return affected rows. -/
 def TxNestable.execute (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
-  self.tx.execute sql params
+  match self.inner with
+  | .pool p => p.execute sql params
+  | .tx t _ => t.execute sql params
 
-/-- Run `f` inside a nested PostgreSQL `SAVEPOINT`, releasing on success or rolling back on error. -/
+/-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction). -/
 def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α := do
-  let nextDepth := self.depth + 1
-  let sp := s!"sp_{nextDepth}"
-  let _ ← self.tx.execute s!"SAVEPOINT {sp}"
-  try
-    let res ← f { tx := self.tx, depth := nextDepth }
-    let _ ← self.tx.execute s!"RELEASE SAVEPOINT {sp}"
-    return res
-  catch e =>
+  match self.inner with
+  | .pool p =>
+    p.withTx fun tx => f { inner := .tx tx 0 }
+  | .tx t depth =>
+    let nextDepth := depth + 1
+    let sp := s!"sp_{nextDepth}"
+    let _ ← t.execute s!"SAVEPOINT {sp}"
     try
-      let _ ← self.tx.execute s!"ROLLBACK TO SAVEPOINT {sp}"
-      let _ ← self.tx.execute s!"RELEASE SAVEPOINT {sp}"
-    catch _ => pure ()
-    throw e
+      let res ← f { inner := .tx t nextDepth }
+      let _ ← t.execute s!"RELEASE SAVEPOINT {sp}"
+      return res
+    catch e =>
+      try
+        let _ ← t.execute s!"ROLLBACK TO SAVEPOINT {sp}"
+        let _ ← t.execute s!"RELEASE SAVEPOINT {sp}"
+      catch _ => pure ()
+      throw e
 
 /-- Open a top-level PostgreSQL transaction as a `TxNestable`. -/
 def Pool.withTxNestable (pool : Pool) (f : TxNestable → IO α) : IO α :=
-  pool.withTx fun tx => f { tx, depth := 0 }
+  pool.withTx fun tx => f { inner := .tx tx 0 }
 
 end SQLx
