@@ -7,11 +7,11 @@ structure HelloInfo where
   userAgent : String
   deriving Lean.ToJson
 
-@[HTTPText, HTTPRoute "/hello-world"]
+@[HTTPText, HTTPRoute GET "/hello-world"]
 def helloWorld : String :=
   "Hello, world!"
 
-@[HTTPJson, HTTPRoute "/something-else"]
+@[HTTPJson, HTTPRoute GET "/something-else"]
 def somethingElse (req : HTTPServer.Request) : HelloInfo :=
   let userAgent := req.header "user-agent" |>.getD "unknown"
   HelloInfo.mk "Something else" req.method req.path userAgent

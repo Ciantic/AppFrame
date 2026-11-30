@@ -84,22 +84,30 @@ initialize Lean.registerBuiltinAttribute {
 }
 
 namespace Attr
-syntax (name := HTTPRoute) &"HTTPRoute" str (str)? : attr
+syntax (name := HTTPRoute) &"HTTPRoute" (ident)? str : attr
 end Attr
+
+private def validHttpMethods : List String :=
+  ["GET", "POST", "PUT", "DELETE", "PATCH"]
 
 initialize Lean.registerBuiltinAttribute {
   name := `HTTPRoute
-  descr := "Derive `<decl>.route : HTTPServer.Route` from `@[HTTPRoute \"/path\"]` or `@[HTTPRoute \"POST\" \"/path\"]`"
+  descr := "Derive `<decl>.route : HTTPServer.Route` from `@[HTTPRoute GET \"/path\"]` or `@[HTTPRoute \"/path\"]`"
   applicationTime := .afterCompilation
   add := fun decl stx _kind => do
-    let (method, path) ←
-      match stx[1].isStrLit?, stx[2].getOptional? with
-      | some first, some second =>
-        match second.isStrLit? with
-        | some p => pure (first.toUpper, p)
-        | none => throwError "invalid @[HTTPRoute] syntax; expected @[HTTPRoute \"/path\"] or @[HTTPRoute \"METHOD\" \"/path\"]"
-      | some p, none => pure ("GET", p)
-      | _, _ => throwError "invalid @[HTTPRoute] syntax; expected @[HTTPRoute \"/path\"] or @[HTTPRoute \"METHOD\" \"/path\"]"
+    let method ←
+      match stx[1].getOptional? with
+      | some methodStx =>
+        let m := methodStx.getId.toString.toUpper
+        if m ∈ validHttpMethods then
+          pure m
+        else
+          throwError "invalid HTTP method `{m}` in @[HTTPRoute]; expected one of {validHttpMethods}"
+      | none => pure "GET"
+    let path ←
+      match stx[2].isStrLit? with
+      | some p => pure p
+      | none => throwError "invalid @[HTTPRoute] syntax; expected @[HTTPRoute GET \"/path\"] or @[HTTPRoute \"/path\"]"
     let env ← Lean.getEnv
     let info ← Lean.getConstInfo decl
     let handlerName := Lean.Name.mkStr decl "handler"
