@@ -34,6 +34,14 @@ def Response.withHeader (res : Response) (name value : String) : Response :=
 def Response.withStatus (res : Response) (status : UInt16) : Response :=
   { res with status }
 
+/-- Register a pre-built `Route`. -/
+def Server.addRoute (server : Server) (route : Route) : Server :=
+  { routes := server.routes.push route }
+
+/-- Register an array of pre-built `Route`s. -/
+def Server.addRoutes (server : Server) (routes : Array Route) : Server :=
+  { routes := server.routes ++ routes }
+
 /-- Register a GET endpoint handled by a `Request → IO Response` action. -/
 def Server.get (server : Server) (path : String) (handler : Handler) : Server :=
   server.route "GET" path handler
