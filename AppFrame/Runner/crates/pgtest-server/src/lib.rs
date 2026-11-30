@@ -311,12 +311,8 @@ extern "C" fn cleanup() {
 
 fn alive(pid: c_int) -> bool {
     // SAFETY: signal 0 has no effect beyond checking that the pid exists.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return true;
-    }
-
-    // A live process of another user answers with EPERM instead of ESRCH.
-    io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    // The registry is per-user (`pgtest-{uid}`), so EPERM means another user's process.
+    unsafe { libc::kill(pid, 0) == 0 }
 }
 
 fn effective_uid() -> u32 {
