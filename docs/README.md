@@ -10,6 +10,7 @@
 - [Validation](validation.md) — `Common.Validation`, applicative error accumulation, `Validatable` / `ValidateFields` deriving, and cross-field rules.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `Postgres.PgType`, `PgTypes`, `Column`, `TableSchema`, tenant-scoped keys, and `deriving Postgres.Table`.
 - [Relations and Navigation](relations.md) — `Common.Relation`, `WithIncludes`, current relation placement, and open design options.
+- [Runner & SQLx](runner.md) — `AppFrame.Runner.HTTPServer`, `AppFrame.Runner.SQLx` (`Pool`, `Tx`, `SqlParam`), `PgtestServer`, and `runner_ffi`.
 
 ## Future Design Notes
 
@@ -17,7 +18,6 @@
 - [SQL Query & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and parameterized SQL builders.
 - [Navigations & Includes](future/navigations-and-includes.md) — Join metadata, nested `IncludeTree`, ergonomic accessors, and cyclic relation placement.
 - [Codegen, Auth, Batching & Primitives](future/codegen-and-runtime.md) — TypeScript/Zod emitter, tenant permissions, batching, and fixed-point primitives.
-- [SQLx & Runner Runtime](future/sqlx-and-runner.md) — Explicit `SQLx.Pool` handles, transactions, typed parameters, `staticlib` consolidation, and parallel tests.
 
 ## Common Commands
 

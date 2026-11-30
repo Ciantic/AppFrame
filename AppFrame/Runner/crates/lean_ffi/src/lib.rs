@@ -9,6 +9,7 @@ pub type LeanObjPtr = *mut c_void;
 
 pub mod raw {
     use super::LeanObjPtr;
+    use std::ffi::c_void;
 
     unsafe extern "C" {
         pub fn lean_apply_1(f: LeanObjPtr, a: LeanObjPtr) -> LeanObjPtr;
@@ -17,6 +18,13 @@ pub mod raw {
         pub fn lean_finalize_thread();
 
         pub fn lean_ffi_box(n: usize) -> LeanObjPtr;
+        pub fn lean_ffi_box_uint64(n: u64) -> LeanObjPtr;
+        pub fn lean_ffi_register_external_class(
+            finalize: unsafe extern "C" fn(*mut c_void),
+            foreach_fn: unsafe extern "C" fn(*mut c_void, LeanObjPtr),
+        ) -> *mut c_void;
+        pub fn lean_ffi_alloc_external(cls: *mut c_void, data: *mut c_void) -> LeanObjPtr;
+        pub fn lean_ffi_get_external_data(o: LeanObjPtr) -> *mut c_void;
         pub fn lean_ffi_inc(o: LeanObjPtr);
         pub fn lean_ffi_dec(o: LeanObjPtr);
         pub fn lean_ffi_io_mk_world() -> LeanObjPtr;
@@ -98,6 +106,14 @@ impl<'a> LeanBorrowed<'a> {
     pub fn as_array(&self) -> LeanArray<'a> {
         LeanArray { arr: *self }
     }
+
+    /// Access the data pointer stored inside a Lean external object.
+    ///
+    /// # Safety
+    /// `self` must be a valid external object created with `LeanOwned::from_external::<T>`.
+    pub unsafe fn external_data<T>(&self) -> &'a T {
+        unsafe { &*(raw::lean_ffi_get_external_data(self.ptr) as *const T) }
+    }
 }
 
 /// Owning Lean object handle. Calls `lean_dec` on drop.
@@ -120,6 +136,17 @@ impl LeanOwned {
         unsafe { Self::from_raw(raw::lean_ffi_mk_string(s.as_ptr(), s.len())) }
     }
 
+    /// Create an owned Lean `UInt64` from a Rust `u64`.
+    pub fn from_u64(n: u64) -> Self {
+        unsafe { Self::from_raw(raw::lean_ffi_box_uint64(n)) }
+    }
+
+    /// Wrap a Rust value in a Lean external object whose finalizer drops `Box<T>`.
+    pub fn from_external<T>(cls: &LeanExternalClass, value: T) -> Self {
+        let data = Box::into_raw(Box::new(value)) as *mut c_void;
+        unsafe { Self::from_raw(raw::lean_ffi_alloc_external(cls.ptr, data)) }
+    }
+
     pub fn as_raw(&self) -> LeanObjPtr {
         self.ptr
     }
@@ -134,6 +161,29 @@ impl LeanOwned {
 impl Drop for LeanOwned {
     fn drop(&mut self) {
         unsafe { raw::lean_ffi_dec(self.ptr) }
+    }
+}
+
+/// Registered Lean external object class (`lean_external_class *`).
+pub struct LeanExternalClass {
+    ptr: *mut c_void,
+}
+
+unsafe impl Send for LeanExternalClass {}
+unsafe impl Sync for LeanExternalClass {}
+
+impl LeanExternalClass {
+    /// Register an external class whose finalizer drops a `Box<T>`.
+    pub fn register<T>() -> Self {
+        unsafe extern "C" fn finalize<T>(data: *mut c_void) {
+            if !data.is_null() {
+                unsafe { drop(Box::from_raw(data as *mut T)) };
+            }
+        }
+        unsafe extern "C" fn foreach_noop(_data: *mut c_void, _fn_ptr: LeanObjPtr) {}
+
+        let ptr = unsafe { raw::lean_ffi_register_external_class(finalize::<T>, foreach_noop) };
+        Self { ptr }
     }
 }
 

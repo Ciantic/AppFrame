@@ -17,7 +17,6 @@ pub extern "C" fn http_server_serve(
     addr: LeanBorrowed<'_>,
     paths: LeanBorrowed<'_>,
     handlers: LeanBorrowed<'_>,
-    _world: LeanOwned,
 ) -> LeanIOResult<LeanOwned> {
     let addr_str = addr.as_str().to_owned();
     let paths_arr = paths.as_array();

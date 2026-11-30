@@ -6,6 +6,25 @@ lean_obj_res lean_ffi_box(size_t n) {
     return lean_box(n);
 }
 
+lean_obj_res lean_ffi_box_uint64(uint64_t n) {
+    return lean_box_uint64(n);
+}
+
+lean_external_class *lean_ffi_register_external_class(
+    lean_external_finalize_proc finalize,
+    lean_external_foreach_proc foreach_fn
+) {
+    return lean_register_external_class(finalize, foreach_fn);
+}
+
+lean_obj_res lean_ffi_alloc_external(lean_external_class *cls, void *data) {
+    return lean_alloc_external(cls, data);
+}
+
+void *lean_ffi_get_external_data(b_lean_obj_arg o) {
+    return lean_get_external_data(o);
+}
+
 void lean_ffi_inc(lean_obj_arg o) {
     lean_inc(o);
 }

@@ -6,8 +6,9 @@ members = ["AppFrame/Runner/crates/*"]
 edition = "2024"
 
 [workspace.dependencies]
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-ring-webpki", "json", "uuid", "chrono"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-ring-webpki", "json", "uuid", "chrono", "rust_decimal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 [profile.release]
 panic = "abort"

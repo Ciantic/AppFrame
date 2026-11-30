@@ -1,0 +1,13 @@
+[package]
+name = "runner_ffi"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "runner_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+http_server = { path = "../http_server" }
+pgtest-server = { path = "../pgtest-server" }
+sqlx_lean_lib = { path = "../sqlx_lean_lib" }

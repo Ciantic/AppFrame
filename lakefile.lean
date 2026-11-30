@@ -4,32 +4,14 @@ open Lake DSL
 package AppFrame where
   version := v!"0.1.0"
 
-extern_lib http_server pkg := do
+extern_lib runner_ffi pkg := do
   Job.async do
     proc {
       cmd := "cargo"
-      args := #["build", "--release", "-p", "http_server"]
+      args := #["build", "--release", "-p", "runner_ffi"]
       cwd := some pkg.dir
     }
-    return pkg.dir / "target" / "release" / nameToStaticLib "http_server"
-
-extern_lib sqlx_lean_lib pkg := do
-  Job.async do
-    proc {
-      cmd := "cargo"
-      args := #["build", "--release", "-p", "sqlx_lean_lib"]
-      cwd := some pkg.dir
-    }
-    return pkg.dir / "target" / "release" / nameToStaticLib "sqlx_lean_lib"
-
-extern_lib pgtest_server pkg := do
-  Job.async do
-    proc {
-      cmd := "cargo"
-      args := #["build", "--release", "-p", "pgtest-server"]
-      cwd := some pkg.dir
-    }
-    return pkg.dir / "target" / "release" / nameToStaticLib "pgtest_server"
+    return pkg.dir / "target" / "release" / nameToStaticLib "runner_ffi"
 
 @[default_target]
 lean_lib AppFrame.Postgres

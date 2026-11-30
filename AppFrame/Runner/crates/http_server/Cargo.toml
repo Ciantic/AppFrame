@@ -5,7 +5,7 @@ edition = "2024"
 
 [lib]
 name = "http_server"
-crate-type = ["staticlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 lean_ffi = { path = "../lean_ffi" }

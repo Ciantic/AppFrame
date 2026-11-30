@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 lean_ffi = { path = "../lean_ffi" }

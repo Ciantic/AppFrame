@@ -1,6 +1,6 @@
 //! Runs one PostgreSQL container for all test processes and one schema per test.
 
-mod lean;
+pub mod lean;
 
 use sqlx::Connection;
 use sqlx::postgres::PgConnectOptions;
