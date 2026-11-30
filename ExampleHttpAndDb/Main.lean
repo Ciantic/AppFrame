@@ -16,12 +16,21 @@ structure DbInfo where
 def health : String :=
   "ok"
 
-@[HTTPText, HTTPRoute GET "/example-query-db"]
-def exampleQueryDb (tx : SQLx.TxNestable) : IO String :=
+-- Demonstrating direct dependency injection from AppState
+@[HTTPText, HTTPRoute GET "/example-query-pool"]
+def exampleQueryViaPool (pool : SQLx.Pool) : IO String :=
+  pool.query
+    "SELECT $1 AS greeting, current_schema()::text AS schema"
+    #[.text "Hello from HTTP + SQLx.Pool!"]
+
+-- Demonstrating derived dependency injection (SQLx.TxNestable is derived from Pool)
+@[HTTPText, HTTPRoute GET "/example-query-tx"]
+def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String :=
   tx.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
     #[.text "Hello from HTTP + SQLx.TxNestable!"]
 
+-- No dependency injection
 @[HTTPJson, HTTPRoute GET "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
@@ -48,10 +57,12 @@ def main : IO Unit := do
     let addr := "127.0.0.1:3000"
     IO.println s!"Listening on http://{addr}"
     IO.println s!"  GET http://{addr}/health"
-    IO.println s!"  GET http://{addr}/example-query-db"
+    IO.println s!"  GET http://{addr}/example-query-pool"
+    IO.println s!"  GET http://{addr}/example-query-tx"
     IO.println s!"  GET http://{addr}/db-info"
     let server := HTTPServer.Server.withState state
       |>.addRoute health.route
-      |>.addRoute exampleQueryDb.route
+      |>.addRoute exampleQueryViaPool.route
+      |>.addRoute exampleQueryViaTx.route
       |>.addRoute dbInfo.route
     server.serve addr
