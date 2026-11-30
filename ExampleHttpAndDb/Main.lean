@@ -30,7 +30,7 @@ def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String :=
     "SELECT $1 AS greeting, current_schema()::text AS schema"
     #[.text "Hello from HTTP + SQLx.TxNestable!"]
 
--- No dependency injection
+-- Dependency injection and request parameter
 @[HTTPJson, HTTPRoute GET "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
