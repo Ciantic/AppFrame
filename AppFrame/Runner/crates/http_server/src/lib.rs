@@ -1,16 +1,11 @@
 use axum::{Router, http::StatusCode, routing::get};
 use lean_ffi::{
-    LeanShared,
-    include::{
-        lean_apply_1, lean_box, lean_io_mk_world, lean_io_result_get_value, lean_io_result_is_ok,
+    LeanBorrowed, LeanIOResult, LeanOwned, LeanShared,
+    raw::{
+        lean_apply_1, lean_box, lean_finalize_thread, lean_initialize_thread, lean_io_mk_world,
+        lean_io_result_get_value, lean_io_result_is_ok,
     },
-    object::{LeanBorrowed, LeanIOResult, LeanOwned, LeanRef},
 };
-
-unsafe extern "C" {
-    fn lean_initialize_thread();
-    fn lean_finalize_thread();
-}
 
 /// FFI entry point called from Lean:
 /// ```lean
@@ -24,7 +19,7 @@ pub extern "C" fn http_server_serve(
     handlers: LeanBorrowed<'_>,
     _world: LeanOwned,
 ) -> LeanIOResult<LeanOwned> {
-    let addr_str = addr.as_string().as_str().to_owned();
+    let addr_str = addr.as_str().to_owned();
     let paths_arr = paths.as_array();
     let handlers_arr = handlers.as_array();
 
@@ -36,7 +31,7 @@ pub extern "C" fn http_server_serve(
         .iter()
         .zip(handlers_arr.iter())
         .map(|(path_obj, handler_obj)| {
-            let path = path_obj.as_string().as_str().to_owned();
+            let path = path_obj.as_str().to_owned();
             // Promote borrowed closure to an owned MT-marked reference so it can be
             // safely shared and invoked across Tokio worker threads.
             let shared_handler = LeanShared::new(handler_obj.to_owned_ref());
@@ -89,7 +84,7 @@ fn invoke_lean_handler(handler: LeanShared) -> (StatusCode, String) {
     if unsafe { lean_io_result_is_ok(res.as_raw()) } {
         let val_raw = unsafe { lean_io_result_get_value(res.as_raw()) };
         let val_borrowed = unsafe { LeanBorrowed::from_raw(val_raw) };
-        let body = val_borrowed.as_string().as_str().to_owned();
+        let body = val_borrowed.as_str().to_owned();
         (StatusCode::OK, body)
     } else {
         (
