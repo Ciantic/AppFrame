@@ -76,3 +76,27 @@ size_t lean_ffi_array_size(b_lean_obj_arg a) {
 b_lean_obj_res lean_ffi_array_get_core(b_lean_obj_arg a, size_t i) {
     return lean_array_get_core(a, i);
 }
+
+size_t lean_ffi_unbox(b_lean_obj_arg o) {
+    return lean_unbox(o);
+}
+
+lean_obj_res lean_ffi_alloc_ctor(unsigned tag, unsigned num_objs, unsigned scalar_sz) {
+    return lean_alloc_ctor(tag, num_objs, scalar_sz);
+}
+
+void lean_ffi_ctor_set(b_lean_obj_arg o, unsigned i, lean_obj_arg v) {
+    lean_ctor_set(o, i, v);
+}
+
+b_lean_obj_res lean_ffi_ctor_get(b_lean_obj_arg o, unsigned i) {
+    return lean_ctor_get(o, i);
+}
+
+lean_obj_res lean_ffi_mk_empty_array_with_capacity(size_t capacity) {
+    return lean_mk_empty_array_with_capacity(lean_box(capacity));
+}
+
+lean_obj_res lean_ffi_array_push(lean_obj_arg a, lean_obj_arg v) {
+    return lean_array_push(a, v);
+}

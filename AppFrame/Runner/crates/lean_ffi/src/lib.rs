@@ -15,6 +15,7 @@ pub mod raw {
 
     unsafe extern "C" {
         pub fn lean_apply_1(f: LeanObjPtr, a: LeanObjPtr) -> LeanObjPtr;
+        pub fn lean_apply_2(f: LeanObjPtr, a1: LeanObjPtr, a2: LeanObjPtr) -> LeanObjPtr;
         pub fn lean_mark_mt(o: LeanObjPtr);
         pub fn lean_initialize_thread();
         pub fn lean_finalize_thread();
@@ -39,6 +40,12 @@ pub mod raw {
         pub fn lean_ffi_mk_string(s: *const u8, len: usize) -> LeanObjPtr;
         pub fn lean_ffi_array_size(a: LeanObjPtr) -> usize;
         pub fn lean_ffi_array_get_core(a: LeanObjPtr, i: usize) -> LeanObjPtr;
+        pub fn lean_ffi_unbox(o: LeanObjPtr) -> usize;
+        pub fn lean_ffi_alloc_ctor(tag: u32, num_objs: u32, scalar_sz: u32) -> LeanObjPtr;
+        pub fn lean_ffi_ctor_set(o: LeanObjPtr, i: u32, v: LeanObjPtr);
+        pub fn lean_ffi_ctor_get(o: LeanObjPtr, i: u32) -> LeanObjPtr;
+        pub fn lean_ffi_mk_empty_array_with_capacity(capacity: usize) -> LeanObjPtr;
+        pub fn lean_ffi_array_push(a: LeanObjPtr, v: LeanObjPtr) -> LeanObjPtr;
     }
 
     #[inline]
@@ -109,6 +116,19 @@ impl<'a> LeanBorrowed<'a> {
         LeanArray { arr: *self }
     }
 
+    /// Unbox a small scalar Lean value (e.g. small `Nat`).
+    pub fn as_unboxed_usize(&self) -> usize {
+        unsafe { raw::lean_ffi_unbox(self.ptr) }
+    }
+
+    /// Borrow the `i`-th object field of a Lean constructor.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor object with at least `i + 1` object fields.
+    pub unsafe fn ctor_get(&self, i: u32) -> LeanBorrowed<'a> {
+        unsafe { LeanBorrowed::from_raw(raw::lean_ffi_ctor_get(self.ptr, i)) }
+    }
+
     /// Access the data pointer stored inside a Lean external object.
     ///
     /// # Safety
@@ -147,6 +167,28 @@ impl LeanOwned {
     pub fn from_external<T>(cls: &LeanExternalClass, value: T) -> Self {
         let data = Box::into_raw(Box::new(value)) as *mut c_void;
         unsafe { Self::from_raw(raw::lean_ffi_alloc_external(cls.ptr, data)) }
+    }
+
+    /// Allocate a Lean constructor object with `fields.len()` object fields and no scalar bytes.
+    pub fn from_ctor(tag: u32, fields: Vec<LeanOwned>) -> Self {
+        unsafe {
+            let obj = raw::lean_ffi_alloc_ctor(tag, fields.len() as u32, 0);
+            for (i, field) in fields.into_iter().enumerate() {
+                raw::lean_ffi_ctor_set(obj, i as u32, field.into_raw());
+            }
+            Self::from_raw(obj)
+        }
+    }
+
+    /// Build a Lean `Array` from owned elements.
+    pub fn from_array(items: Vec<LeanOwned>) -> Self {
+        unsafe {
+            let mut arr = raw::lean_ffi_mk_empty_array_with_capacity(items.len());
+            for item in items {
+                arr = raw::lean_ffi_array_push(arr, item.into_raw());
+            }
+            Self::from_raw(arr)
+        }
     }
 
     pub fn as_raw(&self) -> LeanObjPtr {
