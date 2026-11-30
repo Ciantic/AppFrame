@@ -1,4 +1,6 @@
 //! Lightweight Lean 4 FFI bindings compiled directly against `<lean/lean.h>`.
+//!
+//! Borrows ideas from https://github.com/argumentcomputer/lean-ffi/ (MIT Licensed)
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -239,7 +241,9 @@ impl<'a> LeanArray<'a> {
 
     pub fn get(&self, index: usize) -> Option<LeanBorrowed<'a>> {
         if index < self.len() {
-            Some(unsafe { LeanBorrowed::from_raw(raw::lean_ffi_array_get_core(self.arr.ptr, index)) })
+            Some(unsafe {
+                LeanBorrowed::from_raw(raw::lean_ffi_array_get_core(self.arr.ptr, index))
+            })
         } else {
             None
         }
