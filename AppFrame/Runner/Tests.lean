@@ -9,12 +9,12 @@ private structure TestAppState where
   label : String
   dupA : Nat
   dupB : Nat
-  deriving State.FromState
+  deriving State.FromState, SQLx.WithTxNestable
 
 private structure TestBatchState where
   db : SQLx.Pool
   tx : SQLx.TxNestable
-  deriving State.FromState
+  deriving State.FromState, SQLx.WithTxNestable
 
 private structure TestDbPayload where
   label : String

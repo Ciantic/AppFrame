@@ -17,9 +17,10 @@
 - **`State.FromState (S : Type) (α : Type)`**: Pure extraction of a dependency `α` from `S` (`fromState : S → α`). Includes a low-priority reflexive instance `FromState S S`.
 - **`State.WithState (S : Type) (α : Type)`**: Scoped acquisition of a dependency `α` from `S` (`withState : S → (α → IO β) → IO β`), allowing setup/teardown around an action (such as opening and committing/rolling back a transaction). Includes a low-priority fallback from `[FromState S α]`.
 - **`deriving State.FromState`**: Generates `FromState` instances for every non-dependent field whose type is unique within the structure. Fields whose type appears more than once are skipped so overlapping instances are never generated; wrap duplicate types (such as primary vs. read-replica pools) in distinct structures.
-- **SQLx derivations (`AppFrame.Runner.State.SQLx`)**:
-  - `WithState S SQLx.TxNestable` from `[FromState S SQLx.TxNestable]` runs the action inside a nested `SAVEPOINT` via `SQLx.TxNestable.withTx`.
-  - `WithState S SQLx.TxNestable` (`priority := 500`) from `[FromState S SQLx.Pool]` opens a top-level transaction via `SQLx.Pool.withTxNestable`.
+- **`deriving SQLx.WithTxNestable`** (`AppFrame.Runner.State.SQLx`): Explicit opt-in derivation of `State.WithState S SQLx.TxNestable` for a state structure `S`:
+  - If `S` has a unique `SQLx.TxNestable` field, derives `State.WithState S SQLx.TxNestable` using `SQLx.TxNestable.withTx` (nested `SAVEPOINT`).
+  - Otherwise, if `S` has a unique `SQLx.Pool` field, derives `State.WithState S SQLx.TxNestable` using `SQLx.Pool.withTxNestable` (top-level transaction).
+  - Otherwise, fails at compile time on the `deriving` clause.
 
 ## `AppFrame.Runner.HTTPServer`
 
@@ -58,7 +59,7 @@ Handlers declare only the dependencies they need as parameters, without coupling
 ```lean
 structure AppState where
   db : SQLx.Pool
-  deriving State.FromState
+  deriving State.FromState, SQLx.WithTxNestable
 
 @[HTTPText, HTTPRoute GET "/health"]
 def health : String :=
@@ -83,7 +84,7 @@ SQLx.withPool url fun pool => do
 
 - `lake exe example-http-minimal` ([ExampleHttpMinimal/Main.lean](../ExampleHttpMinimal/Main.lean)) — minimal stateless HTTP server.
 - `lake exe example-sqlx-minimal` ([ExampleSQLxMinimal/Main.lean](../ExampleSQLxMinimal/Main.lean)) — minimal `SQLx.Pool` + `PgtestServer` query.
-- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — HTTP server with `AppState`, `deriving State.FromState`, `SQLx.Pool`, `SQLx.TxNestable`, and `PgtestServer` (or `DATABASE_URL`).
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — HTTP server with `AppState`, `deriving State.FromState, SQLx.WithTxNestable`, `SQLx.Pool`, `SQLx.TxNestable`, and `PgtestServer` (or `DATABASE_URL`).
 
 ## `AppFrame.Runner.SQLx`
 

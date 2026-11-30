@@ -3,7 +3,7 @@ import AppFrame.Runner.PgtestServer
 
 structure AppState where
   db : SQLx.Pool
-  deriving State.FromState
+  deriving State.FromState, SQLx.WithTxNestable
 
 structure DbInfo where
   greeting : String

@@ -10,7 +10,7 @@
 - [Validation](validation.md) — `Common.Validation`, applicative error accumulation, `Validatable` / `ValidateFields` deriving, and cross-field rules.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `Postgres.PgType`, `PgTypes`, `Column`, `TableSchema`, tenant-scoped keys, and `deriving Postgres.Table`.
 - [Relations and Navigation](relations.md) — `Common.Relation`, `WithIncludes`, current relation placement, and open design options.
-- [Runner & SQLx](runner.md) — `AppFrame.Runner.State` (`FromState`, `WithState`, `deriving State.FromState`), `AppFrame.Runner.HTTPServer` (`Server S`, `FromRequest`, route attributes), `AppFrame.Runner.SQLx` (`Pool`, `Tx`, `TxNestable`, `SqlParam`), `PgtestServer`, and `runner_ffi`.
+- [Runner & SQLx](runner.md) — `AppFrame.Runner.State` (`FromState`, `WithState`, `deriving State.FromState`, `deriving SQLx.WithTxNestable`), `AppFrame.Runner.HTTPServer` (`Server S`, `FromRequest`, route attributes), `AppFrame.Runner.SQLx` (`Pool`, `Tx`, `TxNestable`, `SqlParam`), `PgtestServer`, and `runner_ffi`.
 
 ## Future Design Notes
 
