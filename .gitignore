@@ -1,1 +1,17 @@
-.lake/
+# Lean 4 / Lake
+/.lake
+build/
+*.olean
+*.ilean
+*.trace
+
+# Rust / Cargo
+/target
+**/*.rs.bk
+*.pdb
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+*~

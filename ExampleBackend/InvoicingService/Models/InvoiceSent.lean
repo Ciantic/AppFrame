@@ -1,0 +1,56 @@
+import Std.Time
+import AppFrame.Common
+import AppFrame.UserService
+import ExampleBackend.InvoicingService.Primitives
+import ExampleBackend.InvoicingService.Models.Customer
+import ExampleBackend.InvoicingService.Models.Seller
+import ExampleBackend.InvoicingService.Models.Invoice
+
+namespace InvoicingService
+
+structure InvoiceSentId where
+  value : Common.Uuid
+  deriving Common.Primitive
+
+structure InvoiceSent where
+  id : InvoiceSentId
+  tenantId : UserService.TenantId
+  invoiceId : InvoiceId
+  sentAt : Std.Time.Timestamp
+  number : String
+  customerId : Option CustomerId := none
+  customerName : String
+  customerEmail : Common.EmailAddress
+  customerAddress : String
+  customerBusinessId : String
+  customerEInvoiceAddress : Option String := none
+  customerEInvoiceOperator : Option String := none
+  sellerId : Option SellerId := none
+  sellerName : String
+  sellerBusinessId : String
+  sellerEInvoiceAddress : Option String := none
+  sellerEInvoiceOperator : Option String := none
+  language : Common.LanguageCode
+  issueDate : Std.Time.Timestamp
+  dueDate : Std.Time.Timestamp
+  notes : String
+  netAmount : Money
+  taxAmount : Money
+  totalAmount : Money
+  deriving Common.Model, Postgres.Table
+
+instance : Common.Validation.Validatable InvoiceSent where
+  validate x :=
+    (fun valid _ => valid)
+      <$> Common.Validation.validateFields x
+      <*> Common.Validation.field "dueDate"
+            (Common.Validation.check (x.issueDate <= x.dueDate)
+              "invalid_due_date" "dueDate must be on or after issueDate" x)
+
+def InvoiceSent.tenantRel : Common.Relation InvoiceSent UserService.Tenant :=
+  { name := "tenant", cardinality := .one }
+
+def InvoiceSent.invoiceRel : Common.Relation InvoiceSent Invoice :=
+  { name := "invoice", cardinality := .one }
+
+end InvoicingService
