@@ -5,10 +5,8 @@ import AppFrame.Runner.HTTPServer.Helpers
 namespace HTTPServer
 
 def bindExtract {S α : Type} [FromRequest S α] (state : S) (req : Request)
-    (k : α → IO Response) : IO Response := do
-  match ← FromRequest.fromRequest state req with
-  | .ok a => k a
-  | .error res => pure res
+    (k : α → IO Response) : IO Response :=
+  FromRequest.withExtracted state req k
 
 def pureText (s : String) : IO Response :=
   pure (Response.text s)

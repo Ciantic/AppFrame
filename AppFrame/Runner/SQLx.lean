@@ -141,4 +141,37 @@ def Pool.withTx (pool : Pool) (f : Tx → IO α) : IO α := do
     try tx.rollback catch _ => pure ()
     throw e
 
+/-- Opaque nestable transaction handle supporting savepoints without exposing `commit`/`rollback`. -/
+structure TxNestable where
+  private tx : Tx
+  private depth : Nat := 0
+
+/-- Execute a parameterized PostgreSQL query inside a nestable transaction and return rows as JSON. -/
+def TxNestable.query (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO String :=
+  self.tx.query sql params
+
+/-- Execute a parameterized PostgreSQL statement inside a nestable transaction and return affected rows. -/
+def TxNestable.execute (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
+  self.tx.execute sql params
+
+/-- Run `f` inside a nested PostgreSQL `SAVEPOINT`, releasing on success or rolling back on error. -/
+def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α := do
+  let nextDepth := self.depth + 1
+  let sp := s!"sp_{nextDepth}"
+  let _ ← self.tx.execute s!"SAVEPOINT {sp}"
+  try
+    let res ← f { tx := self.tx, depth := nextDepth }
+    let _ ← self.tx.execute s!"RELEASE SAVEPOINT {sp}"
+    return res
+  catch e =>
+    try
+      let _ ← self.tx.execute s!"ROLLBACK TO SAVEPOINT {sp}"
+      let _ ← self.tx.execute s!"RELEASE SAVEPOINT {sp}"
+    catch _ => pure ()
+    throw e
+
+/-- Open a top-level PostgreSQL transaction as a `TxNestable`. -/
+def Pool.withTxNestable (pool : Pool) (f : TxNestable → IO α) : IO α :=
+  pool.withTx fun tx => f { tx, depth := 0 }
+
 end SQLx

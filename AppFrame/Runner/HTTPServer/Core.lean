@@ -26,15 +26,15 @@ class FromState (S : Type) (α : Type) where
 instance (priority := low) {S : Type} : FromState S S where
   fromState s := s
 
-/-- Typeclass for extracting a handler parameter `α` from state `S` and `Request`. -/
+/-- Typeclass for scoped extraction of a handler parameter `α` from state `S` and `Request`. -/
 class FromRequest (S : Type) (α : Type) where
-  fromRequest : S → Request → IO (Except Response α)
+  withExtracted : S → Request → (α → IO Response) → IO Response
 
 instance {S : Type} : FromRequest S Request where
-  fromRequest _ req := pure (.ok req)
+  withExtracted _ req k := k req
 
 instance (priority := low) {S α : Type} [FromState S α] : FromRequest S α where
-  fromRequest s _ := pure (.ok (FromState.fromState s))
+  withExtracted s _ k := k (FromState.fromState s)
 
 /-- A route handler producing an HTTP `Response` in `IO`. -/
 abbrev Handler (S : Type) := S → Request → IO Response

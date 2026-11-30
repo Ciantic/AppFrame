@@ -17,10 +17,10 @@ def health : String :=
   "ok"
 
 @[HTTPText, HTTPRoute GET "/example-query-db"]
-def exampleQueryDb (pool : SQLx.Pool) : IO String :=
-  pool.query
+def exampleQueryDb (tx : SQLx.TxNestable) : IO String :=
+  tx.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #[.text "Hello from HTTP + SQLx!"]
+    #[.text "Hello from HTTP + SQLx.TxNestable!"]
 
 @[HTTPJson, HTTPRoute GET "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do

@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import AppFrame.Runner.HTTPServer
+import AppFrame.Runner.HTTPServer.SQLx
 import AppFrame.Runner.SQLx
 import AppFrame.Runner.PgtestServer
 
@@ -8,6 +9,11 @@ private structure TestAppState where
   label : String
   dupA : Nat
   dupB : Nat
+  deriving HTTPServer.FromState
+
+private structure TestBatchState where
+  db : SQLx.Pool
+  tx : SQLx.TxNestable
   deriving HTTPServer.FromState
 
 private structure TestDbPayload where
@@ -35,6 +41,14 @@ private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : St
     | some s => pure s
     | none => throw <| IO.userError "FAIL [testDbJson]: missing schema"
   pure { label, method := req.method, path := req.path, schema }
+
+@[HTTPText, HTTPRoute POST "/test-tx-insert"]
+private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String := do
+  let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
+    #[.int32 100, .text req.body]
+  if req.body == "fail" then
+    throw <| IO.userError "intentional handler failure"
+  tx.query "SELECT id, label FROM nest_test ORDER BY id"
 
 private def parseRows (label : String) (jsonStr : String) : IO (Array Lean.Json) := do
   match Lean.Json.parse jsonStr with
@@ -206,6 +220,100 @@ def main : IO Unit := do
       | .ok s =>
         if !s.startsWith "test_" then
           throw <| IO.userError s!"FAIL [http di db json]: expected test_ schema, got '{s}'"
+
+    -- SQLx.TxNestable direct savepoint nesting & rollback
+    let _ ← pool.execute "CREATE TABLE nest_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
+    pool.withTxNestable fun outer => do
+      let _ ← outer.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "outer"]
+      -- Sequential savepoint 1: commits
+      outer.withTx fun sp1 => do
+        let _ ← sp1.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 2, .text "sp1"]
+        -- Nested savepoint 2: rolls back while sp1 keeps its row
+        let mut sp2RolledBack := false
+        try
+          sp1.withTx fun sp2 => do
+            let _ ← sp2.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 3, .text "sp2-abort"]
+            throw <| IO.userError "abort sp2"
+        catch _ =>
+          sp2RolledBack := true
+        if !sp2RolledBack then
+          throw <| IO.userError "FAIL [TxNestable sp2]: expected exception"
+      -- Sequential savepoint at depth 1 again: rolls back
+      let mut sp1bRolledBack := false
+      try
+        outer.withTx fun sp1b => do
+          let _ ← sp1b.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 4, .text "sp1b-abort"]
+          throw <| IO.userError "abort sp1b"
+      catch _ =>
+        sp1bRolledBack := true
+      if !sp1bRolledBack then
+        throw <| IO.userError "FAIL [TxNestable sp1b]: expected exception"
+
+    let nestRows ← parseRows "TxNestable direct" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    if nestRows.size != 2 then
+      throw <| IO.userError s!"FAIL [TxNestable direct]: expected 2 rows, got {nestRows.size}"
+    expectField "TxNestable direct 0" nestRows[0]! "id" (Lean.toJson (1 : Int))
+    expectField "TxNestable direct 1" nestRows[1]! "id" (Lean.toJson (2 : Int))
+
+    -- Route taking SQLx.TxNestable on TestAppState (opens top-level transaction per request)
+    let txRoute : HTTPServer.Route TestAppState := testTxInsert.route
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let okRes ← txRoute.handler appState { method := "POST", path := "/test-tx-insert", body := "top-ok" }
+    if okRes.status != 200 then
+      throw <| IO.userError s!"FAIL [http tx top-ok]: unexpected status {okRes.status}"
+    let mut topFailed := false
+    try
+      let _ ← txRoute.handler appState { method := "POST", path := "/test-tx-insert", body := "fail" }
+    catch _ =>
+      topFailed := true
+    if !topFailed then
+      throw <| IO.userError "FAIL [http tx top-fail]: expected exception"
+    let topRows ← parseRows "http tx top" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    if topRows.size != 1 then
+      throw <| IO.userError s!"FAIL [http tx top]: expected 1 committed row, got {topRows.size}"
+    expectField "http tx top" topRows[0]! "label" (Lean.Json.str "top-ok")
+
+    -- Same route on TestBatchState (uses outer TxNestable via savepoint, not Pool)
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let batchRoute : HTTPServer.Route TestBatchState := testTxInsert.route
+    pool.withTxNestable fun outerTx => do
+      let _ ← outerTx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 10, .text "batch-outer"]
+      let batchState : TestBatchState := { db := pool, tx := outerTx }
+      -- Failing handler rolls back only its savepoint, preserving outerTx's uncommitted row
+      let mut innerFailed := false
+      try
+        let _ ← batchRoute.handler batchState { method := "POST", path := "/test-tx-insert", body := "fail" }
+      catch _ =>
+        innerFailed := true
+      if !innerFailed then
+        throw <| IO.userError "FAIL [http tx batch fail]: expected exception"
+      -- Succeeding handler sees uncommitted outer row (id=10) and inserts id=100
+      let batchOkRes ← batchRoute.handler batchState { method := "POST", path := "/test-tx-insert", body := "batch-ok" }
+      let batchRows ← parseRows "http tx batch ok" batchOkRes.body
+      if batchRows.size != 2 then
+        throw <| IO.userError s!"FAIL [http tx batch ok]: expected 2 rows (outer + inner), got {batchRows.size}"
+      expectField "http tx batch ok 0" batchRows[0]! "id" (Lean.toJson (10 : Int))
+      expectField "http tx batch ok 1" batchRows[1]! "id" (Lean.toJson (100 : Int))
+
+    let committedBatchRows ← parseRows "http tx batch committed" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    if committedBatchRows.size != 2 then
+      throw <| IO.userError s!"FAIL [http tx batch committed]: expected 2 rows, got {committedBatchRows.size}"
+
+    -- Outer rollback also rolls back inner savepoint-committed handler work
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let mut outerRolledBack := false
+    try
+      pool.withTxNestable fun outerTx => do
+        let batchState : TestBatchState := { db := pool, tx := outerTx }
+        let _ ← batchRoute.handler batchState { method := "POST", path := "/test-tx-insert", body := "will-rollback" }
+        throw <| IO.userError "abort outer batch"
+    catch _ =>
+      outerRolledBack := true
+    if !outerRolledBack then
+      throw <| IO.userError "FAIL [http tx batch outer rollback]: expected exception"
+    let afterOuterAbort ← parseRows "http tx batch after outer abort" (← pool.query "SELECT id FROM nest_test")
+    if afterOuterAbort.size != 0 then
+      throw <| IO.userError s!"FAIL [http tx batch after outer abort]: expected 0 rows, got {afterOuterAbort.size}"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start

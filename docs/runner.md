@@ -29,10 +29,11 @@
 Handlers declare only the dependencies they need as parameters, without coupling to a concrete `AppState` type:
 
 - **`FromState (S : Type) (α : Type)`**: Extracts a dependency `α` from `S` (`fromState : S → α`). Includes a low-priority reflexive instance `FromState S S`.
-- **`FromRequest (S : Type) (α : Type)`**: Extracts a handler parameter `α` from `S` and `Request` (`fromRequest : S → Request → IO (Except Response α)`). Built-in instances provide:
+- **`FromRequest (S : Type) (α : Type)`**: Scoped CPS extractor (`withExtracted : S → Request → (α → IO Response) → IO Response`), allowing extractors to run setup/teardown around the handler (such as opening and committing/rolling back a transaction). Built-in instances provide:
   - `FromRequest S Request` (passes the incoming `Request`).
   - `FromRequest S α` from `[FromState S α]` (low-priority, extracts from `S`).
-  - Custom extractors can short-circuit with `.error response` (for example, `400` or `401`) without reaching the handler body.
+  - `FromRequest S SQLx.TxNestable` (in `AppFrame.Runner.HTTPServer.SQLx`): if `S` provides `SQLx.TxNestable` (e.g., an outer batch transaction), runs the handler inside a nested `SAVEPOINT` via `TxNestable.withTx`; otherwise, if `S` provides `SQLx.Pool`, opens a top-level transaction via `Pool.withTxNestable`.
+  - Custom extractors can short-circuit by returning a `Response` (for example, `400` or `401`) without calling the continuation `k`.
 - **Sharing `SQLx.Pool` across requests**: `SQLx.Pool` is an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `http_server_serve` promotes each route closure via `LeanShared` (`lean_mark_mt`). Extracting `SQLx.Pool` from `AppState` shares the pool handle across Tokio worker threads with no explicit clone FFI call.
 - **Multiple fields of the same type**: Because extraction is type-driven, wrap duplicate types (such as primary vs. read-replica pools) in distinct structures.
 
@@ -60,8 +61,8 @@ def health : String :=
   "ok"
 
 @[HTTPText, HTTPRoute GET "/example-query-db"]
-def exampleQueryDb (pool : SQLx.Pool) : IO String :=
-  pool.query "SELECT $1 AS greeting" #[.text "Hello from HTTP + SQLx!"]
+def exampleQueryDb (tx : SQLx.TxNestable) : IO String :=
+  tx.query "SELECT $1 AS greeting" #[.text "Hello from HTTP + SQLx.TxNestable!"]
 
 @[HTTPJson, HTTPRoute GET "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := ...
@@ -88,7 +89,9 @@ SQLx.withPool url fun pool => do
 - **Queries & Statements**:
   - `Pool.query (sql : String) (params : Array SqlParam := #[]) : IO String` returns rows serialized as a JSON array string.
   - `Pool.execute (sql : String) (params : Array SqlParam := #[]) : IO UInt64` returns `rows_affected`.
-- **Transactions**: `Pool.begin` / `Pool.withTx` provide an opaque `SQLx.Tx` handle (`Tx.query`, `Tx.execute`, `Tx.commit`, `Tx.rollback`). `Pool.withTx` commits on normal return and rolls back automatically on error (or if dropped without committing).
+- **Transactions**:
+  - `Pool.begin` / `Pool.withTx` provide an opaque `SQLx.Tx` handle (`Tx.query`, `Tx.execute`, `Tx.commit`, `Tx.rollback`). `Pool.withTx` commits on normal return and rolls back automatically on error (or if dropped without committing).
+  - `Pool.withTxNestable` / `TxNestable` provide a nestable transaction handle (`TxNestable.query`, `TxNestable.execute`, `TxNestable.withTx`) that hides `commit`/`rollback` and uses PostgreSQL `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT` for arbitrary nesting.
 - **Typed Parameters (`SqlParam`)**: `.null`, `.bool`, `.int32`, `.int64`, `.float64`, `.text`, `.uuid`, `.timestamptz`, `.jsonb`.
 - **Column Decoding**: Decodes `BOOL`, `INT2`/`INT4`/`INT8`, `FLOAT4`/`FLOAT8`, `NUMERIC` (string), `JSON`/`JSONB`, text types, `UUID`, `TIMESTAMP`/`TIMESTAMPTZ`/`DATE`/`TIME`, `INTERVAL` (`{ months, days, microseconds }`), `BYTEA` (`\x...`), and array types (`TEXT[]`, `VARCHAR[]`, `INT4[]`, `INT8[]`, `BOOL[]`, `UUID[]`).
 
