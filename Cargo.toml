@@ -2,5 +2,12 @@
 resolver = "3"
 members = ["AppFrame/Runner/crates/*"]
 
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-ring-webpki", "json", "uuid", "chrono"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+
 [profile.release]
 panic = "abort"

@@ -1,0 +1,16 @@
+[package]
+name = "pgtest-server"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+lean_ffi = { path = "../lean_ffi" }
+libc = "0.2"
+sqlx.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
