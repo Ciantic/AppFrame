@@ -1,6 +1,40 @@
 import Lean.Data.Json
+import AppFrame.Runner.HTTPServer
 import AppFrame.Runner.SQLx
 import AppFrame.Runner.PgtestServer
+
+private structure TestAppState where
+  db : SQLx.Pool
+  label : String
+  dupA : Nat
+  dupB : Nat
+  deriving HTTPServer.FromState
+
+private structure TestDbPayload where
+  label : String
+  method : String
+  path : String
+  schema : String
+  deriving Lean.ToJson
+
+@[HTTPText, HTTPRoute GET "/test-static"]
+private def testStaticText : String :=
+  "static-ok"
+
+@[HTTPText, HTTPRoute GET "/test-db-text"]
+private def testDbText (pool : SQLx.Pool) : IO String :=
+  pool.query "SELECT current_schema()::text AS schema"
+
+@[HTTPJson, HTTPRoute POST "/test-db-json"]
+private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : String) : IO TestDbPayload := do
+  let raw ← pool.query "SELECT current_schema()::text AS schema"
+  let rows ← match Lean.Json.parse raw with
+    | .ok (.arr rs) => pure rs
+    | _ => throw <| IO.userError "FAIL [testDbJson]: invalid JSON"
+  let schema ← match rows[0]?.bind (fun r => (r.getObjValAs? String "schema").toOption) with
+    | some s => pure s
+    | none => throw <| IO.userError "FAIL [testDbJson]: missing schema"
+  pure { label, method := req.method, path := req.path, schema }
 
 private def parseRows (label : String) (jsonStr : String) : IO (Array Lean.Json) := do
   match Lean.Json.parse jsonStr with
@@ -131,6 +165,47 @@ def main : IO Unit := do
       throw <| IO.userError s!"FAIL [tx select]: expected 1 committed row, got {txRows.size}"
     expectField "tx select" txRows[0]! "id" (Lean.toJson (1 : Int))
     expectField "tx select" txRows[0]! "label" (Lean.Json.str "committed")
+
+    -- HTTPServer FromState + FromRequest dependency injection with SQLx.Pool
+    let appState : TestAppState := { db := pool, label := "runner-di", dupA := 1, dupB := 2 }
+    let server := HTTPServer.Server.withState appState
+      |>.addRoute testStaticText.route
+      |>.addRoute testDbText.route
+      |>.addRoute testDbJson.route
+    let (r0, r1, r2) ← match server.routes.toList with
+      | [a, b, c] => pure (a, b, c)
+      | _ => throw <| IO.userError s!"FAIL [http di]: expected 3 routes, got {server.routes.size}"
+
+    let req0 : HTTPServer.Request := { method := "GET", path := "/test-static" }
+    let res0 ← r0.handler server.state req0
+    if res0.status != 200 || res0.body != "static-ok" then
+      throw <| IO.userError s!"FAIL [http di static]: unexpected response {repr res0}"
+
+    let req1 : HTTPServer.Request := { method := "GET", path := "/test-db-text" }
+    let res1 ← r1.handler server.state req1
+    if res1.status != 200 then
+      throw <| IO.userError s!"FAIL [http di db text]: unexpected status {res1.status}"
+    let dbTextRows ← parseRows "http di db text" res1.body
+    if dbTextRows.size != 1 then
+      throw <| IO.userError s!"FAIL [http di db text]: expected 1 row, got {dbTextRows.size}"
+
+    let req2 : HTTPServer.Request := { method := "POST", path := "/test-db-json" }
+    let res2 ← r2.handler server.state req2
+    if res2.status != 200 then
+      throw <| IO.userError s!"FAIL [http di db json]: unexpected status {res2.status}"
+    match Lean.Json.parse res2.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http di db json]: invalid JSON '{res2.body}': {err}"
+    | .ok j =>
+      expectField "http di db json" j "label" (Lean.Json.str "runner-di")
+      expectField "http di db json" j "method" (Lean.Json.str "POST")
+      expectField "http di db json" j "path" (Lean.Json.str "/test-db-json")
+      match j.getObjValAs? String "schema" with
+      | .error err =>
+        throw <| IO.userError s!"FAIL [http di db json]: missing schema: {err}"
+      | .ok s =>
+        if !s.startsWith "test_" then
+          throw <| IO.userError s!"FAIL [http di db json]: expected test_ schema, got '{s}'"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start

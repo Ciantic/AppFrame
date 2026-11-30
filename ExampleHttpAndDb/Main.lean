@@ -1,0 +1,57 @@
+import AppFrame.Runner
+import AppFrame.Runner.PgtestServer
+
+structure AppState where
+  db : SQLx.Pool
+  deriving HTTPServer.FromState
+
+structure DbInfo where
+  greeting : String
+  schema : String
+  method : String
+  path : String
+  deriving Lean.ToJson
+
+@[HTTPText, HTTPRoute GET "/health"]
+def health : String :=
+  "ok"
+
+@[HTTPText, HTTPRoute GET "/example-query-db"]
+def exampleQueryDb (pool : SQLx.Pool) : IO String :=
+  pool.query
+    "SELECT $1 AS greeting, current_schema()::text AS schema"
+    #[.text "Hello from HTTP + SQLx!"]
+
+@[HTTPJson, HTTPRoute GET "/db-info"]
+def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
+  let raw ← pool.query "SELECT current_schema()::text AS schema"
+  let schema :=
+    match Lean.Json.parse raw with
+    | .ok (.arr rows) =>
+      match rows[0]? with
+      | some row => (row.getObjValAs? String "schema").toOption.getD "unknown"
+      | none => "unknown"
+    | _ => "unknown"
+  pure {
+    greeting := "Hello from HTTP + SQLx!"
+    schema
+    method := req.method
+    path := req.path
+  }
+
+def main : IO Unit := do
+  let url ← match (← IO.getEnv "DATABASE_URL") with
+    | some envUrl => pure envUrl
+    | none => PgtestServer.start
+  SQLx.withPool url fun pool => do
+    let state : AppState := { db := pool }
+    let addr := "127.0.0.1:3000"
+    IO.println s!"Listening on http://{addr}"
+    IO.println s!"  GET http://{addr}/health"
+    IO.println s!"  GET http://{addr}/example-query-db"
+    IO.println s!"  GET http://{addr}/db-info"
+    let server := HTTPServer.Server.withState state
+      |>.addRoute health.route
+      |>.addRoute exampleQueryDb.route
+      |>.addRoute dbInfo.route
+    server.serve addr

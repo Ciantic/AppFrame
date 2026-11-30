@@ -19,26 +19,48 @@ structure Response where
   body : String := ""
   deriving Repr, Inhabited
 
+/-- Typeclass for extracting a dependency `α` from application state `S`. -/
+class FromState (S : Type) (α : Type) where
+  fromState : S → α
+
+instance (priority := low) {S : Type} : FromState S S where
+  fromState s := s
+
+/-- Typeclass for extracting a handler parameter `α` from state `S` and `Request`. -/
+class FromRequest (S : Type) (α : Type) where
+  fromRequest : S → Request → IO (Except Response α)
+
+instance {S : Type} : FromRequest S Request where
+  fromRequest _ req := pure (.ok req)
+
+instance (priority := low) {S α : Type} [FromState S α] : FromRequest S α where
+  fromRequest s _ := pure (.ok (FromState.fromState s))
+
 /-- A route handler producing an HTTP `Response` in `IO`. -/
-abbrev Handler := Request → IO Response
+abbrev Handler (S : Type) := S → Request → IO Response
 
 /-- A registered HTTP route. -/
-structure Route where
+structure Route (S : Type) where
   method : String
   path : String
-  handler : Handler
+  handler : Handler S
 
-/-- An HTTP server configuration holding registered routes. -/
-structure Server where
-  routes : Array Route := #[]
+/-- An HTTP server configuration holding state and registered routes. -/
+structure Server (S : Type) where
+  state : S
+  routes : Array (Route S) := #[]
 
-/-- Create an empty `Server`. -/
-def Server.new : Server :=
-  { routes := #[] }
+/-- Create an empty `Server` with `Unit` state. -/
+def Server.new : Server Unit :=
+  { state := (), routes := #[] }
+
+/-- Create an empty `Server` with the given application state. -/
+def Server.withState {S : Type} (state : S) : Server S :=
+  { state, routes := #[] }
 
 /-- Register an endpoint for an explicit HTTP method. -/
-def Server.route (server : Server) (method path : String) (handler : Handler) : Server :=
-  { routes := server.routes.push { method, path, handler } }
+def Server.route {S : Type} (server : Server S) (method path : String) (handler : Handler S) : Server S :=
+  { server with routes := server.routes.push { method, path, handler } }
 
 -- Flat FFI representations matching `http_server` in Rust (all object fields, no scalar packing).
 private structure RawRequest where
@@ -70,7 +92,7 @@ private def flattenHeaders (headers : Array Header) : Array String := Id.run do
     out := out.push v
   return out
 
-private def toRawHandler (handler : Handler) : RawHandler := fun rawReq => do
+private def toRawHandler (handler : Request → IO Response) : RawHandler := fun rawReq => do
   let req : Request := {
     method := rawReq.method
     path := rawReq.path
@@ -93,10 +115,10 @@ private opaque serveRaw
   (handlers : @& Array RawHandler) : IO Unit
 
 /-- Start the Axum HTTP server on `addr` (e.g. `"127.0.0.1:3000"`). -/
-def Server.serve (server : Server) (addr : String := "127.0.0.1:3000") : IO Unit :=
+def Server.serve {S : Type} (server : Server S) (addr : String := "127.0.0.1:3000") : IO Unit :=
   let methods := server.routes.map (·.method)
   let paths := server.routes.map (·.path)
-  let handlers := server.routes.map (fun r => toRawHandler r.handler)
+  let handlers := server.routes.map (fun r => toRawHandler (r.handler server.state))
   serveRaw addr methods paths handlers
 
 end HTTPServer

@@ -35,27 +35,27 @@ def Response.withStatus (res : Response) (status : UInt16) : Response :=
   { res with status }
 
 /-- Register a pre-built `Route`. -/
-def Server.addRoute (server : Server) (route : Route) : Server :=
-  { routes := server.routes.push route }
+def Server.addRoute {S : Type} (server : Server S) (route : Route S) : Server S :=
+  { server with routes := server.routes.push route }
 
 /-- Register an array of pre-built `Route`s. -/
-def Server.addRoutes (server : Server) (routes : Array Route) : Server :=
-  { routes := server.routes ++ routes }
+def Server.addRoutes {S : Type} (server : Server S) (routes : Array (Route S)) : Server S :=
+  { server with routes := server.routes ++ routes }
 
-/-- Register a GET endpoint handled by a `Request → IO Response` action. -/
-def Server.get (server : Server) (path : String) (handler : Handler) : Server :=
+/-- Register a GET endpoint handled by a `Handler S` action. -/
+def Server.get {S : Type} (server : Server S) (path : String) (handler : Handler S) : Server S :=
   server.route "GET" path handler
 
-/-- Register a POST endpoint handled by a `Request → IO Response` action. -/
-def Server.post (server : Server) (path : String) (handler : Handler) : Server :=
+/-- Register a POST endpoint handled by a `Handler S` action. -/
+def Server.post {S : Type} (server : Server S) (path : String) (handler : Handler S) : Server S :=
   server.route "POST" path handler
 
 /-- Register a GET endpoint handled by a pure `Request → Response` function. -/
-def Server.getPure (server : Server) (path : String) (handler : Request → Response) : Server :=
-  server.get path (fun req => pure (handler req))
+def Server.getPure {S : Type} (server : Server S) (path : String) (handler : Request → Response) : Server S :=
+  server.get path (fun _ req => pure (handler req))
 
 /-- Register a POST endpoint handled by a pure `Request → Response` function. -/
-def Server.postPure (server : Server) (path : String) (handler : Request → Response) : Server :=
-  server.post path (fun req => pure (handler req))
+def Server.postPure {S : Type} (server : Server S) (path : String) (handler : Request → Response) : Server S :=
+  server.post path (fun _ req => pure (handler req))
 
 end HTTPServer

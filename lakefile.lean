@@ -40,6 +40,10 @@ lean_exe «example-http-minimal» where
 lean_exe «example-sqlx-minimal» where
   root := `ExampleSQLxMinimal.Main
 
+@[default_target]
+lean_exe «example-http-and-db» where
+  root := `ExampleHttpAndDb.Main
+
 lean_exe «common-tests» where
   root := `AppFrame.Common.Tests
 
