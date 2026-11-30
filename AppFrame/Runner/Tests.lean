@@ -232,7 +232,7 @@ def main : IO Unit := do
 
     -- SQLx.TxNestable direct savepoint nesting & rollback
     let _ ← pool.execute "CREATE TABLE nest_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
-    pool.withTxNestable fun outer => do
+    pool.withTx fun outer => do
       let _ ← outer.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "outer"]
       -- Sequential savepoint 1: commits
       outer.withTx fun sp1 => do
@@ -300,7 +300,7 @@ def main : IO Unit := do
     -- Same route on TestBatchState (uses outer TxNestable via savepoint, not Pool)
     let _ ← pool.execute "DELETE FROM nest_test"
     let batchRoute : HTTPServer.Route TestBatchState := testTxInsert.route
-    pool.withTxNestable fun outerTx => do
+    pool.withTx fun outerTx => do
       let _ ← outerTx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 10, .text "batch-outer"]
       let batchState : TestBatchState := { db := pool, tx := outerTx }
       -- Failing handler rolls back only its savepoint, preserving outerTx's uncommitted row
@@ -327,7 +327,7 @@ def main : IO Unit := do
     let _ ← pool.execute "DELETE FROM nest_test"
     let mut outerRolledBack := false
     try
-      pool.withTxNestable fun outerTx => do
+      pool.withTx fun outerTx => do
         let batchState : TestBatchState := { db := pool, tx := outerTx }
         let _ ← batchRoute.handler batchState { method := "POST", path := "/test-tx-insert", body := "will-rollback" }
         throw <| IO.userError "abort outer batch"

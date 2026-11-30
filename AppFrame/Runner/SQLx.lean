@@ -8,9 +8,8 @@ def Pool : Type := PoolPointed.type
 instance : Nonempty Pool := PoolPointed.property
 
 private opaque TxPointed : NonemptyType
-/-- Opaque handle to an active PostgreSQL transaction. -/
-def Tx : Type := TxPointed.type
-instance : Nonempty Tx := TxPointed.property
+private def Tx : Type := TxPointed.type
+private instance : Nonempty Tx := TxPointed.property
 
 /-- Configuration options for opening a PostgreSQL connection pool. -/
 structure PoolConfig where
@@ -110,37 +109,6 @@ def Pool.query (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : I
 def Pool.execute (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
   executeRaw pool sql (encodeParams params)
 
-/-- Begin a PostgreSQL transaction. -/
-def Pool.begin (pool : Pool) : IO Tx :=
-  txBeginRaw pool
-
-/-- Execute a parameterized PostgreSQL query inside a transaction and return rows as JSON. -/
-def Tx.query (tx : Tx) (sql : String) (params : Array SqlParam := #[]) : IO String :=
-  txQueryRaw tx sql (encodeParams params)
-
-/-- Execute a parameterized PostgreSQL statement inside a transaction and return affected rows. -/
-def Tx.execute (tx : Tx) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
-  txExecuteRaw tx sql (encodeParams params)
-
-/-- Commit a PostgreSQL transaction. -/
-def Tx.commit (tx : Tx) : IO Unit :=
-  txCommitRaw tx
-
-/-- Roll back a PostgreSQL transaction. -/
-def Tx.rollback (tx : Tx) : IO Unit :=
-  txRollbackRaw tx
-
-/-- Run `f` inside a transaction, committing on success or rolling back on error. -/
-def Pool.withTx (pool : Pool) (f : Tx → IO α) : IO α := do
-  let tx ← pool.begin
-  try
-    let res ← f tx
-    tx.commit
-    return res
-  catch e =>
-    try tx.rollback catch _ => pure ()
-    throw e
-
 private inductive TxNestableInner where
   | pool (pool : Pool)
   | tx (tx : Tx) (depth : Nat)
@@ -157,36 +125,45 @@ def TxNestable.fromPool (pool : Pool) : TxNestable :=
 def TxNestable.query (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO String :=
   match self.inner with
   | .pool p => p.query sql params
-  | .tx t _ => t.query sql params
+  | .tx t _ => txQueryRaw t sql (encodeParams params)
 
 /-- Execute a parameterized PostgreSQL statement and return affected rows. -/
 def TxNestable.execute (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
   match self.inner with
   | .pool p => p.execute sql params
-  | .tx t _ => t.execute sql params
+  | .tx t _ => txExecuteRaw t sql (encodeParams params)
+
+/-- Run `f` inside a PostgreSQL transaction, committing on success or rolling back on error. -/
+def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α := do
+  let tx ← txBeginRaw pool
+  try
+    let res ← f { inner := .tx tx 0 }
+    txCommitRaw tx
+    return res
+  catch e =>
+    try txRollbackRaw tx catch _ => pure ()
+    throw e
+
+private def Tx.exec (tx : Tx) (sql : String) : IO Unit :=
+  discard <| txExecuteRaw tx sql "[]"
 
 /-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction). -/
 def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α := do
   match self.inner with
-  | .pool p =>
-    p.withTx fun tx => f { inner := .tx tx 0 }
+  | .pool p => p.withTx f
   | .tx t depth =>
     let nextDepth := depth + 1
     let sp := s!"sp_{nextDepth}"
-    let _ ← t.execute s!"SAVEPOINT {sp}"
+    t.exec s!"SAVEPOINT {sp}"
     try
       let res ← f { inner := .tx t nextDepth }
-      let _ ← t.execute s!"RELEASE SAVEPOINT {sp}"
+      t.exec s!"RELEASE SAVEPOINT {sp}"
       return res
     catch e =>
       try
-        let _ ← t.execute s!"ROLLBACK TO SAVEPOINT {sp}"
-        let _ ← t.execute s!"RELEASE SAVEPOINT {sp}"
+        t.exec s!"ROLLBACK TO SAVEPOINT {sp}"
+        t.exec s!"RELEASE SAVEPOINT {sp}"
       catch _ => pure ()
       throw e
-
-/-- Open a top-level PostgreSQL transaction as a `TxNestable`. -/
-def Pool.withTxNestable (pool : Pool) (f : TxNestable → IO α) : IO α :=
-  pool.withTx fun tx => f { inner := .tx tx 0 }
 
 end SQLx

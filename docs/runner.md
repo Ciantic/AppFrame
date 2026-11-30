@@ -95,8 +95,7 @@ SQLx.withPool url fun pool => do
   - `Pool.query (sql : String) (params : Array SqlParam := #[]) : IO String` returns rows serialized as a JSON array string.
   - `Pool.execute (sql : String) (params : Array SqlParam := #[]) : IO UInt64` returns `rows_affected`.
 - **Transactions**:
-  - `Pool.begin` / `Pool.withTx` provide an opaque `SQLx.Tx` handle (`Tx.query`, `Tx.execute`, `Tx.commit`, `Tx.rollback`). `Pool.withTx` commits on normal return and rolls back automatically on error (or if dropped without committing).
-  - `Pool.withTxNestable` / `TxNestable` provide a nestable transaction handle (`TxNestable.fromPool`, `TxNestable.query`, `TxNestable.execute`, `TxNestable.withTx`) that hides `commit`/`rollback`. When backed by a `Pool`, queries run on the pool without starting a transaction until `withTx` is called; nested `withTx` calls use PostgreSQL `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT`.
+  - `Pool.withTx` / `TxNestable` provide a nestable transaction handle (`TxNestable.fromPool`, `TxNestable.query`, `TxNestable.execute`, `TxNestable.withTx`) that hides `commit`/`rollback`. `Pool.withTx` commits on normal return and rolls back automatically on error (or if dropped without committing). When backed by a `Pool`, queries run on the pool without starting a transaction until `withTx` is called; nested `withTx` calls use PostgreSQL `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT`.
 - **Typed Parameters (`SqlParam`)**: `.null`, `.bool`, `.int32`, `.int64`, `.float64`, `.text`, `.uuid`, `.timestamptz`, `.jsonb`.
 - **Column Decoding**: Decodes `BOOL`, `INT2`/`INT4`/`INT8`, `FLOAT4`/`FLOAT8`, `NUMERIC` (string), `JSON`/`JSONB`, text types, `UUID`, `TIMESTAMP`/`TIMESTAMPTZ`/`DATE`/`TIME`, `INTERVAL` (`{ months, days, microseconds }`), `BYTEA` (`\x...`), and array types (`TEXT[]`, `VARCHAR[]`, `INT4[]`, `INT8[]`, `BOOL[]`, `UUID[]`).
 
