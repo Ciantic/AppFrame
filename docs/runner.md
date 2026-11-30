@@ -10,6 +10,76 @@
 - **`pgtest-server`** (`AppFrame/Runner/crates/pgtest-server`): Shared Podman-based PostgreSQL 18 test container with per-call isolated schemas, exposed via `AppFrame.Runner.PgtestServer`.
 - **`runner_ffi`** (`AppFrame/Runner/crates/runner_ffi`): Thin `staticlib` crate re-exporting all `extern "C"` FFI symbols from `http_server`, `sqlx_lean_lib`, and `pgtest-server` so Lake links a single Rust archive (`librunner_ffi.a`).
 
+## `AppFrame.Runner.HTTPServer`
+
+`HTTPServer` wraps Axum with a state-parameterized router and typeclass-based dependency injection for route handlers.
+
+### Server, Routes, and State
+
+- **`Handler (S : Type)`**: `S → Request → IO Response`.
+- **`Route (S : Type)`**: `{ method : String, path : String, handler : Handler S }`.
+- **`Server (S : Type)`**: Holds `state : S` and `routes : Array (Route S)`.
+  - `Server.new : Server Unit` creates a stateless server (`state := ()`).
+  - `Server.withState (state : S) : Server S` creates a server bound to application state `state`.
+  - `Server.addRoute`, `Server.addRoutes`, `Server.route`, `Server.get`, `Server.post`, `Server.getPure`, and `Server.postPure` register routes while preserving `server.state`.
+  - `Server.serve (addr := "127.0.0.1:3000")` binds `server.state` into each route handler closure and starts the Axum runtime.
+
+### Dependency Injection (`FromState` & `FromRequest`)
+
+Handlers declare only the dependencies they need as parameters, without coupling to a concrete `AppState` type:
+
+- **`FromState (S : Type) (α : Type)`**: Extracts a dependency `α` from `S` (`fromState : S → α`). Includes a low-priority reflexive instance `FromState S S`.
+- **`FromRequest (S : Type) (α : Type)`**: Extracts a handler parameter `α` from `S` and `Request` (`fromRequest : S → Request → IO (Except Response α)`). Built-in instances provide:
+  - `FromRequest S Request` (passes the incoming `Request`).
+  - `FromRequest S α` from `[FromState S α]` (low-priority, extracts from `S`).
+  - Custom extractors can short-circuit with `.error response` (for example, `400` or `401`) without reaching the handler body.
+- **Sharing `SQLx.Pool` across requests**: `SQLx.Pool` is an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `http_server_serve` promotes each route closure via `LeanShared` (`lean_mark_mt`). Extracting `SQLx.Pool` from `AppState` shares the pool handle across Tokio worker threads with no explicit clone FFI call.
+- **Multiple fields of the same type**: Because extraction is type-driven, wrap duplicate types (such as primary vs. read-replica pools) in distinct structures.
+
+### `deriving HTTPServer.FromState`
+
+Adding `deriving HTTPServer.FromState` to a structure generates `FromState` instances for every non-dependent field whose type is unique within the structure. Fields whose type appears more than once in the structure are skipped so overlapping instances are never generated.
+
+### Route & Codec Attributes (`@[HTTPText]`, `@[HTTPJson]`, `@[HTTPRoute]`)
+
+- **`@[HTTPText]`**: Derives `<decl>.handler` returning `Response.text` for functions returning `String` or `IO String`.
+- **`@[HTTPJson]`**: Derives `<decl>.handler` returning `Response.json` for functions returning `α` or `IO α` (requiring `[Lean.ToJson α]`).
+- Both attributes inspect all explicit parameters `(xᵢ : Tᵢ)` in any order and synthesize `[FromRequest S Tᵢ]` for each, producing a polymorphic `{S : Type} [FromRequest S T₀] ... → Handler S`.
+- **`@[HTTPRoute <METHOD> "/path"]`** (method defaults to `GET`): Derives `<decl>.route : ... → Route S`, preserving any `S` and `[FromRequest ...]` binders from `<decl>.handler` (or `<decl>` directly if it already has type `Handler S`).
+- If a route requires a dependency not present in `AppState`, `Server.addRoute` fails at compile time with a typeclass synthesis error.
+
+### Example & Executables
+
+```lean
+structure AppState where
+  db : SQLx.Pool
+  deriving HTTPServer.FromState
+
+@[HTTPText, HTTPRoute GET "/health"]
+def health : String :=
+  "ok"
+
+@[HTTPText, HTTPRoute GET "/example-query-db"]
+def exampleQueryDb (pool : SQLx.Pool) : IO String :=
+  pool.query "SELECT $1 AS greeting" #[.text "Hello from HTTP + SQLx!"]
+
+@[HTTPJson, HTTPRoute GET "/db-info"]
+def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := ...
+
+-- In main:
+SQLx.withPool url fun pool => do
+  let state : AppState := { db := pool }
+  let server := HTTPServer.Server.withState state
+    |>.addRoute health.route
+    |>.addRoute exampleQueryDb.route
+    |>.addRoute dbInfo.route
+  server.serve "127.0.0.1:3000"
+```
+
+- `lake exe example-http-minimal` ([ExampleHttpMinimal/Main.lean](../ExampleHttpMinimal/Main.lean)) — minimal stateless HTTP server.
+- `lake exe example-sqlx-minimal` ([ExampleSQLxMinimal/Main.lean](../ExampleSQLxMinimal/Main.lean)) — minimal `SQLx.Pool` + `PgtestServer` query.
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — HTTP server with `AppState`, `deriving HTTPServer.FromState`, `SQLx.Pool`, and `PgtestServer` (or `DATABASE_URL`).
+
 ## `AppFrame.Runner.SQLx`
 
 `SQLx` exposes explicit connection pool and transaction handles backed by `sqlx::PgPool` and a Tokio transaction actor:
