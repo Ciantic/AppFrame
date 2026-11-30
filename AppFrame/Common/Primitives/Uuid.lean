@@ -1,12 +1,14 @@
-import AppFrame.Common.Deriving
+module
+
+public import AppFrame.Common.Deriving
 
 namespace Common
 
-structure Uuid where
+public structure Uuid where
   value : String
   deriving Primitive
 
-instance (priority := high) : Postgres.PgType Uuid where
+public instance (priority := high) : Postgres.PgType Uuid where
   pgType := .uuid
 
 end Common

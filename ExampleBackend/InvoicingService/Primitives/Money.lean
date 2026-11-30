@@ -1,8 +1,10 @@
-import AppFrame.Common
+module
+
+public import AppFrame.Common
 
 namespace InvoicingService
 
-structure Money where
+public structure Money where
   amount : Float
   deriving Common.Primitive
 

@@ -1,14 +1,16 @@
-import AppFrame.Common
+module
+
+public import AppFrame.Common
 
 namespace UserService
 
-structure TenantId where
+public structure TenantId where
   value : Common.Uuid
   deriving Common.Primitive
 
-instance : Postgres.PgTenantKey TenantId where
+public instance : Postgres.PgTenantKey TenantId where
 
-structure Tenant where
+public structure Tenant where
   id : TenantId
   name : String
   deriving Common.Model, Postgres.Table

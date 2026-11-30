@@ -1,3 +1,5 @@
+module
+
 import AppFrame.Runner
 import AppFrame.Common.Deriving.Model
 
@@ -26,7 +28,7 @@ def somethingElse (req : HTTPServer.Request) : HelloInfo :=
   let userAgent := req.header "user-agent" |>.getD "unknown"
   HelloInfo.mk "Something else" req.method req.path userAgent
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let addr := "127.0.0.1:3000"
   IO.println s!"Listening on:"
   IO.println s!"http://{addr}/hello-world"

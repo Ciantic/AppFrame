@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `timetz`. -/
-structure Timetz where
+public structure Timetz where
   value : String
   deriving Repr, BEq
 

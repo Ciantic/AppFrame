@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `macaddr8`. -/
-structure Macaddr8 where
+public structure Macaddr8 where
   value : String
   deriving Repr, BEq
 

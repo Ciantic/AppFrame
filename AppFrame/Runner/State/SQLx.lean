@@ -1,18 +1,20 @@
-import Lean
-import Lean.Elab.Deriving.Basic
-import AppFrame.Runner.State.Core
-import AppFrame.Runner.SQLx
+module
+
+public meta import Lean
+public meta import Lean.Elab.Deriving.Basic
+public import AppFrame.Runner.State.Core
+public import AppFrame.Runner.SQLx
 
 namespace SQLx
 
 /-- Deriving marker for `State.WithState S SQLx.TxNestable`. -/
-abbrev WithTxNestable (S : Type) := State.WithState S SQLx.TxNestable
+public abbrev WithTxNestable (S : Type) := State.WithState S SQLx.TxNestable
 
 end SQLx
 
 namespace State
 
-private def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private meta def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
@@ -43,17 +45,26 @@ private def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Command.C
           poolFields := poolFields.push fieldName
     return (txFields, poolFields)
   let declId := Lean.mkIdent declName
+  let isPriv := Lean.isPrivateName declName
   let cmd ←
     if txFields.size == 1 then
       let fieldId := Lean.mkIdent txFields[0]!
-      `(instance : State.WithState $declId SQLx.TxNestable where
-          withState s k := k s.$fieldId)
+      if isPriv then
+        `(instance : State.WithState $declId SQLx.TxNestable where
+            withState s k := k s.$fieldId)
+      else
+        `(public instance : State.WithState $declId SQLx.TxNestable where
+            withState s k := k s.$fieldId)
     else if txFields.size > 1 then
       throwError "deriving SQLx.WithTxNestable: `{declName}` has multiple `SQLx.TxNestable` fields"
     else if poolFields.size == 1 then
       let fieldId := Lean.mkIdent poolFields[0]!
-      `(instance : State.WithState $declId SQLx.TxNestable where
-          withState s k := k (SQLx.TxNestable.fromPool s.$fieldId))
+      if isPriv then
+        `(instance : State.WithState $declId SQLx.TxNestable where
+            withState s k := k (SQLx.TxNestable.fromPool s.$fieldId))
+      else
+        `(public instance : State.WithState $declId SQLx.TxNestable where
+            withState s k := k (SQLx.TxNestable.fromPool s.$fieldId))
     else if poolFields.size > 1 then
       throwError "deriving SQLx.WithTxNestable: `{declName}` has multiple `SQLx.Pool` fields"
     else
@@ -61,7 +72,7 @@ private def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Command.C
   Lean.Elab.Command.elabCommand cmd
   return true
 
-initialize
+meta initialize
   Lean.Elab.registerDerivingHandler ``SQLx.WithTxNestable mkWithTxNestable
 
 end State

@@ -1,10 +1,12 @@
-import AppFrame.Common
-import ExampleBackend.InvoicingService.Primitives
-import ExampleBackend.InvoicingService.Models
+module
+
+public import AppFrame.Common
+public import ExampleBackend.InvoicingService.Primitives
+public import ExampleBackend.InvoicingService.Models
 
 namespace InvoicingService
 
-def postgresSchema : List Postgres.TableSchema := [
+public def postgresSchema : List Postgres.TableSchema := [
   Postgres.Table.schema Seller,
   Postgres.Table.schema Customer,
   Postgres.Table.schema Invoice,

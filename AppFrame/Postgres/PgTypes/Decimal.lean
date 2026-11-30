@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `decimal` (alias `numeric`). -/
-structure Decimal where
+public structure Decimal where
   value : String
   deriving Repr, BEq
 

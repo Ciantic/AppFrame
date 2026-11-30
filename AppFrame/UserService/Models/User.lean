@@ -1,12 +1,14 @@
-import AppFrame.Common
+module
+
+public import AppFrame.Common
 
 namespace UserService
 
-structure UserId where
+public structure UserId where
   value : Common.Uuid
   deriving Common.Primitive
 
-structure User where
+public structure User where
   id : UserId
   userName : String
   email : Option Common.EmailAddress := none

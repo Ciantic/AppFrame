@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `box`. -/
-structure Box where
+public structure Box where
   value : String
   deriving Repr, BEq
 

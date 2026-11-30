@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `inet`. -/
-structure Inet where
+public structure Inet where
   value : String
   deriving Repr, BEq
 

@@ -1,1 +1,3 @@
-import AppFrame.UserService.Primitives.SessionToken
+module
+
+public import AppFrame.UserService.Primitives.SessionToken

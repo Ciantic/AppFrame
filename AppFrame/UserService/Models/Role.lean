@@ -1,12 +1,14 @@
-import AppFrame.Common
+module
+
+public import AppFrame.Common
 
 namespace UserService
 
-structure RoleId where
+public structure RoleId where
   value : Common.Uuid
   deriving Common.Primitive
 
-structure Role where
+public structure Role where
   id : RoleId
   name : String
   deriving Common.Model, Postgres.Table

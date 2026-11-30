@@ -1,9 +1,11 @@
-import AppFrame.Postgres.Column
+module
+
+public import AppFrame.Postgres.Column
 
 namespace Postgres
 
 /-- Referential action for foreign keys. -/
-inductive OnDeleteAction where
+public inductive OnDeleteAction where
   | noAction
   | restrict
   | cascade
@@ -13,20 +15,20 @@ inductive OnDeleteAction where
 
 namespace OnDeleteAction
 
-def toSql : OnDeleteAction → String
+public def toSql : OnDeleteAction → String
   | .noAction => "NO ACTION"
   | .restrict => "RESTRICT"
   | .cascade => "CASCADE"
   | .setNull => "SET NULL"
   | .setDefault => "SET DEFAULT"
 
-instance : ToString OnDeleteAction where
+public instance : ToString OnDeleteAction where
   toString := toSql
 
 end OnDeleteAction
 
 /-- Foreign key constraint on a PostgreSQL table. -/
-structure ForeignKey where
+public structure ForeignKey where
   columns : List String
   refTable : String
   refColumns : List String
@@ -35,7 +37,7 @@ structure ForeignKey where
   deriving Repr, BEq
 
 /-- Index definition on a PostgreSQL table. -/
-structure Index where
+public structure Index where
   columns : List String
   unique : Bool := false
   name : Option String := none
@@ -43,7 +45,7 @@ structure Index where
   deriving Repr, BEq
 
 /-- Schema definition for a PostgreSQL table. -/
-structure TableSchema where
+public structure TableSchema where
   name : String
   schemaName : String := "public"
   columns : List Column := []
@@ -56,13 +58,13 @@ structure TableSchema where
   deriving Repr, BEq
 
 /-- Identifier casing style for PostgreSQL table and column names. -/
-inductive NamingStyle where
+public inductive NamingStyle where
   | camelCase
   | snakeCase
   deriving Repr, BEq, DecidableEq
 
 /-- Naming configuration used when deriving or emitting `TableSchema`. -/
-structure SchemaNaming where
+public structure SchemaNaming where
   columnNaming : NamingStyle := .camelCase
   tableNaming : NamingStyle := .snakeCase
   pluralizeTables : Bool := true
@@ -71,7 +73,7 @@ structure SchemaNaming where
 namespace SchemaNaming
 
 /-- Convert a `camelCase` or `PascalCase` identifier to `snake_case`. -/
-def toSnakeCase (s : String) : String := Id.run do
+public def toSnakeCase (s : String) : String := Id.run do
   let mut out := ""
   let chars := s.toList
   for i in [:chars.length] do
@@ -88,7 +90,7 @@ def toSnakeCase (s : String) : String := Id.run do
   return out
 
 /-- Simple English pluralization for table names. -/
-def pluralize (s : String) : String :=
+public def pluralize (s : String) : String :=
   if s.endsWith "s" || s.endsWith "x" || s.endsWith "z" || s.endsWith "ch" || s.endsWith "sh" then
     s ++ "es"
   else if s.endsWith "y" && s.length > 1 then
@@ -100,12 +102,12 @@ def pluralize (s : String) : String :=
   else
     s ++ "s"
 
-def formatColumnName (cfg : SchemaNaming := {}) (name : String) : String :=
+public def formatColumnName (cfg : SchemaNaming := {}) (name : String) : String :=
   match cfg.columnNaming with
   | .camelCase => name
   | .snakeCase => toSnakeCase name
 
-def formatTableName (cfg : SchemaNaming := {}) (name : String) : String :=
+public def formatTableName (cfg : SchemaNaming := {}) (name : String) : String :=
   let base :=
     match cfg.tableNaming with
     | .camelCase => name
@@ -115,7 +117,7 @@ def formatTableName (cfg : SchemaNaming := {}) (name : String) : String :=
 end SchemaNaming
 
 /-- Typeclass associating a Lean model type with its PostgreSQL `TableSchema`. -/
-class Table (α : Type) where
+public class Table (α : Type) where
   schema : TableSchema
 
 end Postgres

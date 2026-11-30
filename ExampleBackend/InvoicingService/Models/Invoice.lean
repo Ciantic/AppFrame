@@ -1,17 +1,19 @@
-import Std.Time
-import AppFrame.Common
-import AppFrame.UserService
-import ExampleBackend.InvoicingService.Primitives
-import ExampleBackend.InvoicingService.Models.Customer
-import ExampleBackend.InvoicingService.Models.Seller
+module
+
+public import Std.Time
+public import AppFrame.Common
+public import AppFrame.UserService
+public import ExampleBackend.InvoicingService.Primitives
+public import ExampleBackend.InvoicingService.Models.Customer
+public import ExampleBackend.InvoicingService.Models.Seller
 
 namespace InvoicingService
 
-structure InvoiceId where
+public structure InvoiceId where
   value : Common.Uuid
   deriving Common.Primitive
 
-structure Invoice where
+public structure Invoice where
   id : InvoiceId
   tenantId : UserService.TenantId
   number : Option String := none
@@ -30,16 +32,20 @@ structure Invoice where
   version : Common.Version := {}
   deriving Common.Model, Postgres.Table
 
-def Invoice.tenantRel : Common.Relation Invoice UserService.Tenant :=
+@[expose]
+public def Invoice.tenantRel : Common.Relation Invoice UserService.Tenant :=
   { name := "tenant", cardinality := .one }
 
-def Invoice.customerRel : Common.Relation Invoice Customer :=
+@[expose]
+public def Invoice.customerRel : Common.Relation Invoice Customer :=
   { name := "customer", cardinality := .optionalOne, includable := true }
 
-def Customer.invoicesRel : Common.Relation Customer Invoice :=
+@[expose]
+public def Customer.invoicesRel : Common.Relation Customer Invoice :=
   { name := "invoices", cardinality := .many, includable := true }
 
-def Invoice.sellerRel : Common.Relation Invoice Seller :=
+@[expose]
+public def Invoice.sellerRel : Common.Relation Invoice Seller :=
   { name := "seller", cardinality := .optionalOne }
 
 end InvoicingService

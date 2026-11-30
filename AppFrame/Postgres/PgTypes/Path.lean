@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `path`. -/
-structure Path where
+public structure Path where
   value : String
   deriving Repr, BEq
 

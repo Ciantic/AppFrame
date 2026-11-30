@@ -9,3 +9,9 @@ docs.
 - `InvoicingService` is an example service that should be removable without breaking core functionality or tests.
 
 - `UserService` is supposed to be more reusable, but it too is not used by other applications at the moment.
+
+## Code style guidelines
+
+This project uses Lean `module`s with explicit visibility markers (`public` / `private`) on declarations. Never use `public section`. 
+
+Use `public import` for re-exports and types referenced in `public` signatures, and `meta` / `meta import` for compile-time metaprogramming (deriving handlers, attributes, macros).

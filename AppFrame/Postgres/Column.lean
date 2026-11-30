@@ -1,9 +1,11 @@
-import AppFrame.Postgres.PgType
+module
+
+public import AppFrame.Postgres.PgType
 
 namespace Postgres
 
 /-- Schema definition for a PostgreSQL table column. -/
-structure Column where
+public structure Column where
   name : String
   pgType : PgTypeKind
   nullable : Bool := false
@@ -17,7 +19,7 @@ structure Column where
 namespace Column
 
 /-- Construct a `Column` by resolving `PgType` and nullability from Lean type `α`. -/
-def of (α : Type) [PgType α] (name : String)
+public def of (α : Type) [PgType α] (name : String)
     (primaryKey : Bool := false)
     (unique : Bool := false)
     (isOwnerTenant : Bool := false)

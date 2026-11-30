@@ -1,5 +1,7 @@
-import AppFrame.UserService.Models.Tenant
-import AppFrame.UserService.Models.User
-import AppFrame.UserService.Models.Role
-import AppFrame.UserService.Models.Membership
-import AppFrame.UserService.Models.UserSession
+module
+
+public import AppFrame.UserService.Models.Tenant
+public import AppFrame.UserService.Models.User
+public import AppFrame.UserService.Models.Role
+public import AppFrame.UserService.Models.Membership
+public import AppFrame.UserService.Models.UserSession

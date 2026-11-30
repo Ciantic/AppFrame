@@ -1,18 +1,20 @@
-import Lean.Data.Json
+module
+
+public import Lean.Data.Json
 
 namespace SQLx
 
 private opaque PoolPointed : NonemptyType
 /-- Opaque handle to a PostgreSQL connection pool managed by `sqlx`. -/
-def Pool : Type := PoolPointed.type
-instance : Nonempty Pool := PoolPointed.property
+public def Pool : Type := PoolPointed.type
+public instance : Nonempty Pool := PoolPointed.property
 
 private opaque TxPointed : NonemptyType
 private def Tx : Type := TxPointed.type
 private instance : Nonempty Tx := TxPointed.property
 
 /-- Configuration options for opening a PostgreSQL connection pool. -/
-structure PoolConfig where
+public structure PoolConfig where
   maxConnections : UInt32 := 5
   minConnections : UInt32 := 0
   acquireTimeoutMs : UInt64 := 30000
@@ -20,7 +22,7 @@ structure PoolConfig where
   deriving Repr, BEq
 
 /-- Typed bind parameter for parameterized PostgreSQL queries. -/
-inductive SqlParam where
+public inductive SqlParam where
   | null
   | bool (v : Bool)
   | int32 (v : Int32)
@@ -34,7 +36,7 @@ inductive SqlParam where
 
 namespace SqlParam
 
-def toJson : SqlParam → Lean.Json
+public def toJson : SqlParam → Lean.Json
   | .null => Lean.Json.mkObj [("t", Lean.Json.str "null")]
   | .bool v => Lean.Json.mkObj [("t", Lean.Json.str "bool"), ("v", Lean.Json.bool v)]
   | .int32 v => Lean.Json.mkObj [("t", Lean.Json.str "int32"), ("v", Lean.toJson v.toInt)]
@@ -45,7 +47,7 @@ def toJson : SqlParam → Lean.Json
   | .timestamptz v => Lean.Json.mkObj [("t", Lean.Json.str "timestamptz"), ("v", Lean.Json.str v)]
   | .jsonb v => Lean.Json.mkObj [("t", Lean.Json.str "jsonb"), ("v", v)]
 
-instance : Lean.ToJson SqlParam where
+public instance : Lean.ToJson SqlParam where
   toJson := toJson
 
 end SqlParam
@@ -86,15 +88,15 @@ private opaque txCommitRaw (tx : @& Tx) : IO Unit
 private opaque txRollbackRaw (tx : @& Tx) : IO Unit
 
 /-- Open a PostgreSQL connection pool. -/
-def connect (databaseUrl : String) (config : PoolConfig := {}) : IO Pool :=
+public def connect (databaseUrl : String) (config : PoolConfig := {}) : IO Pool :=
   connectRaw databaseUrl config.maxConnections config.minConnections config.acquireTimeoutMs config.idleTimeoutMs
 
 /-- Close a PostgreSQL connection pool. -/
-def Pool.close (pool : Pool) : IO Unit :=
+public def Pool.close (pool : Pool) : IO Unit :=
   poolCloseRaw pool
 
 /-- Open a pool, run `f`, and close the pool even if `f` throws. -/
-def withPool (databaseUrl : String) (f : Pool → IO α) (config : PoolConfig := {}) : IO α := do
+public def withPool (databaseUrl : String) (f : Pool → IO α) (config : PoolConfig := {}) : IO α := do
   let pool ← connect databaseUrl config
   try
     f pool
@@ -102,11 +104,11 @@ def withPool (databaseUrl : String) (f : Pool → IO α) (config : PoolConfig :=
     pool.close
 
 /-- Execute a parameterized PostgreSQL query and return rows as a JSON array string. -/
-def Pool.query (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO String :=
+public def Pool.query (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO String :=
   queryRaw pool sql (encodeParams params)
 
 /-- Execute a parameterized PostgreSQL statement and return the number of affected rows. -/
-def Pool.execute (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
+public def Pool.execute (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
   executeRaw pool sql (encodeParams params)
 
 private inductive TxNestableInner where
@@ -114,27 +116,27 @@ private inductive TxNestableInner where
   | tx (tx : Tx) (depth : Nat)
 
 /-- Opaque nestable transaction handle supporting lazy transactions and savepoints without exposing `commit`/`rollback`. -/
-structure TxNestable where
+public structure TxNestable where
   private inner : TxNestableInner
 
 /-- Wrap a `Pool` as a lazy `TxNestable` that runs queries on the pool until `withTx` is called. -/
-def TxNestable.fromPool (pool : Pool) : TxNestable :=
+public def TxNestable.fromPool (pool : Pool) : TxNestable :=
   { inner := .pool pool }
 
 /-- Execute a parameterized PostgreSQL query and return rows as JSON. -/
-def TxNestable.query (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO String :=
+public def TxNestable.query (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO String :=
   match self.inner with
   | .pool p => p.query sql params
   | .tx t _ => txQueryRaw t sql (encodeParams params)
 
 /-- Execute a parameterized PostgreSQL statement and return affected rows. -/
-def TxNestable.execute (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
+public def TxNestable.execute (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
   match self.inner with
   | .pool p => p.execute sql params
   | .tx t _ => txExecuteRaw t sql (encodeParams params)
 
 /-- Run `f` inside a PostgreSQL transaction, committing on success or rolling back on error. -/
-def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α := do
+public def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α := do
   let tx ← txBeginRaw pool
   try
     let res ← f { inner := .tx tx 0 }
@@ -148,7 +150,7 @@ private def Tx.exec (tx : Tx) (sql : String) : IO Unit :=
   discard <| txExecuteRaw tx sql "[]"
 
 /-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction). -/
-def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α := do
+public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α := do
   match self.inner with
   | .pool p => p.withTx f
   | .tx t depth =>

@@ -1,15 +1,17 @@
-import AppFrame.Common
-import AppFrame.UserService
-import ExampleBackend.InvoicingService.Primitives
-import ExampleBackend.InvoicingService.Models.Invoice
+module
+
+public import AppFrame.Common
+public import AppFrame.UserService
+public import ExampleBackend.InvoicingService.Primitives
+public import ExampleBackend.InvoicingService.Models.Invoice
 
 namespace InvoicingService
 
-structure InvoiceRowId where
+public structure InvoiceRowId where
   value : Common.Uuid
   deriving Common.Primitive
 
-structure InvoiceRow where
+public structure InvoiceRow where
   id : InvoiceRowId
   tenantId : UserService.TenantId
   invoiceId : InvoiceId
@@ -26,7 +28,8 @@ structure InvoiceRow where
   version : Common.Version := {}
   deriving Common.Model, Postgres.Table
 
-def Invoice.rowsRel : Common.Relation Invoice InvoiceRow :=
+@[expose]
+public def Invoice.rowsRel : Common.Relation Invoice InvoiceRow :=
   { name := "rows", cardinality := .many, includable := true }
 
 end InvoicingService

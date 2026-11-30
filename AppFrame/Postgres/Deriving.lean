@@ -1,2 +1,4 @@
-import AppFrame.Postgres.Deriving.PgType
-import AppFrame.Postgres.Deriving.Table
+module
+
+public import AppFrame.Postgres.Deriving.PgType
+public import AppFrame.Postgres.Deriving.Table

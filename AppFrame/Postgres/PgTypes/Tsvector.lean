@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `tsvector`. -/
-structure Tsvector where
+public structure Tsvector where
   value : String
   deriving Repr, BEq
 

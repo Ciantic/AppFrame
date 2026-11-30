@@ -1,36 +1,44 @@
-import Lean
-import AppFrame.Runner.HTTPServer.Core
-import AppFrame.Runner.HTTPServer.Helpers
-import AppFrame.Runner.HTTPServer.Json
+module
+
+public meta import Lean
+public import AppFrame.Runner.HTTPServer.Core
+public import AppFrame.Runner.HTTPServer.Helpers
+public import AppFrame.Runner.HTTPServer.Json
 
 namespace HTTPServer
 
-private def bindExtract {S α : Type} [FromRequest S α] (state : S) (req : Request)
+namespace Internal
+
+public def bindExtract {S α : Type} [FromRequest S α] (state : S) (req : Request)
     (k : α → IO Response) : IO Response :=
   FromRequest.withExtracted state req k
 
-private def bindExtractJson {S α : Type} [FromJsonRequest S α] (state : S) (req : Request)
+public def bindExtractJson {S α : Type} [FromJsonRequest S α] (state : S) (req : Request)
     (k : α → IO Response) : IO Response :=
   FromJsonRequest.withExtracted state req k
 
-private def bindExtractJsonUnvalidated {S α : Type} [FromJsonRequestUnvalidated S α] (state : S)
+public def bindExtractJsonUnvalidated {S α : Type} [FromJsonRequestUnvalidated S α] (state : S)
     (req : Request) (k : α → IO Response) : IO Response :=
   FromJsonRequestUnvalidated.withExtracted state req k
 
-private def pureText (s : String) : IO Response :=
+public def pureText (s : String) : IO Response :=
   pure (Response.text s)
 
-private def ioText (action : IO String) : IO Response := do
+public def ioText (action : IO String) : IO Response := do
   pure (Response.text (← action))
 
-private def pureJson {α : Type} [Lean.ToJson α] (payload : α) : IO Response :=
+public def pureJson {α : Type} [Lean.ToJson α] (payload : α) : IO Response :=
   pure (Response.json payload)
 
-private def ioJson {α : Type} [Lean.ToJson α] (action : IO α) : IO Response := do
+public def ioJson {α : Type} [Lean.ToJson α] (action : IO α) : IO Response := do
   pure (Response.json (← action))
 
-private def mkRoute {S : Type} (method path : String) (handler : Handler S) : Route S :=
+public def mkRoute {S : Type} (method path : String) (handler : Handler S) : Route S :=
   { method, path, handler }
+
+end Internal
+
+meta section
 
 private def isIOType (ty : Lean.Expr) : Lean.MetaM Bool := do
   let inner ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
@@ -90,9 +98,13 @@ private def buildDerivedHandler (decl : Lean.Name) (attrName : String)
     safety := .safe
   }
 
+end
+
 namespace Attr
 syntax (name := http_route) &"http_route" ident (ident)? str ("(" &"validate" ":=" (&"true" <|> &"false") ")")? : attr
 end Attr
+
+meta section
 
 private def validHttpMethods : List String :=
   ["GET", "POST", "PUT", "DELETE", "PATCH"]
@@ -144,29 +156,29 @@ private partial def withHandlerBinders (ty : Lean.Expr) (xs : Array Lean.Expr)
         withHandlerBinders (b.instantiate1 x) (xs.push x) k
     | _ => k xs ty
 
-initialize Lean.registerBuiltinAttribute {
+meta initialize Lean.registerBuiltinAttribute {
   name := `http_route
   descr := "Derive `<decl>.handler` and `<decl>.route` from `@[http_route (json|text)? <method> \"/path\" (validate := true|false)?]`"
   applicationTime := .afterCompilation
   add := fun decl stx _kind => do
     let cfg ← parseHttpRouteConfig stx
     if cfg.codec == "text" then
-      buildDerivedHandler decl "http_route" ``FromRequest ``bindExtract fun callExpr retType => do
+      buildDerivedHandler decl "http_route" ``FromRequest ``Internal.bindExtract fun callExpr retType => do
         if ← Lean.Meta.isDefEq retType (Lean.mkConst ``String) then
-          Lean.Meta.mkAppM ``pureText #[callExpr]
+          Lean.Meta.mkAppM ``Internal.pureText #[callExpr]
         else if ← Lean.Meta.isDefEq retType (Lean.mkApp (Lean.mkConst ``IO) (Lean.mkConst ``String)) then
-          Lean.Meta.mkAppM ``ioText #[callExpr]
+          Lean.Meta.mkAppM ``Internal.ioText #[callExpr]
         else
           throwError "@[http_route text] expected return type `String` or `IO String`, got {retType}"
     else
       let shouldValidate := cfg.validate.getD true
       let (extractClass, bindFn) :=
         if shouldValidate then
-          (``FromJsonRequest, ``bindExtractJson)
+          (``FromJsonRequest, ``Internal.bindExtractJson)
         else
-          (``FromJsonRequestUnvalidated, ``bindExtractJsonUnvalidated)
+          (``FromJsonRequestUnvalidated, ``Internal.bindExtractJsonUnvalidated)
       buildDerivedHandler decl "http_route" extractClass bindFn fun callExpr retType => do
-        let liftFn := if (← isIOType retType) then ``ioJson else ``pureJson
+        let liftFn := if (← isIOType retType) then ``Internal.ioJson else ``Internal.pureJson
         Lean.Meta.mkAppM liftFn #[callExpr]
     let handlerName := Lean.Name.mkStr decl "handler"
     let targetInfo ← Lean.getConstInfo handlerName
@@ -177,7 +189,7 @@ initialize Lean.registerBuiltinAttribute {
           throwError "@[http_route] internal error: `{handlerName}` does not have type `HTTPServer.Handler S`"
         let targetExpr := Lean.mkConst handlerName (targetInfo.levelParams.map Lean.Level.param)
         let appliedHandler := Lean.mkAppN targetExpr xs
-        let routeValBody ← Lean.Meta.mkAppOptM ``mkRoute
+        let routeValBody ← Lean.Meta.mkAppOptM ``Internal.mkRoute
           #[sMVar, some (Lean.mkStrLit cfg.method), some (Lean.mkStrLit cfg.path), some appliedHandler]
         let routeTypeBody := Lean.mkApp (Lean.mkConst ``Route) sMVar
         let fullVal ← Lean.Meta.mkLambdaFVars xs routeValBody
@@ -192,5 +204,7 @@ initialize Lean.registerBuiltinAttribute {
       safety := .safe
     }
 }
+
+end
 
 end HTTPServer

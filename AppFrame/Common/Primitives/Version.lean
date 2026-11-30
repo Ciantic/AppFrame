@@ -1,8 +1,10 @@
-import AppFrame.Common.Deriving
+module
+
+public import AppFrame.Common.Deriving
 
 namespace Common
 
-structure Version where
+public structure Version where
   value : Int64 := 0
   deriving Primitive
 

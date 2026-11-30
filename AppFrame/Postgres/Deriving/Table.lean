@@ -1,7 +1,11 @@
-import Lean
-import AppFrame.Postgres.Table
+module
+
+public meta import Lean
+public meta import AppFrame.Postgres.Table
 
 namespace Postgres
+
+meta section
 
 private def unwrapOption (ty : Lean.Expr) : Lean.Expr × Bool :=
   if ty.isAppOfArity ``Option 1 then
@@ -155,21 +159,36 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
   let tableNameLit := Lean.Syntax.mkStrLit tableName
   let declId := Lean.mkIdent declName
-  let cmd ← `(
-    instance : Postgres.Table $declId where
-      schema :=
-        { name := $tableNameLit
-          columns := [$[$colStxs],*]
-          primaryKey := [$[$pkStxs],*]
-          ownerTenantColumn := $ownerTenantStx
-          uniqueConstraints := [$[$uniqueStxs],*]
-          indexes := [$[$idxStxs],*]
-          foreignKeys := [$[$fkStxs],*] }
-  )
+  let cmd ← if Lean.isPrivateName declName then
+    `(
+      instance : Postgres.Table $declId where
+        schema :=
+          { name := $tableNameLit
+            columns := [$[$colStxs],*]
+            primaryKey := [$[$pkStxs],*]
+            ownerTenantColumn := $ownerTenantStx
+            uniqueConstraints := [$[$uniqueStxs],*]
+            indexes := [$[$idxStxs],*]
+            foreignKeys := [$[$fkStxs],*] }
+    )
+  else
+    `(
+      public instance : Postgres.Table $declId where
+        schema :=
+          { name := $tableNameLit
+            columns := [$[$colStxs],*]
+            primaryKey := [$[$pkStxs],*]
+            ownerTenantColumn := $ownerTenantStx
+            uniqueConstraints := [$[$uniqueStxs],*]
+            indexes := [$[$idxStxs],*]
+            foreignKeys := [$[$fkStxs],*] }
+    )
   Lean.Elab.Command.elabCommand cmd
   return true
 
-initialize
+end
+
+meta initialize
   Lean.Elab.registerDerivingHandler ``Table mkTable
 
 end Postgres

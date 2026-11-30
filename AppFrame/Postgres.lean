@@ -1,6 +1,8 @@
-import AppFrame.Postgres.PgType
-import AppFrame.Postgres.PgTypes
-import AppFrame.Postgres.Column
-import AppFrame.Postgres.Table
-import AppFrame.Postgres.Deriving
-import AppFrame.Postgres.Ddl
+module
+
+public import AppFrame.Postgres.PgType
+public import AppFrame.Postgres.PgTypes
+public import AppFrame.Postgres.Column
+public import AppFrame.Postgres.Table
+public import AppFrame.Postgres.Deriving
+public import AppFrame.Postgres.Ddl

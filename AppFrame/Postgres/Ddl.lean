@@ -1,17 +1,19 @@
-import AppFrame.Postgres.Table
+module
+
+public import AppFrame.Postgres.Table
 
 namespace Postgres.Ddl
 
-def quoteIdent (s : String) : String :=
+public def quoteIdent (s : String) : String :=
   "\"" ++ s ++ "\""
 
-def quoteTable (schemaName tableName : String) : String :=
+public def quoteTable (schemaName tableName : String) : String :=
   quoteIdent schemaName ++ "." ++ quoteIdent tableName
 
 private def joinIdents (cols : List String) : String :=
   String.intercalate ", " (cols.map quoteIdent)
 
-def emitColumn (c : Column) : String :=
+public def emitColumn (c : Column) : String :=
   let base := s!"{quoteIdent c.name} {c.pgType.toSql}"
   let generated := match c.generatedSql with
     | some expr => s!" GENERATED ALWAYS AS ({expr}) STORED"
@@ -22,11 +24,11 @@ def emitColumn (c : Column) : String :=
     | _, _ => ""
   base ++ generated ++ nullability ++ defaultClause
 
-def emitForeignKey (schemaName tableName : String) (fk : ForeignKey) : String :=
+public def emitForeignKey (schemaName tableName : String) (fk : ForeignKey) : String :=
   let fkName := fk.name.getD s!"fk_{tableName}_{String.intercalate "_" fk.columns}"
   s!"CONSTRAINT {quoteIdent fkName} FOREIGN KEY ({joinIdents fk.columns}) REFERENCES {quoteTable schemaName fk.refTable} ({joinIdents fk.refColumns}) ON DELETE {fk.onDelete.toSql}"
 
-def emitIndex (schemaName tableName : String) (idx : Index) : String :=
+public def emitIndex (schemaName tableName : String) (idx : Index) : String :=
   let uniqueKw := if idx.unique then "UNIQUE " else ""
   let idxName := idx.name.getD s!"ix_{tableName}_{String.intercalate "_" idx.columns}"
   let whereClause := match idx.whereSql with
@@ -34,7 +36,7 @@ def emitIndex (schemaName tableName : String) (idx : Index) : String :=
     | none => ""
   s!"CREATE {uniqueKw}INDEX IF NOT EXISTS {quoteIdent idxName} ON {quoteTable schemaName tableName} ({joinIdents idx.columns}){whereClause};"
 
-def emitCreateTable (t : TableSchema) : String := Id.run do
+public def emitCreateTable (t : TableSchema) : String := Id.run do
   let mut items : List String := t.columns.map emitColumn
   if !t.primaryKey.isEmpty then
     items := items ++ [s!"PRIMARY KEY ({joinIdents t.primaryKey})"]
@@ -51,7 +53,7 @@ def emitCreateTable (t : TableSchema) : String := Id.run do
     stmts := stmts ++ [s!"ALTER TABLE {quoteTable t.schemaName t.name} ENABLE ROW LEVEL SECURITY;"]
   return String.intercalate "\n" stmts
 
-def emitSchema (tables : List TableSchema) : String :=
+public def emitSchema (tables : List TableSchema) : String :=
   String.intercalate "\n\n" (tables.map emitCreateTable)
 
 end Postgres.Ddl

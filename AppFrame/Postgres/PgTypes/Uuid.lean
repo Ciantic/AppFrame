@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `uuid`. -/
-structure Uuid where
+public structure Uuid where
   value : String
   deriving Repr, BEq
 

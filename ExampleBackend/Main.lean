@@ -1,3 +1,5 @@
+module
+
 import AppFrame.Common
 import ExampleBackend.InvoicingService
 import AppFrame.UserService
@@ -5,7 +7,7 @@ import AppFrame.UserService
 private def allSchemas : List Postgres.TableSchema :=
   UserService.postgresSchema ++ InvoicingService.postgresSchema
 
-def main (args : List String) : IO Unit := do
+public def main (args : List String) : IO Unit := do
   match args with
   | ["--schema"] =>
     IO.println (Postgres.Ddl.emitSchema allSchemas)

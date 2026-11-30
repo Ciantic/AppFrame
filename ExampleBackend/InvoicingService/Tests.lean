@@ -1,3 +1,5 @@
+module
+
 import ExampleBackend.InvoicingService
 
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
@@ -9,7 +11,7 @@ private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
   | .error err =>
     throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let money : InvoicingService.Money := { amount := 125.50 }
   let taxRate : InvoicingService.TaxRate := { value := 0.255 }
   if money != { amount := 125.50 } || taxRate != { value := 0.255 } then

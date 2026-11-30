@@ -1,3 +1,5 @@
+module
+
 import Lean.Data.Json
 import AppFrame.Common.Validation
 import AppFrame.Common.Deriving.Validatable
@@ -114,7 +116,7 @@ private def expectField (label : String) (row : Lean.Json) (key : String) (expec
     if actual != expected then
       throw <| IO.userError s!"FAIL [{label}]: field '{key}' expected {expected.compress}, got {actual.compress}"
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let url ← PgtestServer.start
   SQLx.withPool url (config := { maxConnections := 4, minConnections := 1 }) fun pool => do
     -- Basic query without parameters

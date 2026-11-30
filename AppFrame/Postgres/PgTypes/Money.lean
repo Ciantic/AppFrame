@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `money`. -/
-structure Money where
+public structure Money where
   value : String
   deriving Repr, BEq
 

@@ -1,9 +1,11 @@
-import Lean
-import AppFrame.Postgres.PgType
+module
+
+public meta import Lean
+public import AppFrame.Postgres.PgType
 
 namespace Postgres
 
-private def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
@@ -18,15 +20,22 @@ private def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
     Lean.Meta.forallTelescopeReducing cinfo.type fun _ body =>
       Lean.PrettyPrinter.delab body
   let declId := Lean.mkIdent declName
-  let cmd ← `(
-    instance : Postgres.PgType $declId where
-      pgType := Postgres.PgType.pgType $fieldTyStx
-      nullable := Postgres.PgType.nullable $fieldTyStx
-  )
+  let cmd ← if Lean.isPrivateName declName then
+    `(
+      instance : Postgres.PgType $declId where
+        pgType := Postgres.PgType.pgType $fieldTyStx
+        nullable := Postgres.PgType.nullable $fieldTyStx
+    )
+  else
+    `(
+      public instance : Postgres.PgType $declId where
+        pgType := Postgres.PgType.pgType $fieldTyStx
+        nullable := Postgres.PgType.nullable $fieldTyStx
+    )
   Lean.Elab.Command.elabCommand cmd
   return true
 
-initialize
+meta initialize
   Lean.Elab.registerDerivingHandler ``PgType mkPgType
 
 end Postgres

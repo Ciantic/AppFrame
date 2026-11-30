@@ -1,3 +1,5 @@
+module
+
 import AppFrame.UserService
 
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
@@ -9,7 +11,7 @@ private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
   | .error err =>
     throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let tenantId : UserService.TenantId := { value := { value := "01950000-0000-7000-8000-000000000001" } }
   let tenant : UserService.Tenant := { id := tenantId, name := "Acme Corp" }
   if tenant.name != "Acme Corp" || tenant != { id := tenantId, name := "Acme Corp" } then

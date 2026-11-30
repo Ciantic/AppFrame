@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `text`. -/
-structure Text where
+public structure Text where
   value : String
   deriving Repr, BEq
 

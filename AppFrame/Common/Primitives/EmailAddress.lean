@@ -1,9 +1,11 @@
-import AppFrame.Common.Validation
-import AppFrame.Common.Deriving
+module
+
+public import AppFrame.Common.Validation
+public import AppFrame.Common.Deriving
 
 namespace Common
 
-structure EmailAddress where
+public structure EmailAddress where
   value : String
   deriving Primitive
 
@@ -21,14 +23,14 @@ private def isValidEmailFormat (s : String) : Bool :=
     !(domain.splitOn ".").any String.isEmpty
   | _ => false
 
-def validate (email : EmailAddress) : Common.Validation.Validate EmailAddress :=
+public def validate (email : EmailAddress) : Common.Validation.Validate EmailAddress :=
   Common.Validation.check (isValidEmailFormat email.value)
     "invalid_email" "must be a valid email address" email
 
-instance : Common.Validation.Validatable EmailAddress where
+public instance : Common.Validation.Validatable EmailAddress where
   validate := EmailAddress.validate
 
-def parse (s : String) : Common.Validation.Validate EmailAddress :=
+public def parse (s : String) : Common.Validation.Validate EmailAddress :=
   EmailAddress.validate { value := s }
 
 end EmailAddress

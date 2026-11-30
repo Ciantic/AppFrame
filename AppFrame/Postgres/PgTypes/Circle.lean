@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `circle`. -/
-structure Circle where
+public structure Circle where
   value : String
   deriving Repr, BEq
 

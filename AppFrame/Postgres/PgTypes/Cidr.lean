@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `cidr`. -/
-structure Cidr where
+public structure Cidr where
   value : String
   deriving Repr, BEq
 

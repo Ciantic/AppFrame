@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `interval`. -/
-structure Interval where
+public structure Interval where
   value : String
   deriving Repr, BEq
 

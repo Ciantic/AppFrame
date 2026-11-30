@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `lseg`. -/
-structure Lseg where
+public structure Lseg where
   value : String
   deriving Repr, BEq
 

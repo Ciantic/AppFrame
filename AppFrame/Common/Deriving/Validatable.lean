@@ -1,8 +1,12 @@
-import Lean
-import Lean.Elab.Deriving.Basic
-import AppFrame.Common.Validation
+module
+
+public meta import Lean
+public meta import Lean.Elab.Deriving.Basic
+public import AppFrame.Common.Validation
 
 namespace Common.Deriving
+
+meta section
 
 private def hasValidatableInstance (declName fieldName : Lean.Name) : Lean.Meta.MetaM Bool := do
   Lean.Meta.withLocalDeclD `x (Lean.mkConst declName) fun xFVar => do
@@ -19,11 +23,18 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
   let fields := Lean.getStructureFields env declName
   let declId := Lean.mkIdent declName
 
+  let isPriv := Lean.isPrivateName declName
   if fields.size == 0 then
-    let cmd ← `(
-      instance : Common.Validation.ValidateFields $declId where
-        validateFields x := pure x
-    )
+    let cmd ← if isPriv then
+      `(
+        instance : Common.Validation.ValidateFields $declId where
+          validateFields x := pure x
+      )
+    else
+      `(
+        public instance : Common.Validation.ValidateFields $declId where
+          validateFields x := pure x
+      )
     Lean.Elab.Command.elabCommand cmd
     return true
 
@@ -32,16 +43,28 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
     let hasInst ← Lean.Elab.Command.liftTermElabM (hasValidatableInstance declName fieldName)
     if hasInst then
       let fieldId := Lean.mkIdent fieldName
-      let cmd ← `(
-        instance : Common.Validation.ValidateFields $declId where
-          validateFields x := (fun v => ⟨v⟩) <$> Common.Validation.validate x.$fieldId
-      )
+      let cmd ← if isPriv then
+        `(
+          instance : Common.Validation.ValidateFields $declId where
+            validateFields x := (fun v => ⟨v⟩) <$> Common.Validation.validate x.$fieldId
+        )
+      else
+        `(
+          public instance : Common.Validation.ValidateFields $declId where
+            validateFields x := (fun v => ⟨v⟩) <$> Common.Validation.validate x.$fieldId
+        )
       Lean.Elab.Command.elabCommand cmd
     else
-      let cmd ← `(
-        instance : Common.Validation.ValidateFields $declId where
-          validateFields x := pure x
-      )
+      let cmd ← if isPriv then
+        `(
+          instance : Common.Validation.ValidateFields $declId where
+            validateFields x := pure x
+        )
+      else
+        `(
+          public instance : Common.Validation.ValidateFields $declId where
+            validateFields x := pure x
+        )
       Lean.Elab.Command.elabCommand cmd
     return true
 
@@ -63,14 +86,20 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
   for expr in fieldExprs[1:] do
     body ← `($body <*> $expr)
 
-  let cmd ← `(
-    instance : Common.Validation.ValidateFields $declId where
-      validateFields x := $body
-  )
+  let cmd ← if isPriv then
+    `(
+      instance : Common.Validation.ValidateFields $declId where
+        validateFields x := $body
+    )
+  else
+    `(
+      public instance : Common.Validation.ValidateFields $declId where
+        validateFields x := $body
+    )
   Lean.Elab.Command.elabCommand cmd
   return true
 
-def tryDeriveForwardValidatable (declName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
+public def tryDeriveForwardValidatable (declName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
   let env ← Lean.getEnv
   if !Lean.isStructure env declName then return
   let fields := Lean.getStructureFields env declName
@@ -80,13 +109,21 @@ def tryDeriveForwardValidatable (declName : Lean.Name) : Lean.Elab.Command.Comma
   if !hasInst then return
   let declId := Lean.mkIdent declName
   let fieldId := Lean.mkIdent fieldName
-  let cmd ← `(
-    instance : Common.Validation.Validatable $declId where
-      validate x := (fun v => ⟨v⟩) <$> Common.Validation.validate x.$fieldId
-  )
+  let cmd ← if Lean.isPrivateName declName then
+    `(
+      instance : Common.Validation.Validatable $declId where
+        validate x := (fun v => ⟨v⟩) <$> Common.Validation.validate x.$fieldId
+    )
+  else
+    `(
+      public instance : Common.Validation.Validatable $declId where
+        validate x := (fun v => ⟨v⟩) <$> Common.Validation.validate x.$fieldId
+    )
   Lean.Elab.Command.elabCommand cmd
 
-initialize
+end
+
+meta initialize
   Lean.Elab.registerDerivingHandler ``Common.Validation.ValidateFields mkValidateFields
 
 end Common.Deriving

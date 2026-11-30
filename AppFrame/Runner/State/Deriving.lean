@@ -1,8 +1,12 @@
-import Lean
-import Lean.Elab.Deriving.Basic
-import AppFrame.Runner.State.Core
+module
+
+public meta import Lean
+public meta import Lean.Elab.Deriving.Basic
+public import AppFrame.Runner.State.Core
 
 namespace State
+
+meta section
 
 private def hasUniqueFieldType (fields : Array (Lean.Name × Lean.ConstantInfo))
     (targetIdx : Nat) (params : Array Lean.Expr) (targetFieldTy : Lean.Expr) : Lean.MetaM Bool := do
@@ -75,7 +79,9 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
         Lean.Meta.addInstance instName .global 1000
   return true
 
-initialize
+end
+
+meta initialize
   Lean.Elab.registerDerivingHandler ``FromState mkFromState
 
 end State

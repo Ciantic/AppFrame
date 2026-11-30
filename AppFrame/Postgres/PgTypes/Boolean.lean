@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `boolean`. -/
-structure Boolean where
+public structure Boolean where
   value : Bool
   deriving Repr, BEq
 

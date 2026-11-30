@@ -1,30 +1,32 @@
-import AppFrame.Common.Validation.Core
+module
+
+public import AppFrame.Common.Validation.Core
 
 namespace Common.Validation
 
-def check (cond : Bool) (code message : String) (x : α) : Validate α :=
+public def check (cond : Bool) (code message : String) (x : α) : Validate α :=
   if cond then .ok x else Validate.error code message
 
-def field (name : String) (v : Validate α) : Validate α :=
+public def field (name : String) (v : Validate α) : Validate α :=
   v.withField name
 
-def nonEmpty (s : String) : Validate String :=
+public def nonEmpty (s : String) : Validate String :=
   check (!s.isEmpty) "required" "must not be empty" s
 
-def trimmedNonEmpty (s : String) : Validate String :=
+public def trimmedNonEmpty (s : String) : Validate String :=
   check (!s.trimAscii.isEmpty) "required" "must not be blank" s
 
-def minLength (n : Nat) (s : String) : Validate String :=
+public def minLength (n : Nat) (s : String) : Validate String :=
   check (s.length >= n) "min_length" s!"must be at least {n} characters" s
 
-def maxLength (n : Nat) (s : String) : Validate String :=
+public def maxLength (n : Nat) (s : String) : Validate String :=
   check (s.length <= n) "max_length" s!"must be at most {n} characters" s
 
-def optional (v : α → Validate β) : Option α → Validate (Option β)
+public def optional (v : α → Validate β) : Option α → Validate (Option β)
   | none => .ok none
   | some x => some <$> v x
 
-def each (v : α → Validate β) (xs : Array α) : Validate (Array β) :=
+public def each (v : α → Validate β) (xs : Array α) : Validate (Array β) :=
   Id.run do
     let mut vals : Array β := #[]
     let mut errs : Array ValidationError := #[]
@@ -39,10 +41,10 @@ def each (v : α → Validate β) (xs : Array α) : Validate (Array β) :=
     else
       return .errors errs
 
-instance [Validatable α] : Validatable (Option α) where
+public instance [Validatable α] : Validatable (Option α) where
   validate := optional Validatable.validate
 
-instance [Validatable α] : Validatable (Array α) where
+public instance [Validatable α] : Validatable (Array α) where
   validate := each Validatable.validate
 
 end Common.Validation

@@ -1,9 +1,11 @@
-import Std.Time
+module
+
+public import Std.Time
 
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `timestamptz`. -/
-structure Timestamptz where
+public structure Timestamptz where
   value : Std.Time.Timestamp
   deriving Repr, BEq
 

@@ -1,7 +1,9 @@
+module
+
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `point`. -/
-structure Point where
+public structure Point where
   value : String
   deriving Repr, BEq
 

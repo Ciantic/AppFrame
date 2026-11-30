@@ -1,3 +1,5 @@
+module
+
 import AppFrame.Common
 
 private structure ContactEmailWrapper where
@@ -34,7 +36,7 @@ private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
   | .error err =>
     throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
 
-def main : IO Unit := do
+public def main : IO Unit := do
   let uuid : Common.Uuid := { value := "01950000-0000-7000-8000-000000000001" }
   let email : Common.EmailAddress := { value := "billing@example.com" }
   let lang : Common.LanguageCode := { value := "en" }

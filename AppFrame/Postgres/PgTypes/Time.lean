@@ -1,9 +1,11 @@
-import Std.Time
+module
+
+public import Std.Time
 
 namespace Postgres.PgTypes
 
 /-- PostgreSQL `time`. -/
-structure Time where
+public structure Time where
   value : Std.Time.PlainTime
   deriving Repr, BEq
 

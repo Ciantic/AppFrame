@@ -1,12 +1,14 @@
-import AppFrame.Runner.State.Core
+module
+
+public import AppFrame.Runner.State.Core
 
 namespace HTTPServer
 
 /-- An HTTP header name-value pair. -/
-abbrev Header := String × String
+public abbrev Header := String × String
 
 /-- Incoming HTTP request passed to a route handler. -/
-structure Request where
+public structure Request where
   method : String
   path : String
   query : String := ""
@@ -15,46 +17,46 @@ structure Request where
   deriving Repr, Inhabited
 
 /-- Outgoing HTTP response returned by a route handler. -/
-structure Response where
+public structure Response where
   status : UInt16 := 200
   headers : Array Header := #[]
   body : String := ""
   deriving Repr, Inhabited
 
 /-- Typeclass for scoped extraction of a handler parameter `α` from state `S` and `Request`. -/
-class FromRequest (S : Type) (α : Type) where
+public class FromRequest (S : Type) (α : Type) where
   withExtracted : S → Request → (α → IO Response) → IO Response
 
-instance {S : Type} : FromRequest S Request where
+public instance {S : Type} : FromRequest S Request where
   withExtracted _ req k := k req
 
-instance (priority := low) {S α : Type} [State.WithState S α] : FromRequest S α where
+public instance (priority := low) {S α : Type} [State.WithState S α] : FromRequest S α where
   withExtracted s _ k := State.WithState.withState s k
 
 /-- A route handler producing an HTTP `Response` in `IO`. -/
-abbrev Handler (S : Type) := S → Request → IO Response
+public abbrev Handler (S : Type) := S → Request → IO Response
 
 /-- A registered HTTP route. -/
-structure Route (S : Type) where
+public structure Route (S : Type) where
   method : String
   path : String
   handler : Handler S
 
 /-- An HTTP server configuration holding state and registered routes. -/
-structure Server (S : Type) where
+public structure Server (S : Type) where
   state : S
   routes : Array (Route S) := #[]
 
 /-- Create an empty `Server` with `Unit` state. -/
-def Server.new : Server Unit :=
+public def Server.new : Server Unit :=
   { state := (), routes := #[] }
 
 /-- Create an empty `Server` with the given application state. -/
-def Server.withState {S : Type} (state : S) : Server S :=
+public def Server.withState {S : Type} (state : S) : Server S :=
   { state, routes := #[] }
 
 /-- Register an endpoint for an explicit HTTP method. -/
-def Server.route {S : Type} (server : Server S) (method path : String) (handler : Handler S) : Server S :=
+public def Server.route {S : Type} (server : Server S) (method path : String) (handler : Handler S) : Server S :=
   { server with routes := server.routes.push { method, path, handler } }
 
 -- Flat FFI representations matching `http_server` in Rust (all object fields, no scalar packing).
@@ -110,7 +112,7 @@ private opaque serveRaw
   (handlers : @& Array RawHandler) : IO Unit
 
 /-- Start the Axum HTTP server on `addr` (e.g. `"127.0.0.1:3000"`). -/
-def Server.serve {S : Type} (server : Server S) (addr : String := "127.0.0.1:3000") : IO Unit :=
+public def Server.serve {S : Type} (server : Server S) (addr : String := "127.0.0.1:3000") : IO Unit :=
   let methods := server.routes.map (·.method)
   let paths := server.routes.map (·.path)
   let handlers := server.routes.map (fun r => toRawHandler (r.handler server.state))

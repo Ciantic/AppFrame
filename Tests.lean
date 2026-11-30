@@ -1,3 +1,5 @@
+module
+
 private def runSuite (exeName : String) : IO Unit := do
   let child ← IO.Process.spawn {
     cmd := "lake"
@@ -7,7 +9,7 @@ private def runSuite (exeName : String) : IO Unit := do
   if exitCode != 0 then
     throw <| IO.userError s!"Test suite '{exeName}' failed with exit code {exitCode}"
 
-def main : IO Unit := do
+public def main : IO Unit := do
   for suite in ["common-tests", "invoicing-service-tests", "user-service-tests", "runner-tests"] do
     runSuite suite
   IO.println "All package tests passed."

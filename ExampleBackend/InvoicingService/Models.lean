@@ -1,6 +1,8 @@
-import ExampleBackend.InvoicingService.Models.Seller
-import ExampleBackend.InvoicingService.Models.Customer
-import ExampleBackend.InvoicingService.Models.Invoice
-import ExampleBackend.InvoicingService.Models.InvoiceRow
-import ExampleBackend.InvoicingService.Models.InvoiceSent
-import ExampleBackend.InvoicingService.Models.InvoiceRowSent
+module
+
+public import ExampleBackend.InvoicingService.Models.Seller
+public import ExampleBackend.InvoicingService.Models.Customer
+public import ExampleBackend.InvoicingService.Models.Invoice
+public import ExampleBackend.InvoicingService.Models.InvoiceRow
+public import ExampleBackend.InvoicingService.Models.InvoiceSent
+public import ExampleBackend.InvoicingService.Models.InvoiceRowSent

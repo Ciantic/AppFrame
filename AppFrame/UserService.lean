@@ -1,10 +1,12 @@
-import AppFrame.Common
-import AppFrame.UserService.Primitives
-import AppFrame.UserService.Models
+module
+
+public import AppFrame.Common
+public import AppFrame.UserService.Primitives
+public import AppFrame.UserService.Models
 
 namespace UserService
 
-def postgresSchema : List Postgres.TableSchema := [
+public def postgresSchema : List Postgres.TableSchema := [
   Postgres.Table.schema Tenant,
   Postgres.Table.schema User,
   Postgres.Table.schema Role,

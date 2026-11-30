@@ -1,8 +1,10 @@
-import AppFrame.Common
+module
+
+public import AppFrame.Common
 
 namespace InvoicingService
 
-structure TaxRate where
+public structure TaxRate where
   value : Float
   deriving Common.Primitive
 

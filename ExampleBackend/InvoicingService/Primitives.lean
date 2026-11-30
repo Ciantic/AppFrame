@@ -1,2 +1,4 @@
-import ExampleBackend.InvoicingService.Primitives.Money
-import ExampleBackend.InvoicingService.Primitives.TaxRate
+module
+
+public import ExampleBackend.InvoicingService.Primitives.Money
+public import ExampleBackend.InvoicingService.Primitives.TaxRate

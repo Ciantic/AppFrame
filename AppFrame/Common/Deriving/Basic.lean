@@ -1,9 +1,11 @@
-import Lean
-import Lean.Elab.Deriving.Basic
+module
+
+public meta import Lean
+public meta import Lean.Elab.Deriving.Basic
 
 namespace Common.Deriving
 
-def tryDeriveDecidableEq (declId : Lean.Ident) : Lean.Elab.Command.CommandElabM Unit := do
+public meta def tryDeriveDecidableEq (declId : Lean.Ident) : Lean.Elab.Command.CommandElabM Unit := do
   let savedEnv ← Lean.getEnv
   let savedMsgs ← modifyGet fun s => (s.messages, { s with messages := {} })
   try

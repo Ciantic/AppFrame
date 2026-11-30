@@ -1,8 +1,10 @@
-import AppFrame.Common.Deriving
+module
+
+public import AppFrame.Common.Deriving
 
 namespace Common
 
-structure LanguageCode where
+public structure LanguageCode where
   value : String
   deriving Primitive
 

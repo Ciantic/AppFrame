@@ -1,13 +1,15 @@
-import AppFrame.Common
-import AppFrame.UserService
+module
+
+public import AppFrame.Common
+public import AppFrame.UserService
 
 namespace InvoicingService
 
-structure SellerId where
+public structure SellerId where
   value : Common.Uuid
   deriving Common.Primitive
 
-structure Seller where
+public structure Seller where
   id : SellerId
   tenantId : UserService.TenantId
   name : String
