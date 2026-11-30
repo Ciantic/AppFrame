@@ -5,23 +5,31 @@ import AppFrame.Runner.HTTPServer.Json
 
 namespace HTTPServer
 
-def bindExtract {S α : Type} [FromRequest S α] (state : S) (req : Request)
+private def bindExtract {S α : Type} [FromRequest S α] (state : S) (req : Request)
     (k : α → IO Response) : IO Response :=
   FromRequest.withExtracted state req k
 
-def pureText (s : String) : IO Response :=
+private def bindExtractJson {S α : Type} [FromJsonRequest S α] (state : S) (req : Request)
+    (k : α → IO Response) : IO Response :=
+  FromJsonRequest.withExtracted state req k
+
+private def bindExtractJsonUnvalidated {S α : Type} [FromJsonRequestUnvalidated S α] (state : S)
+    (req : Request) (k : α → IO Response) : IO Response :=
+  FromJsonRequestUnvalidated.withExtracted state req k
+
+private def pureText (s : String) : IO Response :=
   pure (Response.text s)
 
-def ioText (action : IO String) : IO Response := do
+private def ioText (action : IO String) : IO Response := do
   pure (Response.text (← action))
 
-def pureJson {α : Type} [Lean.ToJson α] (payload : α) : IO Response :=
+private def pureJson {α : Type} [Lean.ToJson α] (payload : α) : IO Response :=
   pure (Response.json payload)
 
-def ioJson {α : Type} [Lean.ToJson α] (action : IO α) : IO Response := do
+private def ioJson {α : Type} [Lean.ToJson α] (action : IO α) : IO Response := do
   pure (Response.json (← action))
 
-def mkRoute {S : Type} (method path : String) (handler : Handler S) : Route S :=
+private def mkRoute {S : Type} (method path : String) (handler : Handler S) : Route S :=
   { method, path, handler }
 
 private def isIOType (ty : Lean.Expr) : Lean.MetaM Bool := do

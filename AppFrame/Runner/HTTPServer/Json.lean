@@ -62,14 +62,4 @@ instance (priority := default) {S α : Type} [FromRequest S α] : FromJsonReques
 instance (priority := low) {S α : Type} [Lean.FromJson α] : FromJsonRequestUnvalidated S α where
   withExtracted _ req k := withJsonBody req k
 
-/-- Helper used by `@[http_route ...]` (JSON) to bind extracted parameters. -/
-def bindExtractJson {S α : Type} [FromJsonRequest S α] (state : S) (req : Request)
-    (k : α → IO Response) : IO Response :=
-  FromJsonRequest.withExtracted state req k
-
-/-- Helper used by `@[http_route ... (validate := false)]` (JSON) to bind extracted parameters. -/
-def bindExtractJsonUnvalidated {S α : Type} [FromJsonRequestUnvalidated S α] (state : S)
-    (req : Request) (k : α → IO Response) : IO Response :=
-  FromJsonRequestUnvalidated.withExtracted state req k
-
 end HTTPServer
