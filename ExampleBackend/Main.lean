@@ -2,19 +2,8 @@ import AppFrame.Common
 import ExampleBackend.InvoicingService
 import AppFrame.UserService
 
-private def allSchemas : List Postgres.TableSchema := [
-  Postgres.Table.schema UserService.Tenant,
-  Postgres.Table.schema UserService.User,
-  Postgres.Table.schema UserService.Role,
-  Postgres.Table.schema UserService.Membership,
-  Postgres.Table.schema UserService.UserSession,
-  Postgres.Table.schema InvoicingService.Seller,
-  Postgres.Table.schema InvoicingService.Customer,
-  Postgres.Table.schema InvoicingService.Invoice,
-  Postgres.Table.schema InvoicingService.InvoiceRow,
-  Postgres.Table.schema InvoicingService.InvoiceSent,
-  Postgres.Table.schema InvoicingService.InvoiceRowSent
-]
+private def allSchemas : List Postgres.TableSchema :=
+  UserService.postgresSchema ++ InvoicingService.postgresSchema
 
 def main (args : List String) : IO Unit := do
   match args with
