@@ -43,25 +43,11 @@ public def withValidatedJsonBody {α : Type} [Lean.FromJson α] [Common.Validati
     | .errors errs => pure (Response.validationError errs)
     | .ok valid => k valid
 
-/-- Typeclass for scoped extraction of a `@[http_route ...]` JSON handler parameter `α` (requiring `Validatable` for JSON bodies). -/
-public class FromJsonRequest (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
-
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromJsonRequest S α where
-  withExtracted := FromRequest.withExtracted
-
 public instance (priority := low) {S α : Type} [Lean.FromJson α] [Common.Validation.Validatable α] :
-    FromJsonRequest S α where
+    FromRequestBody S α where
   withExtracted _ req k := withValidatedJsonBody req k
 
-/-- Typeclass for scoped extraction of a `@[http_route ... (validate := false)]` JSON handler parameter `α`. -/
-public class FromJsonRequestUnvalidated (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
-
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromJsonRequestUnvalidated S α where
-  withExtracted := FromRequest.withExtracted
-
-public instance (priority := low) {S α : Type} [Lean.FromJson α] : FromJsonRequestUnvalidated S α where
+public instance (priority := low) {S α : Type} [Lean.FromJson α] : FromRequestBodyUnvalidated S α where
   withExtracted _ req k := withJsonBody req k
 
 end HTTPServer

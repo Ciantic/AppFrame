@@ -15,21 +15,21 @@ public def bindExtract {S α : Type} [FromRequest S α] (state : S) (req : Reque
     (k : α → IO Response) : IO Response :=
   FromRequest.withExtracted state req k
 
-public def bindExtractJson {S α : Type} [FromJsonRequest S α] (state : S) (req : Request)
+public def bindExtractBody {S α : Type} [FromRequestBody S α] (state : S) (req : Request)
     (k : α → IO Response) : IO Response :=
-  FromJsonRequest.withExtracted state req k
+  FromRequestBody.withExtracted state req k
 
-public def bindExtractJsonUnvalidated {S α : Type} [FromJsonRequestUnvalidated S α] (state : S)
+public def bindExtractBodyUnvalidated {S α : Type} [FromRequestBodyUnvalidated S α] (state : S)
     (req : Request) (k : α → IO Response) : IO Response :=
-  FromJsonRequestUnvalidated.withExtracted state req k
+  FromRequestBodyUnvalidated.withExtracted state req k
 
-public def bindExtractQuery {S α : Type} [FromQueryRequest S α] (state : S) (req : Request)
+public def bindExtractQuery {S α : Type} [FromRequestQuery S α] (state : S) (req : Request)
     (k : α → IO Response) : IO Response :=
-  FromQueryRequest.withExtracted state req k
+  FromRequestQuery.withExtracted state req k
 
-public def bindExtractQueryUnvalidated {S α : Type} [FromQueryRequestUnvalidated S α] (state : S)
+public def bindExtractQueryUnvalidated {S α : Type} [FromRequestQueryUnvalidated S α] (state : S)
     (req : Request) (k : α → IO Response) : IO Response :=
-  FromQueryRequestUnvalidated.withExtracted state req k
+  FromRequestQueryUnvalidated.withExtracted state req k
 
 public def pureText (s : String) : IO Response :=
   pure (Response.text s)
@@ -205,11 +205,11 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
           let paramName ← xs[i]!.fvarId!.getUserName
           let (cls, fn) := match paramSources.find? paramName with
             | some .query =>
-              if shouldValidate then (``FromQueryRequest, ``Internal.bindExtractQuery)
-              else (``FromQueryRequestUnvalidated, ``Internal.bindExtractQueryUnvalidated)
+              if shouldValidate then (``FromRequestQuery, ``Internal.bindExtractQuery)
+              else (``FromRequestQueryUnvalidated, ``Internal.bindExtractQueryUnvalidated)
             | some .body =>
-              if shouldValidate then (``FromJsonRequest, ``Internal.bindExtractJson)
-              else (``FromJsonRequestUnvalidated, ``Internal.bindExtractJsonUnvalidated)
+              if shouldValidate then (``FromRequestBody, ``Internal.bindExtractBody)
+              else (``FromRequestBodyUnvalidated, ``Internal.bindExtractBodyUnvalidated)
             | none => (defaultExtractClass, defaultBindFn)
           extractClasses := extractClasses.push cls
           bindFns := bindFns.push fn
@@ -359,9 +359,9 @@ meta initialize Lean.registerBuiltinAttribute {
       let shouldValidate := cfg.validate.getD true
       let (extractClass, bindFn) :=
         if shouldValidate then
-          (``FromJsonRequest, ``Internal.bindExtractJson)
+          (``FromRequestBody, ``Internal.bindExtractBody)
         else
-          (``FromJsonRequestUnvalidated, ``Internal.bindExtractJsonUnvalidated)
+          (``FromRequestBodyUnvalidated, ``Internal.bindExtractBodyUnvalidated)
       buildDerivedRouteExt decl "http_route" cfg.method cfg.path extractClass bindFn shouldValidate fun callExpr retType => do
         let liftFn := if (← isIOType retType) then ``Internal.ioJson else ``Internal.pureJson
         Lean.Meta.mkAppM liftFn #[callExpr]

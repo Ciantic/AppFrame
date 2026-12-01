@@ -37,25 +37,11 @@ public def withValidatedQueryInput {α : Type} [FromQuery α] [Common.Validation
     | .errors errs => pure (Response.validationError errs)
     | .ok valid => k valid
 
-/-- Typeclass for scoped extraction of a `@[http_query_param]` handler parameter `α` (validated). -/
-public class FromQueryRequest (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
-
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromQueryRequest S α where
-  withExtracted := FromRequest.withExtracted
-
 public instance (priority := low) {S α : Type} [FromQuery α] [Common.Validation.Validatable α] :
-    FromQueryRequest S α where
+    FromRequestQuery S α where
   withExtracted _ req k := withValidatedQueryInput req k
 
-/-- Typeclass for scoped extraction of a `@[http_query_param]` handler parameter `α` when `(validate := false)`. -/
-public class FromQueryRequestUnvalidated (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
-
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromQueryRequestUnvalidated S α where
-  withExtracted := FromRequest.withExtracted
-
-public instance (priority := low) {S α : Type} [FromQuery α] : FromQueryRequestUnvalidated S α where
+public instance (priority := low) {S α : Type} [FromQuery α] : FromRequestQueryUnvalidated S α where
   withExtracted _ req k := withQueryInput req k
 
 end HTTPServer

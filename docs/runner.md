@@ -51,8 +51,11 @@ Handlers declare only the dependencies they need as parameters, without coupling
 
 - **`@[http_route (json|text)? <method> "/path" (validate := true|false)?]`**: Derives `<decl>.routeExt : ... → RouteExt S I`, `<decl>.handler : ... → Handler S`, and `<decl>.route : ... → Route S` in a single attribute. External guard attributes can attach `beforeValidation` and `afterValidation` stages to `<decl>.routeExt` via `HTTPServer.registerRouteGuard`.
   - **Codec** (optional, defaults to `json`):
-    - `text`: Returns `Response.text` for functions returning `String` or `IO String`, synthesizing `[FromRequest S Tᵢ]` for all explicit parameters.
-    - `json` (default): Returns `Response.json` for functions returning `α` or `IO α` (requiring `[Lean.ToJson α]`), synthesizing `[FromJsonRequest S Tᵢ]` for all explicit parameters.
+    - `text`: Returns `Response.text` for functions returning `String` or `IO String`, synthesizing `[FromRequest S Tᵢ]` for all explicit parameters (unless overridden with `@[http_query_param ...]` or `@[http_body_param ...]`).
+    - `json` (default): Returns `Response.json` for functions returning `α` or `IO α` (requiring `[Lean.ToJson α]`), synthesizing `[FromRequestBody S Tᵢ]` for all explicit parameters (unless overridden with `@[http_query_param ...]`).
+  - **Parameter source attributes**:
+    - `@[http_query_param <param>]`: Extracts `<param>` via `FromRequestQuery S Tᵢ` (defaulting to `FromQuery` + `Validatable`, or `FromRequestQueryUnvalidated` when `(validate := false)`). Custom query encodings can implement `FromRequestQuery` (or `FromQuery`) directly.
+    - `@[http_body_param <param>]`: Explicitly extracts `<param>` via `FromRequestBody S Tᵢ` (useful for symmetry or for decoding a JSON body on a `text` route).
   - **JSON body extraction & validation**: For `json` routes, any parameter that does not resolve via `FromRequest S Tᵢ` (`Request` or `State.WithState S Tᵢ`) is decoded from `req.body` as JSON (`400 Bad Request` with `{"error": "invalid_json", "message": ...}` on parse/decode failure) and validated via `Common.Validation.Validatable` (`422 Unprocessable Entity` with `{"error": "validation_failed", "details": [...]}` on validation failure). Pass `(validate := false)` to opt out of `Validatable` for a specific route.
   - **Method**: Case-insensitive HTTP method (`get`, `post`, `put`, `delete`, `patch`).
 - If a route requires a dependency not present in `AppState`, `Server.addRoute` fails at compile time with a typeclass synthesis error.

@@ -138,7 +138,7 @@ public structure TenantAuthorized (perm : UserService.Permission) (α : Type) wh
 public instance {S α : Type} {perm : UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] [Common.Validation.Validatable α] :
-    HTTPServer.FromJsonRequest S (TenantAuthorized perm α) where
+    HTTPServer.FromRequestBody S (TenantAuthorized perm α) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
     | none => pure unauthorizedResponse
@@ -153,7 +153,7 @@ public instance {S α : Type} {perm : UserService.Permission}
 public instance {S α : Type} {perm : UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] :
-    HTTPServer.FromJsonRequestUnvalidated S (TenantAuthorized perm α) where
+    HTTPServer.FromRequestBodyUnvalidated S (TenantAuthorized perm α) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
     | none => pure unauthorizedResponse
@@ -174,7 +174,7 @@ public structure TenantAuthorizedAll (perms : List UserService.Permission) (α :
 public instance {S α : Type} {perms : List UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] [Common.Validation.Validatable α] :
-    HTTPServer.FromJsonRequest S (TenantAuthorizedAll perms α) where
+    HTTPServer.FromRequestBody S (TenantAuthorizedAll perms α) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
     | none => pure unauthorizedResponse
@@ -189,7 +189,7 @@ public instance {S α : Type} {perms : List UserService.Permission}
 public instance {S α : Type} {perms : List UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] :
-    HTTPServer.FromJsonRequestUnvalidated S (TenantAuthorizedAll perms α) where
+    HTTPServer.FromRequestBodyUnvalidated S (TenantAuthorizedAll perms α) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
     | none => pure unauthorizedResponse
