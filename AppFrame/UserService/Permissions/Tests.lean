@@ -76,12 +76,6 @@ private def patchInvoices
     (label : String) : AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"{label}:{auth.value.size}" }
 
-@[http_route patch "/invoices-unvalidated" (validate := false)]
-private def patchInvoicesUnvalidated
-    (auth : UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput)) :
-    AuthResponse :=
-  { userId := auth.principal.userId.value.value, detail := s!"unvalidated:{auth.value.size}" }
-
 @[http_route post "/invoices-multi"]
 private def postInvoicesMulti
     (auth : UserService.Permissions.TenantAuthorizedAll
@@ -107,9 +101,9 @@ private def attrGlobalQuoted : String :=
 private def attrTenant (items : Array InvoicePatchInput) (label : String) : AuthResponse :=
   { userId := "attr", detail := s!"{label}:{items.size}" }
 
-@[tenant_permission "invoice:patch", http_route patch "/attr-tenant-unval" (validate := false)]
-private def attrTenantUnval (items : Array InvoicePatchInput) : AuthResponse :=
-  { userId := "attr", detail := s!"unval:{items.size}" }
+@[tenant_permission "invoice:patch", http_route patch "/attr-tenant-quoted"]
+private def attrTenantQuoted (items : Array InvoicePatchInput) : AuthResponse :=
+  { userId := "attr", detail := s!"quoted:{items.size}" }
 
 private def assertEq [BEq α] [Repr α] (label : String) (actual expected : α) : IO Unit := do
   if actual != expected then
@@ -293,16 +287,7 @@ public def main : IO Unit := do
   assertEq "TenantAuthorized empty array global 200"
     (← patchRoute.handler state { method := "PATCH", path := "/invoices", headers := #[("x-user", "admin")], body := "[]" }).status 200
 
-  -- 10. TenantAuthorized with (validate := false)
-  let unvalRoute : HTTPServer.Route PermTestState := patchInvoicesUnvalidated.route
-  let unvalRes ← unvalRoute.handler state {
-    method := "PATCH", path := "/invoices-unvalidated",
-    headers := #[("x-user", "bob")],
-    body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"   \"}]"
-  }
-  assertEq "TenantAuthorized unvalidated 200" unvalRes.status 200
-
-  -- 11. TenantAuthorizedAll (one global perm + one tenant-scoped perm)
+  -- 10. TenantAuthorizedAll (one global perm + one tenant-scoped perm)
   let multiRoute : HTTPServer.Route PermTestState := postInvoicesMulti.route
   checkerCalls.set 0
   let multiOk ← multiRoute.handler state {
@@ -398,11 +383,8 @@ public def main : IO Unit := do
     assertEq "attr tenant mixed 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := mixedBody }).status 403
     assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403
 
-    let attrTenantUnvalRoute : HTTPServer.Route PermTestState := attrTenantUnval.route
-    assertEq "attr tenant unvalidated 200" (← attrTenantUnvalRoute.handler state { method := "PATCH", path := "/attr-tenant-unval", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"   \"}]" }).status 200
-
     -- End-to-end DB check with @[tenant_permission ...]
-    let attrDbRoute : HTTPServer.Route DbPermTestState := attrTenantUnval.route
+    let attrDbRoute : HTTPServer.Route DbPermTestState := attrTenantQuoted.route
     assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
     assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 

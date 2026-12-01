@@ -7,15 +7,15 @@
 | Module | Purpose |
 | --- | --- |
 | `AppFrame.Runner.HTTPServer.Core` | `Request`, `Response`, `Handler`, `Route`, `Server`, `FromRequest`, `FromRequestBody`, `FromRequestQuery`, and `serve` |
-| `AppFrame.Runner.HTTPServer.RouteExt` | `RouteExt S I` with explicit `beforeValidation`, `validate`, `afterValidation`, and `handle` stages |
+| `AppFrame.Runner.HTTPServer.RouteExt` | `RouteExt S I` with explicit lifecycle stages, `Query`/`Body` parameter wrappers, `ToRouteExt`, and `RouteExt.text`/`json`/`fromFn` builders |
 | `AppFrame.Runner.HTTPServer.Helpers` | `Request.header`, `Request.queryParams`, `Request.queryParam`, `Request.queryJson`, `Request.json`, `Response.text`, `Response.json`, and `Server` route helpers |
-| `AppFrame.Runner.HTTPServer.Json` | `withJsonBody`, `withValidatedJsonBody`, error responses (`400 invalid_json`, `422 validation_failed`), and default `FromRequestBody` / `FromRequestBodyUnvalidated` instances |
-| `AppFrame.Runner.HTTPServer.Query` | `FromQuery`, `withQueryInput`, `withValidatedQueryInput`, `400 invalid_query`, and default `FromRequestQuery` / `FromRequestQueryUnvalidated` instances |
+| `AppFrame.Runner.HTTPServer.Json` | `withJsonBody`, `withValidatedJsonBody`, error responses (`400 invalid_json`, `422 validation_failed`), and default `FromRequestBody` instance |
+| `AppFrame.Runner.HTTPServer.Query` | `FromQuery`, `withQueryInput`, `withValidatedQueryInput`, `400 invalid_query`, and default `FromRequestQuery` instance |
 | `AppFrame.Runner.HTTPServer.Attributes` | `@[http_route ...]`, `@[http_query_param ...]`, `@[http_body_param ...]`, and `registerRouteGuard` |
 
 ## Defining Routes with `@[http_route ...]`
 
-Annotate plain Lean functions with `@[http_route (json|text)? <method> "/path" (validate := true|false)?]`. The attribute generates:
+Annotate plain Lean functions with `@[http_route (json|text)? <method> "/path"]`. The attribute generates:
 - `<decl>.routeExt : ... → RouteExt S I`
 - `<decl>.handler : ... → Handler S`
 - `<decl>.route : ... → Route S`
@@ -45,7 +45,7 @@ def search (query : SearchQuery) : String :=
 ```
 
 ### Codecs and Validation
-- **`json` (default)**: Handlers return `α` or `IO α` with `[Lean.ToJson α]`. Parameters are extracted via `FromRequestBody` (or `FromRequestBodyUnvalidated` when `(validate := false)` is passed).
+- **`json` (default)**: Handlers return `α` or `IO α` with `[Lean.ToJson α]`. Parameters are extracted via `FromRequestBody`.
 - **`text`**: Handlers return `String` or `IO String`. Parameters are extracted via `FromRequest` unless overridden with `@[http_query_param ...]` or `@[http_body_param ...]`.
 - **Error responses**:
   - Invalid JSON body → `400` `{"error": "invalid_json", "message": "..."}`
@@ -53,10 +53,31 @@ def search (query : SearchQuery) : String :=
   - Failed `Common.Validation.Validatable` check → `422` `{"error": "validation_failed", "details": [...]}`
 
 ### Parameter Source Attributes
-- **`@[http_query_param <param>]`**: Extracts `<param>` from URL query parameters using `FromRequestQuery` (or `FromRequestQueryUnvalidated` when `(validate := false)`).
-- **`@[http_body_param <param>]`**: Explicitly marks `<param>` to be extracted from the JSON request body using `FromRequestBody` (or `FromRequestBodyUnvalidated`). Useful for symmetry when mixing query and body parameters, or for decoding a JSON body in a `text` route.
+- **`@[http_query_param <param>]`**: Extracts `<param>` from URL query parameters using `FromRequestQuery`.
+- **`@[http_body_param <param>]`**: Explicitly marks `<param>` to be extracted from the request body using `FromRequestBody` (JSON by default). Useful for symmetry when mixing query and body parameters, or for decoding a request body in a `text` route.
 
 Both attributes can appear before or after `@[http_route ...]`.
+
+## Building `RouteExt` Without Attributes
+
+`HTTPServer.RouteExt` provides plain-Lean builders powered by the `ToRouteExt` typeclass (which `@[http_route ...]` also delegates to under the hood):
+
+- `RouteExt.text method path f` — plain-text response (`String` or `IO String`), extracting parameters via `FromRequest`.
+- `RouteExt.json method path f` — JSON response (`α` or `IO α` with `[Lean.ToJson α]`), extracting parameters via `FromRequestBody`.
+- `HTTPServer.Query α` / `HTTPServer.Body α` — parameter wrapper types to extract from query parameters or request body without attributes (unwrapped automatically in `RouteExt S I`, so `I` contains `α` directly).
+
+```lean
+let searchRoute := HTTPServer.RouteExt.json "GET" "/search"
+  (fun (q : HTTPServer.Query SearchQuery) => s!"Searching for {q.val.q}")
+
+let createRoute := HTTPServer.RouteExt.json "POST" "/create-something" createSomething
+  |>.withAfterValidation fun _ _ input => ...
+
+let server := HTTPServer.Server.new
+  |>.addRouteExt (HTTPServer.RouteExt.text "GET" "/hello-world" helloWorld)
+  |>.addRouteExt createRoute
+  |>.addRouteExt searchRoute
+```
 
 ## Extraction Typeclasses (`HTTPServer.Core`)
 
@@ -69,9 +90,9 @@ withExtracted : S → Request → (α → IO Response) → IO Response
 1. **`FromRequest S α`**:
    - Built-in instances for `Request` (passes the raw incoming request) and any `[State.WithState S α]` (e.g., `SQLx.Pool`, `SQLx.TxNestable`, or app config fields).
    - Both `FromRequestBody` and `FromRequestQuery` have default (`priority := default`) instances delegating to `FromRequest`, so `Request` and `State.WithState` dependencies work in every route regardless of codec.
-2. **`FromRequestBody S α`** (and `FromRequestBodyUnvalidated S α`):
+2. **`FromRequestBody S α`**:
    - Default (`priority := low`) instance in `HTTPServer.Json` decodes `req.body` with `Lean.FromJson α` and validates with `Common.Validation.Validatable α`.
-3. **`FromRequestQuery S α`** (and `FromRequestQueryUnvalidated S α`):
+3. **`FromRequestQuery S α`**:
    - Default (`priority := low`) instance in `HTTPServer.Query` decodes `req.queryParams` with `FromQuery α` and validates with `Common.Validation.Validatable α`.
    - `FromQuery α` itself has a `(priority := low)` instance from `Lean.FromJson α` that maps each `(k, v)` query pair to `(k, Lean.Json.str v)`.
 

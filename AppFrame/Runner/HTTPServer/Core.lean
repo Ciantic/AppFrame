@@ -33,32 +33,18 @@ public instance {S : Type} : FromRequest S Request where
 public instance (priority := low) {S α : Type} [State.WithState S α] : FromRequest S α where
   withExtracted s _ k := State.WithState.withState s k
 
-/-- Typeclass for scoped extraction of a request body handler parameter `α` (validated by default). -/
+/-- Typeclass for scoped extraction of a request body handler parameter `α`. -/
 public class FromRequestBody (S : Type) (α : Type) where
   withExtracted : S → Request → (α → IO Response) → IO Response
 
 public instance (priority := default) {S α : Type} [FromRequest S α] : FromRequestBody S α where
   withExtracted := FromRequest.withExtracted
 
-/-- Typeclass for scoped extraction of a request body handler parameter `α` when `(validate := false)`. -/
-public class FromRequestBodyUnvalidated (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
-
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromRequestBodyUnvalidated S α where
-  withExtracted := FromRequest.withExtracted
-
-/-- Typeclass for scoped extraction of a query-parameter handler parameter `α` (validated by default). -/
+/-- Typeclass for scoped extraction of a query-parameter handler parameter `α`. -/
 public class FromRequestQuery (S : Type) (α : Type) where
   withExtracted : S → Request → (α → IO Response) → IO Response
 
 public instance (priority := default) {S α : Type} [FromRequest S α] : FromRequestQuery S α where
-  withExtracted := FromRequest.withExtracted
-
-/-- Typeclass for scoped extraction of a query-parameter handler parameter `α` when `(validate := false)`. -/
-public class FromRequestQueryUnvalidated (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
-
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromRequestQueryUnvalidated S α where
   withExtracted := FromRequest.withExtracted
 
 /-- A route handler producing an HTTP `Response` in `IO`. -/

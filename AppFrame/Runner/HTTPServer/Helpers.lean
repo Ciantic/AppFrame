@@ -72,6 +72,18 @@ public def Response.json [Lean.ToJson α] (payload : α) (status : UInt16 := 200
     headers := #[("content-type", "application/json")]
     body := (Lean.toJson payload).compress }
 
+public instance : IntoResponse TextMode String where
+  intoResponse s := pure (Response.text s)
+
+public instance : IntoResponse TextMode (IO String) where
+  intoResponse act := do pure (Response.text (← act))
+
+public instance {α : Type} [Lean.ToJson α] : IntoResponse JsonMode (IO α) where
+  intoResponse act := do pure (Response.json (← act))
+
+public instance (priority := low) {α : Type} [Lean.ToJson α] : IntoResponse JsonMode α where
+  intoResponse val := pure (Response.json val)
+
 /-- Append a header to a `Response`. -/
 public def Response.withHeader (res : Response) (name value : String) : Response :=
   { res with headers := res.headers.push (name, value) }

@@ -150,21 +150,6 @@ public instance {S α : Type} {perm : UserService.Permission}
         else
           pure forbiddenResponse
 
-public instance {S α : Type} {perm : UserService.Permission}
-    [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
-    [Lean.FromJson α] :
-    HTTPServer.FromRequestBodyUnvalidated S (TenantAuthorized perm α) where
-  withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | none => pure unauthorizedResponse
-    | some principal =>
-      HTTPServer.withJsonBody req fun (val : α) => do
-        let allowed ← checkTenantPermissions state principal (HasTenants.tenantIds val) [perm]
-        if allowed then
-          k { principal, value := val }
-        else
-          pure forbiddenResponse
-
 /-- Extractor for a JSON request body `α` authorized against all `perms` globally or in every tenant of `α`. -/
 public structure TenantAuthorizedAll (perms : List UserService.Permission) (α : Type) where
   principal : Principal
@@ -180,21 +165,6 @@ public instance {S α : Type} {perms : List UserService.Permission}
     | none => pure unauthorizedResponse
     | some principal =>
       HTTPServer.withValidatedJsonBody req fun (val : α) => do
-        let allowed ← checkTenantPermissions state principal (HasTenants.tenantIds val) perms
-        if allowed then
-          k { principal, value := val }
-        else
-          pure forbiddenResponse
-
-public instance {S α : Type} {perms : List UserService.Permission}
-    [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
-    [Lean.FromJson α] :
-    HTTPServer.FromRequestBodyUnvalidated S (TenantAuthorizedAll perms α) where
-  withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | none => pure unauthorizedResponse
-    | some principal =>
-      HTTPServer.withJsonBody req fun (val : α) => do
         let allowed ← checkTenantPermissions state principal (HasTenants.tenantIds val) perms
         if allowed then
           k { principal, value := val }

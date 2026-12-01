@@ -41,7 +41,4 @@ public instance (priority := low) {S α : Type} [FromQuery α] [Common.Validatio
     FromRequestQuery S α where
   withExtracted _ req k := withValidatedQueryInput req k
 
-public instance (priority := low) {S α : Type} [FromQuery α] : FromRequestQueryUnvalidated S α where
-  withExtracted _ req k := withQueryInput req k
-
 end HTTPServer

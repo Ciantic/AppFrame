@@ -47,7 +47,4 @@ public instance (priority := low) {S α : Type} [Lean.FromJson α] [Common.Valid
     FromRequestBody S α where
   withExtracted _ req k := withValidatedJsonBody req k
 
-public instance (priority := low) {S α : Type} [Lean.FromJson α] : FromRequestBodyUnvalidated S α where
-  withExtracted _ req k := withJsonBody req k
-
 end HTTPServer

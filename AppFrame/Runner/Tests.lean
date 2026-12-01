@@ -38,10 +38,6 @@ private instance : Common.Validation.Validatable TestCreateInput where
       <$> Common.Validation.field "id" (Common.Validation.nonEmpty x.id)
       <*> Common.Validation.field "content" (Common.Validation.trimmedNonEmpty x.content)
 
-private structure TestUnvalidatedInput where
-  note : String
-  deriving Lean.FromJson
-
 private structure TestCreateOutput where
   id : String
   content : String
@@ -95,10 +91,6 @@ private def testJsonInput (input : TestCreateInput) (pool : SQLx.Pool) : IO Test
     | none => throw <| IO.userError "FAIL [testJsonInput]: missing schema"
   pure { id := input.id, content := input.content, schema }
 
-@[http_route post "/test-json-unvalidated" (validate := false)]
-private def testJsonUnvalidated (input : TestUnvalidatedInput) : String :=
-  s!"unvalidated:{input.note}"
-
 private structure TestQueryInput where
   q : String
   tag : Option String := none
@@ -120,9 +112,9 @@ private structure TestQueryAndBodyOutput where
 private def testQueryInput (query : TestQueryInput) : String :=
   s!"query:{query.q}:{query.tag.getD ""}"
 
-@[http_query_param query, http_route get "/test-query-unvalidated" (validate := false)]
-private def testQueryUnvalidated (query : TestQueryInput) : String :=
-  s!"query-unval:{query.q}"
+@[http_query_param query, http_route get "/test-query-reversed"]
+private def testQueryReversed (query : TestQueryInput) : String :=
+  s!"query-rev:{query.q}"
 
 @[http_route post "/test-query-and-body", http_query_param query, http_body_param body]
 private def testQueryAndBody (query : TestQueryInput) (body : TestCreateInput)
@@ -502,23 +494,6 @@ public def main : IO Unit := do
         if details[0]!.field != some "id" || details[1]!.field != some "content" then
           throw <| IO.userError s!"FAIL [http json validation 422]: unexpected error fields {repr details}"
 
-    -- http_route (validate := false) opt-out
-    let jsonUnvalRoute : HTTPServer.Route TestAppState := testJsonUnvalidated.route
-    let unvalOkRes ← jsonUnvalRoute.handler appState {
-      method := "POST"
-      path := "/test-json-unvalidated"
-      body := "{\"note\": \"\"}"
-    }
-    if unvalOkRes.status != 200 || unvalOkRes.body != "\"unvalidated:\"" then
-      throw <| IO.userError s!"FAIL [http json unvalidated ok]: unexpected {repr unvalOkRes}"
-    let unvalBadRes ← jsonUnvalRoute.handler appState {
-      method := "POST"
-      path := "/test-json-unvalidated"
-      body := "{bad"
-    }
-    if unvalBadRes.status != 400 then
-      throw <| IO.userError s!"FAIL [http json unvalidated 400]: expected 400, got {unvalBadRes.status}"
-
     -- Direct RouteExt lifecycle stages (beforeValidation -> validate -> afterValidation -> handle)
     let routeExt : HTTPServer.RouteExt TestAppState TestCreateInput := {
       method := "POST"
@@ -601,15 +576,15 @@ public def main : IO Unit := do
     | .ok j =>
       expectField "http query validation 422" j "error" (Lean.Json.str "validation_failed")
 
-    -- Reversed attribute order + (validate := false)
-    let queryUnvalRoute : HTTPServer.Route TestAppState := testQueryUnvalidated.route
-    let queryUnvalRes ← queryUnvalRoute.handler appState {
+    -- Reversed attribute order
+    let queryRevRoute : HTTPServer.Route TestAppState := testQueryReversed.route
+    let queryRevRes ← queryRevRoute.handler appState {
       method := "GET"
-      path := "/test-query-unvalidated"
-      query := "q="
+      path := "/test-query-reversed"
+      query := "q=ok"
     }
-    if queryUnvalRes.status != 200 || queryUnvalRes.body != "\"query-unval:\"" then
-      throw <| IO.userError s!"FAIL [http query unvalidated]: {repr queryUnvalRes}"
+    if queryRevRes.status != 200 || queryRevRes.body != "\"query-rev:ok\"" then
+      throw <| IO.userError s!"FAIL [http query reversed]: {repr queryRevRes}"
 
     -- Mixing http_query_param + http_body_param + DI
     let queryAndBodyRoute : HTTPServer.Route TestAppState := testQueryAndBody.route
@@ -637,6 +612,48 @@ public def main : IO Unit := do
     }
     if textBodyRes.status != 200 || textBodyRes.body != "text-body:t1:hello" then
       throw <| IO.userError s!"FAIL [http text body]: {repr textBodyRes}"
+
+    -- Non-attribute RouteExt.text / RouteExt.json builders
+    let plainTextExt : HTTPServer.RouteExt TestAppState Unit :=
+      HTTPServer.RouteExt.text "GET" "/plain-text" ("plain-ok" : String)
+    let plainTextRes ← plainTextExt.toHandler appState { method := "GET", path := "/plain-text" }
+    if plainTextRes.status != 200 || plainTextRes.body != "plain-ok" then
+      throw <| IO.userError s!"FAIL [RouteExt.text 0-arg]: {repr plainTextRes}"
+
+    let plainJsonExt : HTTPServer.RouteExt TestAppState TestCreateInput :=
+      HTTPServer.RouteExt.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
+        |>.withAfterValidation fun _ _ input =>
+          if input.id == "denied" then
+            pure (some (HTTPServer.Response.text "denied" (status := 403)))
+          else
+            pure none
+    let plainJsonDenied ← plainJsonExt.toHandler appState {
+      method := "POST"
+      path := "/plain-json"
+      body := "{\"id\":\"denied\",\"content\":\"x\"}"
+    }
+    if plainJsonDenied.status != 403 || plainJsonDenied.body != "denied" then
+      throw <| IO.userError s!"FAIL [RouteExt.json afterValidation]: {repr plainJsonDenied}"
+    let plainJsonOk ← plainJsonExt.toHandler appState {
+      method := "POST"
+      path := "/plain-json"
+      body := "{\"id\":\"p1\",\"content\":\"x\"}"
+    }
+    if plainJsonOk.status != 200 || plainJsonOk.body != "\"plain:p1\"" then
+      throw <| IO.userError s!"FAIL [RouteExt.json ok]: {repr plainJsonOk}"
+
+    let plainQueryBodyExt : HTTPServer.RouteExt TestAppState (TestQueryInput × TestCreateInput) :=
+      HTTPServer.RouteExt.json "POST" "/plain-qb"
+        (fun (q : HTTPServer.Query TestQueryInput) (b : HTTPServer.Body TestCreateInput) =>
+          s!"{q.val.q}:{b.val.id}")
+    let plainQbRes ← plainQueryBodyExt.toHandler appState {
+      method := "POST"
+      path := "/plain-qb"
+      query := "q=hello"
+      body := "{\"id\":\"b2\",\"content\":\"ok\"}"
+    }
+    if plainQbRes.status != 200 || plainQbRes.body != "\"hello:b2\"" then
+      throw <| IO.userError s!"FAIL [RouteExt.json Query+Body]: {repr plainQbRes}"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start

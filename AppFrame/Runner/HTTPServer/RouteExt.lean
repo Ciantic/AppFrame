@@ -51,4 +51,108 @@ public def RouteExt.toHandler {S I : Type} (route : RouteExt S I) : Handler S :=
 public def RouteExt.toRoute {S I : Type} (route : RouteExt S I) : Route S :=
   { method := route.method, path := route.path, handler := route.toHandler }
 
+/-- Marker wrapper for extracting a handler parameter from URL query parameters. -/
+public structure Query (α : Type) where
+  val : α
+  deriving Repr, BEq
+
+/-- Marker wrapper for explicitly extracting a handler parameter from the request body. -/
+public structure Body (α : Type) where
+  val : α
+  deriving Repr, BEq
+
+/-- Route mode for plain-text responses (`FromRequest` default parameter extraction). -/
+public structure TextMode
+
+/-- Route mode for JSON responses (`FromRequestBody` default parameter extraction). -/
+public structure JsonMode
+
+/-- Typeclass converting a handler return value `R` into `IO Response` for a given route `Mode`. -/
+public class IntoResponse (Mode : Type) (R : Type) where
+  intoResponse : R → IO Response
+
+/-- Typeclass extracting a single handler parameter of type `P` under `Mode`, exposing the
+unwrapped value type `V` in `RouteExt S I` and reconstructing `P` via `toParam`. -/
+public class ExtractParam (Mode : Type) (S : Type) (P : Type) (V : outParam Type) where
+  withExtracted : S → Request → (V → IO Response) → IO Response
+  toParam : V → P
+
+public instance {S α : Type} [FromRequestQuery S α] :
+    ExtractParam TextMode S (Query α) α where
+  withExtracted := FromRequestQuery.withExtracted
+  toParam := Query.mk
+
+public instance {S α : Type} [FromRequestQuery S α] :
+    ExtractParam JsonMode S (Query α) α where
+  withExtracted := FromRequestQuery.withExtracted
+  toParam := Query.mk
+
+public instance {S α : Type} [FromRequestBody S α] :
+    ExtractParam TextMode S (Body α) α where
+  withExtracted := FromRequestBody.withExtracted
+  toParam := Body.mk
+
+public instance {S α : Type} [FromRequestBody S α] :
+    ExtractParam JsonMode S (Body α) α where
+  withExtracted := FromRequestBody.withExtracted
+  toParam := Body.mk
+
+public instance (priority := low) {S α : Type} [FromRequest S α] :
+    ExtractParam TextMode S α α where
+  withExtracted := FromRequest.withExtracted
+  toParam := id
+
+public instance (priority := low) {S α : Type} [FromRequestBody S α] :
+    ExtractParam JsonMode S α α where
+  withExtracted := FromRequestBody.withExtracted
+  toParam := id
+
+/-- Recursive typeclass turning a plain Lean function `F` (with 0 or more non-dependent
+parameters) into the `validate` and `handle` stages of a `RouteExt S I`. -/
+public class ToRouteExt (Mode : Type) (S : Type) (F : Type) (I : outParam Type) where
+  validate : S → Request → (I → IO Response) → IO Response
+  handle : F → S → Request → I → IO Response
+
+public instance (priority := high) {Mode S A B Rest V I : Type}
+    [ExtractParam Mode S A V] [ToRouteExt Mode S (B → Rest) I] :
+    ToRouteExt Mode S (A → B → Rest) (V × I) where
+  validate state req k :=
+    ExtractParam.withExtracted (Mode := Mode) (P := A) state req fun v =>
+      ToRouteExt.validate (Mode := Mode) (F := B → Rest) state req fun rest =>
+        k (v, rest)
+  handle f state req := fun (v, rest) =>
+    ToRouteExt.handle (Mode := Mode) (f (ExtractParam.toParam (Mode := Mode) (S := S) v)) state req rest
+
+public instance {Mode S A R V : Type}
+    [ExtractParam Mode S A V] [IntoResponse Mode R] :
+    ToRouteExt Mode S (A → R) V where
+  validate state req k :=
+    ExtractParam.withExtracted (Mode := Mode) (P := A) state req k
+  handle f _ _ v :=
+    IntoResponse.intoResponse (Mode := Mode) (f (ExtractParam.toParam (Mode := Mode) (S := S) v))
+
+public instance (priority := low) {Mode S R : Type}
+    [IntoResponse Mode R] :
+    ToRouteExt Mode S R Unit where
+  validate _ _ k := k ()
+  handle r _ _ _ := IntoResponse.intoResponse (Mode := Mode) r
+
+/-- Build a `RouteExt S I` from a plain Lean function `f : F` under `Mode`. -/
+public def RouteExt.fromFn (Mode : Type) {S F I : Type} [ToRouteExt Mode S F I]
+    (method path : String) (f : F) : RouteExt S I :=
+  { method
+    path
+    validate := ToRouteExt.validate (Mode := Mode) (F := F)
+    handle := ToRouteExt.handle (Mode := Mode) f }
+
+/-- Build a plain-text `RouteExt S I` from a function returning `String` or `IO String`. -/
+public def RouteExt.text {S F I : Type} [ToRouteExt TextMode S F I]
+    (method path : String) (f : F) : RouteExt S I :=
+  RouteExt.fromFn TextMode method path f
+
+/-- Build a JSON `RouteExt S I` from a function returning `α` or `IO α`. -/
+public def RouteExt.json {S F I : Type} [ToRouteExt JsonMode S F I]
+    (method path : String) (f : F) : RouteExt S I :=
+  RouteExt.fromFn JsonMode method path f
+
 end HTTPServer
