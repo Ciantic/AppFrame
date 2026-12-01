@@ -23,10 +23,14 @@ private instance : Common.Validation.Validatable FooInput where
     FooInput.mk x.tenantId
       <$> Common.Validation.field "message" (Common.Validation.trimmedNonEmpty x.message)
 
-private structure FooResponse where
+private structure MeResponse where
   userId : String
   userName : Option String
   detail : String
+  deriving Lean.ToJson
+
+private structure FooResponse where
+  foo : String
   deriving Lean.ToJson
 
 -- 1. Unprotected endpoint: no permission parameter, no auth check.
@@ -36,24 +40,20 @@ private def health : String :=
 
 -- 2. Authenticated-only endpoint: requires a valid Principal (401 if unauthenticated).
 @[http_route get "/me"]
-private def me (principal : UserService.Permissions.Principal) : FooResponse :=
+private def me (principal : UserService.Permissions.Principal) : MeResponse :=
   { userId := principal.userId.value.value
     userName := principal.userName
     detail := s!"global permissions: {principal.permissions.toList}" }
 
 -- 3. Global permission endpoint: requires `foo:bar` on the Principal itself (401 or 403).
 @[http_route get "/foo-global", global_permission foo:bar]
-private def fooGlobal (principal : UserService.Permissions.Principal) : FooResponse :=
-  { userId := principal.userId.value.value
-    userName := principal.userName
-    detail := "authorized via global foo:bar" }
+private def fooGlobal  : FooResponse  :=
+  { foo := "You have global foo:bar permission." }
 
 -- 4. Tenant-scoped permission endpoint: satisfied by global `foo:bar` OR membership `foo:bar` for `input.tenantId`.
 @[http_route post "/foo-tenant", tenant_permission foo:bar]
-private def fooTenant (input : FooInput) (principal : UserService.Permissions.Principal) : FooResponse :=
-  { userId := principal.userId.value.value
-    userName := principal.userName
-    detail := s!"tenant={input.tenantId.value.value}, message={input.message}" }
+private def fooTenant (input : FooInput) : FooResponse :=
+  { foo := s!"You have foo:bar permission in tenant {input.tenantId.value.value}. Message: {input.message}" }
 
 -- 5. Plain handler wrapped at registration time with `UserService.Permissions.requirePermRoute "foo:bar"`.
 @[http_route text get "/foo-wrapped"]
