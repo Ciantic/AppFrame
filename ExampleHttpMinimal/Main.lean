@@ -15,6 +15,11 @@ structure CreateInput where
   content : String
   deriving Lean.FromJson, Common.Validation.ValidateFields
 
+structure SomethingInput where
+  something : String
+  another : Option String := none
+  deriving Lean.FromJson, Common.Validation.ValidateFields
+
 @[http_route text get "/hello-world"]
 def helloWorld : String :=
   "Hello, world!"
@@ -28,15 +33,21 @@ def somethingElse (req : HTTPServer.Request) : HelloInfo :=
   let userAgent := req.header "user-agent" |>.getD "unknown"
   HelloInfo.mk "Something else" req.method req.path userAgent
 
+@[http_route get "/something-from-query", http_query_param something]
+def exampleOfQueryInput (something : SomethingInput) : String :=
+  "Got something: " ++ something.something ++ " (another: " ++ something.another.getD "none" ++ ")"
+
 public def main : IO Unit := do
   let addr := "127.0.0.1:3000"
   IO.println s!"Listening on:"
   IO.println s!"http://{addr}/hello-world"
   IO.println s!"http://{addr}/something-else"
   IO.println s!"curl --json '\{ \"id\": \"1\", \"content\": \"test\" }' \"http://{addr}/create-something\""
+  IO.println s!"http://{addr}/something-from-query?something=hello"
   let server := HTTPServer.Server.new
     |>.addRoute helloWorld.route
     |>.addRoute somethingElse.route
     |>.addRoute createSomething.route
+    |>.addRoute exampleOfQueryInput.route
     |>.getPure "/pure" (fun req => HTTPServer.Response.text s!"Pure response for {req.path}")
   server.serve addr

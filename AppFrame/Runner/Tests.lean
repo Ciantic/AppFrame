@@ -99,6 +99,47 @@ private def testJsonInput (input : TestCreateInput) (pool : SQLx.Pool) : IO Test
 private def testJsonUnvalidated (input : TestUnvalidatedInput) : String :=
   s!"unvalidated:{input.note}"
 
+private structure TestQueryInput where
+  q : String
+  tag : Option String := none
+  deriving Lean.FromJson
+
+private instance : Common.Validation.Validatable TestQueryInput where
+  validate x :=
+    TestQueryInput.mk
+      <$> Common.Validation.field "q" (Common.Validation.trimmedNonEmpty x.q)
+      <*> pure x.tag
+
+private structure TestQueryAndBodyOutput where
+  q : String
+  id : String
+  schema : String
+  deriving Lean.ToJson
+
+@[http_route get "/test-query-input", http_query_param query]
+private def testQueryInput (query : TestQueryInput) : String :=
+  s!"query:{query.q}:{query.tag.getD ""}"
+
+@[http_query_param query, http_route get "/test-query-unvalidated" (validate := false)]
+private def testQueryUnvalidated (query : TestQueryInput) : String :=
+  s!"query-unval:{query.q}"
+
+@[http_route post "/test-query-and-body", http_query_param query, http_body_param body]
+private def testQueryAndBody (query : TestQueryInput) (body : TestCreateInput)
+    (pool : SQLx.Pool) : IO TestQueryAndBodyOutput := do
+  let raw ← pool.query "SELECT current_schema()::text AS schema"
+  let rows ← match Lean.Json.parse raw with
+    | .ok (.arr rs) => pure rs
+    | _ => throw <| IO.userError "FAIL [testQueryAndBody]: invalid JSON"
+  let schema ← match rows[0]?.bind (fun r => (r.getObjValAs? String "schema").toOption) with
+    | some s => pure s
+    | none => throw <| IO.userError "FAIL [testQueryAndBody]: missing schema"
+  pure { q := query.q, id := body.id, schema }
+
+@[http_route text post "/test-text-body", http_body_param input]
+private def testTextBody (input : TestCreateInput) : String :=
+  s!"text-body:{input.id}:{input.content}"
+
 private def parseRows (label : String) (jsonStr : String) : IO (Array Lean.Json) := do
   match Lean.Json.parse jsonStr with
   | .error err =>
@@ -508,6 +549,94 @@ public def main : IO Unit := do
     let trOk ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"ok-1\",\"content\":\"x\"}" }
     if trOk.status != 200 || trOk.body != "ok:runner-di:ok-1" then
       throw <| IO.userError s!"FAIL [RouteExt handle]: {repr trOk}"
+
+    -- Request.queryParams / Request.queryParam URL decoding
+    let qReq : HTTPServer.Request := {
+      method := "GET"
+      path := "/q"
+      query := "a=hello+world&b=foo%20bar%3Dbaz&utf8=%C3%A4"
+    }
+    if qReq.queryParam "a" != some "hello world" then
+      throw <| IO.userError s!"FAIL [queryParam a]: {repr (qReq.queryParam "a")}"
+    if qReq.queryParam "b" != some "foo bar=baz" then
+      throw <| IO.userError s!"FAIL [queryParam b]: {repr (qReq.queryParam "b")}"
+    if qReq.queryParam "utf8" != some "ä" then
+      throw <| IO.userError s!"FAIL [queryParam utf8]: {repr (qReq.queryParam "utf8")}"
+    if qReq.queryParam "missing" != none then
+      throw <| IO.userError s!"FAIL [queryParam missing]: {repr (qReq.queryParam "missing")}"
+
+    -- @[http_query_param] typed extraction + validation
+    let queryRoute : HTTPServer.Route TestAppState := testQueryInput.route
+    let queryOkRes ← queryRoute.handler appState {
+      method := "GET"
+      path := "/test-query-input"
+      query := "q=hello+lean&tag=v1"
+    }
+    if queryOkRes.status != 200 || queryOkRes.body != "\"query:hello lean:v1\"" then
+      throw <| IO.userError s!"FAIL [http query ok]: {repr queryOkRes}"
+
+    let queryMissingRes ← queryRoute.handler appState {
+      method := "GET"
+      path := "/test-query-input"
+      query := ""
+    }
+    if queryMissingRes.status != 400 then
+      throw <| IO.userError s!"FAIL [http query missing 400]: expected 400, got {queryMissingRes.status}"
+    match Lean.Json.parse queryMissingRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http query missing 400]: invalid JSON '{queryMissingRes.body}': {err}"
+    | .ok j =>
+      expectField "http query missing 400" j "error" (Lean.Json.str "invalid_query")
+
+    let queryValErrRes ← queryRoute.handler appState {
+      method := "GET"
+      path := "/test-query-input"
+      query := "q=%20%20"
+    }
+    if queryValErrRes.status != 422 then
+      throw <| IO.userError s!"FAIL [http query validation 422]: expected 422, got {queryValErrRes.status}"
+    match Lean.Json.parse queryValErrRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http query validation 422]: invalid JSON '{queryValErrRes.body}': {err}"
+    | .ok j =>
+      expectField "http query validation 422" j "error" (Lean.Json.str "validation_failed")
+
+    -- Reversed attribute order + (validate := false)
+    let queryUnvalRoute : HTTPServer.Route TestAppState := testQueryUnvalidated.route
+    let queryUnvalRes ← queryUnvalRoute.handler appState {
+      method := "GET"
+      path := "/test-query-unvalidated"
+      query := "q="
+    }
+    if queryUnvalRes.status != 200 || queryUnvalRes.body != "\"query-unval:\"" then
+      throw <| IO.userError s!"FAIL [http query unvalidated]: {repr queryUnvalRes}"
+
+    -- Mixing http_query_param + http_body_param + DI
+    let queryAndBodyRoute : HTTPServer.Route TestAppState := testQueryAndBody.route
+    let qbRes ← queryAndBodyRoute.handler appState {
+      method := "POST"
+      path := "/test-query-and-body"
+      query := "q=search"
+      body := "{\"id\":\"b1\",\"content\":\"ok\"}"
+    }
+    if qbRes.status != 200 then
+      throw <| IO.userError s!"FAIL [http query+body]: expected 200, got {qbRes.status}: {qbRes.body}"
+    match Lean.Json.parse qbRes.body with
+    | .error err =>
+      throw <| IO.userError s!"FAIL [http query+body]: invalid JSON '{qbRes.body}': {err}"
+    | .ok j =>
+      expectField "http query+body" j "q" (Lean.Json.str "search")
+      expectField "http query+body" j "id" (Lean.Json.str "b1")
+
+    -- http_body_param on a `text` route
+    let textBodyRoute : HTTPServer.Route TestAppState := testTextBody.route
+    let textBodyRes ← textBodyRoute.handler appState {
+      method := "POST"
+      path := "/test-text-body"
+      body := "{\"id\":\"t1\",\"content\":\"hello\"}"
+    }
+    if textBodyRes.status != 200 || textBodyRes.body != "text-body:t1:hello" then
+      throw <| IO.userError s!"FAIL [http text body]: {repr textBodyRes}"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start

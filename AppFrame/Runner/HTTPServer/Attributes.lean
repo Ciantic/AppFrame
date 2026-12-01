@@ -5,6 +5,7 @@ public import AppFrame.Runner.HTTPServer.Core
 public import AppFrame.Runner.HTTPServer.RouteExt
 public import AppFrame.Runner.HTTPServer.Helpers
 public import AppFrame.Runner.HTTPServer.Json
+public import AppFrame.Runner.HTTPServer.Query
 
 namespace HTTPServer
 
@@ -21,6 +22,14 @@ public def bindExtractJson {S α : Type} [FromJsonRequest S α] (state : S) (req
 public def bindExtractJsonUnvalidated {S α : Type} [FromJsonRequestUnvalidated S α] (state : S)
     (req : Request) (k : α → IO Response) : IO Response :=
   FromJsonRequestUnvalidated.withExtracted state req k
+
+public def bindExtractQuery {S α : Type} [FromQueryRequest S α] (state : S) (req : Request)
+    (k : α → IO Response) : IO Response :=
+  FromQueryRequest.withExtracted state req k
+
+public def bindExtractQueryUnvalidated {S α : Type} [FromQueryRequestUnvalidated S α] (state : S)
+    (req : Request) (k : α → IO Response) : IO Response :=
+  FromQueryRequestUnvalidated.withExtracted state req k
 
 public def pureText (s : String) : IO Response :=
   pure (Response.text s)
@@ -67,6 +76,35 @@ public abbrev RouteGuard :=
 private initialize routeGuardExt : Lean.EnvExtension (Lean.NameMap (Array RouteGuard)) ←
   Lean.registerEnvExtension (pure {})
 
+private inductive ParamSource where
+  | query
+  | body
+  deriving BEq, Inhabited
+
+private initialize paramSourceExt : Lean.EnvExtension (Lean.NameMap (Lean.NameMap ParamSource)) ←
+  Lean.registerEnvExtension (pure {})
+
+private def registerParamSource (decl : Lean.Name) (attrName : String)
+    (paramName : Lean.Name) (source : ParamSource) : Lean.CoreM Unit := do
+  let info ← Lean.getConstInfo decl
+  let hasParam ← Lean.Meta.MetaM.run' do
+    Lean.Meta.forallTelescope info.type fun xs _ => do
+      for x in xs do
+        if (← x.fvarId!.getUserName) == paramName then
+          return true
+      return false
+  if !hasParam then
+    throwError "@[{attrName}] unknown parameter `{paramName}` on `{decl}`"
+  let env ← Lean.getEnv
+  let declMap := (paramSourceExt.getState env).find? decl |>.getD {}
+  if let some existing := declMap.find? paramName then
+    if existing != source then
+      throwError "@[{attrName}] conflicting source for parameter `{paramName}` on `{decl}`"
+  Lean.modifyEnv fun env =>
+    paramSourceExt.modifyState env fun m =>
+      let existing := m.find? decl |>.getD {}
+      m.insert decl (existing.insert paramName source)
+
 /-- Register a compile-time `RouteGuard` for `decl`, executed when `@[http_route]` elaborates `decl.routeExt`. -/
 public def registerRouteGuard (decl : Lean.Name) (guard : RouteGuard) : Lean.CoreM Unit :=
   Lean.modifyEnv fun env =>
@@ -95,13 +133,14 @@ private def isIOType (ty : Lean.Expr) : Lean.MetaM Bool := do
   Lean.Meta.isDefEq ty (Lean.mkApp (Lean.mkConst ``IO) inner)
 
 private partial def withExtractorInstances
-    (extractClass : Lean.Name) (sFVar : Lean.Expr) (argTys : Array Lean.Expr) (idx : Nat)
+    (extractClasses : Array Lean.Name) (sFVar : Lean.Expr) (argTys : Array Lean.Expr) (idx : Nat)
     (insts : Array Lean.Expr) (k : Array Lean.Expr → Lean.MetaM α) : Lean.MetaM α := do
   if h : idx < argTys.size then
     let argTy := argTys[idx]
+    let extractClass := extractClasses[idx]!
     let instTy := Lean.mkApp2 (Lean.mkConst extractClass) sFVar argTy
     Lean.Meta.withLocalDecl (Lean.Name.appendIndexAfter `inst idx) .instImplicit instTy fun instFVar =>
-      withExtractorInstances extractClass sFVar argTys (idx + 1) (insts.push instFVar) k
+      withExtractorInstances extractClasses sFVar argTys (idx + 1) (insts.push instFVar) k
   else
     k insts
 
@@ -142,15 +181,19 @@ private def mkProjections (inputFVar : Lean.Expr) (n : Nat) : Lean.MetaM (Array 
     return out
 
 private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : String)
-    (extractClass : Lean.Name) (bindFn : Lean.Name)
+    (defaultExtractClass : Lean.Name) (defaultBindFn : Lean.Name) (shouldValidate : Bool)
     (wrapReturn : Lean.Expr → Lean.Expr → Lean.MetaM Lean.Expr) : Lean.CoreM Unit := do
   let info ← Lean.getConstInfo decl
-  let guards := (routeGuardExt.getState (← Lean.getEnv)).find? decl |>.getD #[]
+  let env ← Lean.getEnv
+  let guards := (routeGuardExt.getState env).find? decl |>.getD #[]
+  let paramSources := (paramSourceExt.getState env).find? decl |>.getD {}
   let (ty, val) ← Lean.Meta.MetaM.run' do
     let fnExpr := Lean.mkConst decl (info.levelParams.map Lean.Level.param)
     Lean.Meta.withLocalDecl `S .implicit (Lean.mkSort 1) fun sFVar => do
       Lean.Meta.forallTelescope info.type fun xs retType => do
         let mut argTys : Array Lean.Expr := #[]
+        let mut extractClasses : Array Lean.Name := #[]
+        let mut bindFns : Array Lean.Name := #[]
         for i in [:xs.size] do
           let argTy ← Lean.Meta.inferType xs[i]!
           for j in [:i] do
@@ -159,13 +202,24 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
           if retType.containsFVar xs[i]!.fvarId! then
             throwError "@[{attrName}] does not support dependent return types"
           argTys := argTys.push argTy
+          let paramName ← xs[i]!.fvarId!.getUserName
+          let (cls, fn) := match paramSources.find? paramName with
+            | some .query =>
+              if shouldValidate then (``FromQueryRequest, ``Internal.bindExtractQuery)
+              else (``FromQueryRequestUnvalidated, ``Internal.bindExtractQueryUnvalidated)
+            | some .body =>
+              if shouldValidate then (``FromJsonRequest, ``Internal.bindExtractJson)
+              else (``FromJsonRequestUnvalidated, ``Internal.bindExtractJsonUnvalidated)
+            | none => (defaultExtractClass, defaultBindFn)
+          extractClasses := extractClasses.push cls
+          bindFns := bindFns.push fn
         let inputTy ← buildInputType argTys
         let ioRespTy ← Lean.Meta.mkAppM ``IO #[Lean.mkConst ``Response]
         let optRespTy ← Lean.Meta.mkAppM ``Option #[Lean.mkConst ``Response]
         let ioOptRespTy ← Lean.Meta.mkAppM ``IO #[optRespTy]
         let reqTy := Lean.mkConst ``Request
         let contTy := mkArrow inputTy ioRespTy
-        withExtractorInstances extractClass sFVar argTys 0 #[] fun instFVars => do
+        withExtractorInstances extractClasses sFVar argTys 0 #[] fun instFVars => do
           Lean.Meta.withLocalDecl `input .default inputTy fun inputFVar => do
             let projExprs ← mkProjections inputFVar xs.size
             withRouteGuards decl guards sFVar inputTy inputFVar projExprs argTys 0 #[] #[] #[]
@@ -179,6 +233,7 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
                         let x := xs[idx]!
                         let argTy := argTys[idx]!
                         let inst := instFVars[idx]!
+                        let bindFn := bindFns[idx]!
                         let cont ← Lean.Meta.mkLambdaFVars #[x] vBody
                         vBody ← Lean.Meta.mkAppOptM bindFn #[sFVar, argTy, inst, stateFVar, reqFVar, cont]
                       Lean.Meta.mkLambdaFVars #[stateFVar, reqFVar, kFVar] vBody
@@ -212,7 +267,27 @@ end
 
 namespace Attr
 syntax (name := http_route) &"http_route" ident (ident)? str ("(" &"validate" ":=" (&"true" <|> &"false") ")")? : attr
+syntax (name := http_query_param) &"http_query_param" ident : attr
+syntax (name := http_body_param) &"http_body_param" ident : attr
 end Attr
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `http_query_param
+  descr := "Mark a `@[http_route ...]` handler parameter to be extracted from URL query parameters"
+  applicationTime := .afterTypeChecking
+  add := fun decl stx _kind => do
+    let paramName := stx[1].getId
+    registerParamSource decl "http_query_param" paramName .query
+}
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `http_body_param
+  descr := "Mark a `@[http_route ...]` handler parameter to be extracted from the JSON request body"
+  applicationTime := .afterTypeChecking
+  add := fun decl stx _kind => do
+    let paramName := stx[1].getId
+    registerParamSource decl "http_body_param" paramName .body
+}
 
 meta section
 
@@ -273,7 +348,7 @@ meta initialize Lean.registerBuiltinAttribute {
   add := fun decl stx _kind => do
     let cfg ← parseHttpRouteConfig stx
     if cfg.codec == "text" then
-      buildDerivedRouteExt decl "http_route" cfg.method cfg.path ``FromRequest ``Internal.bindExtract fun callExpr retType => do
+      buildDerivedRouteExt decl "http_route" cfg.method cfg.path ``FromRequest ``Internal.bindExtract true fun callExpr retType => do
         if ← Lean.Meta.isDefEq retType (Lean.mkConst ``String) then
           Lean.Meta.mkAppM ``Internal.pureText #[callExpr]
         else if ← Lean.Meta.isDefEq retType (Lean.mkApp (Lean.mkConst ``IO) (Lean.mkConst ``String)) then
@@ -287,7 +362,7 @@ meta initialize Lean.registerBuiltinAttribute {
           (``FromJsonRequest, ``Internal.bindExtractJson)
         else
           (``FromJsonRequestUnvalidated, ``Internal.bindExtractJsonUnvalidated)
-      buildDerivedRouteExt decl "http_route" cfg.method cfg.path extractClass bindFn fun callExpr retType => do
+      buildDerivedRouteExt decl "http_route" cfg.method cfg.path extractClass bindFn shouldValidate fun callExpr retType => do
         let liftFn := if (← isIOType retType) then ``Internal.ioJson else ``Internal.pureJson
         Lean.Meta.mkAppM liftFn #[callExpr]
 
