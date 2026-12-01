@@ -12,14 +12,16 @@ namespace HTTPServer
 meta section
 
 /-- A compile-time route guard registered for a `@[http_route ...]` declaration.
-Arguments: `declName`, `sFVar`, `inputTy`, `routeExtExpr`,
-and continuation `k extraInsts transformedRouteExtExpr`. -/
+Arguments: `declName`, `sFVar`, `inputTy`, `inputFVar`, `projExprs`, `argTys`, and continuation
+`k extraInsts beforeGuards afterGuards`. -/
 public abbrev RouteGuard :=
   Lean.Name →
   Lean.Expr →
   Lean.Expr →
   Lean.Expr →
-  (Array Lean.Expr → Lean.Expr → Lean.MetaM (Lean.Expr × Lean.Expr)) →
+  Array Lean.Expr →
+  Array Lean.Expr →
+  (Array Lean.Expr → Array Lean.Expr → Array Lean.Expr → Lean.MetaM (Lean.Expr × Lean.Expr)) →
   Lean.MetaM (Lean.Expr × Lean.Expr)
 
 private initialize routeGuardExt : Lean.EnvExtension (Lean.NameMap (Array RouteGuard)) ←
@@ -62,16 +64,17 @@ public def registerRouteGuard (decl : Lean.Name) (guard : RouteGuard) : Lean.Cor
       m.insert decl (existing.push guard)
 
 private partial def withRouteGuards
-    (decl : Lean.Name) (guards : Array RouteGuard) (sFVar inputTy : Lean.Expr) (idx : Nat)
-    (extraInsts : Array Lean.Expr) (routeExtExpr : Lean.Expr)
-    (k : Array Lean.Expr → Lean.Expr → Lean.MetaM (Lean.Expr × Lean.Expr)) :
+    (decl : Lean.Name) (guards : Array RouteGuard) (sFVar inputTy inputFVar : Lean.Expr)
+    (projExprs argTys : Array Lean.Expr) (idx : Nat)
+    (extraInsts beforeGuards afterGuards : Array Lean.Expr)
+    (k : Array Lean.Expr → Array Lean.Expr → Array Lean.Expr → Lean.MetaM (Lean.Expr × Lean.Expr)) :
     Lean.MetaM (Lean.Expr × Lean.Expr) := do
   if h : idx < guards.size then
-    guards[idx] decl sFVar inputTy routeExtExpr fun newInsts nextRouteExt =>
-      withRouteGuards decl guards sFVar inputTy (idx + 1)
-        (extraInsts ++ newInsts) nextRouteExt k
+    guards[idx] decl sFVar inputTy inputFVar projExprs argTys fun newInsts newBefore newAfter =>
+      withRouteGuards decl guards sFVar inputTy inputFVar projExprs argTys (idx + 1)
+        (extraInsts ++ newInsts) (beforeGuards ++ newBefore) (afterGuards ++ newAfter) k
   else
-    k extraInsts routeExtExpr
+    k extraInsts beforeGuards afterGuards
 
 private partial def withExtractorInstances
     (extractClasses : Array Lean.Name) (sFVar : Lean.Expr) (argTys : Array Lean.Expr) (idx : Nat)
@@ -84,6 +87,20 @@ private partial def withExtractorInstances
       withExtractorInstances extractClasses sFVar argTys (idx + 1) (insts.push instFVar) k
   else
     k insts
+
+private def mkProjections (inputFVar : Lean.Expr) (n : Nat) : Lean.MetaM (Array Lean.Expr) := do
+  if n == 0 then
+    return #[]
+  else if n == 1 then
+    return #[inputFVar]
+  else
+    let mut out := #[]
+    let mut cur := inputFVar
+    for _ in [:(n - 1)] do
+      out := out.push (← Lean.Meta.mkAppM ``Prod.fst #[cur])
+      cur ← Lean.Meta.mkAppM ``Prod.snd #[cur]
+    out := out.push cur
+    return out
 
 private def wrapParamSources (fnExpr : Lean.Expr) (xs : Array Lean.Expr)
     (argTys : Array Lean.Expr) (sources : Array (Option ParamSource)) :
@@ -149,12 +166,19 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
               some (Lean.mkStrLit method), some (Lean.mkStrLit path), some wrappedFn]
           let routeExtType ← Lean.instantiateMVars (← Lean.Meta.inferType baseRouteExt)
           let inputTy := routeExtType.appArg!
-          withRouteGuards decl guards sFVar inputTy 0 #[] baseRouteExt
-            fun guardInstFVars routeExtBody => do
-              let binders := #[sFVar] ++ instFVars ++ guardInstFVars
-              let fullVal ← Lean.Meta.mkLambdaFVars binders routeExtBody
-              let fullType ← Lean.Meta.mkForallFVars binders routeExtType
-              return (← Lean.instantiateMVars fullType, ← Lean.instantiateMVars fullVal)
+          Lean.Meta.withLocalDecl `input .default inputTy fun inputFVar => do
+            let projExprs ← mkProjections inputFVar xs.size
+            withRouteGuards decl guards sFVar inputTy inputFVar projExprs argTys 0 #[] #[] #[]
+              fun guardInstFVars beforeGuards afterGuards => do
+                let mut routeExtBody := baseRouteExt
+                for g in beforeGuards do
+                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withBeforeValidation #[routeExtBody, g]
+                for g in afterGuards do
+                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withAfterValidation #[routeExtBody, g]
+                let binders := #[sFVar] ++ instFVars ++ guardInstFVars
+                let fullVal ← Lean.Meta.mkLambdaFVars binders routeExtBody
+                let fullType ← Lean.Meta.mkForallFVars binders routeExtType
+                return (← Lean.instantiateMVars fullType, ← Lean.instantiateMVars fullVal)
   Lean.addAndCompile <| .defnDecl {
     name := Lean.Name.mkStr decl "routeExt"
     levelParams := info.levelParams

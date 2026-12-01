@@ -60,13 +60,6 @@ private def fooTenant (input : FooInput) : FooResponse :=
 private def fooWrapped : String :=
   "authorized via requirePermRoute foo:bar"
 
--- 6. Non-attribute handlers wired via `HTTPServer.RouteExt.json` + permission combinators.
-private def fooGlobalPlain : FooResponse :=
-  { foo := "You have global foo:bar permission (RouteExt without attributes)." }
-
-private def fooTenantPlain (input : FooInput) : FooResponse :=
-  { foo := s!"You have foo:bar permission in tenant {input.tenantId} (RouteExt without attributes). Message: {input.message}" }
-
 public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
@@ -134,16 +127,6 @@ public def main : IO Unit := do
     IO.println s!"  curl -H 'X-User: alice' http://{addr}/foo-wrapped"
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1}\",\"message\":\"hello\"}' http://{addr}/foo-tenant"
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant2}\",\"message\":\"denied\"}' http://{addr}/foo-tenant"
-    IO.println s!"  curl -H 'X-User: alice' http://{addr}/foo-global-plain"
-    IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1}\",\"message\":\"hello\"}' http://{addr}/foo-tenant-plain"
-
-    let fooGlobalPlainRoute :=
-      HTTPServer.RouteExt.json "GET" "/foo-global-plain" fooGlobalPlain
-        |> UserService.Permissions.withGlobalPermission fooBar
-
-    let fooTenantPlainRoute :=
-      HTTPServer.RouteExt.json "POST" "/foo-tenant-plain" fooTenantPlain
-        |> UserService.Permissions.withTenantPermission fooBar
 
     let server := HTTPServer.Server.withState state
       |>.addRoute health.route
@@ -151,6 +134,4 @@ public def main : IO Unit := do
       |>.addRoute fooGlobal.route
       |>.addRoute fooTenant.route
       |>.addRoute (UserService.Permissions.requirePermRoute fooBar fooWrapped.route)
-      |>.addRouteExt fooGlobalPlainRoute
-      |>.addRouteExt fooTenantPlainRoute
     server.serve addr
