@@ -37,6 +37,10 @@ def somethingElse (req : HTTPServer.Request) : HelloInfo :=
 def exampleOfQueryInput (something : SomethingInput) : String :=
   "Got something: " ++ something.something ++ " (another: " ++ something.another.getD "none" ++ ")"
 
+-- Plain handler without attributes, built with `HTTPServer.RouteExt.json`
+def withoutAttributes (query : HTTPServer.Query SomethingInput) (input : CreateInput) : String :=
+  s!"Without attributes: query={query.val.something}, id={input.id}, content={input.content}"
+
 public def main : IO Unit := do
   let addr := "127.0.0.1:3000"
   IO.println s!"Listening on:"
@@ -44,10 +48,13 @@ public def main : IO Unit := do
   IO.println s!"http://{addr}/something-else"
   IO.println s!"curl --json '\{ \"id\": \"1\", \"content\": \"test\" }' \"http://{addr}/create-something\""
   IO.println s!"http://{addr}/something-from-query?something=hello"
+  IO.println s!"curl --json '\{ \"id\": \"1\", \"content\": \"test\" }' \"http://{addr}/without-attributes?something=hello\""
+
   let server := HTTPServer.Server.new
     |>.addRoute helloWorld.route
     |>.addRoute somethingElse.route
     |>.addRoute createSomething.route
     |>.addRoute exampleOfQueryInput.route
+    |>.addRouteExt (HTTPServer.RouteExt.json "POST" "/without-attributes" withoutAttributes)
     |>.getPure "/pure" (fun req => HTTPServer.Response.text s!"Pure response for {req.path}")
   server.serve addr
