@@ -14,14 +14,14 @@ private def findTenantField (fields : Array Lean.Name) : Option Lean.Name :=
   else
     fields.find? (fun f => f.toString == "ownerTenantId")
 
-private def mkHasTenants (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private def mkOwnerTenantIds (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
   if !Lean.isStructure env declName then return false
   let fields := Lean.getStructureFields env declName
   let some fieldName := findTenantField fields
-    | throwError "deriving UserService.Permissions.HasTenants requires a 'tenantId' or 'ownerTenantId' field on structure '{declName}'"
+    | throwError "deriving UserService.Permissions.OwnerTenantIds requires a 'tenantId' or 'ownerTenantId' field on structure '{declName}'"
   let projName := declName ++ fieldName
   if !env.contains projName then
     throwError "Could not find projection '{projName}'"
@@ -33,37 +33,38 @@ private def mkHasTenants (declNames : Array Lean.Name) : Lean.Elab.Command.Comma
       let selfFVar := xs.back!
       let params := xs.pop
       if fieldTy.containsFVar selfFVar.fvarId! then
-        throwError "deriving UserService.Permissions.HasTenants does not support dependent tenant field '{fieldName}'"
+        throwError "deriving UserService.Permissions.OwnerTenantIds does not support dependent tenant field '{fieldName}'"
       let selfTy ← Lean.Meta.inferType selfFVar
       let selfSort ← Lean.Meta.inferType selfTy
       let fieldSort ← Lean.Meta.inferType fieldTy
       if !(← Lean.Meta.isDefEq selfSort (Lean.mkSort 1)) then
-        throwError "deriving UserService.Permissions.HasTenants requires '{declName}' to be in Type"
+        throwError "deriving UserService.Permissions.OwnerTenantIds requires '{declName}' to be in Type"
       if !(← Lean.Meta.isDefEq fieldSort (Lean.mkSort 1)) then
-        throwError "deriving UserService.Permissions.HasTenants requires field '{fieldName}' to be in Type"
+        throwError "deriving UserService.Permissions.OwnerTenantIds requires field '{fieldName}' to be in Type"
       let tenantIdTy := Lean.mkConst ``UserService.TenantId
       let projExpr := Lean.mkAppN (Lean.mkConst projName (projInfo.levelParams.map Lean.Level.param)) params
-      let tenantIdsFn ←
+      let ownerTenantIdsFn ←
         if fieldTy.isAppOfArity ``Option 1 then
           if !(← Lean.Meta.isDefEq fieldTy.appArg! tenantIdTy) then
-            throwError "deriving UserService.Permissions.HasTenants requires field '{fieldName}' to have type 'UserService.TenantId' or 'Option UserService.TenantId', got {fieldTy}"
+            throwError "deriving UserService.Permissions.OwnerTenantIds requires field '{fieldName}' to have type 'UserService.TenantId' or 'Option UserService.TenantId', got {fieldTy}"
           Lean.Meta.withLocalDecl `x .default selfTy fun xFVar => do
             let fieldVal := Lean.mkApp projExpr xFVar
             let listVal ← Lean.Meta.mkAppM ``Option.toList #[fieldVal]
-            Lean.Meta.mkLambdaFVars #[xFVar] listVal
+            let idsVal ← Lean.Meta.mkAppM ``OwnerTenantSet.ofList #[listVal]
+            Lean.Meta.mkLambdaFVars #[xFVar] idsVal
         else if ← Lean.Meta.isDefEq fieldTy tenantIdTy then
           Lean.Meta.withLocalDecl `x .default selfTy fun xFVar => do
             let fieldVal := Lean.mkApp projExpr xFVar
-            let listVal ← Lean.Meta.mkAppM ``List.singleton #[fieldVal]
-            Lean.Meta.mkLambdaFVars #[xFVar] listVal
+            let idsVal ← Lean.Meta.mkAppM ``OwnerTenantSet.singleton #[fieldVal]
+            Lean.Meta.mkLambdaFVars #[xFVar] idsVal
         else
-          throwError "deriving UserService.Permissions.HasTenants requires field '{fieldName}' to have type 'UserService.TenantId' or 'Option UserService.TenantId', got {fieldTy}"
+          throwError "deriving UserService.Permissions.OwnerTenantIds requires field '{fieldName}' to have type 'UserService.TenantId' or 'Option UserService.TenantId', got {fieldTy}"
       let instType ← Lean.Meta.mkForallFVars params
-        (Lean.mkApp (Lean.mkConst ``HasTenants) selfTy)
-      let instValBody ← Lean.Meta.mkAppOptM ``HasTenants.mk #[some selfTy, some tenantIdsFn]
+        (Lean.mkApp (Lean.mkConst ``OwnerTenantIds) selfTy)
+      let instValBody ← Lean.Meta.mkAppOptM ``OwnerTenantIds.mk #[some selfTy, some ownerTenantIdsFn]
       let instVal ← Lean.Meta.mkLambdaFVars params instValBody
       return (← Lean.instantiateMVars instType, ← Lean.instantiateMVars instVal)
-    let instName := declName ++ `instHasTenants
+    let instName := declName ++ `instOwnerTenantIds
     Lean.addAndCompile <| .defnDecl {
       name := instName
       levelParams := projInfo.levelParams
@@ -79,6 +80,6 @@ private def mkHasTenants (declNames : Array Lean.Name) : Lean.Elab.Command.Comma
 end
 
 meta initialize
-  Lean.Elab.registerDerivingHandler ``HasTenants mkHasTenants
+  Lean.Elab.registerDerivingHandler ``OwnerTenantIds mkOwnerTenantIds
 
 end UserService.Permissions

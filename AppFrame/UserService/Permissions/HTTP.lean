@@ -61,9 +61,9 @@ public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : UserService.Per
       else
         return some forbiddenResponse
 
-/-- `RouteExt.afterValidation` guard checking `perm` globally or in every tenant extracted by `extractTenants`. -/
-public def afterTenantPermList {S α : Type} [Authenticator S] [TenantPermissionChecker S]
-    (perm : UserService.Permission) (extractTenants : α → List UserService.TenantId) :
+/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant extracted by `extractTenants`. -/
+public def afterTenantPermWith {S α : Type} [Authenticator S] [TenantPermissionChecker S]
+    (perm : UserService.Permission) (extractTenants : α → OwnerTenantSet) :
     S → HTTPServer.Request → α → IO (Option HTTPServer.Response) :=
   fun state req input => do
     match ← Authenticator.authenticate state req with
@@ -75,10 +75,10 @@ public def afterTenantPermList {S α : Type} [Authenticator S] [TenantPermission
       else
         return some forbiddenResponse
 
-/-- `RouteExt.afterValidation` guard checking `perm` globally or in every tenant of `α`. -/
-public def afterTenantPerm {S α : Type} [Authenticator S] [TenantPermissionChecker S] [HasTenants α]
+/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant of `α`. -/
+public def afterTenantPerm {S α : Type} [Authenticator S] [TenantPermissionChecker S] [OwnerTenantIds α]
     (perm : UserService.Permission) : S → HTTPServer.Request → α → IO (Option HTTPServer.Response) :=
-  afterTenantPermList perm HasTenants.tenantIds
+  afterTenantPermWith perm OwnerTenantIds.ownerTenantIds
 
 /-- Require an authenticated `Principal`, short-circuiting with `401` if unauthenticated. -/
 public instance {S : Type} [Authenticator S] : HTTPServer.FromRequest S Principal where
@@ -129,14 +129,14 @@ public instance {S : Type} {perms : List UserService.Permission} [Authenticator 
       else
         pure forbiddenResponse
 
-/-- Extractor for a JSON request body `α` authorized against `perm` globally or in every tenant of `α`. -/
+/-- Extractor for a JSON request body `α` authorized against `perm` globally or in every owner tenant of `α`. -/
 public structure TenantAuthorized (perm : UserService.Permission) (α : Type) where
   principal : Principal
   value : α
   deriving Repr, BEq
 
 public instance {S α : Type} {perm : UserService.Permission}
-    [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
+    [Authenticator S] [OwnerTenantIds α] [TenantPermissionChecker S]
     [Lean.FromJson α] [Common.Validation.Validatable α] :
     HTTPServer.FromRequestBody S (TenantAuthorized perm α) where
   withExtracted state req k := do
@@ -144,20 +144,20 @@ public instance {S α : Type} {perm : UserService.Permission}
     | none => pure unauthorizedResponse
     | some principal =>
       HTTPServer.withValidatedJsonBody req fun (val : α) => do
-        let allowed ← checkTenantPermissions state principal (HasTenants.tenantIds val) [perm]
+        let allowed ← checkTenantPermissions state principal (OwnerTenantIds.ownerTenantIds val) [perm]
         if allowed then
           k { principal, value := val }
         else
           pure forbiddenResponse
 
-/-- Extractor for a JSON request body `α` authorized against all `perms` globally or in every tenant of `α`. -/
+/-- Extractor for a JSON request body `α` authorized against all `perms` globally or in every owner tenant of `α`. -/
 public structure TenantAuthorizedAll (perms : List UserService.Permission) (α : Type) where
   principal : Principal
   value : α
   deriving Repr, BEq
 
 public instance {S α : Type} {perms : List UserService.Permission}
-    [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
+    [Authenticator S] [OwnerTenantIds α] [TenantPermissionChecker S]
     [Lean.FromJson α] [Common.Validation.Validatable α] :
     HTTPServer.FromRequestBody S (TenantAuthorizedAll perms α) where
   withExtracted state req k := do
@@ -165,7 +165,7 @@ public instance {S α : Type} {perms : List UserService.Permission}
     | none => pure unauthorizedResponse
     | some principal =>
       HTTPServer.withValidatedJsonBody req fun (val : α) => do
-        let allowed ← checkTenantPermissions state principal (HasTenants.tenantIds val) perms
+        let allowed ← checkTenantPermissions state principal (OwnerTenantIds.ownerTenantIds val) perms
         if allowed then
           k { principal, value := val }
         else

@@ -5,11 +5,12 @@ public meta import Lean.Elab.Deriving.Basic
 
 namespace Common.Deriving
 
-public meta def tryDeriveDecidableEq (declId : Lean.Ident) : Lean.Elab.Command.CommandElabM Unit := do
+public meta def tryDerive (className : Lean.Name) (declId : Lean.Ident) : Lean.Elab.Command.CommandElabM Unit := do
   let savedEnv ← Lean.getEnv
   let savedMsgs ← modifyGet fun s => (s.messages, { s with messages := {} })
   try
-    Lean.Elab.Command.elabCommand (← `(deriving instance DecidableEq for $declId))
+    let classId := Lean.mkIdent className
+    Lean.Elab.Command.elabCommand (← `(deriving instance $classId:ident for $declId))
     let msgs ← get >>= fun s => pure s.messages
     if msgs.hasErrors then
       Lean.setEnv savedEnv

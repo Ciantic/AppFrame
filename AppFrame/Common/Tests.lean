@@ -1,5 +1,6 @@
 module
 
+import Std.Data.HashSet
 import AppFrame.Common
 
 private structure ContactEmailWrapper where
@@ -165,5 +166,11 @@ public def main : IO Unit := do
   assertTrue "ToString Uuid" (toString uuid == "01950000-0000-7000-8000-000000000001")
   assertTrue "ToString Version" (toString version == "0")
   assertTrue "ToString nested Primitive" (s!"{validContact.wrapped}" == "wrap@example.com")
+
+  -- Derived Hashable on Primitive and Model
+  let uuidSet : Std.HashSet Common.Uuid := Std.HashSet.ofList [uuid, uuid]
+  assertTrue "HashSet Primitive size" (uuidSet.size == 1 && uuidSet.contains uuid)
+  let contactSet : Std.HashSet ContactModel := Std.HashSet.ofList [validContact, validContact]
+  assertTrue "HashSet Model size" (contactSet.size == 1 && contactSet.contains validContact)
 
   IO.println "Common tests passed."

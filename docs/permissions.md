@@ -16,7 +16,7 @@ Attach permission attributes directly alongside `@[http_route ...]` (in either o
 def fooGlobal : FooResponse := ...
 
 -- Tenant-scoped permission: satisfied by global `foo:bar` OR membership `foo:bar`
--- in every tenant extracted from `HasTenants` parameters (runs after JSON parse & validation)
+-- in every owner tenant extracted from `OwnerTenantIds` parameters (runs after JSON parse & validation)
 @[http_route post "/foo-tenant", tenant_permission foo:bar]
 def fooTenant (input : FooInput) : FooResponse := ...
 ```
@@ -25,7 +25,7 @@ If an endpoint uses `@[global_permission ...]` or `@[tenant_permission ...]` on 
 
 Under the hood, `@[http_route ...]` builds an explicit `HTTPServer.RouteExt S I` (`<decl>.routeExt`):
 - `@[global_permission ...]` appends `beforeGlobalPerm` to `beforeValidation` (runs before JSON parsing/validation).
-- `@[tenant_permission ...]` appends `beforeAuth` to `beforeValidation` (`401` before parsing) and `afterTenantPermList` to `afterValidation` (`403` after JSON parsing and `Validatable` validation).
+- `@[tenant_permission ...]` appends `beforeAuth` to `beforeValidation` (`401` before parsing) and `afterTenantPermWith` to `afterValidation` (`403` after JSON parsing and `Validatable` validation).
 
 ### `UserService.Permission`
 
@@ -42,11 +42,12 @@ Under the hood, `@[http_route ...]` builds an explicit `HTTPServer.RouteExt S I`
   - A low-priority instance automatically bridges `State.FromState S UserService.Permissions.RequestAuthenticator`, so adding a `RequestAuthenticator` field to `AppState` with `deriving State.FromState` is enough.
 - `UserService.Permissions.devHeaderAuthenticator lookup (headerName := "x-user")` builds a `RequestAuthenticator` for development and tests.
 
-## Tenant Extraction (`HasTenants`) and Checking
+## Owner Tenant Extraction (`OwnerTenantIds`) and Checking
 
-- `UserService.Permissions.HasTenants α` extracts the `UserService.TenantId` values (`tenantIds : α → List UserService.TenantId`) touched by a request payload `α`.
-  - Built-in instances cover `UserService.TenantId`, `Array α`, `List α`, and `Option α`.
-  - `deriving UserService.Permissions.HasTenants` on a structure generates an instance from its `tenantId` or `ownerTenantId` field (requiring type `UserService.TenantId` or `Option UserService.TenantId`).
+- `UserService.Permissions.OwnerTenantSet` is the deduplicated set of owner tenancies of a payload (backed by `Std.HashSet`). Build it with `ofList`, `singleton`, or `empty`, and combine with `union` (or `++`, `∅`); `toList`, `isEmpty`, and `contains` expose it.
+- `UserService.Permissions.OwnerTenantIds α` extracts those owner tenancies for a request payload `α` (`ownerTenantIds : α → OwnerTenantSet`). Permissions are checked against them.
+  - Built-in instances cover `UserService.TenantId`, `Array α`, `List α`, and `Option α`; extraction is deduplicated.
+  - `deriving UserService.Permissions.OwnerTenantIds` on a structure generates an instance from its `tenantId` or `ownerTenantId` field (requiring type `UserService.TenantId` or `Option UserService.TenantId`). The same two field names mark the owner tenancy column in `Postgres.Table`.
 - `UserService.Permissions.TenantPermissionChecker S` checks whether a `Principal` holds a permission inside a `UserService.TenantId`.
   - A low-priority instance automatically bridges `State.FromState S UserService.Permissions.TenantChecker`.
 - `UserService.Permissions.membershipTenantChecker pool` implements `TenantChecker` by querying `memberships.permissions` in PostgreSQL via `SQLx.Pool`.

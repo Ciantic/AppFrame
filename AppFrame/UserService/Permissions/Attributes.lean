@@ -65,26 +65,26 @@ meta initialize Lean.registerBuiltinAttribute {
     let perm ← parsePermSpec "tenant_permission" stx
     let permExpr := Lean.mkApp (Lean.mkConst ``UserService.Permission.mk) (Lean.mkStrLit perm.value)
     HTTPServer.registerRouteGuard decl fun declName sFVar inputTy inputFVar projExprs argTys k => do
-      let mut tenantLists : Array Lean.Expr := #[]
+      let mut tenantSets : Array Lean.Expr := #[]
       for i in [:projExprs.size] do
         let proj := projExprs[i]!
         let argTy := argTys[i]!
-        let hasTenantsTy := Lean.mkApp (Lean.mkConst ``HasTenants) argTy
-        if let some hasTenantsInst ← Lean.Meta.synthInstance? hasTenantsTy then
-          let tList ← Lean.Meta.mkAppOptM ``HasTenants.tenantIds #[some argTy, some hasTenantsInst, some proj]
-          tenantLists := tenantLists.push tList
-      if tenantLists.isEmpty then
-        throwError "@[tenant_permission] on `{declName}` requires at least one parameter with a `UserService.Permissions.HasTenants` instance"
-      let mut combinedTenants := tenantLists[0]!
-      for idx in [1:tenantLists.size] do
-        combinedTenants ← Lean.Meta.mkAppM ``List.append #[combinedTenants, tenantLists[idx]!]
+        let ownerTenantIdsTy := Lean.mkApp (Lean.mkConst ``OwnerTenantIds) argTy
+        if let some ownerTenantIdsInst ← Lean.Meta.synthInstance? ownerTenantIdsTy then
+          let tSet ← Lean.Meta.mkAppOptM ``OwnerTenantIds.ownerTenantIds #[some argTy, some ownerTenantIdsInst, some proj]
+          tenantSets := tenantSets.push tSet
+      if tenantSets.isEmpty then
+        throwError "@[tenant_permission] on `{declName}` requires at least one parameter with a `UserService.Permissions.OwnerTenantIds` instance"
+      let mut combinedTenants := tenantSets[0]!
+      for idx in [1:tenantSets.size] do
+        combinedTenants ← Lean.Meta.mkAppM ``OwnerTenantSet.union #[combinedTenants, tenantSets[idx]!]
       let extractFn ← Lean.Meta.mkLambdaFVars #[inputFVar] combinedTenants
       let authTy := Lean.mkApp (Lean.mkConst ``Authenticator) sFVar
       let checkerTy := Lean.mkApp (Lean.mkConst ``TenantPermissionChecker) sFVar
       Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth =>
         Lean.Meta.withLocalDecl `instChecker .instImplicit checkerTy fun instChecker => do
           let beforeGuard ← Lean.Meta.mkAppOptM ``beforeAuth #[some sFVar, some instAuth]
-          let afterGuard ← Lean.Meta.mkAppOptM ``afterTenantPermList
+          let afterGuard ← Lean.Meta.mkAppOptM ``afterTenantPermWith
             #[some sFVar, some inputTy, some instAuth, some instChecker,
               some permExpr, some extractFn]
           k #[instAuth, instChecker] #[beforeGuard] #[afterGuard]

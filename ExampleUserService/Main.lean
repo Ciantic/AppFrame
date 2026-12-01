@@ -16,7 +16,7 @@ private structure AppState where
 private structure FooInput where
   tenantId : UserService.TenantId
   message : String
-  deriving Lean.FromJson, UserService.Permissions.HasTenants
+  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
 
 private instance : Common.Validation.Validatable FooInput where
   validate x :=

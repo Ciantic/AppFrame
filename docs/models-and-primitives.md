@@ -2,8 +2,8 @@
 
 All models and primitives are plain Lean 4 `structure`s without database, validation, or endpoint attributes. JSON serialization/deserialization and standard instances are derived directly on every primitive and model via composite derivers in [Common/Deriving/](../Common/Deriving.lean):
 
-- Single-field primitives and `*Id` wrappers derive `Common.Primitive` (`Repr`, `BEq`, `Common.ToJsonTransparent`, `Common.FromJsonTransparent`, plus `DecidableEq` when supported), so they serialize as their inner scalar value rather than `{"value": ...}`.
-- Multi-field models derive `Common.Model` (`Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, plus `DecidableEq` when supported).
+- Single-field primitives and `*Id` wrappers derive `Common.Primitive` (`Repr`, `BEq`, `Common.ToJsonTransparent`, `Common.FromJsonTransparent`, plus `DecidableEq` and `Hashable` when supported), so they serialize as their inner scalar value rather than `{"value": ...}`.
+- Multi-field models derive `Common.Model` (`Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, plus `DecidableEq` and `Hashable` when supported).
 - [Common/Json.lean](../Common/Json.lean) provides `Lean.ToJson` / `Lean.FromJson` instances for `Int64`, `Std.Time.Timestamp` (ISO-8601 UTC), and `Std.Time.PlainDate` (`YYYY-MM-DD`).
 
 ## Primitives

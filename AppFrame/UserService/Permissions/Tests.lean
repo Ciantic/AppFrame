@@ -12,7 +12,7 @@ import AppFrame.UserService.Permissions
 private structure InvoicePatchInput where
   tenantId : UserService.TenantId
   note : String
-  deriving Lean.FromJson, UserService.Permissions.HasTenants
+  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
 
 private instance : Common.Validation.Validatable InvoicePatchInput where
   validate x :=
@@ -22,12 +22,12 @@ private instance : Common.Validation.Validatable InvoicePatchInput where
 private structure OwnerTenantInput where
   ownerTenantId : UserService.TenantId
   label : String
-  deriving Lean.FromJson, UserService.Permissions.HasTenants
+  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
 
 private structure OptionalTenantInput where
   tenantId : Option UserService.TenantId
   label : String
-  deriving UserService.Permissions.HasTenants
+  deriving UserService.Permissions.OwnerTenantIds
 
 private structure PermTestState where
   auth : UserService.Permissions.RequestAuthenticator
@@ -154,22 +154,28 @@ public def main : IO Unit := do
   assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [pPatch, pQuery]) true
   assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [pPatch, pInsert]) false
 
-  -- 3. deriving UserService.Permissions.HasTenants
+  -- 3. deriving UserService.Permissions.OwnerTenantIds
   let t1 := mkTenantId "0001"
   let t2 := mkTenantId "0002"
   let p1 : InvoicePatchInput := { tenantId := t1, note := "ok" }
   let p2 : OwnerTenantInput := { ownerTenantId := t2, label := "owner" }
   let p3Some : OptionalTenantInput := { tenantId := some t1, label := "some" }
   let p3None : OptionalTenantInput := { tenantId := none, label := "none" }
-  assertEq "HasTenants TenantId" (UserService.Permissions.HasTenants.tenantIds t1) [t1]
-  assertEq "HasTenants tenantId" (UserService.Permissions.HasTenants.tenantIds p1) [t1]
-  assertEq "HasTenants ownerTenantId" (UserService.Permissions.HasTenants.tenantIds p2) [t2]
-  assertEq "HasTenants Option some" (UserService.Permissions.HasTenants.tenantIds p3Some) [t1]
-  assertEq "HasTenants Option none" (UserService.Permissions.HasTenants.tenantIds p3None) ([] : List UserService.TenantId)
-  assertEq "HasTenants Array" (UserService.Permissions.HasTenants.tenantIds #[p1, p1]) [t1, t1]
-  assertEq "HasTenants List" (UserService.Permissions.HasTenants.tenantIds [p1]) [t1]
-  assertEq "HasTenants Option wrapper" (UserService.Permissions.HasTenants.tenantIds (some p1)) [t1]
-  assertEq "HasTenants Option none wrapper" (UserService.Permissions.HasTenants.tenantIds (none : Option InvoicePatchInput)) ([] : List UserService.TenantId)
+  let owners (ids : List UserService.TenantId) : UserService.Permissions.OwnerTenantSet :=
+    UserService.Permissions.OwnerTenantSet.ofList ids
+  assertEq "OwnerTenantIds TenantId" (UserService.Permissions.OwnerTenantIds.ownerTenantIds t1) (owners [t1])
+  assertEq "OwnerTenantIds tenantId" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p1) (owners [t1])
+  assertEq "OwnerTenantIds ownerTenantId" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p2) (owners [t2])
+  assertEq "OwnerTenantIds Option some" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p3Some) (owners [t1])
+  assertEq "OwnerTenantIds Option none" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p3None) (owners [])
+  assertEq "OwnerTenantIds Array dedups" (UserService.Permissions.OwnerTenantIds.ownerTenantIds #[p1, p1]) (owners [t1])
+  assertEq "OwnerTenantIds List" (UserService.Permissions.OwnerTenantIds.ownerTenantIds [p1]) (owners [t1])
+  assertEq "OwnerTenantIds Option wrapper" (UserService.Permissions.OwnerTenantIds.ownerTenantIds (some p1)) (owners [t1])
+  assertEq "OwnerTenantIds Option none wrapper" (UserService.Permissions.OwnerTenantIds.ownerTenantIds (none : Option InvoicePatchInput)) (owners [])
+  assertEq "OwnerTenantSet.ofList dedups" (owners [t1, t2, t1]) (owners [t1, t2])
+  assertEq "OwnerTenantSet equality is order-independent" (owners [t1, t2]) (owners [t2, t1])
+  assertEq "OwnerTenantSet.append dedups" (owners [t1] ++ owners [t2, t1]) (owners [t1, t2])
+  assertEq "OwnerTenantSet.empty isEmpty" (UserService.Permissions.OwnerTenantSet.isEmpty UserService.Permissions.OwnerTenantSet.empty) true
 
   -- 4. Optionality: unprotected route works with Unit state (no auth state required)
   let publicRoute : HTTPServer.Route Unit := publicHealth.route
