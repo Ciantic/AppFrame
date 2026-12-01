@@ -4,7 +4,7 @@ Ideas for replacing EF Core entity configurations and migrations with pure Lean 
 
 ## Declarative Schema Model
 
-Define schema metadata in `AppFrame.Common` as plain Lean data:
+Define schema metadata in `AppFrame` as plain Lean data:
 
 ```lean
 inductive SqlType where

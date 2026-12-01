@@ -56,7 +56,7 @@ Handlers declare only the dependencies they need as parameters, without coupling
   - **Parameter source attributes**:
     - `@[http_query_param <param>]`: Extracts `<param>` via `FromRequestQuery S Tᵢ` (defaulting to `FromQuery` + `Validatable`). Custom query encodings can implement `FromRequestQuery` (or `FromQuery`) directly.
     - `@[http_body_param <param>]`: Explicitly extracts `<param>` via `FromRequestBody S Tᵢ` (useful for symmetry or for decoding a request body on a `text` route).
-  - **JSON body extraction & validation**: For `json` routes, any parameter that does not resolve via `FromRequest S Tᵢ` (`Request` or `AppFrame.Runner.State.WithState S Tᵢ`) is decoded from `req.body` as JSON (`400 Bad Request` with `{"error": "invalid_json", "message": ...}` on parse/decode failure) and validated via `AppFrame.Common.Validation.Validatable` (`422 Unprocessable Entity` with `{"error": "validation_failed", "details": [...]}` on validation failure).
+  - **JSON body extraction & validation**: For `json` routes, any parameter that does not resolve via `FromRequest S Tᵢ` (`Request` or `AppFrame.Runner.State.WithState S Tᵢ`) is decoded from `req.body` as JSON (`400 Bad Request` with `{"error": "invalid_json", "message": ...}` on parse/decode failure) and validated via `AppFrame.Validation.Validatable` (`422 Unprocessable Entity` with `{"error": "validation_failed", "details": [...]}` on validation failure).
   - **Method**: Case-insensitive HTTP method (`get`, `post`, `put`, `delete`, `patch`).
 - If a route requires a dependency not present in `AppState`, `Server.addRoute` fails at compile time with a typeclass synthesis error.
 

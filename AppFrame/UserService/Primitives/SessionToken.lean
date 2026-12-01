@@ -1,6 +1,6 @@
 module
 
-public import AppFrame.Common
+public import AppFrame
 
 namespace AppFrame.UserService
 
@@ -11,6 +11,6 @@ namespace AppFrame.UserService
 -- - Add a unique index on `user_sessions.tokenHash` when unique index support is added to `AppFrame.Postgres.Table`.
 public structure SessionToken where
   value : String
-  deriving AppFrame.Common.Primitive
+  deriving AppFrame.Primitive
 
 end AppFrame.UserService

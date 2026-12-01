@@ -1,8 +1,8 @@
 # Future: Navigations & Includes
 
-Ideas for evolving `Common/Relations.lean` from a flat `List (IncludeSpec Src)` into a full SQL join/include and SDK-typing system.
+Ideas for evolving `AppFrame/Relations.lean` from a flat `List (IncludeSpec Src)` into a full SQL join/include and SDK-typing system.
 
-## Enriching `AppFrame.Common.Relation`
+## Enriching `AppFrame.Relations.Relation`
 
 Currently `Relation Src Dst` only stores `name`, `cardinality`, and `includable`. Adding join keys allows the same definition to drive both SQL `JOIN` / lateral subqueries and DDL foreign keys:
 

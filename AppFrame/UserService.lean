@@ -1,6 +1,6 @@
 module
 
-public import AppFrame.Common
+public import AppFrame
 public import AppFrame.UserService.Primitives
 public import AppFrame.UserService.Models
 

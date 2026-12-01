@@ -1,7 +1,7 @@
 module
 
 public import Std.Time
-public import AppFrame.Common
+public import AppFrame
 public import AppFrame.UserService
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models.Customer
@@ -13,8 +13,8 @@ open AppFrame
 namespace InvoicingService
 
 public structure InvoiceSentId where
-  value : Common.Uuid
-  deriving Common.Primitive
+  value : Primitives.Uuid
+  deriving Primitive
 
 public structure InvoiceSent where
   id : InvoiceSentId
@@ -24,7 +24,7 @@ public structure InvoiceSent where
   number : String
   customerId : Option CustomerId := none
   customerName : String
-  customerEmail : Common.EmailAddress
+  customerEmail : Primitives.EmailAddress
   customerAddress : String
   customerBusinessId : String
   customerEInvoiceAddress : Option String := none
@@ -34,29 +34,29 @@ public structure InvoiceSent where
   sellerBusinessId : String
   sellerEInvoiceAddress : Option String := none
   sellerEInvoiceOperator : Option String := none
-  language : Common.LanguageCode
+  language : Primitives.LanguageCode
   issueDate : Std.Time.Timestamp
   dueDate : Std.Time.Timestamp
   notes : String
   netAmount : Money
   taxAmount : Money
   totalAmount : Money
-  deriving Common.Model, Postgres.Table
+  deriving Model, Postgres.Table
 
-public instance : Common.Validation.Validatable InvoiceSent where
+public instance : Validation.Validatable InvoiceSent where
   validate x :=
     (fun valid _ => valid)
-      <$> Common.Validation.validateFields x
-      <*> Common.Validation.field "dueDate"
-            (Common.Validation.check (x.issueDate <= x.dueDate)
+      <$> Validation.validateFields x
+      <*> Validation.field "dueDate"
+            (Validation.check (x.issueDate <= x.dueDate)
               "invalid_due_date" "dueDate must be on or after issueDate" x)
 
 @[expose]
-public def InvoiceSent.tenantRel : Common.Relation InvoiceSent UserService.Tenant :=
+public def InvoiceSent.tenantRel : Relations.Relation InvoiceSent UserService.Tenant :=
   { name := "tenant", cardinality := .one }
 
 @[expose]
-public def InvoiceSent.invoiceRel : Common.Relation InvoiceSent Invoice :=
+public def InvoiceSent.invoiceRel : Relations.Relation InvoiceSent Invoice :=
   { name := "invoice", cardinality := .one }
 
 end InvoicingService

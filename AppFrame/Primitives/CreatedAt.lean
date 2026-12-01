@@ -1,12 +1,11 @@
 module
 
 public import Std.Time
-public import AppFrame.Common.Deriving
+public import AppFrame.Primitive
 
-namespace AppFrame.Common
-
+namespace AppFrame.Primitives
 public structure CreatedAt where
   value : Std.Time.Timestamp
   deriving Primitive
 
-end AppFrame.Common
+end AppFrame.Primitives

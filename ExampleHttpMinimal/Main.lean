@@ -1,7 +1,7 @@
 module
 
 import AppFrame.Runner
-import AppFrame.Common.Deriving.Model
+import AppFrame.Model
 
 open AppFrame
 open AppFrame.Runner
@@ -16,12 +16,12 @@ structure HelloInfo where
 structure CreateInput where
   id : String
   content : String
-  deriving Lean.FromJson, Common.Validation.ValidateFields
+  deriving Lean.FromJson, Validation.ValidateFields
 
 structure SomethingInput where
   something : String
   another : Option String := none
-  deriving Lean.FromJson, Common.Validation.ValidateFields
+  deriving Lean.FromJson, Validation.ValidateFields
 
 @[http_route text get "/hello-world"]
 def helloWorld : String :=

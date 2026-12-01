@@ -1,6 +1,6 @@
 # HTTPServer
 
-`AppFrame.Runner.HTTPServer` provides a typed, Tokio-backed HTTP server with scoped dependency injection (`AppFrame.Runner.State.WithState`), JSON body and URL query extraction, `AppFrame.Common.Validation` integration, and extensible route lifecycle guards (`RouteExt`).
+`AppFrame.Runner.HTTPServer` provides a typed, Tokio-backed HTTP server with scoped dependency injection (`AppFrame.Runner.State.WithState`), JSON body and URL query extraction, `AppFrame.Validation` integration, and extensible route lifecycle guards (`RouteExt`).
 
 ## Module Layout
 
@@ -24,12 +24,12 @@ Annotate plain Lean functions with `@[http_route (json|text)? <method> "/path"]`
 structure CreateInput where
   id : String
   content : String
-  deriving Lean.FromJson, AppFrame.Common.Validation.ValidateFields
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields
 
 structure SearchQuery where
   q : String
   tag : Option String := none
-  deriving Lean.FromJson, AppFrame.Common.Validation.ValidateFields
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields
 
 @[http_route text get "/hello-world"]
 def helloWorld : String :=
@@ -50,7 +50,7 @@ def search (query : SearchQuery) : String :=
 - **Error responses**:
   - Invalid JSON body → `400` `{"error": "invalid_json", "message": "..."}`
   - Invalid query parameters → `400` `{"error": "invalid_query", "message": "..."}`
-  - Failed `AppFrame.Common.Validation.Validatable` check → `422` `{"error": "validation_failed", "details": [...]}`
+  - Failed `AppFrame.Validation.Validatable` check → `422` `{"error": "validation_failed", "details": [...]}`
 
 ### Parameter Source Attributes
 - **`@[http_query_param <param>]`**: Extracts `<param>` from URL query parameters using `FromRequestQuery`.
@@ -91,13 +91,13 @@ withExtracted : S → Request → (α → IO Response) → IO Response
    - Built-in instances for `Request` (passes the raw incoming request) and any `[AppFrame.Runner.State.WithState S α]` (e.g., `AppFrame.Runner.SQLx.Pool`, `AppFrame.Runner.SQLx.TxNestable`, or app config fields).
    - Both `FromRequestBody` and `FromRequestQuery` have default (`priority := default`) instances delegating to `FromRequest`, so `Request` and `AppFrame.Runner.State.WithState` dependencies work in every route regardless of codec.
 2. **`FromRequestBody S α`**:
-   - Default (`priority := low`) instance in `AppFrame.Runner.HTTPServer.Json` decodes `req.body` with `Lean.FromJson α` and validates with `AppFrame.Common.Validation.Validatable α`.
+   - Default (`priority := low`) instance in `AppFrame.Runner.HTTPServer.Json` decodes `req.body` with `Lean.FromJson α` and validates with `AppFrame.Validation.Validatable α`.
 3. **`FromRequestQuery S α`**:
-   - Default (`priority := low`) instance in `AppFrame.Runner.HTTPServer.Query` decodes `req.queryParams` with `FromQuery α` and validates with `AppFrame.Common.Validation.Validatable α`.
+   - Default (`priority := low`) instance in `AppFrame.Runner.HTTPServer.Query` decodes `req.queryParams` with `FromQuery α` and validates with `AppFrame.Validation.Validatable α`.
    - `FromQuery α` itself has a `(priority := low)` instance from `Lean.FromJson α` that maps each `(k, v)` query pair to `(k, Lean.Json.str v)`.
 
 ### Custom Parsers
-Models that only need standard JSON decoding just derive `Lean.FromJson` and `AppFrame.Common.Validation.ValidateFields`. To customize parsing—for example, decoding non-`String` fields (`Nat`, `Bool`) from query strings or parsing `?q=<json>`—implement `FromQuery` or `FromRequestQuery` (or `FromRequestBody`) directly on that type, which overrides the `(priority := low)` default.
+Models that only need standard JSON decoding just derive `Lean.FromJson` and `AppFrame.Validation.ValidateFields`. To customize parsing—for example, decoding non-`String` fields (`Nat`, `Bool`) from query strings or parsing `?q=<json>`—implement `FromQuery` or `FromRequestQuery` (or `FromRequestBody`) directly on that type, which overrides the `(priority := low)` default.
 
 ## Low-Level `Request` Helpers
 

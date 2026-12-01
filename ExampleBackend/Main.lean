@@ -1,6 +1,6 @@
 module
 
-import AppFrame.Common
+import AppFrame
 import ExampleBackend.InvoicingService
 import AppFrame.UserService
 

@@ -1,6 +1,6 @@
 module
 
-public import AppFrame.Common
+public import AppFrame
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models
 

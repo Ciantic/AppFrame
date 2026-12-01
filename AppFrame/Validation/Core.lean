@@ -2,7 +2,7 @@ module
 
 public import Lean.Data.Json
 
-namespace AppFrame.Common.Validation
+namespace AppFrame.Validation
 
 public structure ValidationError where
   field : Option String := none
@@ -79,4 +79,4 @@ public def validateFields [ValidateFields α] (x : α) : Validate α :=
 public instance (priority := low) [ValidateFields α] : Validatable α where
   validate := ValidateFields.validateFields
 
-end AppFrame.Common.Validation
+end AppFrame.Validation

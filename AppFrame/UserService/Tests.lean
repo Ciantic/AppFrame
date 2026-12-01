@@ -37,11 +37,11 @@ public def main : IO Unit := do
     throw <| IO.userError "FAIL [AppFrame.UserService.Permission transparent JSON]"
   if user.userName != "alice" || role.name != "Admin" || membership.permissions.length != 2 then
     throw <| IO.userError "FAIL [UserService User/Role/Membership]"
-  let userWithMemberships : AppFrame.Common.WithIncludes AppFrame.UserService.User [⟨AppFrame.UserService.User.membershipsRel⟩] := {
+  let userWithMemberships : AppFrame.Relations.WithIncludes AppFrame.UserService.User [⟨AppFrame.UserService.User.membershipsRel⟩] := {
     entity := user
     included := [membership]
   }
-  let membershipWithRefs : AppFrame.Common.WithIncludes AppFrame.UserService.Membership
+  let membershipWithRefs : AppFrame.Relations.WithIncludes AppFrame.UserService.Membership
       [⟨AppFrame.UserService.Membership.userRel⟩, ⟨AppFrame.UserService.Membership.tenantRel⟩] := {
     entity := membership
     included := (user, tenant)
@@ -78,11 +78,11 @@ public def main : IO Unit := do
     updatedAt := { value := ts }
   }
   assertJsonRoundtrip "AppFrame.UserService.UserSession" session
-  let userWithSessions : AppFrame.Common.WithIncludes AppFrame.UserService.User [⟨AppFrame.UserService.User.sessionsRel⟩] := {
+  let userWithSessions : AppFrame.Relations.WithIncludes AppFrame.UserService.User [⟨AppFrame.UserService.User.sessionsRel⟩] := {
     entity := user
     included := [session]
   }
-  let sessionWithUser : AppFrame.Common.WithIncludes AppFrame.UserService.UserSession
+  let sessionWithUser : AppFrame.Relations.WithIncludes AppFrame.UserService.UserSession
       [⟨AppFrame.UserService.UserSession.userRel⟩] := {
     entity := session
     included := user

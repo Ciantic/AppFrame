@@ -17,7 +17,7 @@ extern_lib runner_ffi pkg := do
 lean_lib AppFrame.Postgres
 
 @[default_target]
-lean_lib AppFrame.Common
+lean_lib AppFrame
 
 @[default_target]
 lean_lib AppFrame.UserService
@@ -48,8 +48,8 @@ lean_exe «example-http-and-db» where
 lean_exe «example-user-service» where
   root := `ExampleUserService.Main
 
-lean_exe «common-tests» where
-  root := `AppFrame.Common.Tests
+lean_exe «appframe-tests» where
+  root := `AppFrame.Tests
 
 lean_exe «invoicing-service-tests» where
   root := `ExampleBackend.InvoicingService.Tests

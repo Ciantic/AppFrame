@@ -29,10 +29,10 @@ Under the hood, `@[http_route ...]` builds an explicit `AppFrame.Runner.HTTPServ
 
 ### `AppFrame.UserService.Permission`
 
-`AppFrame.UserService.Permission` is a `AppFrame.Common.Primitive` wrapping a `{scope}:{action}` string (with transparent JSON serialization, `AppFrame.Postgres.PgType`, `BEq`, `Repr`, `DecidableEq`, `ToString`, and `AppFrame.Common.Validation.Validatable`):
+`AppFrame.UserService.Permission` is a `AppFrame.Primitive` wrapping a `{scope}:{action}` string (with transparent JSON serialization, `AppFrame.Postgres.PgType`, `BEq`, `Repr`, `DecidableEq`, `ToString`, and `AppFrame.Validation.Validatable`):
 
 - `AppFrame.UserService.Permission.of scope action` — constructs a `{scope}:{action}` `Permission`.
-- `AppFrame.UserService.Permission.parse s` — validates that `s` is lowercase `{scope}:{action}` with no whitespace into `AppFrame.Common.Validation.Validate AppFrame.UserService.Permission`.
+- `AppFrame.UserService.Permission.parse s` — validates that `s` is lowercase `{scope}:{action}` with no whitespace into `AppFrame.Validation.Validate AppFrame.UserService.Permission`.
 
 ## Principal and Authentication
 

@@ -4,7 +4,7 @@ public meta import Lean
 public import Lean.Data.Json
 public meta import Lean.Elab.Deriving.Basic
 
-namespace AppFrame.Common
+namespace AppFrame.Deriving
 
 public abbrev ToJsonTransparent := Lean.ToJson
 public abbrev FromJsonTransparent := Lean.FromJson
@@ -62,4 +62,4 @@ meta initialize
   Lean.Elab.registerDerivingHandler ``ToJsonTransparent mkToJsonTransparent
   Lean.Elab.registerDerivingHandler ``FromJsonTransparent mkFromJsonTransparent
 
-end AppFrame.Common
+end AppFrame.Deriving

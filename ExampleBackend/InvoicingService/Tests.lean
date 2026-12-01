@@ -100,12 +100,12 @@ public def main : IO Unit := do
      invoice.version != { value := 0 } || row.version != { value := 0 } ||
      sent.number != "INV001" || rowSent.quantity != 2.0 then
     throw <| IO.userError "FAIL [InvoicingService models]"
-  let invoiceWithDetails : Common.WithIncludes InvoicingService.Invoice
+  let invoiceWithDetails : Relations.WithIncludes InvoicingService.Invoice
       [⟨InvoicingService.Invoice.customerRel⟩, ⟨InvoicingService.Invoice.rowsRel⟩] := {
     entity := invoice
     included := (some customer, [row])
   }
-  let customerWithInvoices : Common.WithIncludes InvoicingService.Customer
+  let customerWithInvoices : Relations.WithIncludes InvoicingService.Customer
       [⟨InvoicingService.Customer.invoicesRel⟩] := {
     entity := customer
     included := [invoice]
@@ -158,7 +158,7 @@ public def main : IO Unit := do
   if !sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"" then
     throw <| IO.userError s!"FAIL [Postgres.Ddl InvoiceSent]:\n{sentDdl}"
 
-  if !(Common.Validation.validate sent).isOk then
+  if !(Validation.validate sent).isOk then
     throw <| IO.userError "FAIL [InvoiceSent valid]"
   let laterTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 86400
   let invalidSent : InvoicingService.InvoiceSent := {
@@ -167,7 +167,7 @@ public def main : IO Unit := do
       issueDate := laterTs
       dueDate := ts
   }
-  match Common.Validation.validate invalidSent with
+  match Validation.validate invalidSent with
   | .ok _ => throw <| IO.userError "FAIL [InvoiceSent invalid]: expected errors"
   | .errors errs =>
     if errs.size != 2 ||

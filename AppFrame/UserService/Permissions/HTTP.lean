@@ -1,7 +1,7 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Common.Validation.Core
+public import AppFrame.Validation.Core
 public import AppFrame.Runner.State.Core
 public import AppFrame.Runner.HTTPServer.Core
 public import AppFrame.Runner.HTTPServer.Helpers
@@ -139,7 +139,7 @@ public structure TenantAuthorized (perm : AppFrame.UserService.Permission) (α :
 
 public instance {S α : Type} {perm : AppFrame.UserService.Permission}
     [Authenticator S] [OwnerTenantIds α] [TenantPermissionChecker S]
-    [Lean.FromJson α] [AppFrame.Common.Validation.Validatable α] :
+    [Lean.FromJson α] [AppFrame.Validation.Validatable α] :
     AppFrame.Runner.HTTPServer.FromRequestBody S (TenantAuthorized perm α) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
@@ -160,7 +160,7 @@ public structure TenantAuthorizedAll (perms : List AppFrame.UserService.Permissi
 
 public instance {S α : Type} {perms : List AppFrame.UserService.Permission}
     [Authenticator S] [OwnerTenantIds α] [TenantPermissionChecker S]
-    [Lean.FromJson α] [AppFrame.Common.Validation.Validatable α] :
+    [Lean.FromJson α] [AppFrame.Validation.Validatable α] :
     AppFrame.Runner.HTTPServer.FromRequestBody S (TenantAuthorizedAll perms α) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with

@@ -4,7 +4,7 @@ The `AppFrame.Postgres` library provides strongly-typed PostgreSQL column type m
 
 ## Modules
 
-- [AppFrame.Postgres.lean](../AppFrame.Postgres.lean) — Re-exports `PgType`, `PgTypes`, `Column`, `Table`, and `Deriving`.
+- [AppFrame/Postgres.lean](../AppFrame/Postgres.lean) — Re-exports `PgType`, `PgTypes`, `Column`, `Table`, and `Deriving`.
 - [Postgres/PgType.lean](../AppFrame/Postgres/PgType.lean) — `PgTypeKind`, `class PgType`, `Option` nullability, `class PgTenantKey`, and instances for built-in Lean types.
 - [Postgres/PgTypes.lean](../AppFrame/Postgres/PgTypes.lean) & `Postgres/PgTypes/*.lean` — 35 wrapper structures in `AppFrame.Postgres.PgTypes` with `PgType` instances (excluding pseudo-types such as `serial2`/`serial4`/`serial8`).
 - [Postgres/Column.lean](../AppFrame/Postgres/Column.lean) — `Column` schema structure and `Column.of`.
@@ -18,7 +18,7 @@ The `AppFrame.Postgres` library provides strongly-typed PostgreSQL column type m
 - **`class PgType (α : Type)`** maps a Lean type to `pgType : PgTypeKind` and `nullable : Bool := false`.
   - `instance [PgType α] : PgType (Option α)` automatically marks `Option` fields as `nullable := true`.
   - Built-in instances are provided for `String`, `Bool`, `Float`, `Float32`, `Int16`, `Int32`, `Int64`, `ByteArray`, `Std.Time.Timestamp`, `Std.Time.PlainDateTime`, `Std.Time.PlainDate`, `Std.Time.PlainTime`, `Lean.Json`, `List α`, and `Array α`.
-  - `AppFrame.Common.Primitive` automatically derives `AppFrame.Postgres.PgType` for single-field wrappers; `AppFrame.Common.Uuid` overrides this with `instance (priority := high)` to map to `.uuid` instead of `.text`.
+  - `AppFrame.Primitive` automatically derives `AppFrame.Postgres.PgType` for single-field wrappers; `AppFrame.Primitives.Uuid` overrides this with `instance (priority := high)` to map to `.uuid` instead of `.text`.
 - **`class PgTenantKey (α : Type) : Prop`** marks tenant identifier types (e.g. `AppFrame.UserService.TenantId`) without `AppFrame.Postgres` depending on `AppFrame.UserService`.
 
 ## Naming Configuration (`SchemaNaming`)

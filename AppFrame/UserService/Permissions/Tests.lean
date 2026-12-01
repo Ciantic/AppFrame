@@ -1,7 +1,7 @@
 module
 
 import Lean.Data.Json
-import AppFrame.Common.Validation
+import AppFrame.Validation
 import AppFrame.Runner.State
 import AppFrame.Runner.HTTPServer
 import AppFrame.Runner.SQLx
@@ -14,10 +14,10 @@ private structure InvoicePatchInput where
   note : String
   deriving Lean.FromJson, AppFrame.UserService.Permissions.OwnerTenantIds
 
-private instance : AppFrame.Common.Validation.Validatable InvoicePatchInput where
+private instance : AppFrame.Validation.Validatable InvoicePatchInput where
   validate x :=
     InvoicePatchInput.mk x.tenantId
-      <$> AppFrame.Common.Validation.field "note" (AppFrame.Common.Validation.trimmedNonEmpty x.note)
+      <$> AppFrame.Validation.field "note" (AppFrame.Validation.trimmedNonEmpty x.note)
 
 private structure OwnerTenantInput where
   ownerTenantId : AppFrame.UserService.TenantId

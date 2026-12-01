@@ -6,13 +6,13 @@
 
 Lean module names map directly to file paths relative to the repository root:
 
-- `import AppFrame.Common` → `AppFrame/Common.lean`
-- `import AppFrame.Common.Primitives.Uuid` → `AppFrame/Common/Primitives/Uuid.lean`
+- `import AppFrame` → `AppFrame.lean`
+- `import AppFrame.Primitives.Uuid` → `AppFrame/Primitives/Uuid.lean`
 - `import AppFrame.Runner.HTTPServer` → `AppFrame/Runner/HTTPServer.lean`
 
 Public declarations follow the same hierarchy as their modules. For example:
 
-- `AppFrame/Common/Deriving/Model.lean` declares `AppFrame.Common.Model`.
+- `AppFrame/Model.lean` declares `AppFrame.Model`.
 - `AppFrame/Postgres/Table.lean` declares `AppFrame.Postgres.Table`.
 - `AppFrame/Runner/SQLx.lean` declares `AppFrame.Runner.SQLx.Pool`.
 - `AppFrame/UserService/Permissions/Core.lean` declares
@@ -32,7 +32,7 @@ def server := HTTPServer.Server.new
 
 The core `lean_lib` targets are:
 
-- `AppFrame.Common`
+- `AppFrame`
 - `AppFrame.Postgres`
 - `AppFrame.UserService`
 - `AppFrame.Runner`
@@ -48,9 +48,17 @@ their tests.
 AppFrame/
 ├── lakefile.lean
 ├── lean-toolchain
+├── AppFrame.lean
 ├── AppFrame/
-│   ├── Common.lean
-│   ├── Common/
+│   ├── Model.lean
+│   ├── Primitive.lean
+│   ├── Json.lean
+│   ├── Relations.lean
+│   ├── Primitives.lean
+│   ├── Primitives/
+│   ├── Validation.lean
+│   ├── Validation/
+│   ├── Deriving/
 │   ├── Postgres.lean
 │   ├── Postgres/
 │   ├── Runner.lean

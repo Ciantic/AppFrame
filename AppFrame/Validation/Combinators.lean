@@ -1,8 +1,8 @@
 module
 
-public import AppFrame.Common.Validation.Core
+public import AppFrame.Validation.Core
 
-namespace AppFrame.Common.Validation
+namespace AppFrame.Validation
 
 public def check (cond : Bool) (code message : String) (x : α) : Validate α :=
   if cond then .ok x else Validate.error code message
@@ -47,4 +47,4 @@ public instance [Validatable α] : Validatable (Option α) where
 public instance [Validatable α] : Validatable (Array α) where
   validate := each Validatable.validate
 
-end AppFrame.Common.Validation
+end AppFrame.Validation

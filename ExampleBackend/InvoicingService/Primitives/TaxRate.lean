@@ -1,6 +1,6 @@
 module
 
-public import AppFrame.Common
+public import AppFrame
 
 open AppFrame
 
@@ -8,6 +8,6 @@ namespace InvoicingService
 
 public structure TaxRate where
   value : Float
-  deriving Common.Primitive
+  deriving Primitive
 
 end InvoicingService

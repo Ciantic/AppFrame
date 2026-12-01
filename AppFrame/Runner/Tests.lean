@@ -1,8 +1,8 @@
 module
 
 import Lean.Data.Json
-import AppFrame.Common.Validation
-import AppFrame.Common.Deriving.Validatable
+import AppFrame.Validation
+import AppFrame.Validation.Deriving
 import AppFrame.Runner.State
 import AppFrame.Runner.HTTPServer
 import AppFrame.Runner.SQLx
@@ -32,11 +32,11 @@ private structure TestCreateInput where
   content : String
   deriving Lean.FromJson
 
-private instance : AppFrame.Common.Validation.Validatable TestCreateInput where
+private instance : AppFrame.Validation.Validatable TestCreateInput where
   validate x :=
     TestCreateInput.mk
-      <$> AppFrame.Common.Validation.field "id" (AppFrame.Common.Validation.nonEmpty x.id)
-      <*> AppFrame.Common.Validation.field "content" (AppFrame.Common.Validation.trimmedNonEmpty x.content)
+      <$> AppFrame.Validation.field "id" (AppFrame.Validation.nonEmpty x.id)
+      <*> AppFrame.Validation.field "content" (AppFrame.Validation.trimmedNonEmpty x.content)
 
 private structure TestCreateOutput where
   id : String
@@ -96,10 +96,10 @@ private structure TestQueryInput where
   tag : Option String := none
   deriving Lean.FromJson
 
-private instance : AppFrame.Common.Validation.Validatable TestQueryInput where
+private instance : AppFrame.Validation.Validatable TestQueryInput where
   validate x :=
     TestQueryInput.mk
-      <$> AppFrame.Common.Validation.field "q" (AppFrame.Common.Validation.trimmedNonEmpty x.q)
+      <$> AppFrame.Validation.field "q" (AppFrame.Validation.trimmedNonEmpty x.q)
       <*> pure x.tag
 
 private structure TestQueryAndBodyOutput where
@@ -485,7 +485,7 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [http json validation 422]: invalid JSON '{jsonValErrRes.body}': {err}"
     | .ok j =>
       expectField "http json validation 422" j "error" (Lean.Json.str "validation_failed")
-      match j.getObjValAs? (Array AppFrame.Common.Validation.ValidationError) "details" with
+      match j.getObjValAs? (Array AppFrame.Validation.ValidationError) "details" with
       | .error err =>
         throw <| IO.userError s!"FAIL [http json validation 422]: invalid details: {err}"
       | .ok details =>

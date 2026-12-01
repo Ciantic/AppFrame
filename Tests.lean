@@ -10,6 +10,6 @@ private def runSuite (exeName : String) : IO Unit := do
     throw <| IO.userError s!"Test suite '{exeName}' failed with exit code {exitCode}"
 
 public def main : IO Unit := do
-  for suite in ["common-tests", "invoicing-service-tests", "user-service-tests", "runner-tests", "permissions-tests"] do
+  for suite in ["appframe-tests", "invoicing-service-tests", "user-service-tests", "runner-tests", "permissions-tests"] do
     runSuite suite
   IO.println "All package tests passed."

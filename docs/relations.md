@@ -1,8 +1,8 @@
 # Relations and Navigation
 
-Table structures are kept flat (foreign-key IDs only) and navigation properties are modeled declaratively using `AppFrame.Common.Relation` and `AppFrame.Common.WithIncludes` in `Common/Relations.lean`.
+Table structures are kept flat (foreign-key IDs only) and navigation properties are modeled declaratively using `AppFrame.Relations.Relation` and `AppFrame.Relations.WithIncludes` in `AppFrame/Relations.lean`.
 
-## Core Types (`Common/Relations.lean`)
+## Core Types (`AppFrame/Relations.lean`)
 
 - `Cardinality`: `.one`, `.optionalOne`, `.many`
 - `Cardinality.ResultType (Dst : Type)`: maps `.one => Dst`, `.optionalOne => Option Dst`, `.many => List Dst`
@@ -14,13 +14,13 @@ Table structures are kept flat (foreign-key IDs only) and navigation properties 
 ### Example
 
 ```lean
-let invoiceWithDetails : AppFrame.Common.WithIncludes InvoicingService.Invoice
+let invoiceWithDetails : AppFrame.Relations.WithIncludes InvoicingService.Invoice
     [⟨InvoicingService.Invoice.customerRel⟩, ⟨InvoicingService.Invoice.rowsRel⟩] := {
   entity := invoice
   included := (some customer, [row])
 }
 
-let customerWithInvoices : AppFrame.Common.WithIncludes InvoicingService.Customer
+let customerWithInvoices : AppFrame.Relations.WithIncludes InvoicingService.Customer
     [⟨InvoicingService.Customer.invoicesRel⟩] := {
   entity := customer
   included := [invoice]

@@ -1,9 +1,8 @@
 module
 
-public import AppFrame.Common.Deriving
+public import AppFrame.Primitive
 
-namespace AppFrame.Common
-
+namespace AppFrame.Primitives
 public structure Uuid where
   value : String
   deriving Primitive
@@ -11,4 +10,4 @@ public structure Uuid where
 public instance (priority := high) : AppFrame.Postgres.PgType Uuid where
   pgType := .uuid
 
-end AppFrame.Common
+end AppFrame.Primitives

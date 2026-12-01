@@ -1,7 +1,7 @@
 module
 
 import Lean.Data.Json
-import AppFrame.Common.Validation
+import AppFrame.Validation
 import AppFrame.Runner
 import AppFrame.Runner.PgtestServer
 import AppFrame.UserService
@@ -21,10 +21,10 @@ private structure FooInput where
   message : String
   deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
 
-private instance : Common.Validation.Validatable FooInput where
+private instance : Validation.Validatable FooInput where
   validate x :=
     FooInput.mk x.tenantId
-      <$> Common.Validation.field "message" (Common.Validation.trimmedNonEmpty x.message)
+      <$> Validation.field "message" (Validation.trimmedNonEmpty x.message)
 
 private structure MeResponse where
   userId : String

@@ -2,9 +2,9 @@ module
 
 public meta import Lean
 public meta import Lean.Elab.Deriving.Basic
-public import AppFrame.Common.Validation
+public import AppFrame.Validation
 
-namespace AppFrame.Common.Deriving
+namespace AppFrame.Validation.Deriving
 
 meta section
 
@@ -12,7 +12,7 @@ private def hasValidatableInstance (declName fieldName : Lean.Name) : Lean.Meta.
   Lean.Meta.withLocalDeclD `x (Lean.mkConst declName) fun xFVar => do
     let proj ← Lean.Meta.mkProjection xFVar fieldName
     let fieldType ← Lean.Meta.inferType proj
-    let target ← Lean.Meta.mkAppM ``AppFrame.Common.Validation.Validatable #[fieldType]
+    let target ← Lean.Meta.mkAppM ``AppFrame.Validation.Validatable #[fieldType]
     return (← Lean.Meta.synthInstance? target).isSome
 
 private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
@@ -27,12 +27,12 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
   if fields.size == 0 then
     let cmd ← if isPriv then
       `(
-        instance : AppFrame.Common.Validation.ValidateFields $declId where
+        instance : AppFrame.Validation.ValidateFields $declId where
           validateFields x := pure x
       )
     else
       `(
-        public instance : AppFrame.Common.Validation.ValidateFields $declId where
+        public instance : AppFrame.Validation.ValidateFields $declId where
           validateFields x := pure x
       )
     Lean.Elab.Command.elabCommand cmd
@@ -45,24 +45,24 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
       let fieldId := Lean.mkIdent fieldName
       let cmd ← if isPriv then
         `(
-          instance : AppFrame.Common.Validation.ValidateFields $declId where
-            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Common.Validation.validate x.$fieldId
+          instance : AppFrame.Validation.ValidateFields $declId where
+            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
         )
       else
         `(
-          public instance : AppFrame.Common.Validation.ValidateFields $declId where
-            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Common.Validation.validate x.$fieldId
+          public instance : AppFrame.Validation.ValidateFields $declId where
+            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
         )
       Lean.Elab.Command.elabCommand cmd
     else
       let cmd ← if isPriv then
         `(
-          instance : AppFrame.Common.Validation.ValidateFields $declId where
+          instance : AppFrame.Validation.ValidateFields $declId where
             validateFields x := pure x
         )
       else
         `(
-          public instance : AppFrame.Common.Validation.ValidateFields $declId where
+          public instance : AppFrame.Validation.ValidateFields $declId where
             validateFields x := pure x
         )
       Lean.Elab.Command.elabCommand cmd
@@ -77,7 +77,7 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
     let expr ←
       if hasInst then
         let fieldStr := Lean.Syntax.mkStrLit fieldName.toString
-        `(AppFrame.Common.Validation.field $fieldStr (AppFrame.Common.Validation.validate x.$fieldId))
+        `(AppFrame.Validation.field $fieldStr (AppFrame.Validation.validate x.$fieldId))
       else
         `(pure x.$fieldId)
     fieldExprs := fieldExprs.push expr
@@ -88,12 +88,12 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
 
   let cmd ← if isPriv then
     `(
-      instance : AppFrame.Common.Validation.ValidateFields $declId where
+      instance : AppFrame.Validation.ValidateFields $declId where
         validateFields x := $body
     )
   else
     `(
-      public instance : AppFrame.Common.Validation.ValidateFields $declId where
+      public instance : AppFrame.Validation.ValidateFields $declId where
         validateFields x := $body
     )
   Lean.Elab.Command.elabCommand cmd
@@ -111,19 +111,19 @@ public def tryDeriveForwardValidatable (declName : Lean.Name) : Lean.Elab.Comman
   let fieldId := Lean.mkIdent fieldName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : AppFrame.Common.Validation.Validatable $declId where
-        validate x := (fun v => ⟨v⟩) <$> AppFrame.Common.Validation.validate x.$fieldId
+      instance : AppFrame.Validation.Validatable $declId where
+        validate x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
     )
   else
     `(
-      public instance : AppFrame.Common.Validation.Validatable $declId where
-        validate x := (fun v => ⟨v⟩) <$> AppFrame.Common.Validation.validate x.$fieldId
+      public instance : AppFrame.Validation.Validatable $declId where
+        validate x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
     )
   Lean.Elab.Command.elabCommand cmd
 
 end
 
 meta initialize
-  Lean.Elab.registerDerivingHandler ``AppFrame.Common.Validation.ValidateFields mkValidateFields
+  Lean.Elab.registerDerivingHandler ``AppFrame.Validation.ValidateFields mkValidateFields
 
-end AppFrame.Common.Deriving
+end AppFrame.Validation.Deriving
