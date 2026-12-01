@@ -27,19 +27,17 @@ Under the hood, `@[http_route ...]` builds an explicit `HTTPServer.RouteExt S I`
 - `@[global_permission ...]` appends `beforeGlobalPerm` to `beforeValidation` (runs before JSON parsing/validation).
 - `@[tenant_permission ...]` appends `beforeAuth` to `beforeValidation` (`401` before parsing) and `afterTenantPermList` to `afterValidation` (`403` after JSON parsing and `Validatable` validation).
 
-### Permission Naming
+### `UserService.Permission`
 
-Permissions follow the `{entity}:{action}` convention (lowercased and trimmed):
+`UserService.Permission` is a `Common.Primitive` wrapping a `{scope}:{action}` string (with transparent JSON serialization, `Postgres.PgType`, `BEq`, `Repr`, `DecidableEq`, `ToString`, and `Common.Validation.Validatable`):
 
-- `UserService.Permissions.normalize value` — trims whitespace and lowercases.
-- `UserService.Permissions.forEntity entity action` — produces `"{entity}:{action}"`.
-- `UserService.Permissions.patch entity`, `insert entity`, `query entity` — standard CRUD actions (`patch`, `insert`, `query`).
-- `UserService.Permissions.isPermissionName value` — checks whether `value` has non-empty `{entity}:{action}` segments.
+- `UserService.Permission.of scope action` — constructs a `{scope}:{action}` `Permission`.
+- `UserService.Permission.parse s` — validates that `s` is lowercase `{scope}:{action}` with no whitespace into `Common.Validation.Validate UserService.Permission`.
 
 ## Principal and Authentication
 
-- `UserService.Permissions.Principal` holds `userId : UserService.UserId`, `userName : Option String`, and `permissions : Array String` (global permissions, valid across all tenants).
-  - `principal.hasPermission perm` and `principal.hasAllPermissions perms` perform case-insensitive, trimmed matching.
+- `UserService.Permissions.Principal` holds `userId : UserService.UserId`, `userName : Option String`, and `permissions : Array UserService.Permission` (global permissions, valid across all tenants).
+  - `principal.hasPermission perm` and `principal.hasAllPermissions perms` use exact `BEq` matching.
 - `UserService.Permissions.Authenticator S` is the typeclass for authenticating an `HTTPServer.Request` from application state `S`.
   - A low-priority instance automatically bridges `State.FromState S UserService.Permissions.RequestAuthenticator`, so adding a `RequestAuthenticator` field to `AppState` with `deriving State.FromState` is enough.
 - `UserService.Permissions.devHeaderAuthenticator lookup (headerName := "x-user")` builds a `RequestAuthenticator` for development and tests.
@@ -61,9 +59,9 @@ You can also inspect the caller or require permissions via handler parameters or
 | --- | --- |
 | `UserService.Permissions.Principal` | Injects authenticated caller (`401` if unauthenticated). |
 | `UserService.Permissions.OptionalPrincipal` | Always succeeds with `principal? : Option Principal`. |
-| `UserService.Permissions.Require "foo:bar"` | Requires authentication (`401`) and global permission (`403` if missing). |
+| `UserService.Permissions.Require { value := "foo:bar" }` | Requires authentication (`401`) and global permission (`403` if missing). |
 | `UserService.Permissions.RequireAll [...]` | Requires authentication (`401`) and all listed global permissions (`403` if any missing). |
-| `UserService.Permissions.TenantAuthorized "foo:bar" α` | Authenticates (`401`), parses & validates JSON body `α` (`400`/`422`), then checks tenant permissions (`403`). |
+| `UserService.Permissions.TenantAuthorized { value := "foo:bar" } α` | Authenticates (`401`), parses & validates JSON body `α` (`400`/`422`), then checks tenant permissions (`403`). |
 | `UserService.Permissions.TenantAuthorizedAll perms α` | Same as `TenantAuthorized`, checking every permission in `perms`. |
 | `requireAuthRoute`, `requirePermRoute`, `requirePermsRoute` | Wrap an existing `HTTPServer.Route S` at registration time. |
 

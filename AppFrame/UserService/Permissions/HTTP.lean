@@ -50,7 +50,7 @@ public def beforeAuth {S : Type} [Authenticator S] :
     | none => return some unauthorizedResponse
 
 /-- `RouteExt.beforeValidation` guard requiring global permission `perm` (`401` or `403`). -/
-public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : String) :
+public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : UserService.Permission) :
     S → HTTPServer.Request → IO (Option HTTPServer.Response) :=
   fun state req => do
     match ← Authenticator.authenticate state req with
@@ -63,7 +63,7 @@ public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : String) :
 
 /-- `RouteExt.afterValidation` guard checking `perm` globally or in every tenant extracted by `extractTenants`. -/
 public def afterTenantPermList {S α : Type} [Authenticator S] [TenantPermissionChecker S]
-    (perm : String) (extractTenants : α → List UserService.TenantId) :
+    (perm : UserService.Permission) (extractTenants : α → List UserService.TenantId) :
     S → HTTPServer.Request → α → IO (Option HTTPServer.Response) :=
   fun state req input => do
     match ← Authenticator.authenticate state req with
@@ -77,7 +77,7 @@ public def afterTenantPermList {S α : Type} [Authenticator S] [TenantPermission
 
 /-- `RouteExt.afterValidation` guard checking `perm` globally or in every tenant of `α`. -/
 public def afterTenantPerm {S α : Type} [Authenticator S] [TenantPermissionChecker S] [HasTenants α]
-    (perm : String) : S → HTTPServer.Request → α → IO (Option HTTPServer.Response) :=
+    (perm : UserService.Permission) : S → HTTPServer.Request → α → IO (Option HTTPServer.Response) :=
   afterTenantPermList perm HasTenants.tenantIds
 
 /-- Require an authenticated `Principal`, short-circuiting with `401` if unauthenticated. -/
@@ -98,11 +98,11 @@ public instance {S : Type} [Authenticator S] : HTTPServer.FromRequest S Optional
     k { principal? }
 
 /-- Extractor requiring global permission `perm` on the authenticated `Principal`. -/
-public structure Require (perm : String) where
+public structure Require (perm : UserService.Permission) where
   principal : Principal
   deriving Repr, BEq
 
-public instance {S : Type} {perm : String} [Authenticator S] :
+public instance {S : Type} {perm : UserService.Permission} [Authenticator S] :
     HTTPServer.FromRequest S (Require perm) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
@@ -114,11 +114,11 @@ public instance {S : Type} {perm : String} [Authenticator S] :
         pure forbiddenResponse
 
 /-- Extractor requiring all global permissions in `perms` on the authenticated `Principal`. -/
-public structure RequireAll (perms : List String) where
+public structure RequireAll (perms : List UserService.Permission) where
   principal : Principal
   deriving Repr, BEq
 
-public instance {S : Type} {perms : List String} [Authenticator S] :
+public instance {S : Type} {perms : List UserService.Permission} [Authenticator S] :
     HTTPServer.FromRequest S (RequireAll perms) where
   withExtracted state req k := do
     match ← Authenticator.authenticate state req with
@@ -130,12 +130,12 @@ public instance {S : Type} {perms : List String} [Authenticator S] :
         pure forbiddenResponse
 
 /-- Extractor for a JSON request body `α` authorized against `perm` globally or in every tenant of `α`. -/
-public structure TenantAuthorized (perm : String) (α : Type) where
+public structure TenantAuthorized (perm : UserService.Permission) (α : Type) where
   principal : Principal
   value : α
   deriving Repr, BEq
 
-public instance {S α : Type} {perm : String}
+public instance {S α : Type} {perm : UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] [Common.Validation.Validatable α] :
     HTTPServer.FromJsonRequest S (TenantAuthorized perm α) where
@@ -150,7 +150,7 @@ public instance {S α : Type} {perm : String}
         else
           pure forbiddenResponse
 
-public instance {S α : Type} {perm : String}
+public instance {S α : Type} {perm : UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] :
     HTTPServer.FromJsonRequestUnvalidated S (TenantAuthorized perm α) where
@@ -166,12 +166,12 @@ public instance {S α : Type} {perm : String}
           pure forbiddenResponse
 
 /-- Extractor for a JSON request body `α` authorized against all `perms` globally or in every tenant of `α`. -/
-public structure TenantAuthorizedAll (perms : List String) (α : Type) where
+public structure TenantAuthorizedAll (perms : List UserService.Permission) (α : Type) where
   principal : Principal
   value : α
   deriving Repr, BEq
 
-public instance {S α : Type} {perms : List String}
+public instance {S α : Type} {perms : List UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] [Common.Validation.Validatable α] :
     HTTPServer.FromJsonRequest S (TenantAuthorizedAll perms α) where
@@ -186,7 +186,7 @@ public instance {S α : Type} {perms : List String}
         else
           pure forbiddenResponse
 
-public instance {S α : Type} {perms : List String}
+public instance {S α : Type} {perms : List UserService.Permission}
     [Authenticator S] [HasTenants α] [TenantPermissionChecker S]
     [Lean.FromJson α] :
     HTTPServer.FromJsonRequestUnvalidated S (TenantAuthorizedAll perms α) where
@@ -210,7 +210,7 @@ public def requireAuthRoute {S : Type} [Authenticator S] (route : HTTPServer.Rou
       | none => pure unauthorizedResponse }
 
 /-- Wrap a `Route S` to require global permission `perm` (`401` or `403`). -/
-public def requirePermRoute {S : Type} [Authenticator S] (perm : String) (route : HTTPServer.Route S) :
+public def requirePermRoute {S : Type} [Authenticator S] (perm : UserService.Permission) (route : HTTPServer.Route S) :
     HTTPServer.Route S :=
   { route with
     handler := fun state req => do
@@ -223,7 +223,7 @@ public def requirePermRoute {S : Type} [Authenticator S] (perm : String) (route 
           pure forbiddenResponse }
 
 /-- Wrap a `Route S` to require all global permissions in `perms` (`401` or `403`). -/
-public def requirePermsRoute {S : Type} [Authenticator S] (perms : List String) (route : HTTPServer.Route S) :
+public def requirePermsRoute {S : Type} [Authenticator S] (perms : List UserService.Permission) (route : HTTPServer.Route S) :
     HTTPServer.Route S :=
   { route with
     handler := fun state req => do

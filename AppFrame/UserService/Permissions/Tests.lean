@@ -61,33 +61,38 @@ private def optionalWho (opt : UserService.Permissions.OptionalPrincipal) : Auth
   | none => { userId := "none", detail := "anonymous" }
 
 @[http_route text get "/global-patch"]
-private def globalPatch (auth : UserService.Permissions.Require "invoice:patch") : String :=
+private def globalPatch (auth : UserService.Permissions.Require { value := "invoice:patch" }) : String :=
   s!"global:{auth.principal.userId.value.value}"
 
 @[http_route text get "/global-all"]
-private def globalAll (auth : UserService.Permissions.RequireAll ["invoice:patch", "invoice:query"]) : String :=
+private def globalAll
+    (auth : UserService.Permissions.RequireAll [{ value := "invoice:patch" }, { value := "invoice:query" }]) :
+    String :=
   s!"all:{auth.principal.userId.value.value}"
 
 @[http_route patch "/invoices"]
 private def patchInvoices
-    (auth : UserService.Permissions.TenantAuthorized "invoice:patch" (Array InvoicePatchInput))
+    (auth : UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput))
     (label : String) : AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"{label}:{auth.value.size}" }
 
 @[http_route patch "/invoices-unvalidated" (validate := false)]
 private def patchInvoicesUnvalidated
-    (auth : UserService.Permissions.TenantAuthorized "invoice:patch" (Array InvoicePatchInput)) : AuthResponse :=
+    (auth : UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput)) :
+    AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"unvalidated:{auth.value.size}" }
 
 @[http_route post "/invoices-multi"]
 private def postInvoicesMulti
-    (auth : UserService.Permissions.TenantAuthorizedAll ["invoice:insert", "invoice:query"] (Array InvoicePatchInput)) :
+    (auth : UserService.Permissions.TenantAuthorizedAll
+      [{ value := "invoice:insert" }, { value := "invoice:query" }] (Array InvoicePatchInput)) :
     AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"multi:{auth.value.size}" }
 
 @[http_route patch "/db-invoices"]
 private def patchDbInvoices
-    (auth : UserService.Permissions.TenantAuthorized "invoice:patch" (Array InvoicePatchInput)) : AuthResponse :=
+    (auth : UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput)) :
+    AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"db:{auth.value.size}" }
 
 @[http_route text get "/attr-global", global_permission invoice:patch]
@@ -117,29 +122,43 @@ private def mkUserId (suffix : String) : UserService.UserId :=
   { value := { value := s!"01950000-0000-7000-8000-00000000{suffix}" } }
 
 public def main : IO Unit := do
-  -- 1. Permission string helpers
-  assertEq "normalize" (UserService.Permissions.normalize "  Invoice:Patch ") "invoice:patch"
-  assertEq "forEntity" (UserService.Permissions.forEntity "Invoice" "Patch") "invoice:patch"
-  assertEq "patch" (UserService.Permissions.patch "Invoice") "invoice:patch"
-  assertEq "insert" (UserService.Permissions.insert "Invoice") "invoice:insert"
-  assertEq "query" (UserService.Permissions.query "Invoice") "invoice:query"
-  assertEq "isPermissionName valid" (UserService.Permissions.isPermissionName "invoice:patch") true
-  assertEq "isPermissionName blank entity" (UserService.Permissions.isPermissionName ":patch") false
-  assertEq "isPermissionName blank action" (UserService.Permissions.isPermissionName "invoice:") false
-  assertEq "isPermissionName no colon" (UserService.Permissions.isPermissionName "invoice") false
-  assertEq "isPermissionName multi colon" (UserService.Permissions.isPermissionName "a:b:c") false
+  -- 1. UserService.Permission primitive helpers
+  let pPatch := UserService.Permission.of "invoice" "patch"
+  let pQuery := UserService.Permission.of "invoice" "query"
+  let pInsert := UserService.Permission.of "invoice" "insert"
+  assertEq "Permission.of" pPatch.value "invoice:patch"
+  assertEq "Permission.toString" (toString pPatch) "invoice:patch"
+  assertEq "Permission.parse ok"
+    ((UserService.Permission.parse "invoice:patch").toExcept.toOption) (some pPatch)
+  assertEq "Permission.parse uppercase"
+    ((UserService.Permission.parse "Invoice:Patch").toExcept.toOption) none
+  assertEq "Permission.parse whitespace"
+    ((UserService.Permission.parse " invoice:patch ").toExcept.toOption) none
+  assertEq "Permission.parse blank scope"
+    ((UserService.Permission.parse ":patch").toExcept.toOption) none
+  assertEq "Permission.parse blank action"
+    ((UserService.Permission.parse "invoice:").toExcept.toOption) none
+  assertEq "Permission.parse no colon"
+    ((UserService.Permission.parse "invoice").toExcept.toOption) none
+  assertEq "Permission.parse multi colon"
+    ((UserService.Permission.parse "a:b:c").toExcept.toOption) none
+  assertEq "Permission transparent JSON" (Lean.toJson pPatch).compress "\"invoice:patch\""
+  assertEq "Permission fromJson"
+    ((Lean.fromJson? (α := UserService.Permission) (Lean.Json.str "invoice:patch")).toOption) (some pPatch)
 
   -- 2. Principal permission helpers
   let alice : UserService.Permissions.Principal := {
     userId := mkUserId "0010"
     userName := some "alice"
-    permissions := #[" Invoice:Patch ", "invoice:query"]
+    permissions := #[pPatch, pQuery]
   }
-  assertEq "Principal.hasPermission case-insensitive" (alice.hasPermission "invoice:patch") true
-  assertEq "Principal.hasPermission missing" (alice.hasPermission "invoice:insert") false
-  assertEq "Principal.hasPermission empty" (alice.hasPermission "   ") false
-  assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions ["invoice:patch", "INVOICE:QUERY"]) true
-  assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions ["invoice:patch", "invoice:insert"]) false
+  assertEq "Principal.hasPermission exact" (alice.hasPermission pPatch) true
+  assertEq "Principal.hasPermission case mismatch" (alice.hasPermission { value := "Invoice:Patch" }) false
+  assertEq "Principal.hasPermission whitespace mismatch" (alice.hasPermission { value := " invoice:patch " }) false
+  assertEq "Principal.hasPermission missing" (alice.hasPermission pInsert) false
+  assertEq "Principal.hasPermission empty" (alice.hasPermission { value := "   " }) false
+  assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [pPatch, pQuery]) true
+  assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [pPatch, pInsert]) false
 
   -- 3. deriving UserService.Permissions.HasTenants
   let t1 := mkTenantId "0001"
@@ -168,12 +187,12 @@ public def main : IO Unit := do
   let bob : UserService.Permissions.Principal := {
     userId := mkUserId "0020"
     userName := some "bob"
-    permissions := #["invoice:query"]
+    permissions := #[pQuery]
   }
   let globalUser : UserService.Permissions.Principal := {
     userId := mkUserId "0030"
     userName := some "admin"
-    permissions := #["invoice:patch"]
+    permissions := #[pPatch]
   }
   let lookupUser : String → IO (Option UserService.Permissions.Principal) := fun name =>
     match name with
@@ -188,7 +207,7 @@ public def main : IO Unit := do
     checker := {
       hasPermission := fun principal tid perm => do
         checkerCalls.modify (· + 1)
-        if principal.userId == bob.userId && tid == t1 && (perm == "invoice:patch" || perm == "invoice:insert") then
+        if principal.userId == bob.userId && tid == t1 && (perm == pPatch || perm == pInsert) then
           return true
         return false
     }
@@ -299,11 +318,11 @@ public def main : IO Unit := do
   assertEq "requireAuthRoute 401" (← wrappedAuth.handler state { method := "GET", path := "/public-health" }).status 401
   assertEq "requireAuthRoute 200" (← wrappedAuth.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "bob")] }).status 200
 
-  let wrappedPerm := UserService.Permissions.requirePermRoute (S := PermTestState) "invoice:patch" publicHealth.route
+  let wrappedPerm := UserService.Permissions.requirePermRoute (S := PermTestState) pPatch publicHealth.route
   assertEq "requirePermRoute 403" (← wrappedPerm.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "bob")] }).status 403
   assertEq "requirePermRoute 200" (← wrappedPerm.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "alice")] }).status 200
 
-  let wrappedPerms := UserService.Permissions.requirePermsRoute (S := PermTestState) ["invoice:patch", "invoice:query"] publicHealth.route
+  let wrappedPerms := UserService.Permissions.requirePermsRoute (S := PermTestState) [pPatch, pQuery] publicHealth.route
   assertEq "requirePermsRoute 403" (← wrappedPerms.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "admin")] }).status 403
   assertEq "requirePermsRoute 200" (← wrappedPerms.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "alice")] }).status 200
 
@@ -319,7 +338,7 @@ public def main : IO Unit := do
       )"
     let _ ← pool.execute
       "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
-      #[.uuid bob.userId.value.value, .uuid t1.value.value, .jsonb (Lean.toJson #["invoice:patch"])]
+      #[.uuid bob.userId.value.value, .uuid t1.value.value, .jsonb (Lean.toJson #[pPatch])]
 
     let dbState : DbPermTestState := {
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser

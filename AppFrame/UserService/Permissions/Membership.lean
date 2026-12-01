@@ -9,7 +9,7 @@ namespace UserService.Permissions
 
 /-- Query `memberships.permissions` for `(userId, tenantId)`. Returns `#[]` when no membership exists. -/
 public def getMembershipPermissions (pool : SQLx.Pool) (userId : UserService.UserId)
-    (tenantId : UserService.TenantId) : IO (Array String) := do
+    (tenantId : UserService.TenantId) : IO (Array UserService.Permission) := do
   let raw ← pool.query
     "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
     #[.uuid userId.value.value, .uuid tenantId.value.value]
@@ -20,7 +20,7 @@ public def getMembershipPermissions (pool : SQLx.Pool) (userId : UserService.Use
     | .error err =>
       throw <| IO.userError s!"UserService.Permissions.getMembershipPermissions: invalid JSON: {err}"
   let some row := rows[0]? | return #[]
-  match row.getObjValAs? (Array String) "permissions" with
+  match row.getObjValAs? (Array UserService.Permission) "permissions" with
   | .ok perms => return perms
   | .error err =>
     throw <| IO.userError s!"UserService.Permissions.getMembershipPermissions: invalid 'permissions' column: {err}"
@@ -29,9 +29,6 @@ public def getMembershipPermissions (pool : SQLx.Pool) (userId : UserService.Use
 public def membershipTenantChecker (pool : SQLx.Pool) : TenantChecker :=
   { hasPermission := fun principal tenantId perm => do
       let perms ← getMembershipPermissions pool principal.userId tenantId
-      let target := normalize perm
-      if target.isEmpty then
-        return false
-      return perms.any (fun granted => normalize granted == target) }
+      return perms.contains perm }
 
 end UserService.Permissions

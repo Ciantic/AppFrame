@@ -30,8 +30,10 @@ public def main : IO Unit := do
   let membership : UserService.Membership := {
     userId := userId
     tenantId := tenantId
-    permissions := ["invoice:patch", "invoice:query"]
+    permissions := [UserService.Permission.of "invoice" "patch", UserService.Permission.of "invoice" "query"]
   }
+  if Lean.toJson (UserService.Permission.of "invoice" "patch") != Lean.Json.str "invoice:patch" then
+    throw <| IO.userError "FAIL [UserService.Permission transparent JSON]"
   if user.userName != "alice" || role.name != "Admin" || membership.permissions.length != 2 then
     throw <| IO.userError "FAIL [UserService User/Role/Membership]"
   let userWithMemberships : Common.WithIncludes UserService.User [⟨UserService.User.membershipsRel⟩] := {

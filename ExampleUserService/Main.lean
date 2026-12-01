@@ -91,16 +91,17 @@ public def main : IO Unit := do
       #[.uuid aliceId.value.value, .text "alice", .uuid bobId.value.value, .text "bob"]
 
     -- Seed bob with tenant-scoped `foo:bar` in tenant1 only.
+    let fooBar := UserService.Permission.of "foo" "bar"
     let _ ← pool.execute
       "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\")
        VALUES ($1, $2, $3)
        ON CONFLICT (\"userId\", \"tenantId\") DO UPDATE SET \"permissions\" = EXCLUDED.\"permissions\""
-      #[.uuid bobId.value.value, .uuid tenant1.value.value, .jsonb (Lean.toJson #["foo:bar"])]
+      #[.uuid bobId.value.value, .uuid tenant1.value.value, .jsonb (Lean.toJson #[fooBar])]
 
     let alice : UserService.Permissions.Principal := {
       userId := aliceId
       userName := some "alice"
-      permissions := #["foo:bar"]
+      permissions := #[fooBar]
     }
     let bob : UserService.Permissions.Principal := {
       userId := bobId
@@ -132,5 +133,5 @@ public def main : IO Unit := do
       |>.addRoute me.route
       |>.addRoute fooGlobal.route
       |>.addRoute fooTenant.route
-      |>.addRoute (UserService.Permissions.requirePermRoute "foo:bar" fooWrapped.route)
+      |>.addRoute (UserService.Permissions.requirePermRoute fooBar fooWrapped.route)
     server.serve addr
