@@ -41,7 +41,7 @@ private def health : String :=
 -- 2. Authenticated-only endpoint: requires a valid Principal (401 if unauthenticated).
 @[http_route get "/me"]
 private def me (principal : UserService.Permissions.Principal) : MeResponse :=
-  { userId := principal.userId.value.value
+  { userId := toString principal.userId
     userName := principal.userName
     detail := s!"global permissions: {principal.permissions.toList}" }
 
@@ -53,7 +53,7 @@ private def fooGlobal  : FooResponse  :=
 -- 4. Tenant-scoped permission endpoint: satisfied by global `foo:bar` OR membership `foo:bar` for `input.tenantId`.
 @[http_route post "/foo-tenant", tenant_permission foo:bar]
 private def fooTenant (input : FooInput) : FooResponse :=
-  { foo := s!"You have foo:bar permission in tenant {input.tenantId.value.value}. Message: {input.message}" }
+  { foo := s!"You have foo:bar permission in tenant {input.tenantId}. Message: {input.message}" }
 
 -- 5. Plain handler wrapped at registration time with `UserService.Permissions.requirePermRoute "foo:bar"`.
 @[http_route text get "/foo-wrapped"]
@@ -125,8 +125,8 @@ public def main : IO Unit := do
     IO.println s!"  curl -H 'X-User: bob' http://{addr}/me"
     IO.println s!"  curl -H 'X-User: alice' http://{addr}/foo-global"
     IO.println s!"  curl -H 'X-User: alice' http://{addr}/foo-wrapped"
-    IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1.value.value}\",\"message\":\"hello\"}' http://{addr}/foo-tenant"
-    IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant2.value.value}\",\"message\":\"denied\"}' http://{addr}/foo-tenant"
+    IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1}\",\"message\":\"hello\"}' http://{addr}/foo-tenant"
+    IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant2}\",\"message\":\"denied\"}' http://{addr}/foo-tenant"
 
     let server := HTTPServer.Server.withState state
       |>.addRoute health.route

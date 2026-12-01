@@ -30,9 +30,6 @@ public instance : Common.Validation.Validatable Permission where
 public def parse (s : String) : Common.Validation.Validate Permission :=
   Common.Validation.validate ({ value := s } : Permission)
 
-public instance : ToString Permission where
-  toString p := p.value
-
 end Permission
 
 end UserService

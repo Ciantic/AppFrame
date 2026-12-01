@@ -20,4 +20,33 @@ public meta def tryDeriveDecidableEq (declId : Lean.Ident) : Lean.Elab.Command.C
     Lean.setEnv savedEnv
     modify fun s => { s with messages := savedMsgs }
 
+private meta def hasToStringInstance (declName fieldName : Lean.Name) : Lean.Meta.MetaM Bool := do
+  Lean.Meta.withLocalDeclD `x (Lean.mkConst declName) fun xFVar => do
+    let proj ← Lean.Meta.mkProjection xFVar fieldName
+    let fieldType ← Lean.Meta.inferType proj
+    let target ← Lean.Meta.mkAppM ``ToString #[fieldType]
+    return (← Lean.Meta.synthInstance? target).isSome
+
+public meta def tryDeriveForwardToString (declName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
+  let env ← Lean.getEnv
+  if !Lean.isStructure env declName then return
+  let fields := Lean.getStructureFields env declName
+  if fields.size != 1 then return
+  let fieldName := fields[0]!
+  let hasInst ← Lean.Elab.Command.liftTermElabM (hasToStringInstance declName fieldName)
+  if !hasInst then return
+  let declId := Lean.mkIdent declName
+  let fieldId := Lean.mkIdent fieldName
+  let cmd ← if Lean.isPrivateName declName then
+    `(
+      instance : ToString $declId where
+        toString x := toString x.$fieldId
+    )
+  else
+    `(
+      public instance : ToString $declId where
+        toString x := toString x.$fieldId
+    )
+  Lean.Elab.Command.elabCommand cmd
+
 end Common.Deriving

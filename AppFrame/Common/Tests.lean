@@ -161,4 +161,9 @@ public def main : IO Unit := do
     assertTrue "DateRangeModel email field" (errs[0]!.field == some "email" && errs[0]!.code == "invalid_email")
     assertTrue "DateRangeModel endDay field" (errs[1]!.field == some "endDay" && errs[1]!.code == "invalid_range")
 
+  -- Derived ToString on Primitive and nested Primitive wrapper
+  assertTrue "ToString Uuid" (toString uuid == "01950000-0000-7000-8000-000000000001")
+  assertTrue "ToString Version" (toString version == "0")
+  assertTrue "ToString nested Primitive" (s!"{validContact.wrapped}" == "wrap@example.com")
+
   IO.println "Common tests passed."
