@@ -80,6 +80,74 @@ public def afterTenantPerm {S α : Type} [Authenticator S] [TenantPermissionChec
     (perm : UserService.Permission) : S → HTTPServer.Request → α → IO (Option HTTPServer.Response) :=
   afterTenantPermList perm HasTenants.tenantIds
 
+/-- Typeclass for extracting `UserService.TenantId`s from a validated route input `I`
+(with access to application state `S` and the incoming `HTTPServer.Request` in `IO`).
+Applications can implement `ExtractTenants S MyInput` directly (for example to look up
+tenants from a database or header), or derive/implement `HasTenants MyInput` for pure extraction. -/
+public class ExtractTenants (S : Type) (I : Type) where
+  extractTenants : S → HTTPServer.Request → I → IO (List UserService.TenantId)
+
+/-- Helper typeclass for optional tenant extraction on a tuple component (defaults to `[]`). -/
+public class MaybeExtractTenants (S : Type) (α : Type) where
+  extractTenants : S → HTTPServer.Request → α → IO (List UserService.TenantId)
+
+public instance {S α : Type} [ExtractTenants S α] : MaybeExtractTenants S α where
+  extractTenants := ExtractTenants.extractTenants
+
+public instance (priority := low) {S α : Type} : MaybeExtractTenants S α where
+  extractTenants _ _ _ := pure []
+
+public instance (priority := high) {S α β : Type}
+    [ExtractTenants S α] [MaybeExtractTenants S β] : ExtractTenants S (α × β) where
+  extractTenants state req := fun (a, b) => do
+    let tsA ← ExtractTenants.extractTenants state req a
+    let tsB ← MaybeExtractTenants.extractTenants state req b
+    pure (tsA ++ tsB)
+
+public instance {S α β : Type}
+    [MaybeExtractTenants S α] [ExtractTenants S β] : ExtractTenants S (α × β) where
+  extractTenants state req := fun (a, b) => do
+    let tsA ← MaybeExtractTenants.extractTenants state req a
+    let tsB ← ExtractTenants.extractTenants state req b
+    pure (tsA ++ tsB)
+
+public instance (priority := low) {S α : Type} [HasTenants α] : ExtractTenants S α where
+  extractTenants _ _ x := pure (HasTenants.tenantIds x)
+
+/-- Attach a `beforeValidation` global permission check (`401` or `403`) to a `RouteExt`. -/
+public def withGlobalPermission {S I : Type} [Authenticator S]
+    (perm : UserService.Permission) (route : HTTPServer.RouteExt S I) : HTTPServer.RouteExt S I :=
+  route.withBeforeValidation (beforeGlobalPerm perm)
+
+/-- Attach `beforeValidation` authentication (`401`) and `afterValidation` tenant permission (`403`)
+guards to a `RouteExt` using an explicit `extractTenants` function. -/
+public def withTenantPermissionBy {S I : Type}
+    [Authenticator S] [TenantPermissionChecker S]
+    (perm : UserService.Permission) (extractTenants : I → List UserService.TenantId)
+    (route : HTTPServer.RouteExt S I) : HTTPServer.RouteExt S I :=
+  route
+    |>.withBeforeValidation beforeAuth
+    |>.withAfterValidation (afterTenantPermList perm extractTenants)
+
+/-- Attach `beforeValidation` authentication (`401`) and `afterValidation` tenant permission (`403`)
+guards to a `RouteExt` whose validated input `I` implements `ExtractTenants S I`
+(including any `HasTenants` type or tuple containing at least one `ExtractTenants` parameter). -/
+public def withTenantPermission {S I : Type}
+    [Authenticator S] [TenantPermissionChecker S] [ExtractTenants S I]
+    (perm : UserService.Permission) (route : HTTPServer.RouteExt S I) : HTTPServer.RouteExt S I :=
+  route
+    |>.withBeforeValidation beforeAuth
+    |>.withAfterValidation fun state req input => do
+      match ← Authenticator.authenticate state req with
+      | none => return some unauthorizedResponse
+      | some principal =>
+        let tenants ← ExtractTenants.extractTenants state req input
+        let allowed ← checkTenantPermissions state principal tenants [perm]
+        if allowed then
+          return none
+        else
+          return some forbiddenResponse
+
 /-- Require an authenticated `Principal`, short-circuiting with `401` if unauthenticated. -/
 public instance {S : Type} [Authenticator S] : HTTPServer.FromRequest S Principal where
   withExtracted state req k := do
