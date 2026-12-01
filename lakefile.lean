@@ -8,7 +8,7 @@ extern_lib runner_ffi pkg := do
   Job.async do
     proc {
       cmd := "cargo"
-      args := #["build", "--release", "-p", "runner_ffi"]
+      args := #["build", "--frozen", "--quiet", "--release", "-p", "runner_ffi"]
       cwd := some pkg.dir
     }
     return pkg.dir / "target" / "release" / nameToStaticLib "runner_ffi"
