@@ -4,7 +4,7 @@ import ExampleBackend.InvoicingService
 
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     (label : String) (x : α) : IO Unit := do
-  match Lean.fromJson? (Lean.toJson x) with
+  match x |> Lean.toJson |> Lean.fromJson? with
   | .ok y =>
     if y != x then
       throw <| IO.userError s!"FAIL [{label}]: JSON roundtrip mismatch"
@@ -150,7 +150,9 @@ public def main : IO Unit := do
      !invoiceDdl.contains "FOREIGN KEY (\"tenantId\", \"customerId\") REFERENCES \"public\".\"customers\" (\"tenantId\", \"id\")" ||
      !invoiceDdl.contains "CREATE INDEX IF NOT EXISTS \"ix_invoices_customerId\"" then
     throw <| IO.userError s!"FAIL [Postgres.Ddl Invoice]:\n{invoiceDdl}"
-  let sentDdl := Postgres.Ddl.emitCreateTable (Postgres.Table.schema InvoicingService.InvoiceSent)
+  let sentDdl :=
+    Postgres.Table.schema InvoicingService.InvoiceSent
+      |> Postgres.Ddl.emitCreateTable
   if !sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"" then
     throw <| IO.userError s!"FAIL [Postgres.Ddl InvoiceSent]:\n{sentDdl}"
 

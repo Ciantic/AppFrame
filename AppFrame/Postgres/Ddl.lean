@@ -11,7 +11,7 @@ public def quoteTable (schemaName tableName : String) : String :=
   quoteIdent schemaName ++ "." ++ quoteIdent tableName
 
 private def joinIdents (cols : List String) : String :=
-  String.intercalate ", " (cols.map quoteIdent)
+  cols.map quoteIdent |> String.intercalate ", "
 
 public def emitColumn (c : Column) : String :=
   let base := s!"{quoteIdent c.name} {c.pgType.toSql}"
@@ -44,7 +44,7 @@ public def emitCreateTableStatements (t : TableSchema) : List String := Id.run d
     items := items ++ [s!"UNIQUE ({joinIdents uq})"]
   for fk in t.foreignKeys do
     items := items ++ [emitForeignKey t.schemaName t.name fk]
-  let body := String.intercalate ",\n  " items
+  let body := items |> String.intercalate ",\n  "
   let createStmt := s!"CREATE TABLE IF NOT EXISTS {quoteTable t.schemaName t.name} (\n  {body}\n);"
   let mut stmts : List String := [createStmt]
   for idx in t.indexes do
@@ -54,12 +54,12 @@ public def emitCreateTableStatements (t : TableSchema) : List String := Id.run d
   return stmts
 
 public def emitCreateTable (t : TableSchema) : String :=
-  String.intercalate "\n" (emitCreateTableStatements t)
+  emitCreateTableStatements t |> String.intercalate "\n"
 
 public def emitSchemaStatements (tables : List TableSchema) : List String :=
   tables.flatMap emitCreateTableStatements
 
 public def emitSchema (tables : List TableSchema) : String :=
-  String.intercalate "\n\n" (tables.map emitCreateTable)
+  tables.map emitCreateTable |> String.intercalate "\n\n"
 
 end Postgres.Ddl

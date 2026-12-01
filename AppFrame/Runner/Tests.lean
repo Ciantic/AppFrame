@@ -58,7 +58,7 @@ private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : St
   let rows ← match Lean.Json.parse raw with
     | .ok (.arr rs) => pure rs
     | _ => throw <| IO.userError "FAIL [testDbJson]: invalid JSON"
-  let schema ← match rows[0]?.bind (fun r => (r.getObjValAs? String "schema").toOption) with
+  let schema ← match rows[0]?.bind (fun r => r.getObjValAs? String "schema" |>.toOption) with
     | some s => pure s
     | none => throw <| IO.userError "FAIL [testDbJson]: missing schema"
   pure { label, method := req.method, path := req.path, schema }
@@ -86,7 +86,7 @@ private def testJsonInput (input : TestCreateInput) (pool : SQLx.Pool) : IO Test
   let rows ← match Lean.Json.parse raw with
     | .ok (.arr rs) => pure rs
     | _ => throw <| IO.userError "FAIL [testJsonInput]: invalid JSON"
-  let schema ← match rows[0]?.bind (fun r => (r.getObjValAs? String "schema").toOption) with
+  let schema ← match rows[0]?.bind (fun r => r.getObjValAs? String "schema" |>.toOption) with
     | some s => pure s
     | none => throw <| IO.userError "FAIL [testJsonInput]: missing schema"
   pure { id := input.id, content := input.content, schema }
@@ -123,7 +123,7 @@ private def testQueryAndBody (query : TestQueryInput) (body : TestCreateInput)
   let rows ← match Lean.Json.parse raw with
     | .ok (.arr rs) => pure rs
     | _ => throw <| IO.userError "FAIL [testQueryAndBody]: invalid JSON"
-  let schema ← match rows[0]?.bind (fun r => (r.getObjValAs? String "schema").toOption) with
+  let schema ← match rows[0]?.bind (fun r => r.getObjValAs? String "schema" |>.toOption) with
     | some s => pure s
     | none => throw <| IO.userError "FAIL [testQueryAndBody]: missing schema"
   pure { q := query.q, id := body.id, schema }
@@ -500,12 +500,12 @@ public def main : IO Unit := do
       path := "/route-ext-direct"
       beforeValidation := #[fun _ req => do
         if req.header "x-block" == some "1" then
-          return some (HTTPServer.Response.text "blocked-before" (status := 401))
+          return (HTTPServer.Response.text "blocked-before" (status := 401) |> some)
         return none]
       validate := fun _ req k => HTTPServer.withValidatedJsonBody req k
       afterValidation := #[fun _ _ input => do
         if input.id == "forbidden" then
-          return some (HTTPServer.Response.text "blocked-after" (status := 403))
+          return (HTTPServer.Response.text "blocked-after" (status := 403) |> some)
         return none]
       handle := fun s _ input => pure (HTTPServer.Response.text s!"ok:{s.label}:{input.id}")
     }
@@ -624,7 +624,7 @@ public def main : IO Unit := do
       HTTPServer.RouteExt.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
         |>.withAfterValidation fun _ _ input =>
           if input.id == "denied" then
-            pure (some (HTTPServer.Response.text "denied" (status := 403)))
+            HTTPServer.Response.text "denied" (status := 403) |> some |> pure
           else
             pure none
     let plainJsonDenied ← plainJsonExt.toHandler appState {

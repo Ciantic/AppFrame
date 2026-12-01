@@ -20,7 +20,7 @@ private def isValidEmailFormat (s : String) : Bool :=
     !localPart.isEmpty &&
     !domain.isEmpty &&
     domain.contains '.' &&
-    !(domain.splitOn ".").any String.isEmpty
+    !(domain.splitOn "." |>.any String.isEmpty)
   | _ => false
 
 public def validate (email : EmailAddress) : Common.Validation.Validate EmailAddress :=

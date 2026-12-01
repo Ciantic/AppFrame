@@ -40,7 +40,7 @@ def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
     match Lean.Json.parse raw with
     | .ok (.arr rows) =>
       match rows[0]? with
-      | some row => (row.getObjValAs? String "schema").toOption.getD "unknown"
+      | some row => row.getObjValAs? String "schema" |>.toOption |>.getD "unknown"
       | none => "unknown"
     | _ => "unknown"
   pure {

@@ -34,7 +34,7 @@ public def toOption : Validate α → Option α
 
 public def mapErrors (f : ValidationError → ValidationError) : Validate α → Validate α
   | .ok a => .ok a
-  | .errors errs => .errors (errs.map f)
+  | .errors errs => errs.map f |> .errors
 
 public def withField (name : String) : Validate α → Validate α :=
   mapErrors fun err =>

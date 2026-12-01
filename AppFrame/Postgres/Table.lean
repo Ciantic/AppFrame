@@ -98,7 +98,7 @@ public def pluralize (s : String) : String :=
     if prev == 'a' || prev == 'e' || prev == 'i' || prev == 'o' || prev == 'u' then
       s ++ "s"
     else
-      String.ofList s.toList.dropLast ++ "ies"
+      (s.toList.dropLast |> String.ofList) ++ "ies"
   else
     s ++ "s"
 

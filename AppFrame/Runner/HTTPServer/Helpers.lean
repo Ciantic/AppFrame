@@ -36,14 +36,14 @@ public def Request.queryParams (req : Request) : Array (String × String) :=
   if req.query.isEmpty then
     #[]
   else
-    (req.query.splitOn "&").foldl (init := #[]) fun acc part =>
+    req.query.splitOn "&" |>.foldl (init := #[]) fun acc part =>
       if part.isEmpty then
         acc
       else
         match part.splitOn "=" with
         | [] => acc
         | [k] => acc.push (urlDecode k, "")
-        | k :: rest => acc.push (urlDecode k, urlDecode ("=".intercalate rest))
+        | k :: rest => acc.push (urlDecode k, rest |> "=".intercalate |> urlDecode)
 
 /-- Look up the first query parameter matching `name`. -/
 public def Request.queryParam (req : Request) (name : String) : Option String :=
@@ -53,7 +53,7 @@ public def Request.queryParam (req : Request) (name : String) : Option String :=
 /-- Build a JSON object from `req.queryParams` (with string values). -/
 public def Request.queryJson (req : Request) : Lean.Json :=
   let fields := req.queryParams.toList.map fun (k, v) => (k, Lean.Json.str v)
-  Lean.Json.mkObj fields
+  fields |> Lean.Json.mkObj
 
 /-- Parse the request body as JSON into `α`. -/
 public def Request.json [Lean.FromJson α] (req : Request) : Except String α := do
@@ -70,19 +70,19 @@ public def Response.text (body : String) (status : UInt16 := 200) : Response :=
 public def Response.json [Lean.ToJson α] (payload : α) (status : UInt16 := 200) : Response :=
   { status
     headers := #[("content-type", "application/json")]
-    body := (Lean.toJson payload).compress }
+    body := payload |> Lean.toJson |>.compress }
 
 public instance : IntoResponse TextMode String where
-  intoResponse s := pure (Response.text s)
+  intoResponse s := Response.text s |> pure
 
 public instance : IntoResponse TextMode (IO String) where
-  intoResponse act := do pure (Response.text (← act))
+  intoResponse act := do Response.text (← act) |> pure
 
 public instance {α : Type} [Lean.ToJson α] : IntoResponse JsonMode (IO α) where
-  intoResponse act := do pure (Response.json (← act))
+  intoResponse act := do Response.json (← act) |> pure
 
 public instance (priority := low) {α : Type} [Lean.ToJson α] : IntoResponse JsonMode α where
-  intoResponse val := pure (Response.json val)
+  intoResponse val := Response.json val |> pure
 
 /-- Append a header to a `Response`. -/
 public def Response.withHeader (res : Response) (name value : String) : Response :=

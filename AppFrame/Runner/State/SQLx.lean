@@ -61,10 +61,10 @@ private meta def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Comm
       let fieldId := Lean.mkIdent poolFields[0]!
       if isPriv then
         `(instance : State.WithState $declId SQLx.TxNestable where
-            withState s k := k (SQLx.TxNestable.fromPool s.$fieldId))
+            withState s k := SQLx.TxNestable.fromPool s.$fieldId |> k)
       else
         `(public instance : State.WithState $declId SQLx.TxNestable where
-            withState s k := k (SQLx.TxNestable.fromPool s.$fieldId))
+            withState s k := SQLx.TxNestable.fromPool s.$fieldId |> k)
     else if poolFields.size > 1 then
       throwError "deriving SQLx.WithTxNestable: `{declName}` has multiple `SQLx.Pool` fields"
     else

@@ -4,7 +4,7 @@ import AppFrame.UserService
 
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     (label : String) (x : α) : IO Unit := do
-  match Lean.fromJson? (Lean.toJson x) with
+  match x |> Lean.toJson |> Lean.fromJson? with
   | .ok y =>
     if y != x then
       throw <| IO.userError s!"FAIL [{label}]: JSON roundtrip mismatch"
@@ -32,7 +32,8 @@ public def main : IO Unit := do
     tenantId := tenantId
     permissions := [UserService.Permission.of "invoice" "patch", UserService.Permission.of "invoice" "query"]
   }
-  if Lean.toJson (UserService.Permission.of "invoice" "patch") != Lean.Json.str "invoice:patch" then
+  if (UserService.Permission.of "invoice" "patch" |> Lean.toJson)
+      != Lean.Json.str "invoice:patch" then
     throw <| IO.userError "FAIL [UserService.Permission transparent JSON]"
   if user.userName != "alice" || role.name != "Admin" || membership.permissions.length != 2 then
     throw <| IO.userError "FAIL [UserService User/Role/Membership]"

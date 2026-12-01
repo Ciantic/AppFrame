@@ -19,7 +19,7 @@ private def isIdTypeName (n : Lean.Name) : Bool :=
 
 private def stripIdSuffix (s : String) : String :=
   if s.endsWith "Id" && s.length > 2 then
-    String.ofList (s.toList.take (s.length - 2))
+    s.toList.take (s.length - 2) |> String.ofList
   else
     s
 

@@ -30,7 +30,7 @@ private instance : Common.Validation.Validatable DateRangeModel where
 
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     (label : String) (x : α) : IO Unit := do
-  match Lean.fromJson? (Lean.toJson x) with
+  match x |> Lean.toJson |> Lean.fromJson? with
   | .ok y =>
     if y != x then
       throw <| IO.userError s!"FAIL [{label}]: JSON roundtrip mismatch"

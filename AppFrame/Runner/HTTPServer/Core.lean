@@ -129,7 +129,7 @@ private opaque serveRaw
 public def Server.serve {S : Type} (server : Server S) (addr : String := "127.0.0.1:3000") : IO Unit :=
   let methods := server.routes.map (·.method)
   let paths := server.routes.map (·.path)
-  let handlers := server.routes.map (fun r => toRawHandler (r.handler server.state))
+  let handlers := server.routes.map (fun r => r.handler server.state |> toRawHandler)
   serveRaw addr methods paths handlers
 
 end HTTPServer

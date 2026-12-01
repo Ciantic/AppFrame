@@ -15,3 +15,7 @@ docs.
 This project uses Lean `module`s with explicit visibility markers (`public` / `private`) on declarations. Never use `public section`. 
 
 Use `public import` for re-exports and types referenced in `public` signatures, and `meta` / `meta import` for compile-time metaprogramming (deriving handlers, attributes, macros).
+
+Prefer pipeline syntax over explicit function application: `x |> f` for functions,
+`x |>.method` for generalized dot notation (including names such as `get!` or
+`set!`), and `x |>.1` / `x |>.2` for projections.

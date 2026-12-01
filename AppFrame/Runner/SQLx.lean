@@ -53,7 +53,7 @@ public instance : Lean.ToJson SqlParam where
 end SqlParam
 
 private def encodeParams (params : Array SqlParam) : String :=
-  (Lean.Json.arr (params.map SqlParam.toJson)).compress
+  params.map SqlParam.toJson |> Lean.Json.arr |>.compress
 
 @[extern "sqlx_pg_connect"]
 private opaque connectRaw

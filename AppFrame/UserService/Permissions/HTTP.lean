@@ -35,11 +35,13 @@ public def devHeaderAuthenticator (lookup : String → IO (Option Principal))
 
 /-- Construct a `401 Unauthorized` JSON error response. -/
 public def unauthorizedResponse (message : String := "Authentication required") : HTTPServer.Response :=
-  HTTPServer.Response.json (HTTPServer.JsonErrorResponse.mk "unauthorized" message) (status := 401)
+  HTTPServer.JsonErrorResponse.mk "unauthorized" message
+    |> HTTPServer.Response.json (status := 401)
 
 /-- Construct a `403 Forbidden` JSON error response. -/
 public def forbiddenResponse (message : String := "Insufficient permissions") : HTTPServer.Response :=
-  HTTPServer.Response.json (HTTPServer.JsonErrorResponse.mk "forbidden" message) (status := 403)
+  HTTPServer.JsonErrorResponse.mk "forbidden" message
+    |> HTTPServer.Response.json (status := 403)
 
 /-- `RouteExt.beforeValidation` guard requiring an authenticated caller (`401` if unauthenticated). -/
 public def beforeAuth {S : Type} [Authenticator S] :

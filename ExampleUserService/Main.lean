@@ -70,10 +70,11 @@ public def main : IO Unit := do
       match Lean.Json.parse schemaJson with
       | .ok (.arr rows) =>
         match rows[0]? with
-        | some row => (row.getObjValAs? String "schema").toOption.getD "public"
+        | some row => row.getObjValAs? String "schema" |>.toOption |>.getD "public"
         | none => "public"
       | _ => "public"
-    for stmt in Postgres.Ddl.emitSchemaStatements (UserService.postgresSchema.map ({ · with schemaName := schema })) do
+    for stmt in UserService.postgresSchema.map ({ · with schemaName := schema })
+        |> Postgres.Ddl.emitSchemaStatements do
       let _ ← pool.execute stmt
 
     let aliceId : UserService.UserId := { value := { value := "01950000-0000-7000-8000-000000000010" } }

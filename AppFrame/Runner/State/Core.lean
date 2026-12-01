@@ -14,6 +14,6 @@ public class WithState (S : Type) (α : Type) where
   withState : S → (α → IO β) → IO β
 
 public instance (priority := low) {S α : Type} [FromState S α] : WithState S α where
-  withState s k := k (FromState.fromState s)
+  withState s k := FromState.fromState s |> k
 
 end State
