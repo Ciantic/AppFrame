@@ -44,6 +44,10 @@ lean_exe «example-sqlx-minimal» where
 lean_exe «example-http-and-db» where
   root := `ExampleHttpAndDb.Main
 
+@[default_target]
+lean_exe «example-user-service» where
+  root := `ExampleUserService.Main
+
 lean_exe «common-tests» where
   root := `AppFrame.Common.Tests
 
@@ -55,6 +59,9 @@ lean_exe «user-service-tests» where
 
 lean_exe «runner-tests» where
   root := `AppFrame.Runner.Tests
+
+lean_exe «permissions-tests» where
+  root := `AppFrame.UserService.Permissions.Tests
 
 @[test_driver]
 lean_exe tests where

@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import AppFrame.Runner.HTTPServer.Core
+public import AppFrame.Runner.HTTPServer.RouteExt
 
 namespace HTTPServer
 
@@ -39,6 +40,10 @@ public def Response.withStatus (res : Response) (status : UInt16) : Response :=
 /-- Register a pre-built `Route`. -/
 public def Server.addRoute {S : Type} (server : Server S) (route : Route S) : Server S :=
   { server with routes := server.routes.push route }
+
+/-- Register a pre-built `RouteExt` by erasing it to a `Route`. -/
+public def Server.addRouteExt {S I : Type} (server : Server S) (route : RouteExt S I) : Server S :=
+  server.addRoute route.toRoute
 
 /-- Register an array of pre-built `Route`s. -/
 public def Server.addRoutes {S : Type} (server : Server S) (routes : Array (Route S)) : Server S :=

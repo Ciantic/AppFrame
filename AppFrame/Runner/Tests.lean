@@ -478,6 +478,37 @@ public def main : IO Unit := do
     if unvalBadRes.status != 400 then
       throw <| IO.userError s!"FAIL [http json unvalidated 400]: expected 400, got {unvalBadRes.status}"
 
+    -- Direct RouteExt lifecycle stages (beforeValidation -> validate -> afterValidation -> handle)
+    let routeExt : HTTPServer.RouteExt TestAppState TestCreateInput := {
+      method := "POST"
+      path := "/route-ext-direct"
+      beforeValidation := #[fun _ req => do
+        if req.header "x-block" == some "1" then
+          return some (HTTPServer.Response.text "blocked-before" (status := 401))
+        return none]
+      validate := fun _ req k => HTTPServer.withValidatedJsonBody req k
+      afterValidation := #[fun _ _ input => do
+        if input.id == "forbidden" then
+          return some (HTTPServer.Response.text "blocked-after" (status := 403))
+        return none]
+      handle := fun s _ input => pure (HTTPServer.Response.text s!"ok:{s.label}:{input.id}")
+    }
+    let extServer := HTTPServer.Server.withState appState |>.addRouteExt routeExt
+    let some tr := extServer.routes[0]?
+      | throw <| IO.userError "FAIL [RouteExt]: expected 1 route in extServer"
+    let trBefore ← tr.handler appState { method := "POST", path := "/route-ext-direct", headers := #[("x-block", "1")], body := "{bad" }
+    if trBefore.status != 401 || trBefore.body != "blocked-before" then
+      throw <| IO.userError s!"FAIL [RouteExt beforeValidation]: {repr trBefore}"
+    let trValErr ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"\",\"content\":\"x\"}" }
+    if trValErr.status != 422 then
+      throw <| IO.userError s!"FAIL [RouteExt validate]: {repr trValErr}"
+    let trAfter ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"forbidden\",\"content\":\"x\"}" }
+    if trAfter.status != 403 || trAfter.body != "blocked-after" then
+      throw <| IO.userError s!"FAIL [RouteExt afterValidation]: {repr trAfter}"
+    let trOk ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"ok-1\",\"content\":\"x\"}" }
+    if trOk.status != 200 || trOk.body != "ok:runner-di:ok-1" then
+      throw <| IO.userError s!"FAIL [RouteExt handle]: {repr trOk}"
+
   -- Two concurrent isolated pools in the same process
   let urlA ← PgtestServer.start
   let urlB ← PgtestServer.start

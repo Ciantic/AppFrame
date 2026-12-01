@@ -11,6 +11,7 @@
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `Postgres.PgType`, `PgTypes`, `Column`, `TableSchema`, tenant-scoped keys, and `deriving Postgres.Table`.
 - [Relations and Navigation](relations.md) — `Common.Relation`, `WithIncludes`, current relation placement, and open design options.
 - [Runner & SQLx](runner.md) — `AppFrame.Runner.State` (`FromState`, `WithState`, `deriving State.FromState`, `deriving SQLx.WithTxNestable`), `AppFrame.Runner.HTTPServer` (`Server S`, `FromRequest`, route attributes), `AppFrame.Runner.SQLx` (`Pool`, `TxNestable`, `SqlParam`), `PgtestServer`, and `runner_ffi`.
+- [Permissions](permissions.md) — `AppFrame.UserService.Permissions` (`Principal`, `Authenticator`, `HasTenants`, `TenantPermissionChecker`, optional endpoint extractors, route combinators, and `membershipTenantChecker`).
 - [Migrating to Modules](migrate-to-modules.md) — Step-by-step plan and checklist for adopting Lean 4's `module` system (`public import`, `meta import`, `public`/`private` defaults, and `AppFrame`-specific deriving/macro notes).
 
 ## Future Design Notes

@@ -30,6 +30,7 @@
 
 - **`Handler (S : Type)`**: `S → Request → IO Response`.
 - **`Route (S : Type)`**: `{ method : String, path : String, handler : Handler S }`.
+- **`RouteExt (S : Type) (I : Type)`**: Explicit route lifecycle stages (`beforeValidation`, `validate`, `afterValidation`, `handle`) compiled into `Route S` via `RouteExt.toRoute` / `Server.addRouteExt`.
 - **`Server (S : Type)`**: Holds `state : S` and `routes : Array (Route S)`.
   - `Server.new : Server Unit` creates a stateless server (`state := ()`).
   - `Server.withState (state : S) : Server S` creates a server bound to application state `state`.
@@ -48,7 +49,7 @@ Handlers declare only the dependencies they need as parameters, without coupling
 
 ### Route & Codec Attribute (`@[http_route ...]`)
 
-- **`@[http_route (json|text)? <method> "/path" (validate := true|false)?]`**: Derives both `<decl>.handler : ... → Handler S` and `<decl>.route : ... → Route S` in a single attribute.
+- **`@[http_route (json|text)? <method> "/path" (validate := true|false)?]`**: Derives `<decl>.routeExt : ... → RouteExt S I`, `<decl>.handler : ... → Handler S`, and `<decl>.route : ... → Route S` in a single attribute. External guard attributes can attach `beforeValidation` and `afterValidation` stages to `<decl>.routeExt` via `HTTPServer.registerRouteGuard`.
   - **Codec** (optional, defaults to `json`):
     - `text`: Returns `Response.text` for functions returning `String` or `IO String`, synthesizing `[FromRequest S Tᵢ]` for all explicit parameters.
     - `json` (default): Returns `Response.json` for functions returning `α` or `IO α` (requiring `[Lean.ToJson α]`), synthesizing `[FromJsonRequest S Tᵢ]` for all explicit parameters.

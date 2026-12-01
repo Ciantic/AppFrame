@@ -36,7 +36,7 @@ public def emitIndex (schemaName tableName : String) (idx : Index) : String :=
     | none => ""
   s!"CREATE {uniqueKw}INDEX IF NOT EXISTS {quoteIdent idxName} ON {quoteTable schemaName tableName} ({joinIdents idx.columns}){whereClause};"
 
-public def emitCreateTable (t : TableSchema) : String := Id.run do
+public def emitCreateTableStatements (t : TableSchema) : List String := Id.run do
   let mut items : List String := t.columns.map emitColumn
   if !t.primaryKey.isEmpty then
     items := items ++ [s!"PRIMARY KEY ({joinIdents t.primaryKey})"]
@@ -51,7 +51,13 @@ public def emitCreateTable (t : TableSchema) : String := Id.run do
     stmts := stmts ++ [emitIndex t.schemaName t.name idx]
   if t.rlsEnabled then
     stmts := stmts ++ [s!"ALTER TABLE {quoteTable t.schemaName t.name} ENABLE ROW LEVEL SECURITY;"]
-  return String.intercalate "\n" stmts
+  return stmts
+
+public def emitCreateTable (t : TableSchema) : String :=
+  String.intercalate "\n" (emitCreateTableStatements t)
+
+public def emitSchemaStatements (tables : List TableSchema) : List String :=
+  tables.flatMap emitCreateTableStatements
 
 public def emitSchema (tables : List TableSchema) : String :=
   String.intercalate "\n\n" (tables.map emitCreateTable)
