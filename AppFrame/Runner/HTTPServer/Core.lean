@@ -2,7 +2,7 @@ module
 
 public import AppFrame.Runner.State.Core
 
-namespace HTTPServer
+namespace AppFrame.Runner.HTTPServer
 
 /-- An HTTP header name-value pair. -/
 public abbrev Header := String × String
@@ -30,8 +30,8 @@ public class FromRequest (S : Type) (α : Type) where
 public instance {S : Type} : FromRequest S Request where
   withExtracted _ req k := k req
 
-public instance (priority := low) {S α : Type} [State.WithState S α] : FromRequest S α where
-  withExtracted s _ k := State.WithState.withState s k
+public instance (priority := low) {S α : Type} [AppFrame.Runner.State.WithState S α] : FromRequest S α where
+  withExtracted s _ k := AppFrame.Runner.State.WithState.withState s k
 
 /-- Typeclass for scoped extraction of a request body handler parameter `α`. -/
 public class FromRequestBody (S : Type) (α : Type) where
@@ -132,4 +132,4 @@ public def Server.serve {S : Type} (server : Server S) (addr : String := "127.0.
   let handlers := server.routes.map (fun r => r.handler server.state |> toRawHandler)
   serveRaw addr methods paths handlers
 
-end HTTPServer
+end AppFrame.Runner.HTTPServer

@@ -9,7 +9,7 @@ public meta import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.HTTP
 
-namespace UserService.Permissions
+namespace AppFrame.UserService.Permissions
 
 namespace Attr
 syntax (name := global_permission) &"global_permission" ((ident ":" ident) <|> str) : attr
@@ -18,16 +18,16 @@ end Attr
 
 meta section
 
-private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM UserService.Permission := do
+private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM AppFrame.UserService.Permission := do
   let spec := stx[1]
   if let some s := spec.isStrLit? then
-    match (UserService.Permission.parse s).toExcept with
+    match (AppFrame.UserService.Permission.parse s).toExcept with
     | .ok perm => return perm
     | .error _ => throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
   else if spec.getNumArgs == 1 then
     match spec[0].isStrLit? with
     | some s =>
-      match (UserService.Permission.parse s).toExcept with
+      match (AppFrame.UserService.Permission.parse s).toExcept with
       | .ok perm => return perm
       | .error _ => throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
     | none =>
@@ -35,7 +35,7 @@ private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM U
   else if spec.getNumArgs == 3 then
     let scope := spec[0].getId.toString
     let action := spec[2].getId.toString
-    match (UserService.Permission.parse s!"{scope}:{action}").toExcept with
+    match (AppFrame.UserService.Permission.parse s!"{scope}:{action}").toExcept with
     | .ok perm => return perm
     | .error _ =>
       throwError "@[{attrName}] invalid permission `{scope}:{action}`; expected lowercase `scope:action` with no whitespace"
@@ -48,8 +48,8 @@ meta initialize Lean.registerBuiltinAttribute {
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let perm ← parsePermSpec "global_permission" stx
-    let permExpr := Lean.mkApp (Lean.mkConst ``UserService.Permission.mk) (Lean.mkStrLit perm.value)
-    HTTPServer.registerRouteGuard decl fun _declName sFVar _inputTy _inputFVar _projExprs _argTys k => do
+    let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit perm.value)
+    AppFrame.Runner.HTTPServer.registerRouteGuard decl fun _declName sFVar _inputTy _inputFVar _projExprs _argTys k => do
       let authTy := Lean.mkApp (Lean.mkConst ``Authenticator) sFVar
       Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth => do
         let guardExpr ← Lean.Meta.mkAppOptM ``beforeGlobalPerm
@@ -63,8 +63,8 @@ meta initialize Lean.registerBuiltinAttribute {
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let perm ← parsePermSpec "tenant_permission" stx
-    let permExpr := Lean.mkApp (Lean.mkConst ``UserService.Permission.mk) (Lean.mkStrLit perm.value)
-    HTTPServer.registerRouteGuard decl fun declName sFVar inputTy inputFVar projExprs argTys k => do
+    let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit perm.value)
+    AppFrame.Runner.HTTPServer.registerRouteGuard decl fun declName sFVar inputTy inputFVar projExprs argTys k => do
       let mut tenantSets : Array Lean.Expr := #[]
       for i in [:projExprs.size] do
         let proj := projExprs[i]!
@@ -74,7 +74,7 @@ meta initialize Lean.registerBuiltinAttribute {
           let tSet ← Lean.Meta.mkAppOptM ``OwnerTenantIds.ownerTenantIds #[some argTy, some ownerTenantIdsInst, some proj]
           tenantSets := tenantSets.push tSet
       if tenantSets.isEmpty then
-        throwError "@[tenant_permission] on `{declName}` requires at least one parameter with a `UserService.Permissions.OwnerTenantIds` instance"
+        throwError "@[tenant_permission] on `{declName}` requires at least one parameter with a `AppFrame.UserService.Permissions.OwnerTenantIds` instance"
       let mut combinedTenants := tenantSets[0]!
       for idx in [1:tenantSets.size] do
         combinedTenants ← Lean.Meta.mkAppM ``OwnerTenantSet.union #[combinedTenants, tenantSets[idx]!]
@@ -92,4 +92,4 @@ meta initialize Lean.registerBuiltinAttribute {
 
 end
 
-end UserService.Permissions
+end AppFrame.UserService.Permissions

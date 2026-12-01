@@ -2,13 +2,13 @@ module
 
 public import AppFrame.Common.Deriving
 
-namespace Common
+namespace AppFrame.Common
 
 public structure Uuid where
   value : String
   deriving Primitive
 
-public instance (priority := high) : Postgres.PgType Uuid where
+public instance (priority := high) : AppFrame.Postgres.PgType Uuid where
   pgType := .uuid
 
-end Common
+end AppFrame.Common

@@ -3,7 +3,7 @@ module
 public meta import Lean
 public meta import Lean.Elab.Deriving.Basic
 
-namespace Common.Deriving
+namespace AppFrame.Common.Deriving
 
 public meta def tryDerive (className : Lean.Name) (declId : Lean.Ident) : Lean.Elab.Command.CommandElabM Unit := do
   let savedEnv ← Lean.getEnv
@@ -50,4 +50,4 @@ public meta def tryDeriveForwardToString (declName : Lean.Name) : Lean.Elab.Comm
     )
   Lean.Elab.Command.elabCommand cmd
 
-end Common.Deriving
+end AppFrame.Common.Deriving

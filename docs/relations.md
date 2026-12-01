@@ -1,6 +1,6 @@
 # Relations and Navigation
 
-Table structures are kept flat (foreign-key IDs only) and navigation properties are modeled declaratively using `Common.Relation` and `Common.WithIncludes` in `Common/Relations.lean`.
+Table structures are kept flat (foreign-key IDs only) and navigation properties are modeled declaratively using `AppFrame.Common.Relation` and `AppFrame.Common.WithIncludes` in `Common/Relations.lean`.
 
 ## Core Types (`Common/Relations.lean`)
 
@@ -14,13 +14,13 @@ Table structures are kept flat (foreign-key IDs only) and navigation properties 
 ### Example
 
 ```lean
-let invoiceWithDetails : Common.WithIncludes InvoicingService.Invoice
+let invoiceWithDetails : AppFrame.Common.WithIncludes InvoicingService.Invoice
     [⟨InvoicingService.Invoice.customerRel⟩, ⟨InvoicingService.Invoice.rowsRel⟩] := {
   entity := invoice
   included := (some customer, [row])
 }
 
-let customerWithInvoices : Common.WithIncludes InvoicingService.Customer
+let customerWithInvoices : AppFrame.Common.WithIncludes InvoicingService.Customer
     [⟨InvoicingService.Customer.invoicesRel⟩] := {
   entity := customer
   included := [invoice]
@@ -36,14 +36,14 @@ Relations are currently placed in the FK-owning (child) model file:
   - `Membership.tenantRel` (`Membership → Tenant`, `.one`)
   - `User.membershipsRel` (`User → Membership`, `.many`)
 - `InvoicingService/Models/Invoice.lean`:
-  - `Invoice.tenantRel` (`Invoice → UserService.Tenant`, `.one`)
+  - `Invoice.tenantRel` (`Invoice → AppFrame.UserService.Tenant`, `.one`)
   - `Invoice.customerRel` (`Invoice → Customer`, `.optionalOne`, `includable := true`)
   - `Customer.invoicesRel` (`Customer → Invoice`, `.many`, `includable := true`)
   - `Invoice.sellerRel` (`Invoice → Seller`, `.optionalOne`)
 - `InvoicingService/Models/InvoiceRow.lean`:
   - `Invoice.rowsRel` (`Invoice → InvoiceRow`, `.many`, `includable := true`)
 - `InvoicingService/Models/InvoiceSent.lean`:
-  - `InvoiceSent.tenantRel` (`InvoiceSent → UserService.Tenant`, `.one`)
+  - `InvoiceSent.tenantRel` (`InvoiceSent → AppFrame.UserService.Tenant`, `.one`)
   - `InvoiceSent.invoiceRel` (`InvoiceSent → Invoice`, `.one`)
 - `InvoicingService/Models/InvoiceRowSent.lean`:
   - `InvoiceSent.rowsRel` (`InvoiceSent → InvoiceRowSent`, `.many`, `includable := true`)

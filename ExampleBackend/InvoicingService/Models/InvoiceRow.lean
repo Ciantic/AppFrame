@@ -5,6 +5,8 @@ public import AppFrame.UserService
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models.Invoice
 
+open AppFrame
+
 namespace InvoicingService
 
 public structure InvoiceRowId where

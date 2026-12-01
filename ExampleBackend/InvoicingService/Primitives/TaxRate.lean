@@ -2,6 +2,8 @@ module
 
 public import AppFrame.Common
 
+open AppFrame
+
 namespace InvoicingService
 
 public structure TaxRate where

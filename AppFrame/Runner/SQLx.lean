@@ -2,7 +2,7 @@ module
 
 public import Lean.Data.Json
 
-namespace SQLx
+namespace AppFrame.Runner.SQLx
 
 private opaque PoolPointed : NonemptyType
 /-- Opaque handle to a PostgreSQL connection pool managed by `sqlx`. -/
@@ -168,4 +168,4 @@ public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO
       catch _ => pure ()
       throw e
 
-end SQLx
+end AppFrame.Runner.SQLx

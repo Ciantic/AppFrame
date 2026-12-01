@@ -4,6 +4,8 @@ public import AppFrame.Common
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models
 
+open AppFrame
+
 namespace InvoicingService
 
 public def postgresSchema : List Postgres.TableSchema := [

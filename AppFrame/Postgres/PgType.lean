@@ -3,7 +3,7 @@ module
 public import Std.Time
 public import Lean.Data.Json
 
-namespace Postgres
+namespace AppFrame.Postgres
 
 /-- Base PostgreSQL column types. -/
 public inductive PgTypeKind where
@@ -116,4 +116,4 @@ public instance : PgType Lean.Json where pgType := .jsonb
 public instance {α : Type} : PgType (List α) where pgType := .jsonb
 public instance {α : Type} : PgType (Array α) where pgType := .jsonb
 
-end Postgres
+end AppFrame.Postgres

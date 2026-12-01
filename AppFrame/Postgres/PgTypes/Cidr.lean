@@ -1,10 +1,10 @@
 module
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 /-- PostgreSQL `cidr`. -/
 public structure Cidr where
   value : String
   deriving Repr, BEq
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

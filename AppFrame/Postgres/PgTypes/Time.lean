@@ -2,11 +2,11 @@ module
 
 public import Std.Time
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 /-- PostgreSQL `time`. -/
 public structure Time where
   value : Std.Time.PlainTime
   deriving Repr, BEq
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

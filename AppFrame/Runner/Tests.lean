@@ -9,16 +9,16 @@ import AppFrame.Runner.SQLx
 import AppFrame.Runner.PgtestServer
 
 private structure TestAppState where
-  db : SQLx.Pool
+  db : AppFrame.Runner.SQLx.Pool
   label : String
   dupA : Nat
   dupB : Nat
-  deriving State.FromState, SQLx.WithTxNestable
+  deriving AppFrame.Runner.State.FromState, AppFrame.Runner.SQLx.WithTxNestable
 
 private structure TestBatchState where
-  db : SQLx.Pool
-  tx : SQLx.TxNestable
-  deriving State.FromState, SQLx.WithTxNestable
+  db : AppFrame.Runner.SQLx.Pool
+  tx : AppFrame.Runner.SQLx.TxNestable
+  deriving AppFrame.Runner.State.FromState, AppFrame.Runner.SQLx.WithTxNestable
 
 private structure TestDbPayload where
   label : String
@@ -32,11 +32,11 @@ private structure TestCreateInput where
   content : String
   deriving Lean.FromJson
 
-private instance : Common.Validation.Validatable TestCreateInput where
+private instance : AppFrame.Common.Validation.Validatable TestCreateInput where
   validate x :=
     TestCreateInput.mk
-      <$> Common.Validation.field "id" (Common.Validation.nonEmpty x.id)
-      <*> Common.Validation.field "content" (Common.Validation.trimmedNonEmpty x.content)
+      <$> AppFrame.Common.Validation.field "id" (AppFrame.Common.Validation.nonEmpty x.id)
+      <*> AppFrame.Common.Validation.field "content" (AppFrame.Common.Validation.trimmedNonEmpty x.content)
 
 private structure TestCreateOutput where
   id : String
@@ -49,11 +49,11 @@ private def testStaticText : String :=
   "static-ok"
 
 @[http_route text get "/test-db-text"]
-private def testDbText (pool : SQLx.Pool) : IO String :=
+private def testDbText (pool : AppFrame.Runner.SQLx.Pool) : IO String :=
   pool.query "SELECT current_schema()::text AS schema"
 
 @[http_route json post "/test-db-json"]
-private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : String) : IO TestDbPayload := do
+private def testDbJson (req : AppFrame.Runner.HTTPServer.Request) (pool : AppFrame.Runner.SQLx.Pool) (label : String) : IO TestDbPayload := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
   let rows ← match Lean.Json.parse raw with
     | .ok (.arr rs) => pure rs
@@ -64,7 +64,7 @@ private def testDbJson (req : HTTPServer.Request) (pool : SQLx.Pool) (label : St
   pure { label, method := req.method, path := req.path, schema }
 
 @[http_route text post "/test-tx-insert"]
-private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String :=
+private def testTxInsert (req : AppFrame.Runner.HTTPServer.Request) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String :=
   tx.withTx fun tx => do
     let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
       #[.int32 100, .text req.body]
@@ -73,7 +73,7 @@ private def testTxInsert (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO 
     tx.query "SELECT id, label FROM nest_test ORDER BY id"
 
 @[http_route text post "/test-tx-no-tx"]
-private def testTxNoTx (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO String := do
+private def testTxNoTx (req : AppFrame.Runner.HTTPServer.Request) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
   let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
     #[.int32 200, .text req.body]
   if req.body == "fail" then
@@ -81,7 +81,7 @@ private def testTxNoTx (req : HTTPServer.Request) (tx : SQLx.TxNestable) : IO St
   tx.query "SELECT id, label FROM nest_test ORDER BY id"
 
 @[http_route post "/test-json-input"]
-private def testJsonInput (input : TestCreateInput) (pool : SQLx.Pool) : IO TestCreateOutput := do
+private def testJsonInput (input : TestCreateInput) (pool : AppFrame.Runner.SQLx.Pool) : IO TestCreateOutput := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
   let rows ← match Lean.Json.parse raw with
     | .ok (.arr rs) => pure rs
@@ -96,10 +96,10 @@ private structure TestQueryInput where
   tag : Option String := none
   deriving Lean.FromJson
 
-private instance : Common.Validation.Validatable TestQueryInput where
+private instance : AppFrame.Common.Validation.Validatable TestQueryInput where
   validate x :=
     TestQueryInput.mk
-      <$> Common.Validation.field "q" (Common.Validation.trimmedNonEmpty x.q)
+      <$> AppFrame.Common.Validation.field "q" (AppFrame.Common.Validation.trimmedNonEmpty x.q)
       <*> pure x.tag
 
 private structure TestQueryAndBodyOutput where
@@ -118,7 +118,7 @@ private def testQueryReversed (query : TestQueryInput) : String :=
 
 @[http_route post "/test-query-and-body", http_query_param query, http_body_param body]
 private def testQueryAndBody (query : TestQueryInput) (body : TestCreateInput)
-    (pool : SQLx.Pool) : IO TestQueryAndBodyOutput := do
+    (pool : AppFrame.Runner.SQLx.Pool) : IO TestQueryAndBodyOutput := do
   let raw ← pool.query "SELECT current_schema()::text AS schema"
   let rows ← match Lean.Json.parse raw with
     | .ok (.arr rs) => pure rs
@@ -150,8 +150,8 @@ private def expectField (label : String) (row : Lean.Json) (key : String) (expec
       throw <| IO.userError s!"FAIL [{label}]: field '{key}' expected {expected.compress}, got {actual.compress}"
 
 public def main : IO Unit := do
-  let url ← PgtestServer.start
-  SQLx.withPool url (config := { maxConnections := 4, minConnections := 1 }) fun pool => do
+  let url ← AppFrame.Runner.PgtestServer.start
+  AppFrame.Runner.SQLx.withPool url (config := { maxConnections := 4, minConnections := 1 }) fun pool => do
     -- Basic query without parameters
     let basicJson ← pool.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
     let basicRows ← parseRows "basic" basicJson
@@ -262,9 +262,9 @@ public def main : IO Unit := do
     expectField "tx select" txRows[0]! "id" (Lean.toJson (1 : Int))
     expectField "tx select" txRows[0]! "label" (Lean.Json.str "committed")
 
-    -- HTTPServer FromState + FromRequest dependency injection with SQLx.Pool
+    -- HTTPServer FromState + FromRequest dependency injection with AppFrame.Runner.SQLx.Pool
     let appState : TestAppState := { db := pool, label := "runner-di", dupA := 1, dupB := 2 }
-    let server := HTTPServer.Server.withState appState
+    let server := AppFrame.Runner.HTTPServer.Server.withState appState
       |>.addRoute testStaticText.route
       |>.addRoute testDbText.route
       |>.addRoute testDbJson.route
@@ -272,12 +272,12 @@ public def main : IO Unit := do
       | [a, b, c] => pure (a, b, c)
       | _ => throw <| IO.userError s!"FAIL [http di]: expected 3 routes, got {server.routes.size}"
 
-    let req0 : HTTPServer.Request := { method := "GET", path := "/test-static" }
+    let req0 : AppFrame.Runner.HTTPServer.Request := { method := "GET", path := "/test-static" }
     let res0 ← r0.handler server.state req0
     if res0.status != 200 || res0.body != "static-ok" then
       throw <| IO.userError s!"FAIL [http di static]: unexpected response {repr res0}"
 
-    let req1 : HTTPServer.Request := { method := "GET", path := "/test-db-text" }
+    let req1 : AppFrame.Runner.HTTPServer.Request := { method := "GET", path := "/test-db-text" }
     let res1 ← r1.handler server.state req1
     if res1.status != 200 then
       throw <| IO.userError s!"FAIL [http di db text]: unexpected status {res1.status}"
@@ -285,7 +285,7 @@ public def main : IO Unit := do
     if dbTextRows.size != 1 then
       throw <| IO.userError s!"FAIL [http di db text]: expected 1 row, got {dbTextRows.size}"
 
-    let req2 : HTTPServer.Request := { method := "POST", path := "/test-db-json" }
+    let req2 : AppFrame.Runner.HTTPServer.Request := { method := "POST", path := "/test-db-json" }
     let res2 ← r2.handler server.state req2
     if res2.status != 200 then
       throw <| IO.userError s!"FAIL [http di db json]: unexpected status {res2.status}"
@@ -303,7 +303,7 @@ public def main : IO Unit := do
         if !s.startsWith "test_" then
           throw <| IO.userError s!"FAIL [http di db json]: expected test_ schema, got '{s}'"
 
-    -- SQLx.TxNestable direct savepoint nesting & rollback
+    -- AppFrame.Runner.SQLx.TxNestable direct savepoint nesting & rollback
     let _ ← pool.execute "CREATE TABLE nest_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
     pool.withTx fun outer => do
       let _ ← outer.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "outer"]
@@ -337,8 +337,8 @@ public def main : IO Unit := do
     expectField "TxNestable direct 0" nestRows[0]! "id" (Lean.toJson (1 : Int))
     expectField "TxNestable direct 1" nestRows[1]! "id" (Lean.toJson (2 : Int))
 
-    -- Route taking SQLx.TxNestable on TestAppState (starts top-level transaction only when withTx is called)
-    let txRoute : HTTPServer.Route TestAppState := testTxInsert.route
+    -- Route taking AppFrame.Runner.SQLx.TxNestable on TestAppState (starts top-level transaction only when withTx is called)
+    let txRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testTxInsert.route
     let _ ← pool.execute "DELETE FROM nest_test"
     let okRes ← txRoute.handler appState { method := "POST", path := "/test-tx-insert", body := "top-ok" }
     if okRes.status != 200 then
@@ -355,8 +355,8 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [http tx top]: expected 1 committed row, got {topRows.size}"
     expectField "http tx top" topRows[0]! "label" (Lean.Json.str "top-ok")
 
-    -- Route taking SQLx.TxNestable without calling withTx does NOT start a transaction
-    let noTxRoute : HTTPServer.Route TestAppState := testTxNoTx.route
+    -- Route taking AppFrame.Runner.SQLx.TxNestable without calling withTx does NOT start a transaction
+    let noTxRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testTxNoTx.route
     let _ ← pool.execute "DELETE FROM nest_test"
     let mut noTxFailed := false
     try
@@ -372,7 +372,7 @@ public def main : IO Unit := do
 
     -- Same route on TestBatchState (uses outer TxNestable via savepoint, not Pool)
     let _ ← pool.execute "DELETE FROM nest_test"
-    let batchRoute : HTTPServer.Route TestBatchState := testTxInsert.route
+    let batchRoute : AppFrame.Runner.HTTPServer.Route TestBatchState := testTxInsert.route
     pool.withTx fun outerTx => do
       let _ ← outerTx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 10, .text "batch-outer"]
       let batchState : TestBatchState := { db := pool, tx := outerTx }
@@ -412,15 +412,15 @@ public def main : IO Unit := do
     if afterOuterAbort.size != 0 then
       throw <| IO.userError s!"FAIL [http tx batch after outer abort]: expected 0 rows, got {afterOuterAbort.size}"
 
-    -- Direct non-HTTP State.WithState usage
-    let directWithState ← State.WithState.withState appState fun (tx : SQLx.TxNestable) => do
+    -- Direct non-HTTP AppFrame.Runner.State.WithState usage
+    let directWithState ← AppFrame.Runner.State.WithState.withState appState fun (tx : AppFrame.Runner.SQLx.TxNestable) => do
       tx.query "SELECT current_schema()::text AS schema"
-    let directRows ← parseRows "State.WithState direct" directWithState
+    let directRows ← parseRows "AppFrame.Runner.State.WithState direct" directWithState
     if directRows.size != 1 then
-      throw <| IO.userError s!"FAIL [State.WithState direct]: expected 1 row, got {directRows.size}"
+      throw <| IO.userError s!"FAIL [AppFrame.Runner.State.WithState direct]: expected 1 row, got {directRows.size}"
 
     -- http_route JSON input parsing + Validatable + DI
-    let jsonInputRoute : HTTPServer.Route TestAppState := testJsonInput.route
+    let jsonInputRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testJsonInput.route
     let jsonOkRes ← jsonInputRoute.handler appState {
       method := "POST"
       path := "/test-json-input"
@@ -485,7 +485,7 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [http json validation 422]: invalid JSON '{jsonValErrRes.body}': {err}"
     | .ok j =>
       expectField "http json validation 422" j "error" (Lean.Json.str "validation_failed")
-      match j.getObjValAs? (Array Common.Validation.ValidationError) "details" with
+      match j.getObjValAs? (Array AppFrame.Common.Validation.ValidationError) "details" with
       | .error err =>
         throw <| IO.userError s!"FAIL [http json validation 422]: invalid details: {err}"
       | .ok details =>
@@ -495,21 +495,21 @@ public def main : IO Unit := do
           throw <| IO.userError s!"FAIL [http json validation 422]: unexpected error fields {repr details}"
 
     -- Direct RouteExt lifecycle stages (beforeValidation -> validate -> afterValidation -> handle)
-    let routeExt : HTTPServer.RouteExt TestAppState TestCreateInput := {
+    let routeExt : AppFrame.Runner.HTTPServer.RouteExt TestAppState TestCreateInput := {
       method := "POST"
       path := "/route-ext-direct"
       beforeValidation := #[fun _ req => do
         if req.header "x-block" == some "1" then
-          return (HTTPServer.Response.text "blocked-before" (status := 401) |> some)
+          return (AppFrame.Runner.HTTPServer.Response.text "blocked-before" (status := 401) |> some)
         return none]
-      validate := fun _ req k => HTTPServer.withValidatedJsonBody req k
+      validate := fun _ req k => AppFrame.Runner.HTTPServer.withValidatedJsonBody req k
       afterValidation := #[fun _ _ input => do
         if input.id == "forbidden" then
-          return (HTTPServer.Response.text "blocked-after" (status := 403) |> some)
+          return (AppFrame.Runner.HTTPServer.Response.text "blocked-after" (status := 403) |> some)
         return none]
-      handle := fun s _ input => pure (HTTPServer.Response.text s!"ok:{s.label}:{input.id}")
+      handle := fun s _ input => pure (AppFrame.Runner.HTTPServer.Response.text s!"ok:{s.label}:{input.id}")
     }
-    let extServer := HTTPServer.Server.withState appState |>.addRouteExt routeExt
+    let extServer := AppFrame.Runner.HTTPServer.Server.withState appState |>.addRouteExt routeExt
     let some tr := extServer.routes[0]?
       | throw <| IO.userError "FAIL [RouteExt]: expected 1 route in extServer"
     let trBefore ← tr.handler appState { method := "POST", path := "/route-ext-direct", headers := #[("x-block", "1")], body := "{bad" }
@@ -526,7 +526,7 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [RouteExt handle]: {repr trOk}"
 
     -- Request.queryParams / Request.queryParam URL decoding
-    let qReq : HTTPServer.Request := {
+    let qReq : AppFrame.Runner.HTTPServer.Request := {
       method := "GET"
       path := "/q"
       query := "a=hello+world&b=foo%20bar%3Dbaz&utf8=%C3%A4"
@@ -541,7 +541,7 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [queryParam missing]: {repr (qReq.queryParam "missing")}"
 
     -- @[http_query_param] typed extraction + validation
-    let queryRoute : HTTPServer.Route TestAppState := testQueryInput.route
+    let queryRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testQueryInput.route
     let queryOkRes ← queryRoute.handler appState {
       method := "GET"
       path := "/test-query-input"
@@ -577,7 +577,7 @@ public def main : IO Unit := do
       expectField "http query validation 422" j "error" (Lean.Json.str "validation_failed")
 
     -- Reversed attribute order
-    let queryRevRoute : HTTPServer.Route TestAppState := testQueryReversed.route
+    let queryRevRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testQueryReversed.route
     let queryRevRes ← queryRevRoute.handler appState {
       method := "GET"
       path := "/test-query-reversed"
@@ -587,7 +587,7 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [http query reversed]: {repr queryRevRes}"
 
     -- Mixing http_query_param + http_body_param + DI
-    let queryAndBodyRoute : HTTPServer.Route TestAppState := testQueryAndBody.route
+    let queryAndBodyRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testQueryAndBody.route
     let qbRes ← queryAndBodyRoute.handler appState {
       method := "POST"
       path := "/test-query-and-body"
@@ -604,7 +604,7 @@ public def main : IO Unit := do
       expectField "http query+body" j "id" (Lean.Json.str "b1")
 
     -- http_body_param on a `text` route
-    let textBodyRoute : HTTPServer.Route TestAppState := testTextBody.route
+    let textBodyRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testTextBody.route
     let textBodyRes ← textBodyRoute.handler appState {
       method := "POST"
       path := "/test-text-body"
@@ -614,17 +614,17 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [http text body]: {repr textBodyRes}"
 
     -- Non-attribute RouteExt.text / RouteExt.json builders
-    let plainTextExt : HTTPServer.RouteExt TestAppState Unit :=
-      HTTPServer.RouteExt.text "GET" "/plain-text" ("plain-ok" : String)
+    let plainTextExt : AppFrame.Runner.HTTPServer.RouteExt TestAppState Unit :=
+      AppFrame.Runner.HTTPServer.RouteExt.text "GET" "/plain-text" ("plain-ok" : String)
     let plainTextRes ← plainTextExt.toHandler appState { method := "GET", path := "/plain-text" }
     if plainTextRes.status != 200 || plainTextRes.body != "plain-ok" then
       throw <| IO.userError s!"FAIL [RouteExt.text 0-arg]: {repr plainTextRes}"
 
-    let plainJsonExt : HTTPServer.RouteExt TestAppState TestCreateInput :=
-      HTTPServer.RouteExt.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
+    let plainJsonExt : AppFrame.Runner.HTTPServer.RouteExt TestAppState TestCreateInput :=
+      AppFrame.Runner.HTTPServer.RouteExt.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
         |>.withAfterValidation fun _ _ input =>
           if input.id == "denied" then
-            HTTPServer.Response.text "denied" (status := 403) |> some |> pure
+            AppFrame.Runner.HTTPServer.Response.text "denied" (status := 403) |> some |> pure
           else
             pure none
     let plainJsonDenied ← plainJsonExt.toHandler appState {
@@ -642,9 +642,9 @@ public def main : IO Unit := do
     if plainJsonOk.status != 200 || plainJsonOk.body != "\"plain:p1\"" then
       throw <| IO.userError s!"FAIL [RouteExt.json ok]: {repr plainJsonOk}"
 
-    let plainQueryBodyExt : HTTPServer.RouteExt TestAppState (TestQueryInput × TestCreateInput) :=
-      HTTPServer.RouteExt.json "POST" "/plain-qb"
-        (fun (q : HTTPServer.Query TestQueryInput) (b : HTTPServer.Body TestCreateInput) =>
+    let plainQueryBodyExt : AppFrame.Runner.HTTPServer.RouteExt TestAppState (TestQueryInput × TestCreateInput) :=
+      AppFrame.Runner.HTTPServer.RouteExt.json "POST" "/plain-qb"
+        (fun (q : AppFrame.Runner.HTTPServer.Query TestQueryInput) (b : AppFrame.Runner.HTTPServer.Body TestCreateInput) =>
           s!"{q.val.q}:{b.val.id}")
     let plainQbRes ← plainQueryBodyExt.toHandler appState {
       method := "POST"
@@ -656,10 +656,10 @@ public def main : IO Unit := do
       throw <| IO.userError s!"FAIL [RouteExt.json Query+Body]: {repr plainQbRes}"
 
   -- Two concurrent isolated pools in the same process
-  let urlA ← PgtestServer.start
-  let urlB ← PgtestServer.start
-  SQLx.withPool urlA fun poolA =>
-    SQLx.withPool urlB fun poolB => do
+  let urlA ← AppFrame.Runner.PgtestServer.start
+  let urlB ← AppFrame.Runner.PgtestServer.start
+  AppFrame.Runner.SQLx.withPool urlA fun poolA =>
+    AppFrame.Runner.SQLx.withPool urlB fun poolB => do
       let _ ← poolA.execute "CREATE TABLE only_in_a (id INT4)"
       let regRows ← parseRows "isolated pools" (← poolB.query "SELECT to_regclass('only_in_a')::text AS tbl")
       if regRows.size != 1 then

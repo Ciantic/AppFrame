@@ -2,7 +2,7 @@ module
 
 public import AppFrame.Postgres.PgType
 
-namespace Postgres
+namespace AppFrame.Postgres
 
 /-- Schema definition for a PostgreSQL table column. -/
 public structure Column where
@@ -36,4 +36,4 @@ public def of (α : Type) [PgType α] (name : String)
 
 end Column
 
-end Postgres
+end AppFrame.Postgres

@@ -3,6 +3,8 @@ module
 public import AppFrame.Common
 public import AppFrame.UserService
 
+open AppFrame
+
 namespace InvoicingService
 
 public structure CustomerId where

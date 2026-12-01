@@ -3,7 +3,7 @@ module
 public meta import Lean
 public meta import AppFrame.Postgres.Table
 
-namespace Postgres
+namespace AppFrame.Postgres
 
 meta section
 
@@ -79,7 +79,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
         else if innerTy.isAppOfArity ``List 1 || innerTy.isAppOfArity ``Array 1 then
           `(some "'[]'::jsonb")
         else if isId then
-          `(if Postgres.PgType.pgType $fieldTyStx == Postgres.PgTypeKind.uuid then some "uuidv7()" else none)
+          `(if AppFrame.Postgres.PgType.pgType $fieldTyStx == AppFrame.Postgres.PgTypeKind.uuid then some "uuidv7()" else none)
         else
           `(none)
       | none => `(none)
@@ -90,8 +90,8 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
     let colStx ← `(
       { name := $colNameLit
-        pgType := Postgres.PgType.pgType $fieldTyStx
-        nullable := Postgres.PgType.nullable $fieldTyStx
+        pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
+        nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
         primaryKey := $isIdIdent
         unique := false
         isOwnerTenant := $isOwnerIdent
@@ -126,7 +126,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
     let hasTargetTable ← Lean.Elab.Command.liftTermElabM do
       if env.contains targetModelName then
-        let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``Postgres.Table #[Lean.mkConst targetModelName])
+        let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst targetModelName])
         pure inst.isSome
       else
         pure false
@@ -137,7 +137,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
         let tcLit := Lean.Syntax.mkStrLit tc
         let targetId := Lean.mkIdent targetModelName
         `(
-          match (@Postgres.Table.schema $targetId _).ownerTenantColumn with
+          match (@AppFrame.Postgres.Table.schema $targetId _).ownerTenantColumn with
           | some refTc =>
             { columns := [$tcLit, $colLit]
               refTable := $refTableLit
@@ -161,7 +161,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
   let declId := Lean.mkIdent declName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : Postgres.Table $declId where
+      instance : AppFrame.Postgres.Table $declId where
         schema :=
           { name := $tableNameLit
             columns := [$[$colStxs],*]
@@ -173,7 +173,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     )
   else
     `(
-      public instance : Postgres.Table $declId where
+      public instance : AppFrame.Postgres.Table $declId where
         schema :=
           { name := $tableNameLit
             columns := [$[$colStxs],*]
@@ -191,4 +191,4 @@ end
 meta initialize
   Lean.Elab.registerDerivingHandler ``Table mkTable
 
-end Postgres
+end AppFrame.Postgres

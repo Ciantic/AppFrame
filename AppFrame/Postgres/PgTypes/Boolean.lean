@@ -1,10 +1,10 @@
 module
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 /-- PostgreSQL `boolean`. -/
 public structure Boolean where
   value : Bool
   deriving Repr, BEq
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

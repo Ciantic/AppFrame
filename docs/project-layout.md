@@ -1,93 +1,72 @@
 # Project Layout
 
-`AppFrame` uses a **single root Lake package** (`lakefile.toml`) with multiple `[[lean_lib]]` and `[[lean_exe]]` targets.
+`AppFrame` uses a single root Lake package defined in `lakefile.lean`.
 
-## Why a Single Root Package
+## Module and Namespace Convention
 
-In Lean 4 / Lake, module names map 1-to-1 to file paths relative to `srcDir`:
+Lean module names map directly to file paths relative to the repository root:
 
-- `import Common` → `Common.lean`
-- `import Common.Primitives.Uuid` → `Common/Primitives/Uuid.lean`
+- `import AppFrame.Common` → `AppFrame/Common.lean`
+- `import AppFrame.Common.Primitives.Uuid` → `AppFrame/Common/Primitives/Uuid.lean`
+- `import AppFrame.Runner.HTTPServer` → `AppFrame/Runner/HTTPServer.lean`
 
-When `Common`, `UserService`, and `InvoicingService` were separate Lake sub-packages with `srcDir = "src"`, this caused a `Common/src/Common/...` directory stutter and separate `.lake` caches/manifests. Flattening to a single root package removes the extra nesting and keeps one `lakefile.toml`, `lean-toolchain`, and `.lake/` cache.
+Public declarations follow the same hierarchy as their modules. For example:
 
-**Trade-off:** Lake does not enforce inter-library import direction between `[[lean_lib]]` targets inside the same package (e.g., preventing `Common` from importing `InvoicingService`), unlike separate Lake packages.
+- `AppFrame/Common/Deriving/Model.lean` declares `AppFrame.Common.Model`.
+- `AppFrame/Postgres/Table.lean` declares `AppFrame.Postgres.Table`.
+- `AppFrame/Runner/SQLx.lean` declares `AppFrame.Runner.SQLx.Pool`.
+- `AppFrame/UserService/Permissions/Core.lean` declares
+  `AppFrame.UserService.Permissions.Principal`.
 
-## Targets (`lakefile.toml`)
+Consumers can keep source concise with namespace opens:
 
-- **Libraries (`[[lean_lib]]`)**: `Common`, `Postgres`, `UserService`, `InvoicingService`
-- **Executables (`[[lean_exe]]`)**:
-  - `test-backend` (`TestBackend.Main`)
-  - `common-tests` (`Tests.CommonTests`)
-  - `invoicing-service-tests` (`Tests.InvoicingServiceTests`)
-  - `user-service-tests` (`Tests.UserServiceTests`)
-  - `tests` (`Tests`, test driver running all suites)
+```lean
+open AppFrame
+open AppFrame.Runner
 
-## Directory Tree
+def schema := Postgres.Table.schema ExampleModel
+def server := HTTPServer.Server.new
+```
+
+## Targets
+
+The core `lean_lib` targets are:
+
+- `AppFrame.Common`
+- `AppFrame.Postgres`
+- `AppFrame.UserService`
+- `AppFrame.Runner`
+- `ExampleBackend.InvoicingService`, which is an independently removable example
+
+The package also builds the example executables and test driver. The
+`InvoicingService` example is not a dependency of the framework libraries or
+their tests.
+
+## Directory Overview
 
 ```text
 AppFrame/
-├── lakefile.toml
-├── lean-toolchain          # leanprover/lean4:v4.36.0
-├── run.sh
-├── Common.lean
-├── Common/
-│   ├── Json.lean
-│   ├── Deriving.lean
-│   ├── Deriving/
-│   │   ├── Basic.lean
-│   │   ├── JsonTransparent.lean
-│   │   ├── Primitive.lean
-│   │   └── Model.lean
-│   ├── Relations.lean
-│   ├── Primitives.lean
-│   └── Primitives/
-│       ├── Uuid.lean
-│       ├── EmailAddress.lean
-│       ├── LanguageCode.lean
-│       ├── Version.lean
-│       ├── CreatedAt.lean
-│       ├── UpdatedAt.lean
-│       └── DeletedAt.lean
-├── Postgres.lean
-├── Postgres/
-│   ├── PgType.lean
-│   ├── PgTypes.lean
-│   ├── PgTypes/          # 35 base PostgreSQL type wrappers
-│   ├── Column.lean
-│   ├── Table.lean
-│   ├── Deriving.lean
-│   └── Deriving/
-│       ├── PgType.lean
-│       └── Table.lean
-├── UserService.lean
-├── UserService/
-│   ├── Models.lean
-│   └── Models/
-│       ├── Tenant.lean
-│       ├── User.lean
-│       ├── Role.lean
-│       └── Membership.lean
-├── InvoicingService.lean
-├── InvoicingService/
-│   ├── Primitives.lean
-│   ├── Primitives/
-│   │   ├── Money.lean
-│   │   └── TaxRate.lean
-│   ├── Models.lean
-│   └── Models/
-│       ├── Seller.lean
-│       ├── Customer.lean
-│       ├── Invoice.lean
-│       ├── InvoiceRow.lean
-│       ├── InvoiceSent.lean
-│       └── InvoiceRowSent.lean
-├── TestBackend/
-│   └── Main.lean
+├── lakefile.lean
+├── lean-toolchain
+├── AppFrame/
+│   ├── Common.lean
+│   ├── Common/
+│   ├── Postgres.lean
+│   ├── Postgres/
+│   ├── Runner.lean
+│   ├── Runner/
+│   ├── UserService.lean
+│   └── UserService/
+├── ExampleBackend/
+│   ├── Main.lean
+│   └── InvoicingService/
+├── ExampleHttpAndDb/
+├── ExampleHttpMinimal/
+├── ExampleSQLxMinimal/
+├── ExampleUserService/
 ├── Tests.lean
-├── Tests/
-│   ├── CommonTests.lean
-│   ├── UserServiceTests.lean
-│   └── InvoicingServiceTests.lean
 └── docs/
 ```
+
+Keeping the package root above the `AppFrame/` module directory aligns import
+paths, declaration namespaces, and the package name.

@@ -7,6 +7,9 @@ import AppFrame.Runner.PgtestServer
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 
+open AppFrame
+open AppFrame.Runner
+
 private structure AppState where
   db : SQLx.Pool
   auth : UserService.Permissions.RequestAuthenticator

@@ -6,46 +6,46 @@ public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Models.User
 public import AppFrame.UserService.Models.Tenant
 
-namespace UserService.Permissions
+namespace AppFrame.UserService.Permissions
 
 /-- Authenticated caller identity and global permissions. -/
 public structure Principal where
-  userId : UserService.UserId
+  userId : AppFrame.UserService.UserId
   userName : Option String := none
-  permissions : Array UserService.Permission := #[]
+  permissions : Array AppFrame.UserService.Permission := #[]
   deriving Repr, BEq
 
 /-- Check whether `p` holds a global permission. -/
-public def Principal.hasPermission (p : Principal) (perm : UserService.Permission) : Bool :=
+public def Principal.hasPermission (p : Principal) (perm : AppFrame.UserService.Permission) : Bool :=
   p.permissions.contains perm
 
 /-- Check whether `p` holds all global permissions in `perms`. -/
-public def Principal.hasAllPermissions (p : Principal) (perms : List UserService.Permission) : Bool :=
+public def Principal.hasAllPermissions (p : Principal) (perms : List AppFrame.UserService.Permission) : Bool :=
   perms.all p.hasPermission
 
-/-- Deduplicated set of owner tenancies: the `UserService.TenantId` values
+/-- Deduplicated set of owner tenancies: the `AppFrame.UserService.TenantId` values
 that own the rows a payload refers to. -/
 public structure OwnerTenantSet where
   private mk ::
-  private ids : Std.HashSet UserService.TenantId
+  private ids : Std.HashSet AppFrame.UserService.TenantId
   deriving BEq, Inhabited
 
-public def OwnerTenantSet.ofList (ids : List UserService.TenantId) : OwnerTenantSet :=
+public def OwnerTenantSet.ofList (ids : List AppFrame.UserService.TenantId) : OwnerTenantSet :=
   ⟨Std.HashSet.ofList ids⟩
 
-public def OwnerTenantSet.singleton (t : UserService.TenantId) : OwnerTenantSet :=
-  ⟨({} : Std.HashSet UserService.TenantId).insert t⟩
+public def OwnerTenantSet.singleton (t : AppFrame.UserService.TenantId) : OwnerTenantSet :=
+  ⟨({} : Std.HashSet AppFrame.UserService.TenantId).insert t⟩
 
 public def OwnerTenantSet.empty : OwnerTenantSet :=
   ⟨{}⟩
 
-public def OwnerTenantSet.toList (s : OwnerTenantSet) : List UserService.TenantId :=
+public def OwnerTenantSet.toList (s : OwnerTenantSet) : List AppFrame.UserService.TenantId :=
   s.ids.toList
 
 public def OwnerTenantSet.isEmpty (s : OwnerTenantSet) : Bool :=
   s.ids.isEmpty
 
-public def OwnerTenantSet.contains (s : OwnerTenantSet) (t : UserService.TenantId) : Bool :=
+public def OwnerTenantSet.contains (s : OwnerTenantSet) (t : AppFrame.UserService.TenantId) : Bool :=
   s.ids.contains t
 
 public def OwnerTenantSet.union (a b : OwnerTenantSet) : OwnerTenantSet :=
@@ -66,7 +66,7 @@ public instance : EmptyCollection OwnerTenantSet :=
 public class OwnerTenantIds (α : Type) where
   ownerTenantIds : α → OwnerTenantSet
 
-public instance : OwnerTenantIds UserService.TenantId where
+public instance : OwnerTenantIds AppFrame.UserService.TenantId where
   ownerTenantIds t := OwnerTenantSet.singleton t
 
 public instance {α : Type} [OwnerTenantIds α] : OwnerTenantIds (Array α) where
@@ -84,20 +84,20 @@ public instance {α : Type} [OwnerTenantIds α] : OwnerTenantIds (Option α) whe
 
 /-- Concrete tenant-scoped permission checker value for application state `S`. -/
 public structure TenantChecker where
-  hasPermission : Principal → UserService.TenantId → UserService.Permission → IO Bool
+  hasPermission : Principal → AppFrame.UserService.TenantId → AppFrame.UserService.Permission → IO Bool
 
-/-- Typeclass for checking whether `Principal` holds a permission in a `UserService.TenantId`. -/
+/-- Typeclass for checking whether `Principal` holds a permission in a `AppFrame.UserService.TenantId`. -/
 public class TenantPermissionChecker (S : Type) where
-  hasTenantPermission : S → Principal → UserService.TenantId → UserService.Permission → IO Bool
+  hasTenantPermission : S → Principal → AppFrame.UserService.TenantId → AppFrame.UserService.Permission → IO Bool
 
-public instance (priority := low) {S : Type} [State.FromState S TenantChecker] :
+public instance (priority := low) {S : Type} [AppFrame.Runner.State.FromState S TenantChecker] :
     TenantPermissionChecker S where
   hasTenantPermission s principal tenantId perm :=
-    (State.FromState.fromState s : TenantChecker).hasPermission principal tenantId perm
+    (AppFrame.Runner.State.FromState.fromState s : TenantChecker).hasPermission principal tenantId perm
 
 /-- Check whether `principal` has `perm` globally or in `tenantId`. -/
 public def checkTenantPermission {S : Type} [TenantPermissionChecker S]
-    (state : S) (principal : Principal) (tenantId : UserService.TenantId) (perm : UserService.Permission) : IO Bool := do
+    (state : S) (principal : Principal) (tenantId : AppFrame.UserService.TenantId) (perm : AppFrame.UserService.Permission) : IO Bool := do
   if principal.hasPermission perm then
     return true
   TenantPermissionChecker.hasTenantPermission state principal tenantId perm
@@ -107,7 +107,7 @@ Global permissions satisfy all tenants without invoking `TenantPermissionChecker
 If any permission is not global and `ownerTenants` is empty, returns `false` (fail-closed). -/
 public def checkTenantPermissions {S : Type} [TenantPermissionChecker S]
     (state : S) (principal : Principal) (ownerTenants : OwnerTenantSet)
-    (perms : List UserService.Permission) :
+    (perms : List AppFrame.UserService.Permission) :
     IO Bool := do
   let missing := perms.filter (fun p => !principal.hasPermission p)
   if missing.isEmpty then
@@ -121,4 +121,4 @@ public def checkTenantPermissions {S : Type} [TenantPermissionChecker S]
         return false
   return true
 
-end UserService.Permissions
+end AppFrame.UserService.Permissions

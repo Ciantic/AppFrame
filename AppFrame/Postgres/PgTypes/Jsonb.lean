@@ -2,7 +2,7 @@ module
 
 public import Lean.Data.Json
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 /-- PostgreSQL `jsonb`. -/
 public structure Jsonb where
@@ -12,4 +12,4 @@ public structure Jsonb where
 public instance : Repr Jsonb where
   reprPrec v _ := f!"Jsonb.mk {repr v.value.compress}"
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

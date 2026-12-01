@@ -2,7 +2,7 @@ module
 
 public import AppFrame.Postgres.Column
 
-namespace Postgres
+namespace AppFrame.Postgres
 
 /-- Referential action for foreign keys. -/
 public inductive OnDeleteAction where
@@ -120,4 +120,4 @@ end SchemaNaming
 public class Table (α : Type) where
   schema : TableSchema
 
-end Postgres
+end AppFrame.Postgres

@@ -4,6 +4,8 @@ import AppFrame.Common
 import ExampleBackend.InvoicingService
 import AppFrame.UserService
 
+open AppFrame
+
 private def allSchemas : List Postgres.TableSchema :=
   UserService.postgresSchema ++ InvoicingService.postgresSchema
 

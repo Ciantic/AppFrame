@@ -2,17 +2,17 @@ module
 
 public import AppFrame.Common
 
-namespace UserService
+namespace AppFrame.UserService
 
 public structure UserId where
-  value : Common.Uuid
-  deriving Common.Primitive
+  value : AppFrame.Common.Uuid
+  deriving AppFrame.Common.Primitive
 
 public structure User where
   id : UserId
   userName : String
-  email : Option Common.EmailAddress := none
+  email : Option AppFrame.Common.EmailAddress := none
   displayName : Option String := none
-  deriving Common.Model, Postgres.Table
+  deriving AppFrame.Common.Model, AppFrame.Postgres.Table
 
-end UserService
+end AppFrame.UserService

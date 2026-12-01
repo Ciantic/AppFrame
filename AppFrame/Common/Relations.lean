@@ -1,6 +1,6 @@
 module
 
-namespace Common
+namespace AppFrame.Common
 
 public inductive Cardinality where
   | one
@@ -37,4 +37,4 @@ public structure WithIncludes (Src : Type) (includes : List (IncludeSpec Src)) w
   entity : Src
   included : IncludedValues includes
 
-end Common
+end AppFrame.Common

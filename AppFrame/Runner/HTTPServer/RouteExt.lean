@@ -2,7 +2,7 @@ module
 
 public import AppFrame.Runner.HTTPServer.Core
 
-namespace HTTPServer
+namespace AppFrame.Runner.HTTPServer
 
 /-- An extended typed HTTP route with explicit lifecycle stages:
 1. `beforeValidation`: guards running before request parsing/validation (return `some res` to short-circuit).
@@ -155,4 +155,4 @@ public def RouteExt.json {S F I : Type} [ToRouteExt JsonMode S F I]
     (method path : String) (f : F) : RouteExt S I :=
   RouteExt.fromFn JsonMode method path f
 
-end HTTPServer
+end AppFrame.Runner.HTTPServer

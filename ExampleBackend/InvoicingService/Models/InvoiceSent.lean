@@ -8,6 +8,8 @@ public import ExampleBackend.InvoicingService.Models.Customer
 public import ExampleBackend.InvoicingService.Models.Seller
 public import ExampleBackend.InvoicingService.Models.Invoice
 
+open AppFrame
+
 namespace InvoicingService
 
 public structure InvoiceSentId where

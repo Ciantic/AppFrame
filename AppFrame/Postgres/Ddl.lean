@@ -2,7 +2,7 @@ module
 
 public import AppFrame.Postgres.Table
 
-namespace Postgres.Ddl
+namespace AppFrame.Postgres.Ddl
 
 public def quoteIdent (s : String) : String :=
   "\"" ++ s ++ "\""
@@ -62,4 +62,4 @@ public def emitSchemaStatements (tables : List TableSchema) : List String :=
 public def emitSchema (tables : List TableSchema) : String :=
   tables.map emitCreateTable |> String.intercalate "\n\n"
 
-end Postgres.Ddl
+end AppFrame.Postgres.Ddl

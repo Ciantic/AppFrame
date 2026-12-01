@@ -1,10 +1,10 @@
 module
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 /-- PostgreSQL `int2` (alias `smallint`). -/
 public structure Int2 where
   value : Int16
   deriving Repr, BEq
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

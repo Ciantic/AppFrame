@@ -4,7 +4,7 @@ public import Lean.Data.Json
 public import AppFrame.Runner.HTTPServer.Core
 public import AppFrame.Runner.HTTPServer.RouteExt
 
-namespace HTTPServer
+namespace AppFrame.Runner.HTTPServer
 
 /-- Look up the first header matching `name` (case-insensitive). -/
 public def Request.header (req : Request) (name : String) : Option String :=
@@ -120,4 +120,4 @@ public def Server.getPure {S : Type} (server : Server S) (path : String) (handle
 public def Server.postPure {S : Type} (server : Server S) (path : String) (handler : Request → Response) : Server S :=
   server.post path (fun _ req => pure (handler req))
 
-end HTTPServer
+end AppFrame.Runner.HTTPServer

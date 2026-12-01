@@ -1,6 +1,6 @@
 module
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 /-- PostgreSQL `bytea`. -/
 public structure Bytea where
@@ -10,4 +10,4 @@ public structure Bytea where
 public instance : Repr Bytea where
   reprPrec v _ := f!"Bytea.mk {repr v.value.toList}"
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

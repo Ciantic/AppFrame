@@ -4,7 +4,7 @@ public meta import Lean
 public meta import Lean.Elab.Deriving.Basic
 public import AppFrame.Runner.State.Core
 
-namespace State
+namespace AppFrame.Runner.State
 
 meta section
 
@@ -84,4 +84,4 @@ end
 meta initialize
   Lean.Elab.registerDerivingHandler ``FromState mkFromState
 
-end State
+end AppFrame.Runner.State

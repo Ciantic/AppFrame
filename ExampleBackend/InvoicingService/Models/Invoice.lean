@@ -7,6 +7,8 @@ public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models.Customer
 public import ExampleBackend.InvoicingService.Models.Seller
 
+open AppFrame
+
 namespace InvoicingService
 
 public structure InvoiceId where

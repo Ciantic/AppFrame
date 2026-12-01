@@ -3,6 +3,9 @@ module
 import AppFrame.Runner
 import AppFrame.Runner.PgtestServer
 
+open AppFrame
+open AppFrame.Runner
+
 structure AppState where
   db : SQLx.Pool
   deriving State.FromState, SQLx.WithTxNestable

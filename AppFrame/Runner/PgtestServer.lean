@@ -1,6 +1,6 @@
 module
 
-namespace PgtestServer
+namespace AppFrame.Runner.PgtestServer
 
 @[extern "pgtest_server_start"]
 private opaque startRaw : IO String
@@ -9,4 +9,4 @@ private opaque startRaw : IO String
 public def start : IO String :=
   startRaw
 
-end PgtestServer
+end AppFrame.Runner.PgtestServer

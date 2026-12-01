@@ -10,36 +10,36 @@ import AppFrame.UserService
 import AppFrame.UserService.Permissions
 
 private structure InvoicePatchInput where
-  tenantId : UserService.TenantId
+  tenantId : AppFrame.UserService.TenantId
   note : String
-  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
+  deriving Lean.FromJson, AppFrame.UserService.Permissions.OwnerTenantIds
 
-private instance : Common.Validation.Validatable InvoicePatchInput where
+private instance : AppFrame.Common.Validation.Validatable InvoicePatchInput where
   validate x :=
     InvoicePatchInput.mk x.tenantId
-      <$> Common.Validation.field "note" (Common.Validation.trimmedNonEmpty x.note)
+      <$> AppFrame.Common.Validation.field "note" (AppFrame.Common.Validation.trimmedNonEmpty x.note)
 
 private structure OwnerTenantInput where
-  ownerTenantId : UserService.TenantId
+  ownerTenantId : AppFrame.UserService.TenantId
   label : String
-  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
+  deriving Lean.FromJson, AppFrame.UserService.Permissions.OwnerTenantIds
 
 private structure OptionalTenantInput where
-  tenantId : Option UserService.TenantId
+  tenantId : Option AppFrame.UserService.TenantId
   label : String
-  deriving UserService.Permissions.OwnerTenantIds
+  deriving AppFrame.UserService.Permissions.OwnerTenantIds
 
 private structure PermTestState where
-  auth : UserService.Permissions.RequestAuthenticator
-  checker : UserService.Permissions.TenantChecker
+  auth : AppFrame.UserService.Permissions.RequestAuthenticator
+  checker : AppFrame.UserService.Permissions.TenantChecker
   label : String
-  deriving State.FromState
+  deriving AppFrame.Runner.State.FromState
 
 private structure DbPermTestState where
-  auth : UserService.Permissions.RequestAuthenticator
-  checker : UserService.Permissions.TenantChecker
-  pool : SQLx.Pool
-  deriving State.FromState
+  auth : AppFrame.UserService.Permissions.RequestAuthenticator
+  checker : AppFrame.UserService.Permissions.TenantChecker
+  pool : AppFrame.Runner.SQLx.Pool
+  deriving AppFrame.Runner.State.FromState
 
 private structure AuthResponse where
   userId : String
@@ -51,41 +51,41 @@ private def publicHealth : String :=
   "ok"
 
 @[http_route get "/who-am-i"]
-private def whoAmI (principal : UserService.Permissions.Principal) : AuthResponse :=
+private def whoAmI (principal : AppFrame.UserService.Permissions.Principal) : AuthResponse :=
   { userId := principal.userId.value.value, detail := principal.userName.getD "anonymous" }
 
 @[http_route get "/optional-who"]
-private def optionalWho (opt : UserService.Permissions.OptionalPrincipal) : AuthResponse :=
+private def optionalWho (opt : AppFrame.UserService.Permissions.OptionalPrincipal) : AuthResponse :=
   match opt.principal? with
   | some p => { userId := p.userId.value.value, detail := "authenticated" }
   | none => { userId := "none", detail := "anonymous" }
 
 @[http_route text get "/global-patch"]
-private def globalPatch (auth : UserService.Permissions.Require { value := "invoice:patch" }) : String :=
+private def globalPatch (auth : AppFrame.UserService.Permissions.Require { value := "invoice:patch" }) : String :=
   s!"global:{auth.principal.userId.value.value}"
 
 @[http_route text get "/global-all"]
 private def globalAll
-    (auth : UserService.Permissions.RequireAll [{ value := "invoice:patch" }, { value := "invoice:query" }]) :
+    (auth : AppFrame.UserService.Permissions.RequireAll [{ value := "invoice:patch" }, { value := "invoice:query" }]) :
     String :=
   s!"all:{auth.principal.userId.value.value}"
 
 @[http_route patch "/invoices"]
 private def patchInvoices
-    (auth : UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput))
+    (auth : AppFrame.UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput))
     (label : String) : AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"{label}:{auth.value.size}" }
 
 @[http_route post "/invoices-multi"]
 private def postInvoicesMulti
-    (auth : UserService.Permissions.TenantAuthorizedAll
+    (auth : AppFrame.UserService.Permissions.TenantAuthorizedAll
       [{ value := "invoice:insert" }, { value := "invoice:query" }] (Array InvoicePatchInput)) :
     AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"multi:{auth.value.size}" }
 
 @[http_route patch "/db-invoices"]
 private def patchDbInvoices
-    (auth : UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput)) :
+    (auth : AppFrame.UserService.Permissions.TenantAuthorized { value := "invoice:patch" } (Array InvoicePatchInput)) :
     AuthResponse :=
   { userId := auth.principal.userId.value.value, detail := s!"db:{auth.value.size}" }
 
@@ -109,39 +109,39 @@ private def assertEq [BEq α] [Repr α] (label : String) (actual expected : α) 
   if actual != expected then
     throw <| IO.userError s!"FAIL [{label}]: expected {repr expected}, got {repr actual}"
 
-private def mkTenantId (suffix : String) : UserService.TenantId :=
+private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
   { value := { value := s!"01950000-0000-7000-8000-00000000{suffix}" } }
 
-private def mkUserId (suffix : String) : UserService.UserId :=
+private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
   { value := { value := s!"01950000-0000-7000-8000-00000000{suffix}" } }
 
 public def main : IO Unit := do
-  -- 1. UserService.Permission primitive helpers
-  let pPatch := UserService.Permission.of "invoice" "patch"
-  let pQuery := UserService.Permission.of "invoice" "query"
-  let pInsert := UserService.Permission.of "invoice" "insert"
+  -- 1. AppFrame.UserService.Permission primitive helpers
+  let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
+  let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
+  let pInsert := AppFrame.UserService.Permission.of "invoice" "insert"
   assertEq "Permission.of" pPatch.value "invoice:patch"
   assertEq "Permission.toString" (toString pPatch) "invoice:patch"
   assertEq "Permission.parse ok"
-    ((UserService.Permission.parse "invoice:patch").toExcept.toOption) (some pPatch)
+    ((AppFrame.UserService.Permission.parse "invoice:patch").toExcept.toOption) (some pPatch)
   assertEq "Permission.parse uppercase"
-    ((UserService.Permission.parse "Invoice:Patch").toExcept.toOption) none
+    ((AppFrame.UserService.Permission.parse "Invoice:Patch").toExcept.toOption) none
   assertEq "Permission.parse whitespace"
-    ((UserService.Permission.parse " invoice:patch ").toExcept.toOption) none
+    ((AppFrame.UserService.Permission.parse " invoice:patch ").toExcept.toOption) none
   assertEq "Permission.parse blank scope"
-    ((UserService.Permission.parse ":patch").toExcept.toOption) none
+    ((AppFrame.UserService.Permission.parse ":patch").toExcept.toOption) none
   assertEq "Permission.parse blank action"
-    ((UserService.Permission.parse "invoice:").toExcept.toOption) none
+    ((AppFrame.UserService.Permission.parse "invoice:").toExcept.toOption) none
   assertEq "Permission.parse no colon"
-    ((UserService.Permission.parse "invoice").toExcept.toOption) none
+    ((AppFrame.UserService.Permission.parse "invoice").toExcept.toOption) none
   assertEq "Permission.parse multi colon"
-    ((UserService.Permission.parse "a:b:c").toExcept.toOption) none
+    ((AppFrame.UserService.Permission.parse "a:b:c").toExcept.toOption) none
   assertEq "Permission transparent JSON" (Lean.toJson pPatch).compress "\"invoice:patch\""
   assertEq "Permission fromJson"
-    ((Lean.fromJson? (α := UserService.Permission) (Lean.Json.str "invoice:patch")).toOption) (some pPatch)
+    ((Lean.fromJson? (α := AppFrame.UserService.Permission) (Lean.Json.str "invoice:patch")).toOption) (some pPatch)
 
   -- 2. Principal permission helpers
-  let alice : UserService.Permissions.Principal := {
+  let alice : AppFrame.UserService.Permissions.Principal := {
     userId := mkUserId "0010"
     userName := some "alice"
     permissions := #[pPatch, pQuery]
@@ -154,47 +154,47 @@ public def main : IO Unit := do
   assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [pPatch, pQuery]) true
   assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [pPatch, pInsert]) false
 
-  -- 3. deriving UserService.Permissions.OwnerTenantIds
+  -- 3. deriving AppFrame.UserService.Permissions.OwnerTenantIds
   let t1 := mkTenantId "0001"
   let t2 := mkTenantId "0002"
   let p1 : InvoicePatchInput := { tenantId := t1, note := "ok" }
   let p2 : OwnerTenantInput := { ownerTenantId := t2, label := "owner" }
   let p3Some : OptionalTenantInput := { tenantId := some t1, label := "some" }
   let p3None : OptionalTenantInput := { tenantId := none, label := "none" }
-  let owners (ids : List UserService.TenantId) : UserService.Permissions.OwnerTenantSet :=
-    UserService.Permissions.OwnerTenantSet.ofList ids
-  assertEq "OwnerTenantIds TenantId" (UserService.Permissions.OwnerTenantIds.ownerTenantIds t1) (owners [t1])
-  assertEq "OwnerTenantIds tenantId" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p1) (owners [t1])
-  assertEq "OwnerTenantIds ownerTenantId" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p2) (owners [t2])
-  assertEq "OwnerTenantIds Option some" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p3Some) (owners [t1])
-  assertEq "OwnerTenantIds Option none" (UserService.Permissions.OwnerTenantIds.ownerTenantIds p3None) (owners [])
-  assertEq "OwnerTenantIds Array dedups" (UserService.Permissions.OwnerTenantIds.ownerTenantIds #[p1, p1]) (owners [t1])
-  assertEq "OwnerTenantIds List" (UserService.Permissions.OwnerTenantIds.ownerTenantIds [p1]) (owners [t1])
-  assertEq "OwnerTenantIds Option wrapper" (UserService.Permissions.OwnerTenantIds.ownerTenantIds (some p1)) (owners [t1])
-  assertEq "OwnerTenantIds Option none wrapper" (UserService.Permissions.OwnerTenantIds.ownerTenantIds (none : Option InvoicePatchInput)) (owners [])
+  let owners (ids : List AppFrame.UserService.TenantId) : AppFrame.UserService.Permissions.OwnerTenantSet :=
+    AppFrame.UserService.Permissions.OwnerTenantSet.ofList ids
+  assertEq "OwnerTenantIds TenantId" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds t1) (owners [t1])
+  assertEq "OwnerTenantIds tenantId" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds p1) (owners [t1])
+  assertEq "OwnerTenantIds ownerTenantId" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds p2) (owners [t2])
+  assertEq "OwnerTenantIds Option some" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds p3Some) (owners [t1])
+  assertEq "OwnerTenantIds Option none" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds p3None) (owners [])
+  assertEq "OwnerTenantIds Array dedups" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds #[p1, p1]) (owners [t1])
+  assertEq "OwnerTenantIds List" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds [p1]) (owners [t1])
+  assertEq "OwnerTenantIds Option wrapper" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds (some p1)) (owners [t1])
+  assertEq "OwnerTenantIds Option none wrapper" (AppFrame.UserService.Permissions.OwnerTenantIds.ownerTenantIds (none : Option InvoicePatchInput)) (owners [])
   assertEq "OwnerTenantSet.ofList dedups" (owners [t1, t2, t1]) (owners [t1, t2])
   assertEq "OwnerTenantSet equality is order-independent" (owners [t1, t2]) (owners [t2, t1])
   assertEq "OwnerTenantSet.append dedups" (owners [t1] ++ owners [t2, t1]) (owners [t1, t2])
-  assertEq "OwnerTenantSet.empty isEmpty" (UserService.Permissions.OwnerTenantSet.isEmpty UserService.Permissions.OwnerTenantSet.empty) true
+  assertEq "OwnerTenantSet.empty isEmpty" (AppFrame.UserService.Permissions.OwnerTenantSet.isEmpty AppFrame.UserService.Permissions.OwnerTenantSet.empty) true
 
   -- 4. Optionality: unprotected route works with Unit state (no auth state required)
-  let publicRoute : HTTPServer.Route Unit := publicHealth.route
+  let publicRoute : AppFrame.Runner.HTTPServer.Route Unit := publicHealth.route
   let publicRes ← publicRoute.handler () { method := "GET", path := "/public-health" }
   assertEq "public route status" publicRes.status 200
   assertEq "public route body" publicRes.body "ok"
 
   -- 5. Setup mock state with call counter for TenantChecker
-  let bob : UserService.Permissions.Principal := {
+  let bob : AppFrame.UserService.Permissions.Principal := {
     userId := mkUserId "0020"
     userName := some "bob"
     permissions := #[pQuery]
   }
-  let globalUser : UserService.Permissions.Principal := {
+  let globalUser : AppFrame.UserService.Permissions.Principal := {
     userId := mkUserId "0030"
     userName := some "admin"
     permissions := #[pPatch]
   }
-  let lookupUser : String → IO (Option UserService.Permissions.Principal) := fun name =>
+  let lookupUser : String → IO (Option AppFrame.UserService.Permissions.Principal) := fun name =>
     match name with
     | "alice" => pure (some alice)
     | "bob" => pure (some bob)
@@ -203,7 +203,7 @@ public def main : IO Unit := do
 
   let checkerCalls ← IO.mkRef (0 : Nat)
   let state : PermTestState := {
-    auth := UserService.Permissions.devHeaderAuthenticator lookupUser
+    auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
     checker := {
       hasPermission := fun principal tid perm => do
         checkerCalls.modify (· + 1)
@@ -215,31 +215,31 @@ public def main : IO Unit := do
   }
 
   -- 6. Principal extractor (401 vs 200)
-  let whoRoute : HTTPServer.Route PermTestState := whoAmI.route
+  let whoRoute : AppFrame.Runner.HTTPServer.Route PermTestState := whoAmI.route
   let whoUnauth ← whoRoute.handler state { method := "GET", path := "/who-am-i" }
   assertEq "Principal 401" whoUnauth.status 401
   let whoAuth ← whoRoute.handler state { method := "GET", path := "/who-am-i", headers := #[("X-User", "bob")] }
   assertEq "Principal 200" whoAuth.status 200
 
   -- 7. OptionalPrincipal extractor (200 anonymous and authenticated)
-  let optRoute : HTTPServer.Route PermTestState := optionalWho.route
+  let optRoute : AppFrame.Runner.HTTPServer.Route PermTestState := optionalWho.route
   let optAnon ← optRoute.handler state { method := "GET", path := "/optional-who" }
   assertEq "OptionalPrincipal anon status" optAnon.status 200
   let optAuth ← optRoute.handler state { method := "GET", path := "/optional-who", headers := #[("x-user", "alice")] }
   assertEq "OptionalPrincipal auth status" optAuth.status 200
 
   -- 8. Require and RequireAll extractors
-  let reqRoute : HTTPServer.Route PermTestState := globalPatch.route
+  let reqRoute : AppFrame.Runner.HTTPServer.Route PermTestState := globalPatch.route
   assertEq "Require 401" (← reqRoute.handler state { method := "GET", path := "/global-patch" }).status 401
   assertEq "Require 403" (← reqRoute.handler state { method := "GET", path := "/global-patch", headers := #[("x-user", "bob")] }).status 403
   assertEq "Require 200" (← reqRoute.handler state { method := "GET", path := "/global-patch", headers := #[("x-user", "alice")] }).status 200
 
-  let reqAllRoute : HTTPServer.Route PermTestState := globalAll.route
+  let reqAllRoute : AppFrame.Runner.HTTPServer.Route PermTestState := globalAll.route
   assertEq "RequireAll 403 partial" (← reqAllRoute.handler state { method := "GET", path := "/global-all", headers := #[("x-user", "admin")] }).status 403
   assertEq "RequireAll 200" (← reqAllRoute.handler state { method := "GET", path := "/global-all", headers := #[("x-user", "alice")] }).status 200
 
   -- 9. TenantAuthorized on validated JSON route
-  let patchRoute : HTTPServer.Route PermTestState := patchInvoices.route
+  let patchRoute : AppFrame.Runner.HTTPServer.Route PermTestState := patchInvoices.route
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
@@ -294,7 +294,7 @@ public def main : IO Unit := do
     (← patchRoute.handler state { method := "PATCH", path := "/invoices", headers := #[("x-user", "admin")], body := "[]" }).status 200
 
   -- 10. TenantAuthorizedAll (one global perm + one tenant-scoped perm)
-  let multiRoute : HTTPServer.Route PermTestState := postInvoicesMulti.route
+  let multiRoute : AppFrame.Runner.HTTPServer.Route PermTestState := postInvoicesMulti.route
   checkerCalls.set 0
   let multiOk ← multiRoute.handler state {
     method := "POST", path := "/invoices-multi",
@@ -305,21 +305,21 @@ public def main : IO Unit := do
   assertEq "TenantAuthorizedAll only checks missing perm" (← checkerCalls.get) 1
 
   -- 12. Route combinators
-  let wrappedAuth := UserService.Permissions.requireAuthRoute (S := PermTestState) publicHealth.route
+  let wrappedAuth := AppFrame.UserService.Permissions.requireAuthRoute (S := PermTestState) publicHealth.route
   assertEq "requireAuthRoute 401" (← wrappedAuth.handler state { method := "GET", path := "/public-health" }).status 401
   assertEq "requireAuthRoute 200" (← wrappedAuth.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "bob")] }).status 200
 
-  let wrappedPerm := UserService.Permissions.requirePermRoute (S := PermTestState) pPatch publicHealth.route
+  let wrappedPerm := AppFrame.UserService.Permissions.requirePermRoute (S := PermTestState) pPatch publicHealth.route
   assertEq "requirePermRoute 403" (← wrappedPerm.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "bob")] }).status 403
   assertEq "requirePermRoute 200" (← wrappedPerm.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "alice")] }).status 200
 
-  let wrappedPerms := UserService.Permissions.requirePermsRoute (S := PermTestState) [pPatch, pQuery] publicHealth.route
+  let wrappedPerms := AppFrame.UserService.Permissions.requirePermsRoute (S := PermTestState) [pPatch, pQuery] publicHealth.route
   assertEq "requirePermsRoute 403" (← wrappedPerms.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "admin")] }).status 403
   assertEq "requirePermsRoute 200" (← wrappedPerms.handler state { method := "GET", path := "/public-health", headers := #[("x-user", "alice")] }).status 200
 
-  -- 13. End-to-end PostgreSQL test with PgtestServer + UserService.Permissions.membershipTenantChecker
-  let url ← PgtestServer.start
-  SQLx.withPool url fun pool => do
+  -- 13. End-to-end PostgreSQL test with PgtestServer + AppFrame.UserService.Permissions.membershipTenantChecker
+  let url ← AppFrame.Runner.PgtestServer.start
+  AppFrame.Runner.SQLx.withPool url fun pool => do
     let _ ← pool.execute
       "CREATE TABLE \"memberships\" (
         \"userId\" uuid NOT NULL,
@@ -332,11 +332,11 @@ public def main : IO Unit := do
       #[.uuid bob.userId.value.value, .uuid t1.value.value, .jsonb (Lean.toJson #[pPatch])]
 
     let dbState : DbPermTestState := {
-      auth := UserService.Permissions.devHeaderAuthenticator lookupUser
-      checker := UserService.Permissions.membershipTenantChecker pool
+      auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
+      checker := AppFrame.UserService.Permissions.membershipTenantChecker pool
       pool
     }
-    let dbRoute : HTTPServer.Route DbPermTestState := patchDbInvoices.route
+    let dbRoute : AppFrame.Runner.HTTPServer.Route DbPermTestState := patchDbInvoices.route
     let dbOk ← dbRoute.handler dbState {
       method := "PATCH", path := "/db-invoices",
       headers := #[("x-user", "bob")],
@@ -359,22 +359,22 @@ public def main : IO Unit := do
     assertEq "DB membership 401 unknown user" dbDeniedUnknownUser.status 401
 
     -- 14. @[global_permission ...] and @[tenant_permission ...] attribute decorators
-    let attrGlobalExt : HTTPServer.RouteExt PermTestState Unit := attrGlobal.routeExt
+    let attrGlobalExt : AppFrame.Runner.HTTPServer.RouteExt PermTestState Unit := attrGlobal.routeExt
     assertEq "attrGlobal beforeValidation count" attrGlobalExt.beforeValidation.size 1
     assertEq "attrGlobal afterValidation count" attrGlobalExt.afterValidation.size 0
-    let attrGlobalRoute : HTTPServer.Route PermTestState := attrGlobal.route
+    let attrGlobalRoute : AppFrame.Runner.HTTPServer.Route PermTestState := attrGlobal.route
     assertEq "attr global 401" (← attrGlobalRoute.handler state { method := "GET", path := "/attr-global" }).status 401
     assertEq "attr global 403" (← attrGlobalRoute.handler state { method := "GET", path := "/attr-global", headers := #[("x-user", "bob")] }).status 403
     assertEq "attr global 200" (← attrGlobalRoute.handler state { method := "GET", path := "/attr-global", headers := #[("x-user", "alice")] }).status 200
 
-    let attrGlobalQuotedRoute : HTTPServer.Route PermTestState := attrGlobalQuoted.route
+    let attrGlobalQuotedRoute : AppFrame.Runner.HTTPServer.Route PermTestState := attrGlobalQuoted.route
     assertEq "attr global quoted 200" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/attr-global-quoted", headers := #[("x-user", "bob")] }).status 200
     assertEq "attr global quoted 403" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/attr-global-quoted", headers := #[("x-user", "admin")] }).status 403
 
-    let attrTenantExt : HTTPServer.RouteExt PermTestState (Array InvoicePatchInput × String) := attrTenant.routeExt
+    let attrTenantExt : AppFrame.Runner.HTTPServer.RouteExt PermTestState (Array InvoicePatchInput × String) := attrTenant.routeExt
     assertEq "attrTenant beforeValidation count" attrTenantExt.beforeValidation.size 1
     assertEq "attrTenant afterValidation count" attrTenantExt.afterValidation.size 1
-    let attrTenantRoute : HTTPServer.Route PermTestState := attrTenant.route
+    let attrTenantRoute : AppFrame.Runner.HTTPServer.Route PermTestState := attrTenant.route
     assertEq "attr tenant 401 before body" (← attrTenantRoute.handler state { method := "PATCH", path := "/attr-tenant", body := "{bad" }).status 401
     assertEq "attr tenant 400 bad json" (← attrTenantRoute.handler state { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := "{bad" }).status 400
     assertEq "attr tenant 422 validation" (← attrTenantRoute.handler state { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"  \"}]" }).status 422
@@ -390,7 +390,7 @@ public def main : IO Unit := do
     assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403
 
     -- End-to-end DB check with @[tenant_permission ...]
-    let attrDbRoute : HTTPServer.Route DbPermTestState := attrTenantQuoted.route
+    let attrDbRoute : AppFrame.Runner.HTTPServer.Route DbPermTestState := attrTenantQuoted.route
     assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
     assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 

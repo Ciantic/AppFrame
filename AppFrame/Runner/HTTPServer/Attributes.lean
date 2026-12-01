@@ -7,7 +7,7 @@ public import AppFrame.Runner.HTTPServer.Helpers
 public import AppFrame.Runner.HTTPServer.Json
 public import AppFrame.Runner.HTTPServer.Query
 
-namespace HTTPServer
+namespace AppFrame.Runner.HTTPServer
 
 meta section
 
@@ -272,7 +272,7 @@ meta initialize Lean.registerBuiltinAttribute {
         let sMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
         let iMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
         if !(← Lean.Meta.isDefEq retType (Lean.mkApp2 (Lean.mkConst ``RouteExt) sMVar iMVar)) then
-          throwError "@[http_route] internal error: `{routeExtName}` does not have type `HTTPServer.RouteExt S I`"
+          throwError "@[http_route] internal error: `{routeExtName}` does not have type `AppFrame.Runner.HTTPServer.RouteExt S I`"
         let targetExpr := Lean.mkConst routeExtName (targetInfo.levelParams.map Lean.Level.param)
         let appliedRouteExt := Lean.mkAppN targetExpr xs
         let handlerBody ← Lean.Meta.mkAppOptM ``RouteExt.toHandler
@@ -308,4 +308,4 @@ meta initialize Lean.registerBuiltinAttribute {
 
 end
 
-end HTTPServer
+end AppFrame.Runner.HTTPServer

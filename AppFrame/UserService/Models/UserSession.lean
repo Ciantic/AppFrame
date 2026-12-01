@@ -5,11 +5,11 @@ public import AppFrame.Common
 public import AppFrame.UserService.Primitives
 public import AppFrame.UserService.Models.User
 
-namespace UserService
+namespace AppFrame.UserService
 
 public structure UserSessionId where
-  value : Common.Uuid
-  deriving Common.Primitive
+  value : AppFrame.Common.Uuid
+  deriving AppFrame.Common.Primitive
 
 public structure UserSession where
   id : UserSessionId
@@ -17,16 +17,16 @@ public structure UserSession where
   tokenHash : SessionToken
   expiresAt : Std.Time.Timestamp
   revokedAt : Option Std.Time.Timestamp := none
-  createdAt : Common.CreatedAt
-  updatedAt : Common.UpdatedAt
-  deriving Common.Model, Postgres.Table
+  createdAt : AppFrame.Common.CreatedAt
+  updatedAt : AppFrame.Common.UpdatedAt
+  deriving AppFrame.Common.Model, AppFrame.Postgres.Table
 
 @[expose]
-public def UserSession.userRel : Common.Relation UserSession User :=
+public def UserSession.userRel : AppFrame.Common.Relation UserSession User :=
   { name := "user", cardinality := .one }
 
 @[expose]
-public def User.sessionsRel : Common.Relation User UserSession :=
+public def User.sessionsRel : AppFrame.Common.Relation User UserSession :=
   { name := "sessions", cardinality := .many }
 
-end UserService
+end AppFrame.UserService

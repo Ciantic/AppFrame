@@ -2,12 +2,12 @@ module
 
 public import AppFrame.Common
 
-namespace UserService
+namespace AppFrame.UserService
 
 /-- A permission identifier in `{scope}:{action}` format (e.g. `"invoice:patch"`). -/
 public structure Permission where
   value : String
-  deriving Common.Primitive
+  deriving AppFrame.Common.Primitive
 
 namespace Permission
 
@@ -15,7 +15,7 @@ namespace Permission
 public def of (scope action : String) : Permission :=
   { value := s!"{scope}:{action}" }
 
-public instance : Common.Validation.Validatable Permission where
+public instance : AppFrame.Common.Validation.Validatable Permission where
   validate p :=
     let ok :=
       !p.value.any Char.isWhitespace &&
@@ -23,13 +23,13 @@ public instance : Common.Validation.Validatable Permission where
       match p.value.splitOn ":" with
       | [scope, action] => !scope.isEmpty && !action.isEmpty
       | _ => false
-    Common.Validation.check ok
+    AppFrame.Common.Validation.check ok
       "invalid_permission" "must be lowercase 'scope:action' with no whitespace" p
 
 /-- Parse and validate a `Permission` from a raw string. -/
-public def parse (s : String) : Common.Validation.Validate Permission :=
-  Common.Validation.validate ({ value := s } : Permission)
+public def parse (s : String) : AppFrame.Common.Validation.Validate Permission :=
+  AppFrame.Common.Validation.validate ({ value := s } : Permission)
 
 end Permission
 
-end UserService
+end AppFrame.UserService

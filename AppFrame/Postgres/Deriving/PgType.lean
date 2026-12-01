@@ -3,7 +3,7 @@ module
 public meta import Lean
 public import AppFrame.Postgres.PgType
 
-namespace Postgres
+namespace AppFrame.Postgres
 
 private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
@@ -12,7 +12,7 @@ private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   if !Lean.isStructure env declName then return false
   let fields := Lean.getStructureFields env declName
   if fields.size != 1 then
-    throwError "Postgres.PgType deriving only supports single-field structures"
+    throwError "AppFrame.Postgres.PgType deriving only supports single-field structures"
   let projName := declName ++ fields[0]!
   let some cinfo := env.find? projName
     | throwError "Could not find projection {projName}"
@@ -22,15 +22,15 @@ private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let declId := Lean.mkIdent declName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : Postgres.PgType $declId where
-        pgType := Postgres.PgType.pgType $fieldTyStx
-        nullable := Postgres.PgType.nullable $fieldTyStx
+      instance : AppFrame.Postgres.PgType $declId where
+        pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
+        nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
     )
   else
     `(
-      public instance : Postgres.PgType $declId where
-        pgType := Postgres.PgType.pgType $fieldTyStx
-        nullable := Postgres.PgType.nullable $fieldTyStx
+      public instance : AppFrame.Postgres.PgType $declId where
+        pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
+        nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
     )
   Lean.Elab.Command.elabCommand cmd
   return true
@@ -38,4 +38,4 @@ private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 meta initialize
   Lean.Elab.registerDerivingHandler ``PgType mkPgType
 
-end Postgres
+end AppFrame.Postgres

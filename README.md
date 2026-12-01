@@ -8,7 +8,8 @@ Then let Rust handle the dirty parts like HTTP Server, interacting with Postgres
 
 Idea is that you will build your application in Lean, but use libraries bound to Rust packages.
 
-Currently backend schema is built with macros in Common/Postgres derivation.
+Currently backend schema is built with macros in `AppFrame.Common` and
+`AppFrame.Postgres` deriving handlers.
 
 ## What it contains right now
 

@@ -3,8 +3,8 @@ module
 meta import Lean
 public import AppFrame.Runner.HTTPServer.Core
 
-namespace HTTPServer
+namespace AppFrame.Runner.HTTPServer
 
 -- Placeholder for HTTPServer deriving handlers and route/codec macros.
 
-end HTTPServer
+end AppFrame.Runner.HTTPServer

@@ -2,6 +2,8 @@ module
 
 import ExampleBackend.InvoicingService
 
+open AppFrame
+
 private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     (label : String) (x : α) : IO Unit := do
   match x |> Lean.toJson |> Lean.fromJson? with

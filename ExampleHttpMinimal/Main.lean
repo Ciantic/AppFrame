@@ -3,6 +3,9 @@ module
 import AppFrame.Runner
 import AppFrame.Common.Deriving.Model
 
+open AppFrame
+open AppFrame.Runner
+
 structure HelloInfo where
   message : String
   method : String

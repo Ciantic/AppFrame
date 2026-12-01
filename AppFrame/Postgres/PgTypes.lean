@@ -37,7 +37,7 @@ public import AppFrame.Postgres.PgTypes.Circle
 public import AppFrame.Postgres.PgTypes.PgLsn
 public import AppFrame.Postgres.PgTypes.PgSnapshot
 
-namespace Postgres.PgTypes
+namespace AppFrame.Postgres.PgTypes
 
 public instance : PgType Int2 where pgType := .int2
 public instance : PgType Int4 where pgType := .int4
@@ -75,4 +75,4 @@ public instance : PgType Circle where pgType := .circle
 public instance : PgType PgLsn where pgType := .pgLsn
 public instance : PgType PgSnapshot where pgType := .pgSnapshot
 
-end Postgres.PgTypes
+end AppFrame.Postgres.PgTypes

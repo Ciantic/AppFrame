@@ -3,7 +3,7 @@ module
 public import Lean.Data.Json
 public import Std.Time
 
-namespace Common
+namespace AppFrame.Common
 
 public instance : Lean.ToJson Int64 where
   toJson n := Lean.toJson n.toInt
@@ -37,4 +37,4 @@ public instance : Lean.FromJson Std.Time.PlainDate where
     | .ok d => return d
     | .error err => throw s!"invalid ISO-8601 date '{s}': {err}"
 
-end Common
+end AppFrame.Common
