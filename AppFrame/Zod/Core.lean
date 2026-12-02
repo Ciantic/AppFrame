@@ -154,7 +154,9 @@ private partial def renderAux (useRefs : Bool) (indent : Nat) : ZodExpr → Stri
   | .enum vals =>
     let items := vals.toList.map jsonStr |> String.intercalate ", "
     s!"z.enum([{items}])"
-  | .regex inner pat flags => s!"{renderAux useRefs indent inner}.regex(/{pat}/{flags})"
+  | .regex inner pat flags =>
+    let flagsArg := if flags.isEmpty then "" else s!", {jsonStr flags}"
+    s!"{renderAux useRefs indent inner}.regex(new RegExp({jsonStr pat}{flagsArg}))"
   | .min inner n => s!"{renderAux useRefs indent inner}.min({n})"
   | .max inner n => s!"{renderAux useRefs indent inner}.max({n})"
   | .nullable inner => s!"{renderAux useRefs indent inner}.nullable()"

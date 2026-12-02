@@ -193,7 +193,7 @@ public def main : IO Unit := do
   -- AppFrame.Zod primitive schemas
   assertTrue "Zod Uuid" (AppFrame.Zod.toZodString AppFrame.Primitives.Uuid == "z.uuid()")
   assertTrue "Zod EmailAddress" (AppFrame.Zod.toZodString AppFrame.Primitives.EmailAddress == "z.email().brand<\"EmailAddress\">()")
-  assertTrue "Zod LanguageCode" (AppFrame.Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(/^[a-zA-Z]{2}$/).brand<\"LanguageCode\">()")
+  assertTrue "Zod LanguageCode" (AppFrame.Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(new RegExp(\"^[a-zA-Z]{2}$\")).brand<\"LanguageCode\">()")
   assertTrue "Zod Version" (AppFrame.Zod.toZodString AppFrame.Primitives.Version == "z.number().int().min(0).brand<\"Version\">()")
   assertTrue "Zod CreatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.CreatedAt == "z.iso.datetime({ offset: true }).brand<\"CreatedAt\">()")
   assertTrue "Zod UpdatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.UpdatedAt == "z.iso.datetime({ offset: true }).brand<\"UpdatedAt\">()")
@@ -256,7 +256,10 @@ public def main : IO Unit := do
   | .ok _ => throw <| IO.userError "FAIL [RegEx invalid]: expected compile error"
   | .error _ => pure ()
   let ciSpec := AppFrame.Zod.ZodSpec.string |>.pattern "^[a-z]+$" "bad" "bad" "i"
-  assertTrue "ZodSpec.pattern flags render" (ciSpec.schema.render == "z.string().regex(/^[a-z]+$/i)")
+  assertTrue "ZodSpec.pattern flags render" (ciSpec.schema.render == "z.string().regex(new RegExp(\"^[a-z]+$\", \"i\"))")
   assertTrue "ZodSpec.pattern flags match" ((ciSpec.validate "AbC").isOk)
+  let slashSpec := AppFrame.Zod.ZodSpec.string |>.pattern "^a/b$" "bad" "bad"
+  assertTrue "ZodSpec.pattern slash render"
+    (slashSpec.schema.render == "z.string().regex(new RegExp(\"^a/b$\"))")
 
   IO.println "AppFrame tests passed."
