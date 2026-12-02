@@ -9,7 +9,7 @@ open AppFrame.Runner
 structure AppState where
   db : SQLx.Pool
   tx : SQLx.TxNestable
-  deriving State.FromState, State.WithTxState
+  deriving State.FromState
 
 structure DbInfo where
   greeting : String
@@ -66,11 +66,9 @@ public def main : IO Unit := do
     IO.println s!"  GET http://{addr}/example-query-pool"
     IO.println s!"  GET http://{addr}/example-query-tx"
     IO.println s!"  GET http://{addr}/db-info"
-    IO.println s!"  POST http://{addr}/api/batch"
-    let server ← HTTPServer.Server.withState state
+    let server := HTTPServer.Server.withState state
       |>.addRoute health.route
       |>.addRoute exampleQueryViaPool.route
       |>.addRoute exampleQueryViaTx.route
       |>.addRoute dbInfo.route
-      |>.withBatching
     server.serve addr
