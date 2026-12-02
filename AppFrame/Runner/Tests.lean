@@ -11,15 +11,16 @@ import AppFrame.Runner.PgtestServer
 
 private structure TestAppState where
   db : AppFrame.Runner.SQLx.Pool
+  tx : AppFrame.Runner.SQLx.TxNestable
   label : String
   dupA : Nat
   dupB : Nat
-  deriving AppFrame.Runner.State.FromState, AppFrame.Runner.SQLx.WithTxNestable
+  deriving AppFrame.Runner.State.FromState, AppFrame.Runner.State.WithTxState
 
 private structure TestBatchState where
   db : AppFrame.Runner.SQLx.Pool
   tx : AppFrame.Runner.SQLx.TxNestable
-  deriving AppFrame.Runner.State.FromState, AppFrame.Runner.SQLx.WithTxNestable
+  deriving AppFrame.Runner.State.FromState, AppFrame.Runner.State.WithTxState
 
 private structure TestDbPayload where
   label : String
@@ -324,7 +325,13 @@ public def main : IO Unit := do
     expectField "tx select" txRows[0]! "label" (Lean.Json.str "committed")
 
     -- HTTPServer FromState + FromRequest dependency injection with AppFrame.Runner.SQLx.Pool
-    let appState : TestAppState := { db := pool, label := "runner-di", dupA := 1, dupB := 2 }
+    let appState : TestAppState := {
+      db := pool
+      tx := AppFrame.Runner.SQLx.TxNestable.fromPool pool
+      label := "runner-di"
+      dupA := 1
+      dupB := 2
+    }
     let server := AppFrame.Runner.HTTPServer.Server.withState appState
       |>.addRoute testStaticText.route
       |>.addRoute testDbText.route

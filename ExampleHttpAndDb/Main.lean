@@ -9,7 +9,7 @@ open AppFrame.Runner
 structure AppState where
   db : SQLx.Pool
   tx : SQLx.TxNestable
-  deriving State.FromState, SQLx.WithTxNestable
+  deriving State.FromState, State.WithTxState
 
 structure DbInfo where
   greeting : String

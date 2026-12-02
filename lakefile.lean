@@ -45,6 +45,10 @@ lean_exe «example-http-and-db» where
   root := `ExampleHttpAndDb.Main
 
 @[default_target]
+lean_exe «example-transactional-batching» where
+  root := `ExampleTransactionalBatching.Main
+
+@[default_target]
 lean_exe «example-user-service» where
   root := `ExampleUserService.Main
 

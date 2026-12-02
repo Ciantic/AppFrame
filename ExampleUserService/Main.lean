@@ -12,9 +12,10 @@ open AppFrame.Runner
 
 private structure AppState where
   db : SQLx.Pool
+  tx : SQLx.TxNestable
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
-  deriving State.FromState, SQLx.WithTxNestable
+  deriving State.FromState, State.WithTxState
 
 private structure FooInput where
   tenantId : UserService.TenantId
@@ -119,6 +120,7 @@ public def main : IO Unit := do
 
     let state : AppState := {
       db := pool
+      tx := SQLx.TxNestable.fromPool pool
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser
       checker := UserService.Permissions.membershipTenantChecker pool
     }
