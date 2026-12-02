@@ -1,6 +1,6 @@
 # Transactional Batching
 
-`AppFrame.Runner.Batching` adds a `POST /api/batch` endpoint that lets a client combine independent API calls and atomic multi-step database workflows in a single HTTP request.
+`AppFrame.Runner.Batching` adds a `POST` batch endpoint at a path you choose such as `/api/batch` that lets a client combine independent API calls and atomic multi-step database workflows in a single HTTP request.
 
 Instead of re-implementing Axum's URL path router in Lean, batch entries dispatch in-process by `operationId`. Each sub-request still runs through the route's full compiled `Handler S` — including `beforeValidation` guards, JSON/query parsing, `Validatable` checks, and `afterValidation` permission checks — so endpoints behave the same way whether called directly or inside a batch.
 
@@ -21,7 +21,7 @@ SQLx.withPool url fun pool => do
     |>.addRoute createOrder.route
     |>.addRoute addOrderItem.route
     |>.addRoute listOrders.route
-    |>.withBatching
+    |>.withBatching "/api/batch"
   server.serve addr
 ```
 
@@ -70,7 +70,7 @@ For example, a single request can create an order, add items, finalize it atomic
 ]
 ```
 
-Before running any operations, `BatchExecutor` validates the whole payload (rejecting empty batches, duplicate `id`s, unknown or non-batchable `operationId`s, non-transactional routes inside transactions, and requests exceeding `BatchOptions.maxOperations` or `BatchOptions.maxTransactionDepth`) with `400 Bad Request`.
+Before running any operations, `BatchExecutor` validates the whole payload (rejecting empty batches, duplicate `id`s, unknown or non-batchable `operationId`s, non-transactional routes inside transactions, and requests exceeding `BatchOptions.maxOperations` or `BatchOptions.maxTransactionDepth`) with `400 Bad Request`. You can pass custom `BatchOptions` as the second argument to `Server.withBatching "/api/batch" { maxOperations := 50 }`.
 
 ## Authentication and Permissions
 

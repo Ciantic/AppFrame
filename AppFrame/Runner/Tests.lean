@@ -756,7 +756,7 @@ public def main : IO Unit := do
       |>.addRoute (rStatic.withOperationId "batchTxInsert")
     let mut dupRejected := false
     try
-      let _ ← dupServer.withBatching
+      let _ ← dupServer.withBatching "/api/batch"
     catch _ =>
       dupRejected := true
     if !dupRejected then
@@ -784,17 +784,17 @@ public def main : IO Unit := do
       |>.addRoute rInnerTx
       |>.addRoute rThrow
       |>.addRoute rFail400
-      |>.withBatching { maxOperations := 10, maxTransactionDepth := 3 }
+      |>.withBatching "/$batch" { maxOperations := 10, maxTransactionDepth := 3 }
 
-    let some batchRoute := batchedServer.routes.find? (fun r => r.path == "/api/batch")
-      | throw <| IO.userError "FAIL [withBatching]: missing /api/batch route"
+    let some batchRoute := batchedServer.routes.find? (fun r => r.path == "/$batch")
+      | throw <| IO.userError "FAIL [withBatching]: missing /$batch route"
     if batchRoute.batchable || batchRoute.transactional || batchRoute.operationId != some "batch" then
-      throw <| IO.userError "FAIL [withBatching]: /api/batch metadata incorrect"
+      throw <| IO.userError "FAIL [withBatching]: /$batch metadata incorrect"
 
     let callBatch (body : String) (headers : Array AppFrame.Runner.HTTPServer.Header := #[]) :=
       batchRoute.handler batchInitState {
         method := "POST"
-        path := "/api/batch"
+        path := "/$batch"
         headers
         body
       }

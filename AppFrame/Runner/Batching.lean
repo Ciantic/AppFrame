@@ -22,11 +22,10 @@ meta initialize
         hasPool := true
     return hasTx && !hasPool
 
-/-- Configuration for `POST /api/batch` execution. -/
+/-- Configuration for batch execution limits. -/
 public structure BatchOptions where
   maxOperations : Nat := 100
   maxTransactionDepth : Nat := 8
-  path : String := "/api/batch"
   deriving Repr, BEq, Inhabited
 
 /-- An entry in a `POST /api/batch` request array: either a single operation request
@@ -293,11 +292,11 @@ public def BatchExecutor.execute {S : Type} [AppFrame.Runner.State.WithTxState S
       results := results.push res
   return .ok results
 
-/-- Build the `POST /api/batch` `Route S` (marked non-batchable and non-transactional). -/
+/-- Build the `POST <path>` `Route S` (marked non-batchable and non-transactional). -/
 public def BatchExecutor.toRoute {S : Type} [AppFrame.Runner.State.WithTxState S]
-    (exec : BatchExecutor S) : AppFrame.Runner.HTTPServer.Route S :=
+    (exec : BatchExecutor S) (path : String) : AppFrame.Runner.HTTPServer.Route S :=
   { method := "POST"
-    path := exec.options.path
+    path
     operationId := some "batch"
     batchable := false
     transactional := false
@@ -313,14 +312,15 @@ public def BatchExecutor.toRoute {S : Type} [AppFrame.Runner.State.WithTxState S
       | .ok results =>
         return AppFrame.Runner.HTTPServer.Response.json results }
 
-/-- Register `POST /api/batch` on `server` for all currently registered routes.
+/-- Register a `POST <path>` batch endpoint on `server` for all currently registered routes.
 Throws if any registered routes have duplicate `operationId`s. -/
 public def _root_.AppFrame.Runner.HTTPServer.Server.withBatching {S : Type}
     [AppFrame.Runner.State.WithTxState S]
     (server : AppFrame.Runner.HTTPServer.Server S)
+    (path : String)
     (options : BatchOptions := {}) : IO (AppFrame.Runner.HTTPServer.Server S) := do
   match BatchExecutor.build server.routes options with
   | .error err => throw <| IO.userError err
-  | .ok exec => return server.addRoute exec.toRoute
+  | .ok exec => return server.addRoute (exec.toRoute path)
 
 end AppFrame.Runner.Batching

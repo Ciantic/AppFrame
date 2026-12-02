@@ -145,7 +145,7 @@ public def main : IO Unit := do
       |>.addRoute addOrderItem.route
       |>.addRoute finalizeOrder.route
       |>.addRoute listOrders.route
-      |>.withBatching
+      |>.withBatching "/api/batch"
     server.serve addr
 
 /-
