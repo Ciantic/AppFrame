@@ -68,21 +68,21 @@ private def serverInfo (tx : SQLx.TxNestable) : IO String :=
   tx.query "SELECT current_schema()::text AS schema"
 
 @[http_route post "/orders"]
-private def createOrder (input : CreateOrderInput) (tx : SQLx.TxNestable) : IO OrderResponse := do
+private def createOrder (tx : SQLx.TxNestable) (input : CreateOrderInput) : IO OrderResponse := do
   let _ ← tx.execute
     "INSERT INTO orders (id, customer, status) VALUES ($1, $2, 'DRAFT')"
     #[.text input.id, .text input.customer]
   pure { id := input.id, status := "DRAFT" }
 
 @[http_route post "/order-items"]
-private def addOrderItem (input : AddOrderItemInput) (tx : SQLx.TxNestable) : IO OrderItemResponse := do
+private def addOrderItem (tx : SQLx.TxNestable) (input : AddOrderItemInput) : IO OrderItemResponse := do
   let _ ← tx.execute
     "INSERT INTO order_items (id, order_id, description, amount) VALUES ($1, $2, $3, $4)"
     #[.text input.id, .text input.orderId, .text input.description, .int32 (Int32.ofInt input.amount)]
   pure { id := input.id, orderId := input.orderId, description := input.description, amount := input.amount }
 
 @[http_route post "/orders/finalize"]
-private def finalizeOrder (input : FinalizeOrderInput) (tx : SQLx.TxNestable) : IO OrderResponse :=
+private def finalizeOrder (tx : SQLx.TxNestable) (input : FinalizeOrderInput) : IO OrderResponse :=
   tx.withTx fun inner => do
     let affected ← inner.execute
       "UPDATE orders SET status = 'FINALIZED' WHERE id = $1"
