@@ -147,3 +147,71 @@ public def main : IO Unit := do
       |>.addRoute listOrders.route
       |>.withBatching
     server.serve addr
+
+/-
+Example curl commands (run against `lake exe example-transactional-batching`):
+
+1. Atomic commit (`createOrder` + 2x `addOrderItem` + `finalizeOrder` + root `listOrders`):
+curl -sS -X POST http://127.0.0.1:3000/api/batch \
+  -H "Content-Type: application/json" \
+  -d '[
+    {
+      "id": "tx1",
+      "kind": "transaction",
+      "operations": [
+        {"id": "o1", "operationId": "createOrder", "body": {"id": "ord-1", "customer": "Acme"}},
+        {"id": "i1", "operationId": "addOrderItem", "body": {"id": "item-1", "orderId": "ord-1", "description": "Widget", "amount": 100}},
+        {"id": "i2", "operationId": "addOrderItem", "body": {"id": "item-2", "orderId": "ord-1", "description": "Gadget", "amount": 250}},
+        {"id": "fin", "operationId": "finalizeOrder", "body": {"orderId": "ord-1"}}
+      ]
+    },
+    {"id": "read", "operationId": "listOrders"}
+  ]'
+
+2. Full rollback on 422 validation failure (`ord-2` is not persisted):
+curl -sS -X POST http://127.0.0.1:3000/api/batch \
+  -H "Content-Type: application/json" \
+  -d '[
+    {
+      "id": "tx-rb",
+      "kind": "transaction",
+      "operations": [
+        {"id": "o2", "operationId": "createOrder", "body": {"id": "ord-2", "customer": "Beta"}},
+        {"id": "bad-item", "operationId": "addOrderItem", "body": {"id": "item-bad", "orderId": "ord-2", "description": "Freebie", "amount": 0}}
+      ]
+    },
+    {"id": "read", "operationId": "listOrders"}
+  ]'
+
+3. Nested savepoint rollback (`abortParentOnFailure` defaults to false; `item-tmp` rolls back while `ord-3` + `item-3` commit):
+curl -sS -X POST http://127.0.0.1:3000/api/batch \
+  -H "Content-Type: application/json" \
+  -d '[
+    {
+      "id": "tx-outer",
+      "kind": "transaction",
+      "operations": [
+        {"id": "o3", "operationId": "createOrder", "body": {"id": "ord-3", "customer": "Gamma"}},
+        {
+          "id": "tx-inner",
+          "kind": "transaction",
+          "operations": [
+            {"id": "tmp-item", "operationId": "addOrderItem", "body": {"id": "item-tmp", "orderId": "ord-3", "description": "Temp", "amount": 50}},
+            {"id": "bad", "operationId": "addOrderItem", "body": {"id": "item-bad2", "orderId": "ord-3", "description": "", "amount": -1}}
+          ]
+        },
+        {"id": "kept-item", "operationId": "addOrderItem", "body": {"id": "item-3", "orderId": "ord-3", "description": "Kept", "amount": 300}}
+      ]
+    },
+    {"id": "read", "operationId": "listOrders"}
+  ]'
+
+4. Opt-out rejections (HTTP 400):
+curl -sS -X POST http://127.0.0.1:3000/api/batch \
+  -H "Content-Type: application/json" \
+  -d '[{"operationId": "health"}]'
+
+curl -sS -X POST http://127.0.0.1:3000/api/batch \
+  -H "Content-Type: application/json" \
+  -d '[{"kind": "transaction", "operations": [{"operationId": "serverInfo"}]}]'
+-/
