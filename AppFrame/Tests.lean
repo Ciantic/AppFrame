@@ -20,6 +20,12 @@ private structure DateRangeModel where
   endDay : Nat
   deriving AppFrame.Model
 
+private inductive InvoiceStatus where
+  | draft
+  | sent
+  | paid
+  deriving AppFrame.Zod.ZodSchema
+
 private instance : AppFrame.Validation.Validatable DateRangeModel where
   validate x :=
     (fun valid _ => valid)
@@ -172,5 +178,85 @@ public def main : IO Unit := do
   assertTrue "HashSet Primitive size" (uuidSet.size == 1 && uuidSet.contains uuid)
   let contactSet : Std.HashSet ContactModel := Std.HashSet.ofList [validContact, validContact]
   assertTrue "HashSet Model size" (contactSet.size == 1 && contactSet.contains validContact)
+
+  -- AppFrame.Zod scalar and container schemas
+  assertTrue "Zod String" (AppFrame.Zod.toZodString String == "z.string()")
+  assertTrue "Zod Bool" (AppFrame.Zod.toZodString Bool == "z.boolean()")
+  assertTrue "Zod Int64" (AppFrame.Zod.toZodString Int64 == "z.number().int()")
+  assertTrue "Zod Nat" (AppFrame.Zod.toZodString Nat == "z.number().int().min(0)")
+  assertTrue "Zod Float" (AppFrame.Zod.toZodString Float == "z.number()")
+  assertTrue "Zod Timestamp" (AppFrame.Zod.toZodString Std.Time.Timestamp == "z.iso.datetime({ offset: true })")
+  assertTrue "Zod PlainDate" (AppFrame.Zod.toZodString Std.Time.PlainDate == "z.iso.date()")
+  assertTrue "Zod Option String" (AppFrame.Zod.toZodString (Option String) == "z.exactOptional(z.string())")
+  assertTrue "Zod Array String" (AppFrame.Zod.toZodString (Array String) == "z.array(z.string())")
+
+  -- AppFrame.Zod primitive schemas
+  assertTrue "Zod Uuid" (AppFrame.Zod.toZodString AppFrame.Primitives.Uuid == "z.uuid()")
+  assertTrue "Zod EmailAddress" (AppFrame.Zod.toZodString AppFrame.Primitives.EmailAddress == "z.email().brand<\"EmailAddress\">()")
+  assertTrue "Zod LanguageCode" (AppFrame.Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(/^[a-zA-Z]{2}$/).brand<\"LanguageCode\">()")
+  assertTrue "Zod Version" (AppFrame.Zod.toZodString AppFrame.Primitives.Version == "z.number().int().min(0).brand<\"Version\">()")
+  assertTrue "Zod CreatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.CreatedAt == "z.iso.datetime({ offset: true }).brand<\"CreatedAt\">()")
+  assertTrue "Zod UpdatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.UpdatedAt == "z.iso.datetime({ offset: true }).brand<\"UpdatedAt\">()")
+  assertTrue "Zod DeletedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.DeletedAt == "z.exactOptional(z.iso.datetime({ offset: true }).brand<\"DeletedAt\">())")
+  assertTrue "Zod ContactEmailWrapper" (AppFrame.Zod.toZodString ContactEmailWrapper == "z.email().brand<\"ContactEmailWrapper\">()")
+  assertTrue "Zod InvoiceStatus" (AppFrame.Zod.toZodString InvoiceStatus == "z.enum([\"draft\", \"sent\", \"paid\"])")
+
+  -- AppFrame.Zod model schemas (inline vs ref, collectNamed, usesBrand)
+  let contactInline := AppFrame.Zod.toZodString ContactModel
+  let expectedContactInline :=
+    "z.object({\n  name: z.string(),\n  primary: z.email().brand<\"EmailAddress\">(),\n  secondary: z.exactOptional(z.email().brand<\"EmailAddress\">()),\n  wrapped: z.email().brand<\"ContactEmailWrapper\">(),\n})"
+  assertTrue "Zod ContactModel inline" (contactInline == expectedContactInline)
+
+  let contactRef := AppFrame.Zod.toZodRefString ContactModel
+  let expectedContactRef :=
+    "z.object({\n  name: z.string(),\n  primary: EmailAddressSchema,\n  secondary: z.exactOptional(EmailAddressSchema),\n  wrapped: ContactEmailWrapperSchema,\n})"
+  assertTrue "Zod ContactModel ref" (contactRef == expectedContactRef)
+
+  let namedDefs := AppFrame.Zod.schemaOf ContactModel |>.collectNamed |>.map (·.name)
+  assertTrue "Zod ContactModel collectNamed" (namedDefs == #["EmailAddress", "ContactEmailWrapper", "ContactModel"])
+  assertTrue "Zod ContactModel usesBrand" (AppFrame.Zod.schemaOf ContactModel |>.usesBrand)
+  assertTrue "Zod Uuid usesBrand false" (!(AppFrame.Zod.schemaOf AppFrame.Primitives.Uuid |>.usesBrand))
+
+  -- Validatable on Uuid, LanguageCode, Version, CreatedAt, UpdatedAt, DeletedAt
+  assertTrue "Uuid valid" ((AppFrame.Validation.validate uuid).isOk)
+  assertTrue "Uuid invalid" (!(AppFrame.Primitives.Uuid.parse "not-a-uuid").isOk)
+  assertTrue "LanguageCode valid" ((AppFrame.Validation.validate lang).isOk)
+  assertTrue "LanguageCode FI valid" ((AppFrame.Primitives.LanguageCode.parse "FI").isOk)
+  assertTrue "LanguageCode invalid" (!(AppFrame.Primitives.LanguageCode.parse "eng").isOk)
+  assertTrue "LanguageCode digits invalid" (!(AppFrame.Primitives.LanguageCode.parse "1a").isOk)
+  assertTrue "LanguageCode empty invalid" (!(AppFrame.Primitives.LanguageCode.parse "").isOk)
+  assertTrue "Version valid" ((AppFrame.Validation.validate version).isOk)
+  assertTrue "Version negative" (!(AppFrame.Validation.validate ({ value := -1 } : AppFrame.Primitives.Version)).isOk)
+  assertTrue "CreatedAt valid" ((AppFrame.Validation.validate createdAt).isOk)
+  assertTrue "UpdatedAt valid" ((AppFrame.Validation.validate updatedAt).isOk)
+  assertTrue "DeletedAt valid" ((AppFrame.Validation.validate deletedAt).isOk)
+
+  -- ZodSpec combinator chaining & error accumulation
+  let tagSpec := AppFrame.Zod.ZodSpec.string |>.minLen 3 |>.maxLen 5
+  assertTrue "ZodSpec tag schema" (tagSpec.schema.render == "z.string().min(3).max(5)")
+  assertTrue "ZodSpec tag ok" ((tagSpec.validate "abcd").isOk)
+  match tagSpec.validate "a" with
+  | .ok _ => throw <| IO.userError "FAIL [ZodSpec tag minLen]"
+  | .errors errs =>
+    assertTrue "ZodSpec tag minLen code" (errs.size == 1 && errs[0]!.code == "min_length")
+  let rateSpec := AppFrame.Zod.ZodSpec.float |>.finite |>.minFloat 0
+  match rateSpec.validate (0.0 / 0.0) with
+  | .ok _ => throw <| IO.userError "FAIL [ZodSpec float NaN]"
+  | .errors errs =>
+    assertTrue "ZodSpec float NaN accumulates" (errs.size == 2)
+
+  -- AppFrame.Runner.RegEx FFI (corvus-regex-ecma262)
+  match AppFrame.Runner.RegEx.compile "^[a-z]+$" "i" with
+  | .error err => throw <| IO.userError s!"FAIL [RegEx compile]: {err}"
+  | .ok re =>
+    assertTrue "RegEx match" (re.isMatch "Hello")
+    assertTrue "RegEx no match" (!re.isMatch "Hello1")
+  assertTrue "RegEx.isMatch helper" ((AppFrame.Runner.RegEx.isMatch "^[a-z]+$" "Hello" "i").toOption == some true)
+  match AppFrame.Runner.RegEx.compile "[" with
+  | .ok _ => throw <| IO.userError "FAIL [RegEx invalid]: expected compile error"
+  | .error _ => pure ()
+  let ciSpec := AppFrame.Zod.ZodSpec.string |>.pattern "^[a-z]+$" "bad" "bad" "i"
+  assertTrue "ZodSpec.pattern flags render" (ciSpec.schema.render == "z.string().regex(/^[a-z]+$/i)")
+  assertTrue "ZodSpec.pattern flags match" ((ciSpec.validate "AbC").isOk)
 
   IO.println "AppFrame tests passed."

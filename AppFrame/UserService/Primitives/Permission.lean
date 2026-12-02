@@ -15,16 +15,12 @@ namespace Permission
 public def of (scope action : String) : Permission :=
   { value := s!"{scope}:{action}" }
 
-public instance : AppFrame.Validation.Validatable Permission where
-  validate p :=
-    let ok :=
-      !p.value.any Char.isWhitespace &&
-      p.value == p.value.toLower &&
-      match p.value.splitOn ":" with
-      | [scope, action] => !scope.isEmpty && !action.isEmpty
-      | _ => false
-    AppFrame.Validation.check ok
-      "invalid_permission" "must be lowercase 'scope:action' with no whitespace" p
+public instance : AppFrame.Zod.HasZodSpec Permission where
+  spec := AppFrame.Zod.ZodSpec.string
+    |>.pattern "^[^\\sA-Z:]+:[^\\sA-Z:]+$"
+        "invalid_permission" "must be lowercase 'scope:action' with no whitespace"
+    |>.brand "Permission"
+    |>.wrap (·.value) (fun v => ⟨v⟩)
 
 /-- Parse and validate a `Permission` from a raw string. -/
 public def parse (s : String) : AppFrame.Validation.Validate Permission :=

@@ -13,4 +13,10 @@ public structure SessionToken where
   value : String
   deriving AppFrame.Primitive
 
+public instance : AppFrame.Zod.HasZodSpec SessionToken where
+  spec := AppFrame.Zod.ZodSpec.string
+    |>.nonEmpty
+    |>.brand "SessionToken"
+    |>.wrap (·.value) (fun v => ⟨v⟩)
+
 end AppFrame.UserService

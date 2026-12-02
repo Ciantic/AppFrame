@@ -175,4 +175,22 @@ public def main : IO Unit := do
        errs[1]!.field != some "dueDate" || errs[1]!.code != "invalid_due_date" then
       throw <| IO.userError s!"FAIL [InvoiceSent invalid]: unexpected errors: {repr errs}"
 
+  if AppFrame.Zod.toZodString InvoicingService.InvoiceId != "z.uuid().brand<\"InvoiceId\">()" ||
+     AppFrame.Zod.toZodString InvoicingService.Money != "z.number().brand<\"Money\">()" ||
+     AppFrame.Zod.toZodString InvoicingService.TaxRate != "z.number().min(0).brand<\"TaxRate\">()" then
+    throw <| IO.userError "FAIL [InvoicingService ZodSchema primitives]"
+  let invoiceRef := AppFrame.Zod.toZodRefString InvoicingService.Invoice
+  if !invoiceRef.contains "id: InvoiceIdSchema," ||
+     !invoiceRef.contains "tenantId: TenantIdSchema," ||
+     !invoiceRef.contains "customerId: z.exactOptional(CustomerIdSchema)," ||
+     !invoiceRef.contains "deletedAt: DeletedAtSchema," then
+    throw <| IO.userError s!"FAIL [InvoicingService.Invoice ZodSchema]:\n{invoiceRef}"
+  if !(Validation.validate ({ amount := 12.5 } : InvoicingService.Money)).isOk ||
+     (Validation.validate ({ amount := 0.0 / 0.0 } : InvoicingService.Money)).isOk ||
+     !(Validation.validate ({ value := 0.255 } : InvoicingService.TaxRate)).isOk ||
+     (Validation.validate ({ value := -0.1 } : InvoicingService.TaxRate)).isOk ||
+     !(Validation.validate invoice.id).isOk ||
+     (Validation.validate ({ value := { value := "bad" } } : InvoicingService.InvoiceId)).isOk then
+    throw <| IO.userError "FAIL [InvoicingService Validatable primitives]"
+
   IO.println "InvoicingService tests passed."

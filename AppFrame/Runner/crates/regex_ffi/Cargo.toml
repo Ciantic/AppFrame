@@ -1,0 +1,8 @@
+[package]
+name = "regex_ffi"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+corvus-regex-ecma262 = "0.2"
+lean_ffi = { path = "../lean_ffi" }

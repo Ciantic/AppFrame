@@ -9,7 +9,7 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame` — primitives, `AppFrame.Primitive` / `AppFrame.Model` composite derivers, JSON serialization, validation, and relations
 - `AppFrame.Postgres` — `PgType`, `TableSchema`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
-- `AppFrame.Runner` — `State` dependency injection, `HTTPServer`, `SQLx`, `Batching`, and `PgtestServer`
+- `AppFrame.Runner` — `State` dependency injection, `HTTPServer`, `SQLx`, `RegEx`, `Batching`, and `PgtestServer`
 - `ExampleBackend.InvoicingService` — an independently removable example service; core libraries and their tests do not depend on it
 
 Documentation uses canonical declaration names; application code typically opens `AppFrame` and `AppFrame.Runner`.
@@ -18,6 +18,7 @@ Documentation uses canonical declaration names; application code typically opens
 
 - [Deriving and JSON](deriving-and-json.md) — `AppFrame.Primitive`, `AppFrame.Model`, transparent JSON, `tryDerive`, and scalar JSON instances.
 - [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
+- [Zod Schemas](zod.md) — `AppFrame.Zod`, `ZodExpr` AST, `ZodSchema` deriving, branded primitives, and string rendering.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [Runner, State, and SQLx](runner.md) — `runner_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `PgtestServer`.

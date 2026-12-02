@@ -3,7 +3,6 @@ module
 public meta import Lean
 public import AppFrame.Runner.HTTPServer.Core
 public import AppFrame.Runner.HTTPServer.Attributes
-public meta import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Primitives.Permission
 public meta import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.Core
@@ -18,26 +17,36 @@ end Attr
 
 meta section
 
-private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM AppFrame.UserService.Permission := do
+private def isValidPermLiteral (s : String) : Bool :=
+  !s.any Char.isWhitespace &&
+  s == s.toLower &&
+  match s.splitOn ":" with
+  | [scope, action] => !scope.isEmpty && !action.isEmpty
+  | _ => false
+
+private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM String := do
   let spec := stx[1]
   if let some s := spec.isStrLit? then
-    match (AppFrame.UserService.Permission.parse s).toExcept with
-    | .ok perm => return perm
-    | .error _ => throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
+    if isValidPermLiteral s then
+      return s
+    else
+      throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
   else if spec.getNumArgs == 1 then
     match spec[0].isStrLit? with
     | some s =>
-      match (AppFrame.UserService.Permission.parse s).toExcept with
-      | .ok perm => return perm
-      | .error _ => throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
+      if isValidPermLiteral s then
+        return s
+      else
+        throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
     | none =>
       throwError "@[{attrName}] invalid permission syntax; expected `scope:action` or `\"scope:action\"`"
   else if spec.getNumArgs == 3 then
     let scope := spec[0].getId.toString
     let action := spec[2].getId.toString
-    match (AppFrame.UserService.Permission.parse s!"{scope}:{action}").toExcept with
-    | .ok perm => return perm
-    | .error _ =>
+    let s := s!"{scope}:{action}"
+    if isValidPermLiteral s then
+      return s
+    else
       throwError "@[{attrName}] invalid permission `{scope}:{action}`; expected lowercase `scope:action` with no whitespace"
   else
     throwError "@[{attrName}] invalid permission syntax; expected `scope:action` or `\"scope:action\"`"
@@ -47,8 +56,8 @@ meta initialize Lean.registerBuiltinAttribute {
   descr := "Attach a `beforeValidation` global permission guard (`scope:action`) to a `@[http_route ...]` typed route"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
-    let perm ← parsePermSpec "global_permission" stx
-    let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit perm.value)
+    let permStr ← parsePermSpec "global_permission" stx
+    let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit permStr)
     AppFrame.Runner.HTTPServer.registerRouteGuard decl fun _declName sFVar _inputTy _inputFVar _projExprs _argTys k => do
       let authTy := Lean.mkApp (Lean.mkConst ``Authenticator) sFVar
       Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth => do
@@ -62,8 +71,8 @@ meta initialize Lean.registerBuiltinAttribute {
   descr := "Attach `beforeValidation` authentication and `afterValidation` tenant permission guards (`scope:action`) to a `@[http_route ...]` typed route"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
-    let perm ← parsePermSpec "tenant_permission" stx
-    let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit perm.value)
+    let permStr ← parsePermSpec "tenant_permission" stx
+    let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit permStr)
     AppFrame.Runner.HTTPServer.registerRouteGuard decl fun declName sFVar inputTy inputFVar projExprs argTys k => do
       let mut tenantSets : Array Lean.Expr := #[]
       for i in [:projExprs.size] do

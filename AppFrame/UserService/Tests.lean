@@ -95,4 +95,17 @@ public def main : IO Unit := do
      sessionSchema.ownerTenantColumn != none ||
      sessionSchema.foreignKeys.length != 1 then
     throw <| IO.userError "FAIL [AppFrame.UserService.UserSession AppFrame.Postgres.Table]"
+  if AppFrame.Zod.toZodString AppFrame.UserService.TenantId != "z.uuid().brand<\"TenantId\">()" ||
+     AppFrame.Zod.toZodString AppFrame.UserService.UserId != "z.uuid().brand<\"UserId\">()" ||
+     AppFrame.Zod.toZodString AppFrame.UserService.Permission != "z.string().regex(/^[^\\sA-Z:]+:[^\\sA-Z:]+$/).brand<\"Permission\">()" ||
+     AppFrame.Zod.toZodString AppFrame.UserService.SessionToken != "z.string().min(1).brand<\"SessionToken\">()" then
+    throw <| IO.userError "FAIL [AppFrame.UserService ZodSchema primitives]"
+  let userRef := AppFrame.Zod.toZodRefString AppFrame.UserService.User
+  if userRef != "z.object({\n  id: UserIdSchema,\n  userName: z.string(),\n  email: z.exactOptional(EmailAddressSchema),\n  displayName: z.exactOptional(z.string()),\n})" then
+    throw <| IO.userError s!"FAIL [AppFrame.UserService.User ZodSchema]:\n{userRef}"
+  if !(AppFrame.Validation.validate userId).isOk ||
+     (AppFrame.Validation.validate ({ value := { value := "bad-uuid" } } : AppFrame.UserService.UserId)).isOk ||
+     !(AppFrame.Validation.validate sessionToken).isOk ||
+     (AppFrame.Validation.validate ({ value := "" } : AppFrame.UserService.SessionToken)).isOk then
+    throw <| IO.userError "FAIL [AppFrame.UserService Validatable primitives]"
   IO.println "UserService tests passed."
