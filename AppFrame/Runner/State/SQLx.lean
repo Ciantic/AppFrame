@@ -70,6 +70,16 @@ private meta def mkWithTxNestable (declNames : Array Lean.Name) : Lean.Elab.Comm
     else
       throwError "deriving AppFrame.Runner.SQLx.WithTxNestable: `{declName}` has no `AppFrame.Runner.SQLx.TxNestable` or `AppFrame.Runner.SQLx.Pool` field"
   Lean.Elab.Command.elabCommand cmd
+  if txFields.size == 1 then
+    let fieldId := Lean.mkIdent txFields[0]!
+    let txStateCmd ←
+      if isPriv then
+        `(instance : AppFrame.Runner.State.WithTxState $declId where
+            withTxIf s f := AppFrame.Runner.SQLx.TxNestable.withTxIf s.$fieldId fun activeTx => f { s with $fieldId:ident := activeTx })
+      else
+        `(public instance : AppFrame.Runner.State.WithTxState $declId where
+            withTxIf s f := AppFrame.Runner.SQLx.TxNestable.withTxIf s.$fieldId fun activeTx => f { s with $fieldId:ident := activeTx })
+    Lean.Elab.Command.elabCommand txStateCmd
   return true
 
 meta initialize

@@ -16,4 +16,8 @@ public class WithState (S : Type) (α : Type) where
 public instance (priority := low) {S α : Type} [FromState S α] : WithState S α where
   withState s k := FromState.fromState s |> k
 
+/-- Typeclass for running an action inside a transaction/savepoint with an updated state `S`. -/
+public class WithTxState (S : Type) where
+  withTxIf : {α : Type} → S → (S → IO (Bool × α)) → IO α
+
 end AppFrame.Runner.State

@@ -55,6 +55,21 @@ public structure Route (S : Type) where
   method : String
   path : String
   handler : Handler S
+  operationId : Option String := none
+  batchable : Bool := true
+  transactional : Bool := false
+
+/-- Set the `operationId` on a `Route`. -/
+public def Route.withOperationId {S : Type} (route : Route S) (operationId : String) : Route S :=
+  { route with operationId := some operationId }
+
+/-- Set whether a `Route` can be invoked inside a batch request. -/
+public def Route.withBatchable {S : Type} (route : Route S) (batchable : Bool) : Route S :=
+  { route with batchable }
+
+/-- Set whether a `Route` can be invoked inside a batch transaction block. -/
+public def Route.withTransactional {S : Type} (route : Route S) (transactional : Bool) : Route S :=
+  { route with transactional }
 
 /-- An HTTP server configuration holding state and registered routes. -/
 public structure Server (S : Type) where

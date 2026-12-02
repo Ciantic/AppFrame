@@ -8,6 +8,7 @@ open AppFrame.Runner
 
 structure AppState where
   db : SQLx.Pool
+  tx : SQLx.TxNestable
   deriving State.FromState, SQLx.WithTxNestable
 
 structure DbInfo where
@@ -58,16 +59,18 @@ public def main : IO Unit := do
     | some envUrl => pure envUrl
     | none => PgtestServer.start
   SQLx.withPool url fun pool => do
-    let state : AppState := { db := pool }
+    let state : AppState := { db := pool, tx := SQLx.TxNestable.fromPool pool }
     let addr := "127.0.0.1:3000"
     IO.println s!"Listening on http://{addr}"
     IO.println s!"  GET http://{addr}/health"
     IO.println s!"  GET http://{addr}/example-query-pool"
     IO.println s!"  GET http://{addr}/example-query-tx"
     IO.println s!"  GET http://{addr}/db-info"
-    let server := HTTPServer.Server.withState state
+    IO.println s!"  POST http://{addr}/api/batch"
+    let server ← HTTPServer.Server.withState state
       |>.addRoute health.route
       |>.addRoute exampleQueryViaPool.route
       |>.addRoute exampleQueryViaTx.route
       |>.addRoute dbInfo.route
+      |>.withBatching
     server.serve addr

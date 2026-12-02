@@ -6,6 +6,7 @@ import AppFrame.Validation.Deriving
 import AppFrame.Runner.State
 import AppFrame.Runner.HTTPServer
 import AppFrame.Runner.SQLx
+import AppFrame.Runner.Batching
 import AppFrame.Runner.PgtestServer
 
 private structure TestAppState where
@@ -131,6 +132,66 @@ private def testQueryAndBody (query : TestQueryInput) (body : TestCreateInput)
 @[http_route text post "/test-text-body", http_body_param input]
 private def testTextBody (input : TestCreateInput) : String :=
   s!"text-body:{input.id}:{input.content}"
+
+private structure BatchItemInput where
+  id : Int
+  label : String
+  deriving Lean.FromJson
+
+private instance : AppFrame.Validation.Validatable BatchItemInput where
+  validate x :=
+    BatchItemInput.mk
+      <$> pure x.id
+      <*> AppFrame.Validation.field "label" (AppFrame.Validation.trimmedNonEmpty x.label)
+
+private structure BatchEchoOutput where
+  auth : String
+  q : String
+  label : String
+  deriving Lean.ToJson
+
+@[http_route post "/batch/insert"]
+private def batchTxInsert (input : BatchItemInput) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
+  let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
+    #[.int32 (Int32.ofInt input.id), .text input.label]
+  return s!"inserted:{input.id}"
+
+@[http_route post "/batch/insert-custom", http_operation_id "customInsert"]
+private def batchTxInsertCustom (input : BatchItemInput) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
+  let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
+    #[.int32 (Int32.ofInt input.id), .text input.label]
+  return s!"custom:{input.id}"
+
+@[http_route get "/batch/not-batchable", http_not_batchable]
+private def batchNotBatchable : String :=
+  "no-batch"
+
+@[http_route post "/batch/not-transactional", http_not_transactional]
+private def batchNotTransactional (tx : AppFrame.Runner.SQLx.TxNestable) : IO String :=
+  tx.query "SELECT 1 AS ok"
+
+@[http_route post "/batch/pool-and-tx"]
+private def batchPoolAndTx (_pool : AppFrame.Runner.SQLx.Pool) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String :=
+  tx.query "SELECT 1 AS ok"
+
+@[http_route post "/batch/echo", http_query_param query, http_body_param body]
+private def batchEcho (req : AppFrame.Runner.HTTPServer.Request) (query : TestQueryInput) (body : BatchItemInput) : BatchEchoOutput :=
+  { auth := req.header "authorization" |>.getD ""
+    q := query.q
+    label := body.label }
+
+@[http_route post "/batch/inner-tx"]
+private def batchInnerTx (input : BatchItemInput) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String :=
+  tx.withTx fun inner => do
+    let _ ← inner.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
+      #[.int32 (Int32.ofInt input.id), .text input.label]
+    return s!"inner:{input.id}"
+
+@[http_route post "/batch/throw"]
+private def batchThrow (input : BatchItemInput) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
+  let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
+    #[.int32 (Int32.ofInt input.id), .text input.label]
+  throw <| IO.userError "boom-in-tx"
 
 private def parseRows (label : String) (jsonStr : String) : IO (Array Lean.Json) := do
   match Lean.Json.parse jsonStr with
@@ -654,6 +715,211 @@ public def main : IO Unit := do
     }
     if plainQbRes.status != 200 || plainQbRes.body != "\"hello:b2\"" then
       throw <| IO.userError s!"FAIL [RouteExt.json Query+Body]: {repr plainQbRes}"
+
+    -- Route metadata & Batching tests
+    let rStatic : AppFrame.Runner.HTTPServer.Route TestBatchState := testStaticText.route
+    let rPoolOnly : AppFrame.Runner.HTTPServer.Route TestBatchState := testDbText.route
+    let rTxOnly : AppFrame.Runner.HTTPServer.Route TestBatchState := batchTxInsert.route
+    let rCustomOp : AppFrame.Runner.HTTPServer.Route TestBatchState := batchTxInsertCustom.route
+    let rNoBatch : AppFrame.Runner.HTTPServer.Route TestBatchState := batchNotBatchable.route
+    let rNoTx : AppFrame.Runner.HTTPServer.Route TestBatchState := batchNotTransactional.route
+    let rPoolAndTx : AppFrame.Runner.HTTPServer.Route TestBatchState := batchPoolAndTx.route
+    let rEcho : AppFrame.Runner.HTTPServer.Route TestBatchState := batchEcho.route
+    let rInnerTx : AppFrame.Runner.HTTPServer.Route TestBatchState := batchInnerTx.route
+    let rThrow : AppFrame.Runner.HTTPServer.Route TestBatchState := batchThrow.route
+
+    if rStatic.operationId != some "testStaticText" || !rStatic.batchable || rStatic.transactional then
+      throw <| IO.userError s!"FAIL [route meta static]: op={repr rStatic.operationId} b={rStatic.batchable} tx={rStatic.transactional}"
+    if rPoolOnly.transactional then
+      throw <| IO.userError "FAIL [route meta poolOnly]: expected transactional = false"
+    if !rTxOnly.transactional || rTxOnly.operationId != some "batchTxInsert" then
+      throw <| IO.userError s!"FAIL [route meta txOnly]: op={repr rTxOnly.operationId} tx={rTxOnly.transactional}"
+    if rCustomOp.operationId != some "customInsert" || !rCustomOp.transactional then
+      throw <| IO.userError s!"FAIL [route meta customOp]: op={repr rCustomOp.operationId} tx={rCustomOp.transactional}"
+    if rNoBatch.batchable then
+      throw <| IO.userError "FAIL [route meta noBatch]: expected batchable = false"
+    if rNoTx.transactional then
+      throw <| IO.userError "FAIL [route meta noTx]: expected transactional = false"
+    if rPoolAndTx.transactional then
+      throw <| IO.userError "FAIL [route meta poolAndTx]: expected transactional = false"
+
+    -- Duplicate operationId rejected at withBatching
+    let dupServer := AppFrame.Runner.HTTPServer.Server.withState ({ db := pool, tx := AppFrame.Runner.SQLx.TxNestable.fromPool pool } : TestBatchState)
+      |>.addRoute rTxOnly
+      |>.addRoute (rStatic.withOperationId "batchTxInsert")
+    let mut dupRejected := false
+    try
+      let _ ← dupServer.withBatching
+    catch _ =>
+      dupRejected := true
+    if !dupRejected then
+      throw <| IO.userError "FAIL [batch dup operationId]: expected error"
+
+    -- Helper transactional route returning HTTP 400
+    let rFail400 : AppFrame.Runner.HTTPServer.Route TestBatchState :=
+      { method := "POST"
+        path := "/batch/fail400"
+        operationId := some "batchFail400"
+        batchable := true
+        transactional := true
+        handler := fun _ _ => pure (AppFrame.Runner.HTTPServer.Response.text "bad-400" (status := 400)) }
+
+    let batchInitState : TestBatchState := { db := pool, tx := AppFrame.Runner.SQLx.TxNestable.fromPool pool }
+    let batchedServer ← AppFrame.Runner.HTTPServer.Server.withState batchInitState
+      |>.addRoute rStatic
+      |>.addRoute rPoolOnly
+      |>.addRoute rTxOnly
+      |>.addRoute rCustomOp
+      |>.addRoute rNoBatch
+      |>.addRoute rNoTx
+      |>.addRoute rPoolAndTx
+      |>.addRoute rEcho
+      |>.addRoute rInnerTx
+      |>.addRoute rThrow
+      |>.addRoute rFail400
+      |>.withBatching { maxOperations := 10, maxTransactionDepth := 3 }
+
+    let some batchRoute := batchedServer.routes.find? (fun r => r.path == "/api/batch")
+      | throw <| IO.userError "FAIL [withBatching]: missing /api/batch route"
+    if batchRoute.batchable || batchRoute.transactional || batchRoute.operationId != some "batch" then
+      throw <| IO.userError "FAIL [withBatching]: /api/batch metadata incorrect"
+
+    let callBatch (body : String) (headers : Array AppFrame.Runner.HTTPServer.Header := #[]) :=
+      batchRoute.handler batchInitState {
+        method := "POST"
+        path := "/api/batch"
+        headers
+        body
+      }
+
+    -- Validation errors -> 400
+    for (label, payload) in [
+      ("empty", "[]"),
+      ("dup-id", "[{\"id\":\"d\",\"operationId\":\"testStaticText\"},{\"id\":\"d\",\"operationId\":\"testStaticText\"}]"),
+      ("unknown-op", "[{\"operationId\":\"doesNotExist\"}]"),
+      ("not-batchable", "[{\"operationId\":\"batchNotBatchable\"}]"),
+      ("recursive-batch", "[{\"operationId\":\"batch\"}]"),
+      ("non-tx-in-tx", "[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"testStaticText\"}]}]"),
+      ("not-tx-attr-in-tx", "[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchNotTransactional\"}]}]"),
+      ("pool-and-tx-in-tx", "[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchPoolAndTx\"}]}]"),
+      ("empty-tx", "[{\"kind\":\"transaction\",\"operations\":[]}]"),
+      ("depth-exceeded", "[{\"kind\":\"transaction\",\"operations\":[{\"kind\":\"transaction\",\"operations\":[{\"kind\":\"transaction\",\"operations\":[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchTxInsert\",\"body\":{\"id\":1,\"label\":\"x\"}}]}]}]}]}]"),
+      ("max-ops-exceeded", "[{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"},{\"operationId\":\"testStaticText\"}]")
+    ] do
+      let res ← callBatch payload
+      if res.status != 400 then
+        throw <| IO.userError s!"FAIL [batch validation {label}]: expected 400, got {res.status}: {res.body}"
+
+    -- Header, query, and body forwarding
+    let echoRes ← callBatch
+      "[{\"id\":\"e1\",\"operationId\":\"batchEcho\",\"query\":\"?q=hi\",\"body\":{\"id\":1,\"label\":\"ok\"}}]"
+      #[("authorization", "Bearer tok-123"), ("host", "evil.example")]
+    if echoRes.status != 200 then
+      throw <| IO.userError s!"FAIL [batch echo]: expected 200, got {echoRes.status}: {echoRes.body}"
+    match Lean.Json.parse echoRes.body with
+    | .ok (.arr #[item0]) =>
+      let b ← match item0.getObjVal? "body" with | .ok b => pure b | .error e => throw <| IO.userError e
+      expectField "batch echo auth" b "auth" (Lean.Json.str "Bearer tok-123")
+      expectField "batch echo q" b "q" (Lean.Json.str "hi")
+      expectField "batch echo label" b "label" (Lean.Json.str "ok")
+    | _ => throw <| IO.userError s!"FAIL [batch echo parse]: {echoRes.body}"
+
+    -- Standalone + transaction commit + internal tx.withTx
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let commitPayload := "[
+      {\"id\":\"s1\",\"operationId\":\"testStaticText\"},
+      {\"id\":\"tx1\",\"kind\":\"transaction\",\"operations\":[
+        {\"id\":\"i1\",\"operationId\":\"batchTxInsert\",\"body\":{\"id\":1,\"label\":\"one\"}},
+        {\"id\":\"i2\",\"operationId\":\"customInsert\",\"body\":{\"id\":2,\"label\":\"two\"}},
+        {\"id\":\"i3\",\"operationId\":\"batchInnerTx\",\"body\":{\"id\":3,\"label\":\"three\"}}
+      ]}
+    ]"
+    let commitRes ← callBatch commitPayload
+    if commitRes.status != 200 then
+      throw <| IO.userError s!"FAIL [batch commit]: expected 200, got {commitRes.status}: {commitRes.body}"
+    match Lean.Json.parse commitRes.body with
+    | .ok (.arr #[rS1, rTx1]) =>
+      expectField "batch commit s1" rS1 "status" (Lean.toJson (200 : Int))
+      expectField "batch commit tx1" rTx1 "committed" (Lean.Json.bool true)
+    | _ => throw <| IO.userError s!"FAIL [batch commit parse]: {commitRes.body}"
+    let committedRows ← parseRows "batch commit rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    if committedRows.size != 3 then
+      throw <| IO.userError s!"FAIL [batch commit rows]: expected 3 rows, got {committedRows.size}"
+
+    -- Transaction rollback on >= 400 (and 500 exception) without stopping next top-level entry
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let rollbackPayload := "[
+      {\"id\":\"tx-fail-400\",\"kind\":\"transaction\",\"operations\":[
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":10,\"label\":\"rolled-back-400\"}},
+        {\"operationId\":\"batchFail400\"},
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":11,\"label\":\"never-runs\"}}
+      ]},
+      {\"id\":\"tx-fail-ex\",\"kind\":\"transaction\",\"operations\":[
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":12,\"label\":\"rolled-back-ex\"}},
+        {\"operationId\":\"batchThrow\",\"body\":{\"id\":13,\"label\":\"throws\"}}
+      ]},
+      {\"id\":\"kept\",\"operationId\":\"batchTxInsert\",\"body\":{\"id\":14,\"label\":\"kept\"}}
+    ]"
+    let rbRes ← callBatch rollbackPayload
+    if rbRes.status != 200 then
+      throw <| IO.userError s!"FAIL [batch rollback]: expected 200, got {rbRes.status}: {rbRes.body}"
+    match Lean.Json.parse rbRes.body with
+    | .ok (.arr #[rFail400, rFailEx, rKept]) =>
+      expectField "batch rb 400" rFail400 "committed" (Lean.Json.bool false)
+      expectField "batch rb ex" rFailEx "committed" (Lean.Json.bool false)
+      expectField "batch rb kept" rKept "status" (Lean.toJson (200 : Int))
+    | _ => throw <| IO.userError s!"FAIL [batch rollback parse]: {rbRes.body}"
+    let rbRows ← parseRows "batch rb rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    if rbRows.size != 1 then
+      throw <| IO.userError s!"FAIL [batch rb rows]: expected 1 row (id=14), got {rbRows.size}"
+    expectField "batch rb row 0" rbRows[0]! "id" (Lean.toJson (14 : Int))
+
+    -- Nested savepoint rollback: abortParentOnFailure = false (default) vs true
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let nestedDefaultPayload := "[
+      {\"id\":\"outer\",\"kind\":\"transaction\",\"operations\":[
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":20,\"label\":\"outer\"}},
+        {\"id\":\"inner-sp\",\"kind\":\"transaction\",\"operations\":[
+          {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":21,\"label\":\"inner-rb\"}},
+          {\"operationId\":\"batchFail400\"}
+        ]},
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":22,\"label\":\"outer-after\"}}
+      ]}
+    ]"
+    let nestedDefRes ← callBatch nestedDefaultPayload
+    if nestedDefRes.status != 200 then
+      throw <| IO.userError s!"FAIL [batch nested default]: {nestedDefRes.status}: {nestedDefRes.body}"
+    match Lean.Json.parse nestedDefRes.body with
+    | .ok (.arr #[outerRes]) =>
+      expectField "batch nested outer" outerRes "committed" (Lean.Json.bool true)
+    | _ => throw <| IO.userError s!"FAIL [batch nested default parse]: {nestedDefRes.body}"
+    let nestedRows ← parseRows "batch nested default rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    if nestedRows.size != 2 then
+      throw <| IO.userError s!"FAIL [batch nested default rows]: expected 2 rows (20, 22), got {nestedRows.size}"
+    expectField "batch nested row 0" nestedRows[0]! "id" (Lean.toJson (20 : Int))
+    expectField "batch nested row 1" nestedRows[1]! "id" (Lean.toJson (22 : Int))
+
+    let _ ← pool.execute "DELETE FROM nest_test"
+    let nestedAbortPayload := "[
+      {\"id\":\"outer\",\"kind\":\"transaction\",\"operations\":[
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":30,\"label\":\"outer-rb\"}},
+        {\"id\":\"inner-abort\",\"kind\":\"transaction\",\"abortParentOnFailure\":true,\"operations\":[
+          {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":31,\"label\":\"inner-rb\"}},
+          {\"operationId\":\"batchFail400\"}
+        ]},
+        {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":32,\"label\":\"never-runs\"}}
+      ]}
+    ]"
+    let nestedAbortRes ← callBatch nestedAbortPayload
+    if nestedAbortRes.status != 200 then
+      throw <| IO.userError s!"FAIL [batch nested abort]: {nestedAbortRes.status}: {nestedAbortRes.body}"
+    match Lean.Json.parse nestedAbortRes.body with
+    | .ok (.arr #[outerRes]) =>
+      expectField "batch nested abort outer" outerRes "committed" (Lean.Json.bool false)
+    | _ => throw <| IO.userError s!"FAIL [batch nested abort parse]: {nestedAbortRes.body}"
+    let nestedAbortRows ← parseRows "batch nested abort rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    if nestedAbortRows.size != 0 then
+      throw <| IO.userError s!"FAIL [batch nested abort rows]: expected 0 rows, got {nestedAbortRows.size}"
 
   -- Two concurrent isolated pools in the same process
   let urlA ← AppFrame.Runner.PgtestServer.start

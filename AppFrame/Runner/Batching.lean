@@ -1,0 +1,326 @@
+module
+
+public meta import Lean
+public import Lean.Data.Json
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+public import AppFrame.Runner.State.Core
+public import AppFrame.Runner.HTTPServer
+public import AppFrame.Runner.SQLx
+meta import AppFrame.Runner.HTTPServer.Attributes
+
+namespace AppFrame.Runner.Batching
+
+meta initialize
+  AppFrame.Runner.HTTPServer.registerTransactionalCheck fun argTys => do
+    let mut hasTx := false
+    let mut hasPool := false
+    for argTy in argTys do
+      if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.Runner.SQLx.TxNestable) then
+        hasTx := true
+      else if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.Runner.SQLx.Pool) then
+        hasPool := true
+    return hasTx && !hasPool
+
+/-- Configuration for `POST /api/batch` execution. -/
+public structure BatchOptions where
+  maxOperations : Nat := 100
+  maxTransactionDepth : Nat := 8
+  path : String := "/api/batch"
+  deriving Repr, BEq, Inhabited
+
+/-- An entry in a `POST /api/batch` request array: either a single operation request
+or a transactional group of child operations. -/
+public inductive BatchEntry where
+  | request
+      (id : Option String := none)
+      (operationId : String)
+      (query : String := "")
+      (body : Option Lean.Json := none)
+  | transaction
+      (id : Option String := none)
+      (abortParentOnFailure : Bool := false)
+      (operations : Array BatchEntry)
+  deriving BEq, Inhabited
+
+private def optField? (j : Lean.Json) (key : String) : Option Lean.Json :=
+  match j.getObjVal? key with
+  | .ok .null => none
+  | .ok v => some v
+  | .error _ => none
+
+private def hasNonNullField (j : Lean.Json) (key : String) : Bool :=
+  (optField? j key).isSome
+
+private def optStrField? (j : Lean.Json) (key : String) : Except String (Option String) := do
+  match optField? j key with
+  | none => return none
+  | some v =>
+    let s ← Lean.fromJson? (α := String) v
+    return some s
+
+private def optBoolField (j : Lean.Json) (key : String) (default : Bool) : Except String Bool := do
+  match optField? j key with
+  | none => return default
+  | some v => Lean.fromJson? (α := Bool) v
+
+private def stripLeadingQuestion (q : String) : String :=
+  if q.startsWith "?" then q.drop 1 |>.toString else q
+
+public partial def parseBatchEntry (j : Lean.Json) : Except String BatchEntry := do
+  let _ ← j.getObj?
+  let id? ← optStrField? j "id"
+  let kindStr := (← optStrField? j "kind") |>.getD "request" |>.toLower
+  match kindStr with
+  | "request" =>
+    if hasNonNullField j "operations" then
+      throw "Request entries cannot specify 'operations'. Set kind to 'transaction' for a transaction group."
+    let opId ← match ← optStrField? j "operationId" with
+      | some s =>
+        if s.trimAscii.toString.isEmpty then
+          throw "Request entries must specify a non-empty 'operationId'."
+        else
+          pure s
+      | none => throw "Request entries must specify 'operationId'."
+    let query := (← optStrField? j "query") |>.getD "" |> stripLeadingQuestion
+    let body := optField? j "body"
+    return .request id? opId query body
+  | "transaction" =>
+    if hasNonNullField j "operationId" || hasNonNullField j "query" || hasNonNullField j "body" then
+      throw "Transaction entries cannot specify 'operationId', 'query', or 'body'."
+    let abortParentOnFailure ← optBoolField j "abortParentOnFailure" false
+    let opsJson ← match optField? j "operations" with
+      | some (.arr arr) => pure arr
+      | some _ => throw "Transaction 'operations' must be a JSON array."
+      | none => throw "Transaction entries must specify 'operations'."
+    let ops ← opsJson.mapM parseBatchEntry
+    return .transaction id? abortParentOnFailure ops
+  | other =>
+    throw s!"Unsupported batch entry kind '{other}'. Allowed values: 'request', 'transaction'."
+
+public instance : Lean.FromJson BatchEntry where
+  fromJson? := parseBatchEntry
+
+/-- Result of a single `BatchEntry` in a `POST /api/batch` response array. -/
+public inductive BatchEntryResult where
+  | request
+      (id : Option String := none)
+      (status : UInt16)
+      (body : Option Lean.Json := none)
+  | transaction
+      (id : Option String := none)
+      (committed : Bool)
+      (results : Array BatchEntryResult)
+  deriving BEq, Inhabited
+
+public partial def encodeBatchEntryResult : BatchEntryResult → Lean.Json
+  | .request id? status body? =>
+    let fields : List (String × Lean.Json) :=
+      (match id? with | some id => [("id", Lean.Json.str id)] | none => []) ++
+      [("kind", Lean.Json.str "request"), ("status", Lean.toJson status.toNat)] ++
+      (match body? with | some b => [("body", b)] | none => [])
+    Lean.Json.mkObj fields
+  | .transaction id? committed results =>
+    let fields : List (String × Lean.Json) :=
+      (match id? with | some id => [("id", Lean.Json.str id)] | none => []) ++
+      [("kind", Lean.Json.str "transaction"),
+       ("committed", Lean.Json.bool committed),
+       ("results", Lean.Json.arr (results.map encodeBatchEntryResult))]
+    Lean.Json.mkObj fields
+
+public instance : Lean.ToJson BatchEntryResult where
+  toJson := encodeBatchEntryResult
+
+/-- Executor for `POST /api/batch` dispatching sub-requests by `operationId` and managing
+database transactions and savepoints via `State.WithTxState`. -/
+public structure BatchExecutor (S : Type) where
+  private routesByOpId : Std.HashMap String (AppFrame.Runner.HTTPServer.Route S)
+  options : BatchOptions := {}
+
+/-- Build a `BatchExecutor` from registered routes, rejecting duplicate `operationId`s. -/
+public def BatchExecutor.build {S : Type} (routes : Array (AppFrame.Runner.HTTPServer.Route S))
+    (options : BatchOptions := {}) : Except String (BatchExecutor S) := do
+  let mut map : Std.HashMap String (AppFrame.Runner.HTTPServer.Route S) := {}
+  for route in routes do
+    if let some opId := route.operationId then
+      if map.contains opId then
+        throw s!"Duplicate route operationId '{opId}'"
+      map := map.insert opId route
+  return { routesByOpId := map, options }
+
+private structure ValidateState where
+  seenIds : Std.HashSet String := {}
+  leafCount : Nat := 0
+
+private partial def validateEntries {S : Type} (exec : BatchExecutor S)
+    (entries : Array BatchEntry) (depth : Nat) (st : ValidateState) : Except String ValidateState := do
+  let mut cur := st
+  for entry in entries do
+    match entry with
+    | .request id? opId _ _ =>
+      if let some id := id? then
+        if !id.trimAscii.toString.isEmpty then
+          if cur.seenIds.contains id then
+            throw s!"Duplicate entry id '{id}'."
+          cur := { cur with seenIds := cur.seenIds.insert id }
+      let nextCount := cur.leafCount + 1
+      if nextCount > exec.options.maxOperations then
+        throw s!"A batch may contain at most {exec.options.maxOperations} operations."
+      cur := { cur with leafCount := nextCount }
+      let some route := exec.routesByOpId.get? opId
+        | throw s!"Unknown operationId '{opId}'."
+      if !route.batchable then
+        throw s!"Operation '{opId}' cannot be called inside a batch."
+      if depth > 0 && !route.transactional then
+        throw s!"Operation '{opId}' is not transactional and cannot be called inside a transaction block."
+    | .transaction id? _ ops =>
+      if let some id := id? then
+        if !id.trimAscii.toString.isEmpty then
+          if cur.seenIds.contains id then
+            throw s!"Duplicate entry id '{id}'."
+          cur := { cur with seenIds := cur.seenIds.insert id }
+      if ops.isEmpty then
+        throw "Transaction entries must contain at least one operation."
+      let nextDepth := depth + 1
+      if nextDepth > exec.options.maxTransactionDepth then
+        throw s!"Transaction nesting depth exceeds the maximum of {exec.options.maxTransactionDepth}."
+      cur ← validateEntries exec ops nextDepth cur
+  return cur
+
+/-- Validate a batch request array against `BatchExecutor` rules and limits. -/
+public def BatchExecutor.validate {S : Type} (exec : BatchExecutor S)
+    (entries : Array BatchEntry) : Except String Unit := do
+  if entries.isEmpty then
+    throw "At least one batch entry is required."
+  let _ ← validateEntries exec entries 0 {}
+  return ()
+
+private def excludedSubRequestHeader (name : String) : Bool :=
+  let lower := name.toLower
+  lower == "content-type" ||
+  lower == "content-length" ||
+  lower == "transfer-encoding" ||
+  lower == "host" ||
+  lower == "accept"
+
+private def buildSubRequest (outerReq : AppFrame.Runner.HTTPServer.Request)
+    (route : AppFrame.Runner.HTTPServer.Route S)
+    (query : String) (body? : Option Lean.Json) : AppFrame.Runner.HTTPServer.Request :=
+  let forwarded := outerReq.headers.filter fun (k, _) => !excludedSubRequestHeader k
+  let headers := forwarded.push ("accept", "application/json")
+  let (headers, bodyStr) := match body? with
+    | some json => (headers.push ("content-type", "application/json; charset=utf-8"), json.compress)
+    | none => (headers, "")
+  { method := route.method
+    path := route.path
+    query
+    headers
+    body := bodyStr }
+
+private def containsCaseInsensitive (haystack needle : String) : Bool :=
+  ((haystack.toLower.splitOn needle.toLower).length > 1)
+
+private def headerValue (headers : Array AppFrame.Runner.HTTPServer.Header) (name : String) : Option String :=
+  let target := name.toLower
+  headers.findSome? fun (k, v) =>
+    if k.toLower == target then some v else none
+
+private def decodeResponseBody (res : AppFrame.Runner.HTTPServer.Response) : Option Lean.Json :=
+  if res.body.isEmpty then
+    none
+  else
+    let contentType := headerValue res.headers "content-type" |>.getD ""
+    if containsCaseInsensitive contentType "json" then
+      match Lean.Json.parse res.body with
+      | .ok j => some j
+      | .error _ => some (.str res.body)
+    else
+      some (.str res.body)
+
+private def executeOperation {S : Type} (exec : BatchExecutor S)
+    (outerReq : AppFrame.Runner.HTTPServer.Request) (state : S)
+    (id? : Option String) (opId query : String) (body? : Option Lean.Json) : IO BatchEntryResult := do
+  let some route := exec.routesByOpId.get? opId
+    | return .request id? 400 (some (AppFrame.Runner.HTTPServer.JsonErrorResponse.mk "invalid_batch" s!"Unknown operationId '{opId}'." |> Lean.toJson))
+  let subReq := buildSubRequest outerReq route query body?
+  try
+    let res ← route.handler state subReq
+    return .request id? res.status (decodeResponseBody res)
+  catch e =>
+    let errJson := AppFrame.Runner.HTTPServer.JsonErrorResponse.mk "internal_error" (toString e) |> Lean.toJson
+    return .request id? 500 (some errJson)
+
+private partial def executeTransaction {S : Type} [AppFrame.Runner.State.WithTxState S]
+    (exec : BatchExecutor S) (outerReq : AppFrame.Runner.HTTPServer.Request) (state : S)
+    (id? : Option String) (ops : Array BatchEntry) : IO (BatchEntryResult × Bool) := do
+  AppFrame.Runner.State.WithTxState.withTxIf state fun txState => do
+    let mut results : Array BatchEntryResult := Array.mkEmpty ops.size
+    let mut failed := false
+    for child in ops do
+      match child with
+      | .transaction childId? abortParentOnFailure childOps =>
+        let (nestedRes, nestedFailed) ← executeTransaction exec outerReq txState childId? childOps
+        results := results.push nestedRes
+        if nestedFailed && abortParentOnFailure then
+          failed := true
+          break
+      | .request childId? opId query body? =>
+        let res ← executeOperation exec outerReq txState childId? opId query body?
+        results := results.push res
+        match res with
+        | .request _ status _ =>
+          if status >= 400 then
+            failed := true
+            break
+        | .transaction _ _ _ => pure ()
+    let committed := !failed
+    return (committed, (.transaction id? committed results, failed))
+
+/-- Validate and execute a batch of entries sequentially against `state`. -/
+public def BatchExecutor.execute {S : Type} [AppFrame.Runner.State.WithTxState S]
+    (exec : BatchExecutor S) (outerReq : AppFrame.Runner.HTTPServer.Request) (state : S)
+    (entries : Array BatchEntry) : IO (Except String (Array BatchEntryResult)) := do
+  if let .error err := exec.validate entries then
+    return .error err
+  let mut results : Array BatchEntryResult := Array.mkEmpty entries.size
+  for entry in entries do
+    match entry with
+    | .transaction id? _ ops =>
+      let (txRes, _) ← executeTransaction exec outerReq state id? ops
+      results := results.push txRes
+    | .request id? opId query body? =>
+      let res ← executeOperation exec outerReq state id? opId query body?
+      results := results.push res
+  return .ok results
+
+/-- Build the `POST /api/batch` `Route S` (marked non-batchable and non-transactional). -/
+public def BatchExecutor.toRoute {S : Type} [AppFrame.Runner.State.WithTxState S]
+    (exec : BatchExecutor S) : AppFrame.Runner.HTTPServer.Route S :=
+  { method := "POST"
+    path := exec.options.path
+    operationId := some "batch"
+    batchable := false
+    transactional := false
+    handler := fun state req => do
+      let entries ← match (req.json : Except String (Array BatchEntry)) with
+        | .error err =>
+          return AppFrame.Runner.HTTPServer.Response.badRequestJson err
+        | .ok entries => pure entries
+      match ← exec.execute req state entries with
+      | .error err =>
+        return AppFrame.Runner.HTTPServer.JsonErrorResponse.mk "invalid_batch" err
+          |> AppFrame.Runner.HTTPServer.Response.json (status := 400)
+      | .ok results =>
+        return AppFrame.Runner.HTTPServer.Response.json results }
+
+/-- Register `POST /api/batch` on `server` for all currently registered routes.
+Throws if any registered routes have duplicate `operationId`s. -/
+public def _root_.AppFrame.Runner.HTTPServer.Server.withBatching {S : Type}
+    [AppFrame.Runner.State.WithTxState S]
+    (server : AppFrame.Runner.HTTPServer.Server S)
+    (options : BatchOptions := {}) : IO (AppFrame.Runner.HTTPServer.Server S) := do
+  match BatchExecutor.build server.routes options with
+  | .error err => throw <| IO.userError err
+  | .ok exec => return server.addRoute exec.toRoute
+
+end AppFrame.Runner.Batching

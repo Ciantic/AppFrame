@@ -5,3 +5,4 @@ module
 public import AppFrame.Runner.State
 public import AppFrame.Runner.HTTPServer
 public import AppFrame.Runner.SQLx
+public import AppFrame.Runner.Batching

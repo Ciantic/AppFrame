@@ -27,6 +27,26 @@ public abbrev RouteGuard :=
 private initialize routeGuardExt : Lean.EnvExtension (Lean.NameMap (Array RouteGuard)) ←
   Lean.registerEnvExtension (pure {})
 
+/-- Compile-time predicate checking whether a `@[http_route]` handler's parameter types
+make it eligible to run inside batch transactions. -/
+public abbrev TransactionalCheck := Array Lean.Expr → Lean.MetaM Bool
+
+private initialize transactionalChecksRef : IO.Ref (Array TransactionalCheck) ←
+  IO.mkRef #[]
+
+/-- Register a compile-time `TransactionalCheck` executed when `@[http_route]` elaborates `decl.routeExt`. -/
+public def registerTransactionalCheck (check : TransactionalCheck) : IO Unit :=
+  transactionalChecksRef.modify (·.push check)
+
+private initialize operationIdExt : Lean.EnvExtension (Lean.NameMap String) ←
+  Lean.registerEnvExtension (pure {})
+
+private initialize notBatchableExt : Lean.EnvExtension Lean.NameSet ←
+  Lean.registerEnvExtension (pure {})
+
+private initialize notTransactionalExt : Lean.EnvExtension Lean.NameSet ←
+  Lean.registerEnvExtension (pure {})
+
 private inductive ParamSource where
   | query
   | body
@@ -136,6 +156,13 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
   let env ← Lean.getEnv
   let guards := (routeGuardExt.getState env).find? decl |>.getD #[]
   let paramSources := (paramSourceExt.getState env).find? decl |>.getD {}
+  let defaultOpId := match decl with
+    | .str _ s => s
+    | _ => decl.toString
+  let opId := (operationIdExt.getState env).find? decl |>.getD defaultOpId
+  let isBatchable := !((notBatchableExt.getState env).contains decl)
+  let isNotTransactional := (notTransactionalExt.getState env).contains decl
+  let txChecks ← transactionalChecksRef.get
   let (ty, val) ← Lean.Meta.MetaM.run' do
     let fnExpr := Lean.mkConst decl (info.levelParams.map Lean.Level.param)
     Lean.Meta.withLocalDecl `S .implicit (Lean.mkSort 1) fun sFVar => do
@@ -160,6 +187,12 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
             | none => defaultExtractClass
           extractClasses := extractClasses.push cls
         let wrappedFn ← wrapParamSources fnExpr xs argTys sources
+        let mut isTransactional := false
+        if !isNotTransactional then
+          for check in txChecks do
+            if ← check argTys then
+              isTransactional := true
+              break
         withExtractorInstances extractClasses sFVar argTys 0 #[] fun instFVars => do
           let baseRouteExt ← Lean.Meta.mkAppOptM ``RouteExt.fromFn
             #[some (Lean.mkConst modeName), some sFVar, none, none, none,
@@ -170,7 +203,14 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
             let projExprs ← mkProjections inputFVar xs.size
             withRouteGuards decl guards sFVar inputTy inputFVar projExprs argTys 0 #[] #[] #[]
               fun guardInstFVars beforeGuards afterGuards => do
-                let mut routeExtBody := baseRouteExt
+                let mut routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withOperationId
+                  #[baseRouteExt, Lean.mkStrLit opId]
+                if !isBatchable then
+                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withBatchable
+                    #[routeExtBody, Lean.mkConst ``Bool.false]
+                if isTransactional then
+                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withTransactional
+                    #[routeExtBody, Lean.mkConst ``Bool.true]
                 for g in beforeGuards do
                   routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withBeforeValidation #[routeExtBody, g]
                 for g in afterGuards do
@@ -194,6 +234,9 @@ namespace Attr
 syntax (name := http_route) &"http_route" ident (ident)? str : attr
 syntax (name := http_query_param) &"http_query_param" ident : attr
 syntax (name := http_body_param) &"http_body_param" ident : attr
+syntax (name := http_operation_id) &"http_operation_id" str : attr
+syntax (name := http_not_batchable) &"http_not_batchable" : attr
+syntax (name := http_not_transactional) &"http_not_transactional" : attr
 end Attr
 
 meta initialize Lean.registerBuiltinAttribute {
@@ -212,6 +255,37 @@ meta initialize Lean.registerBuiltinAttribute {
   add := fun decl stx _kind => do
     let paramName := stx[1].getId
     registerParamSource decl "http_body_param" paramName .body
+}
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `http_operation_id
+  descr := "Override the default `operationId` derived by `@[http_route ...]`"
+  applicationTime := .afterTypeChecking
+  add := fun decl stx _kind => do
+    let some opId := stx[1].isStrLit?
+      | throwError "@[http_operation_id] expected a string literal"
+    if opId.trimAscii.toString.isEmpty then
+      throwError "@[http_operation_id] operationId must not be empty"
+    Lean.modifyEnv fun env =>
+      operationIdExt.modifyState env fun m => m.insert decl opId
+}
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `http_not_batchable
+  descr := "Opt a `@[http_route ...]` endpoint out of `POST /api/batch` execution"
+  applicationTime := .afterTypeChecking
+  add := fun decl _stx _kind => do
+    Lean.modifyEnv fun env =>
+      notBatchableExt.modifyState env fun s => s.insert decl
+}
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `http_not_transactional
+  descr := "Opt a `@[http_route ...]` endpoint out of execution inside batch transaction blocks"
+  applicationTime := .afterTypeChecking
+  add := fun decl _stx _kind => do
+    Lean.modifyEnv fun env =>
+      notTransactionalExt.modifyState env fun s => s.insert decl
 }
 
 meta section

@@ -16,6 +16,9 @@ public structure RouteExt (S : Type) (I : Type) where
   validate : S → Request → (I → IO Response) → IO Response
   afterValidation : Array (S → Request → I → IO (Option Response)) := #[]
   handle : S → Request → I → IO Response
+  operationId : Option String := none
+  batchable : Bool := true
+  transactional : Bool := false
 
 /-- Build a CPS `RouteExt.validate` function from an `IO (Except Response I)` validator. -/
 public def RouteExt.validateExcept {S I : Type} (f : S → Request → IO (Except Response I)) :
@@ -35,6 +38,18 @@ public def RouteExt.withAfterValidation {S I : Type} (route : RouteExt S I)
     (guard : S → Request → I → IO (Option Response)) : RouteExt S I :=
   { route with afterValidation := route.afterValidation.push guard }
 
+/-- Set the `operationId` on a `RouteExt`. -/
+public def RouteExt.withOperationId {S I : Type} (route : RouteExt S I) (operationId : String) : RouteExt S I :=
+  { route with operationId := some operationId }
+
+/-- Set whether a `RouteExt` can be invoked inside a batch request. -/
+public def RouteExt.withBatchable {S I : Type} (route : RouteExt S I) (batchable : Bool) : RouteExt S I :=
+  { route with batchable }
+
+/-- Set whether a `RouteExt` can be invoked inside a batch transaction block. -/
+public def RouteExt.withTransactional {S I : Type} (route : RouteExt S I) (transactional : Bool) : RouteExt S I :=
+  { route with transactional }
+
 /-- Compile a `RouteExt S I` into an erased `Handler S` executing all stages in order. -/
 public def RouteExt.toHandler {S I : Type} (route : RouteExt S I) : Handler S :=
   fun state req => do
@@ -49,7 +64,12 @@ public def RouteExt.toHandler {S I : Type} (route : RouteExt S I) : Handler S :=
 
 /-- Erase a `RouteExt S I` into a `Route S` for server registration. -/
 public def RouteExt.toRoute {S I : Type} (route : RouteExt S I) : Route S :=
-  { method := route.method, path := route.path, handler := route.toHandler }
+  { method := route.method
+    path := route.path
+    handler := route.toHandler
+    operationId := route.operationId
+    batchable := route.batchable
+    transactional := route.transactional }
 
 /-- Marker wrapper for extracting a handler parameter from URL query parameters. -/
 public structure Query (α : Type) where

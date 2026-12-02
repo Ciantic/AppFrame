@@ -135,31 +135,45 @@ public def TxNestable.execute (self : TxNestable) (sql : String) (params : Array
   | .pool p => p.execute sql params
   | .tx t _ => txExecuteRaw t sql (encodeParams params)
 
-/-- Run `f` inside a PostgreSQL transaction, committing on success or rolling back on error. -/
-public def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α := do
+/-- Run `f` inside a PostgreSQL transaction, committing if `f` returns `(true, res)` or rolling back if `(false, res)` or on error. -/
+public def Pool.withTxIf (pool : Pool) (f : TxNestable → IO (Bool × α)) : IO α := do
   let tx ← txBeginRaw pool
   try
-    let res ← f { inner := .tx tx 0 }
-    txCommitRaw tx
+    let (shouldCommit, res) ← f { inner := .tx tx 0 }
+    if shouldCommit then
+      txCommitRaw tx
+    else
+      txRollbackRaw tx
     return res
   catch e =>
     try txRollbackRaw tx catch _ => pure ()
     throw e
 
+/-- Run `f` inside a PostgreSQL transaction, committing on success or rolling back on error. -/
+public def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α :=
+  pool.withTxIf fun tx => do
+    let res ← f tx
+    return (true, res)
+
 private def Tx.exec (tx : Tx) (sql : String) : IO Unit :=
   discard <| txExecuteRaw tx sql "[]"
 
-/-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction). -/
-public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α := do
+/-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction),
+committing/releasing if `f` returns `(true, res)` or rolling back if `(false, res)` or on error. -/
+public def TxNestable.withTxIf (self : TxNestable) (f : TxNestable → IO (Bool × α)) : IO α := do
   match self.inner with
-  | .pool p => p.withTx f
+  | .pool p => p.withTxIf f
   | .tx t depth =>
     let nextDepth := depth + 1
     let sp := s!"sp_{nextDepth}"
     t.exec s!"SAVEPOINT {sp}"
     try
-      let res ← f { inner := .tx t nextDepth }
-      t.exec s!"RELEASE SAVEPOINT {sp}"
+      let (shouldCommit, res) ← f { inner := .tx t nextDepth }
+      if shouldCommit then
+        t.exec s!"RELEASE SAVEPOINT {sp}"
+      else
+        t.exec s!"ROLLBACK TO SAVEPOINT {sp}"
+        t.exec s!"RELEASE SAVEPOINT {sp}"
       return res
     catch e =>
       try
@@ -167,5 +181,11 @@ public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO
         t.exec s!"RELEASE SAVEPOINT {sp}"
       catch _ => pure ()
       throw e
+
+/-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction). -/
+public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α :=
+  self.withTxIf fun tx => do
+    let res ← f tx
+    return (true, res)
 
 end AppFrame.Runner.SQLx
