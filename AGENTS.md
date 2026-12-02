@@ -29,6 +29,4 @@ Write docs in an explanatory style rather than as dry specifications:
 - Call out practical caveats, edge cases, and current limitations plainly, and link to runnable examples when available.
 - Link new docs from `docs/README.md` and keep existing docs free of removed or outdated features.
 
-Docs following this style (the rest do not yet):
-
-- `docs/transactional-batching.md`
+Reference example: `docs/transactional-batching.md`.

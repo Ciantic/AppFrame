@@ -1,25 +1,50 @@
 # Deriving and JSON Serialization
 
-`AppFrame` uses custom Lean 4 deriving handlers in [AppFrame/Deriving/](../AppFrame/Deriving.lean) and scalar JSON instances in [AppFrame/Json.lean](../AppFrame/Json.lean) so primitives and models stay concise.
+Domain primitives and models in `AppFrame` are plain Lean 4 `structure`s—there are no framework base classes or runtime reflection registries. Instead, two composite derivers wire up the standard typeclasses needed across serialization, validation, and PostgreSQL mapping:
 
-## Composite Derivers
+- **`AppFrame.Primitive`** ([AppFrame/Primitive.lean](../AppFrame/Primitive.lean)) for single-field wrapper types such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`.
+- **`AppFrame.Model`** ([AppFrame/Model.lean](../AppFrame/Model.lean)) for multi-field records such as `Tenant`, `User`, or `Membership`.
 
-- **`AppFrame.Primitive`** ([AppFrame/Primitive.lean](../AppFrame/Primitive.lean)) — For single-field wrapper structures (`Uuid`, `EmailAddress`, `CreatedAt`, `*Id`, `Money`, etc.). Expands to:
-  - `Repr`, `BEq`
-  - `AppFrame.Deriving.ToJsonTransparent`, `AppFrame.Deriving.FromJsonTransparent` ([AppFrame/Deriving/JsonTransparent.lean](../AppFrame/Deriving/JsonTransparent.lean)) — serializes and deserializes directly as the inner field value rather than `{"value": ...}`.
-  - `AppFrame.Postgres.PgType` ([Postgres/Deriving/PgType.lean](../AppFrame/Postgres/Deriving/PgType.lean)) — forwards `pgType` and `nullable` from the inner field type.
-  - `AppFrame.Validation.Validatable` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)) — forwarded transparently when the inner field type is already `Validatable`.
-  - `DecidableEq` and `Hashable` when supported.
-- **`AppFrame.Model`** ([AppFrame/Model.lean](../AppFrame/Model.lean)) — For multi-field domain models (`Tenant`, `User`, `Invoice`, etc.). Expands to:
-  - `Repr`, `BEq`
-  - `Lean.ToJson`, `Lean.FromJson`
-  - `AppFrame.Validation.ValidateFields` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)) — validates any fields with a `Validatable` instance and passes others through.
-  - `DecidableEq` and `Hashable` when supported.
-- **`AppFrame.Deriving.tryDerive`** ([AppFrame/Deriving/Basic.lean](../AppFrame/Deriving/Basic.lean)) — Attempts `deriving instance <Class>` and snapshots/restores the environment and message log if it fails (so structures containing non-supported fields, such as `Float` in `Money` or `Invoice`, cleanly skip `DecidableEq` / `Hashable` without compiler errors).
+```lean
+structure EmailAddress where
+  value : String
+  deriving AppFrame.Primitive
 
-## Scalar JSON Instances ([AppFrame/Json.lean](../AppFrame/Json.lean))
+structure Tenant where
+  id : TenantId
+  name : String
+  deriving AppFrame.Model
+```
 
-Lean 4.36.0 does not include built-in `Lean.ToJson` / `Lean.FromJson` instances for `Int64`, `Std.Time.Timestamp`, or `Std.Time.PlainDate`, so `AppFrame/Json.lean` provides:
-- `Int64` — JSON number (preserving signed 64-bit integer range).
-- `Std.Time.Timestamp` — ISO-8601 UTC string (`YYYY-MM-DDTHH:MM:SSZ` / fractional seconds).
-- `Std.Time.PlainDate` — ISO-8601 date string (`YYYY-MM-DD`).
+## Transparent Primitives vs. Models
+
+Wrapping domain concepts in single-field structures prevents mixing up IDs or raw strings in Lean, but you usually do not want JSON payloads to look like `{"id": {"value": "..."}, "email": {"value": "a@b.com"}}`.
+
+`AppFrame.Primitive` avoids that by deriving `AppFrame.Deriving.ToJsonTransparent` and `AppFrame.Deriving.FromJsonTransparent` ([AppFrame/Deriving/JsonTransparent.lean](../AppFrame/Deriving/JsonTransparent.lean)) instead of Lean's default struct JSON deriver. A `Tenant` value serializes directly as `{"id": "...", "name": "Acme"}`.
+
+In addition, `AppFrame.Primitive` derives:
+
+- `Repr` and `BEq`
+- `AppFrame.Postgres.PgType` ([Postgres/Deriving/PgType.lean](../AppFrame/Postgres/Deriving/PgType.lean)), forwarding `pgType` and `nullable` from the inner field
+- `AppFrame.Validation.Validatable` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)), forwarded only if the inner field already has a `Validatable` instance
+- `ToString`, forwarded only if the inner field has a `ToString` instance
+- `DecidableEq` and `Hashable`, when supported by the inner field
+
+`AppFrame.Model` derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Validation.ValidateFields`, and (when supported) `DecidableEq` and `Hashable`.
+
+## Graceful Skipping with `tryDerive`
+
+Not every field supports `DecidableEq` or `Hashable`—most notably `Float`. Rather than forcing models with `Float` fields (such as `InvoicingService.Money` or `Invoice`) to drop `AppFrame.Model` or `AppFrame.Primitive`, `AppFrame.Deriving.tryDerive` ([AppFrame/Deriving/Basic.lean](../AppFrame/Deriving/Basic.lean)) attempts `deriving instance <Class>` and snapshots/restores the compiler environment and message log if it fails. Supported instances are generated; unsupported ones are skipped without errors.
+
+## Scalar JSON Instances
+
+Lean 4.36.0 does not ship built-in `Lean.ToJson` / `Lean.FromJson` instances for `Int64`, `Std.Time.Timestamp`, or `Std.Time.PlainDate`. [AppFrame/Json.lean](../AppFrame/Json.lean) provides them so timestamps and dates round-trip consistently across HTTP APIs and JSONB columns:
+
+- `Int64` serializes as a JSON number (preserving the full signed 64-bit range).
+- `Std.Time.Timestamp` serializes as an ISO-8601 UTC string (`YYYY-MM-DDTHH:MM:SSZ` with optional fractional seconds).
+- `Std.Time.PlainDate` serializes as an ISO-8601 calendar date string (`YYYY-MM-DD`).
+
+## Current Simplifications
+
+- `AppFrame.Primitives.Uuid` wraps `String` rather than a 128-bit integer representation.
+- Numeric quantities in the `InvoicingService` example (`Money`, `TaxRate`, `quantity`) currently use `Float` instead of fixed-point integers, which is why those types have `Repr` and `BEq` but not `DecidableEq` or `Hashable`.

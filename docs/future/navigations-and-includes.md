@@ -1,41 +1,18 @@
 # Future: Navigations & Includes
 
-Ideas for evolving `AppFrame/Relations.lean` from a flat `List (IncludeSpec Src)` into a full SQL join/include and SDK-typing system.
+> [!NOTE]
+> This note outlines unimplemented design ideas for extending [AppFrame/Relations.lean](../../AppFrame/Relations.lean) from flat `WithIncludes` metadata into nested includes and SQL join loading.
 
-## Enriching `AppFrame.Relations.Relation`
+## Enriching `Relation` with Join Keys
 
-Currently `Relation Src Dst` only stores `name`, `cardinality`, and `includable`. Adding join keys allows the same definition to drive both SQL `JOIN` / lateral subqueries and DDL foreign keys:
+Currently `AppFrame.Relations.Relation Src Dst` stores `name`, `cardinality`, and `includable`. Adding explicit `joinColumns : List (String × String)` (such as `[("tenantId", "tenantId"), ("customerId", "id")]`) and `inverse : Option String` would let the same relation definition drive both `LEFT JOIN` / lateral subqueries and `AppFrame.Postgres.ForeignKey` metadata.
 
-```lean
-structure Relation (Src Dst : Type) where
-  name : String
-  cardinality : Cardinality
-  includable : Bool := false
-  joinColumns : List (String × String) := []  -- (srcCol, dstCol), e.g. [("TenantId", "TenantId"), ("CustomerId", "Id")]
-  inverse : Option String := none
-```
+## Nested `IncludeTree` and Ergonomic Accessors
 
-## Nested Includes (`IncludeTree`)
+Replacing the flat `List (IncludeSpec Src)` with a recursive tree (`IncludeTree Src`) would let callers express multi-level shapes like `Customer → Invoices → Rows` while still computing the exact Lean result type at compile time. In PostgreSQL, `.many` branches can be loaded via `LEFT JOIN LATERAL (SELECT json_agg(...) ...)` or batched `ANY($1)` queries.
 
-`ExampleInvoicingApp` supports nested includes (e.g., `Customer → Invoices → Rows`). Replace the flat list with a recursive tree:
+Beyond two includes, tuple indexing (`.1`, `.2`) becomes awkward; a membership-proof accessor (`withIncludes.get Invoice.rowsRel` synthesized by `by decide`) or named view structs would keep call sites readable.
 
-```lean
-inductive IncludeTree (Src : Type) where
-  | nil
-  | cons {Dst : Type} (rel : Relation Src Dst) (nested : IncludeTree Dst) (rest : IncludeTree Src)
-```
+## Revisiting Inverse Relation Placement
 
-- `WithIncludes Src tree` still computes the exact Lean result type at compile time, including nested children.
-- In PostgreSQL, `.many` includes can be fetched via `LEFT JOIN LATERAL (SELECT json_agg(...) ...)` or batched `WHERE id = ANY($1)` queries and decoded directly into `WithIncludes`.
-
-## Ergonomic Accessors
-
-Tuple indexing (`.1`, `.2`) gets awkward beyond 2 includes. Two ways to improve it:
-- **Membership proof lookup**: `withIncludes.get Invoice.rowsRel` using a `List.Mem` / `Elem` proof synthesized automatically by `by decide` or `simp`.
-- **Named view structs**: for common shapes (e.g., `InvoiceWithRows`), generate or define a flat record alias.
-
-## Revisiting Cyclic Relation Placement
-
-If defining `Customer.invoicesRel` inside `Invoice.lean` feels backwards later:
-- Moving `inverse : Option String` onto `Invoice.customerRel` avoids defining `Customer.*` symbols in `Invoice.lean`.
-- Or a single `InvoicingService/Models.lean` / `schema` block keeps all entities and both directions of every relation together.
+Right now, Lean's acyclic import rules require inverse relations like `Customer.invoicesRel` to live in the child file (`Invoice.lean`). Storing `inverse : Option String` directly on `Invoice.customerRel`—or grouping a service's models and relations into a single module—would avoid defining `Customer.*` symbols inside child modules.

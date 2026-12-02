@@ -1,47 +1,39 @@
 # PostgreSQL Types, Columns, and Table Deriving
 
-The `AppFrame.Postgres` library provides strongly-typed PostgreSQL column type mappings, schema definitions (`Column`, `TableSchema`), and a `deriving AppFrame.Postgres.Table` handler for domain models.
+`AppFrame.Postgres` ([AppFrame/Postgres.lean](../AppFrame/Postgres.lean)) lets you derive a `TableSchema` directly from a plain Lean `structure` and emit PostgreSQL DDL as pure strings—so schemas can be inspected, unit-tested, and applied without an external migration tool.
 
-## Modules
+## Mapping Lean Types with `PgType` and `PgTenantKey`
 
-- [AppFrame/Postgres.lean](../AppFrame/Postgres.lean) — Re-exports `PgType`, `PgTypes`, `Column`, `Table`, and `Deriving`.
-- [Postgres/PgType.lean](../AppFrame/Postgres/PgType.lean) — `PgTypeKind`, `class PgType`, `Option` nullability, `class PgTenantKey`, and instances for built-in Lean types.
-- [Postgres/PgTypes.lean](../AppFrame/Postgres/PgTypes.lean) & `Postgres/PgTypes/*.lean` — 35 wrapper structures in `AppFrame.Postgres.PgTypes` with `PgType` instances (excluding pseudo-types such as `serial2`/`serial4`/`serial8`).
-- [Postgres/Column.lean](../AppFrame/Postgres/Column.lean) — `Column` schema structure and `Column.of`.
-- [Postgres/Table.lean](../AppFrame/Postgres/Table.lean) — `TableSchema`, `ForeignKey`, `Index`, `OnDeleteAction`, `NamingStyle`, `SchemaNaming`, and `class Table`.
-- [Postgres/Deriving/PgType.lean](../AppFrame/Postgres/Deriving/PgType.lean) — Derives `AppFrame.Postgres.PgType` for single-field structures.
-- [Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean) — Derives `AppFrame.Postgres.Table` for model structures.
+`class PgType (α : Type)` ([AppFrame/Postgres/PgType.lean](../AppFrame/Postgres/PgType.lean)) maps each Lean field type to a `PgTypeKind` and `nullable : Bool := false`.
 
-## `PgTypeKind`, `PgType`, and `PgTenantKey`
+- `Option α` automatically inherits `PgType α` with `nullable := true`.
+- `AppFrame.Primitive` derives `PgType` by forwarding the inner field's mapping. `AppFrame.Primitives.Uuid` overrides this with `instance (priority := high)` so UUIDs map to `.uuid` rather than `.text`.
+- When you need a PostgreSQL type without a built-in Lean equivalent (such as `jsonb`, `inet`, `timestamptz`, or `decimal`), [AppFrame/Postgres/PgTypes.lean](../AppFrame/Postgres/PgTypes.lean) provides 35 explicit wrapper types under `AppFrame.Postgres.PgTypes`.
 
-- **`PgTypeKind`** is an inductive enum of the 35 base PostgreSQL types (`int2`, `int4`, `int8`, `float4`, `float8`, `money`, `decimal`, `text`, `bytea`, `timestamp`, `timestamptz`, `date`, `time`, `timetz`, `interval`, `boolean`, `uuid`, `jsonb`, `json`, `inet`, `cidr`, `macaddr`, `macaddr8`, `tsvector`, `tsquery`, `xml`, `point`, `line`, `lseg`, `box`, `path`, `polygon`, `circle`, `pgLsn`, `pgSnapshot`), with `PgTypeKind.toSql` and `ToString`.
-- **`class PgType (α : Type)`** maps a Lean type to `pgType : PgTypeKind` and `nullable : Bool := false`.
-  - `instance [PgType α] : PgType (Option α)` automatically marks `Option` fields as `nullable := true`.
-  - Built-in instances are provided for `String`, `Bool`, `Float`, `Float32`, `Int16`, `Int32`, `Int64`, `ByteArray`, `Std.Time.Timestamp`, `Std.Time.PlainDateTime`, `Std.Time.PlainDate`, `Std.Time.PlainTime`, `Lean.Json`, `List α`, and `Array α`.
-  - `AppFrame.Primitive` automatically derives `AppFrame.Postgres.PgType` for single-field wrappers; `AppFrame.Primitives.Uuid` overrides this with `instance (priority := high)` to map to `.uuid` instead of `.text`.
-- **`class PgTenantKey (α : Type) : Prop`** marks tenant identifier types (e.g. `AppFrame.UserService.TenantId`) without `AppFrame.Postgres` depending on `AppFrame.UserService`.
+To support multi-tenant foreign keys without coupling `AppFrame.Postgres` to `AppFrame.UserService`, `class PgTenantKey (α : Type) : Prop` acts as a lightweight marker. `AppFrame.UserService.TenantId` implements `PgTenantKey`, and `deriving AppFrame.Postgres.Table` inspects that marker rather than hardcoding a `UserService` dependency.
 
-## Naming Configuration (`SchemaNaming`)
+## Conventions in `deriving AppFrame.Postgres.Table`
 
-`SchemaNaming` controls table and column casing:
-- `columnNaming : NamingStyle := .camelCase` (keeps Lean field names such as `createdAt`, `tenantId`; switchable to `.snakeCase`).
-- `tableNaming : NamingStyle := .snakeCase` with `pluralizeTables : Bool := true` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).
+Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) generates `instance : AppFrame.Postgres.Table <Model>` using the following conventions:
 
-## `deriving AppFrame.Postgres.Table` Conventions
+1. **Primary keys**: If the structure has an `id` field, it becomes the single-column primary key (with `DEFAULT uuidv7()` when its `PgType` is `.uuid`). If there is no `id` field—as in `AppFrame.UserService.Membership`—all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`).
+2. **Owner tenant and composite foreign keys**: A field named `tenantId` or `ownerTenantId` whose type has `PgTenantKey` sets `TableSchema.ownerTenantColumn` and adds `UNIQUE (ownerTenantCol, id)`. Any other non-`id` `*Id` field adds an index and a foreign key to `{other}s`. If both the current table and the referenced table have an `ownerTenantColumn`, the foreign key is emitted as a composite tenant-scoped FK (`(tenantCol, col) → refTable (refTenantCol, id)`); otherwise it is a single-column FK. Secondary `PgTenantKey` fields with other names (e.g. `partnerTenantId`) stay normal foreign keys.
+3. **Automatic defaults**: `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'[]'::jsonb`.
+4. **Naming (`SchemaNaming`)**: By default, columns keep their Lean `camelCase` names (`"createdAt"`, `"tenantId"`) and table names are pluralized `snake_case` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).
 
-Adding `deriving AppFrame.Postgres.Table` to a model `structure` generates `instance : AppFrame.Postgres.Table <Model>` with:
+## Emitting DDL
 
-1. **Primary key**:
-   - If the model has an `id` field, `id` is marked `primaryKey := true` and `TableSchema.primaryKey := ["id"]` (with `defaultSql := some "uuidv7()"` when its `PgType` is `.uuid`).
-   - If there is no `id` field (e.g. `AppFrame.UserService.Membership`), all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`).
-2. **Owner tenant & multi-tenant unique key**:
-   - A field named `tenantId` or `ownerTenantId` whose type implements `PgTenantKey` is marked `isOwnerTenant := true` and sets `TableSchema.ownerTenantColumn`.
-   - Other fields of a `PgTenantKey` type (e.g. a secondary `partnerTenantId`) are treated as normal foreign keys.
-   - Models with both `ownerTenantColumn` and `id` receive `uniqueConstraints := [[ownerTenantCol, "id"]]`.
-3. **Foreign keys & indexes**:
-   - Every non-`id` field of type `{Other}Id` (or `Option {Other}Id`) adds a non-unique `Index` and a `ForeignKey` to `{other}s`.
-   - If the current table has an `ownerTenantColumn` and `{Other}` has a `AppFrame.Postgres.Table` instance with an `ownerTenantColumn`, the FK is emitted as a tenant-scoped composite FK (`[tenantCol, col] → refTable [refTenantCol, "id"]`); otherwise it emits a single-column FK (`[col] → refTable ["id"]`).
-4. **Automatic column defaults**:
-   - `CreatedAt` / `UpdatedAt` → `defaultSql := some "now()"`
-   - `Version` → `defaultSql := some "0"`
-   - `List _` / `Array _` → `defaultSql := some "'[]'::jsonb"`
+[AppFrame/Postgres/Ddl.lean](../AppFrame/Postgres/Ddl.lean) turns `TableSchema` values into SQL strings (`emitCreateTable`, `emitSchema`, `emitSchemaStatements`):
+
+```lean
+open AppFrame
+
+-- Inspect DDL for all UserService and InvoicingService tables:
+#eval Postgres.Ddl.emitSchema AppFrame.UserService.postgresSchema
+```
+
+You can inspect the full generated schema from the CLI with `./schema.sh` (`lake exe example-backend --schema`), or see `UserService.postgresSchema` applied directly to a database at startup in [ExampleUserService/Main.lean](../ExampleUserService/Main.lean).
+
+## Current Limitations
+
+- DDL emission generates idempotent `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` statements for bootstrapping schemas and tests. It does not compute `ALTER TABLE` schema diffs or manage versioned migrations.

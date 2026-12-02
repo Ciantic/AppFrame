@@ -1,24 +1,26 @@
 # HTTPServer
 
-`AppFrame.Runner.HTTPServer` provides a typed, Tokio-backed HTTP server with scoped dependency injection (`AppFrame.Runner.State.WithState`), JSON body and URL query extraction, `AppFrame.Validation` integration, and extensible route lifecycle guards (`RouteExt`).
+`AppFrame.Runner.HTTPServer` ([AppFrame/Runner/HTTPServer.lean](../AppFrame/Runner/HTTPServer.lean)) wraps Axum so route handlers can be written as plain Lean functions that declare only the dependencies and inputs they need—without coupling to a concrete `AppState` type. If a handler asks for a dependency that `AppState` does not provide, `Server.addRoute` fails at compile time.
 
-## Module Layout
+## How Request Extraction Works (`FromRequest`, `FromRequestBody`, `FromRequestQuery`)
 
-| Module | Purpose |
-| --- | --- |
-| `AppFrame.Runner.HTTPServer.Core` | `Request`, `Response`, `Handler`, `Route`, `Server`, `FromRequest`, `FromRequestBody`, `FromRequestQuery`, and `serve` |
-| `AppFrame.Runner.HTTPServer.RouteExt` | `RouteExt S I` with explicit lifecycle stages, `Query`/`Body` parameter wrappers, `ToRouteExt`, and `RouteExt.text`/`json`/`fromFn` builders |
-| `AppFrame.Runner.HTTPServer.Helpers` | `Request.header`, `Request.queryParams`, `Request.queryParam`, `Request.queryJson`, `Request.json`, `Response.text`, `Response.json`, and `Server` route helpers |
-| `AppFrame.Runner.HTTPServer.Json` | `withJsonBody`, `withValidatedJsonBody`, error responses (`400 invalid_json`, `422 validation_failed`), and default `FromRequestBody` instance |
-| `AppFrame.Runner.HTTPServer.Query` | `FromQuery`, `withQueryInput`, `withValidatedQueryInput`, `400 invalid_query`, and default `FromRequestQuery` instance |
-| `AppFrame.Runner.HTTPServer.Attributes` | `@[http_route ...]`, `@[http_query_param ...]`, `@[http_body_param ...]`, and `registerRouteGuard` |
+Every parameter of a typed route is resolved by one of three scoped CPS typeclasses in [HTTPServer/Core.lean](../AppFrame/Runner/HTTPServer/Core.lean):
+
+```lean
+withExtracted : S → Request → (α → IO Response) → IO Response
+```
+
+Using continuation-passing style instead of returning `Except Response α` serves two purposes: scoped resources from `AppFrame.Runner.State.WithState S α` stay alive for the duration of the handler, and extractors can short-circuit early with `400`, `401`, or `422` without invoking the handler.
+
+- **`FromRequest S α`** provides `Request` and bridges any `[AppFrame.Runner.State.WithState S α]` (such as `SQLx.Pool`, `SQLx.TxNestable`, or config structs).
+- **`FromRequestBody S α`** defaults (at `low` priority) to decoding `req.body` with `Lean.FromJson α` and validating via `AppFrame.Validation.Validatable α`.
+- **`FromRequestQuery S α`** defaults (at `low` priority) to decoding `req.queryParams` with `FromQuery α` and validating via `Validatable α`.
+
+Both `FromRequestBody` and `FromRequestQuery` delegate to `FromRequest` at `default` priority, so `Request` and `AppState` dependencies work seamlessly alongside JSON body or query parameters on any route.
 
 ## Defining Routes with `@[http_route ...]`
 
-Annotate plain Lean functions with `@[http_route (json|text)? <method> "/path"]`. The attribute generates:
-- `<decl>.routeExt : ... → RouteExt S I`
-- `<decl>.handler : ... → Handler S`
-- `<decl>.route : ... → Route S`
+Annotating a Lean function with `@[http_route (json|text)? <method> "/path"]` ([HTTPServer/Attributes.lean](../AppFrame/Runner/HTTPServer/Attributes.lean)) generates `<decl>.routeExt`, `<decl>.handler`, and `<decl>.route`:
 
 ```lean
 structure CreateInput where
@@ -44,88 +46,30 @@ def search (query : SearchQuery) : String :=
   s!"Searching for {query.q}"
 ```
 
-### Codecs and Validation
-- **`json` (default)**: Handlers return `α` or `IO α` with `[Lean.ToJson α]`. Parameters are extracted via `FromRequestBody`.
-- **`text`**: Handlers return `String` or `IO String`. Parameters are extracted via `FromRequest` unless overridden with `@[http_query_param ...]` or `@[http_body_param ...]`.
-- **Error responses**:
-  - Invalid JSON body → `400` `{"error": "invalid_json", "message": "..."}`
-  - Invalid query parameters → `400` `{"error": "invalid_query", "message": "..."}`
-  - Failed `AppFrame.Validation.Validatable` check → `422` `{"error": "validation_failed", "details": [...]}`
+- **`json` (default)** returns `Response.json` for `α` or `IO α` (`[Lean.ToJson α]`) and resolves parameters via `FromRequestBody` unless marked with `@[http_query_param <param>]`.
+- **`text`** returns `Response.text` for `String` or `IO String` and resolves parameters via `FromRequest` unless marked with `@[http_query_param <param>]` or `@[http_body_param <param>]`.
+- Invalid JSON returns `400` (`{"error": "invalid_json", ...}`), invalid query parameters return `400` (`{"error": "invalid_query", ...}`), and failed `Validatable` checks return `422` (`{"error": "validation_failed", "details": [...]}`).
 
-### Parameter Source Attributes
-- **`@[http_query_param <param>]`**: Extracts `<param>` from URL query parameters using `FromRequestQuery`.
-- **`@[http_body_param <param>]`**: Explicitly marks `<param>` to be extracted from the request body using `FromRequestBody` (JSON by default). Useful for symmetry when mixing query and body parameters, or for decoding a request body in a `text` route.
+If you prefer not to use attributes, `RouteExt.json` and `RouteExt.text` ([HTTPServer/RouteExt.lean](../AppFrame/Runner/HTTPServer/RouteExt.lean)) provide the same typed extraction in plain Lean using `HTTPServer.Query α` and `HTTPServer.Body α` parameter wrappers.
 
-Both attributes can appear before or after `@[http_route ...]`.
+## Route Lifecycle and Decoupled Guards (`RouteExt`)
 
-## Building `RouteExt` Without Attributes
+Under the hood, every typed route compiles to a four-stage `RouteExt S I` pipeline:
 
-`AppFrame.Runner.HTTPServer.RouteExt` provides plain-Lean builders powered by the `ToRouteExt` typeclass (which `@[http_route ...]` also delegates to under the hood):
+1. `beforeValidation` — runs before body/query parsing (e.g. `@[global_permission]`).
+2. `validate` — extracts and validates `I` in CPS.
+3. `afterValidation` — runs with the validated `I` (e.g. `@[tenant_permission]`).
+4. `handle` — executes the handler and produces the `Response`.
 
-- `RouteExt.text method path f` — plain-text response (`String` or `IO String`), extracting parameters via `FromRequest`.
-- `RouteExt.json method path f` — JSON response (`α` or `IO α` with `[Lean.ToJson α]`), extracting parameters via `FromRequestBody`.
-- `AppFrame.Runner.HTTPServer.Query α` / `AppFrame.Runner.HTTPServer.Body α` — parameter wrapper types to extract from query parameters or request body without attributes (unwrapped automatically in `RouteExt S I`, so `I` contains `α` directly).
+External modules like `AppFrame.UserService.Permissions` or `AppFrame.Runner.Batching` extend `@[http_route]` via `HTTPServer.registerRouteGuard` and `HTTPServer.registerTransactionalCheck` without `HTTPServer` depending on auth or SQLx.
 
-```lean
-let searchRoute := AppFrame.Runner.HTTPServer.RouteExt.json "GET" "/search"
-  (fun (q : AppFrame.Runner.HTTPServer.Query SearchQuery) => s!"Searching for {q.val.q}")
+## Customizing Query/Body Parsing and Caveats
 
-let createRoute := AppFrame.Runner.HTTPServer.RouteExt.json "POST" "/create-something" createSomething
-  |>.withAfterValidation fun _ _ input => ...
+- The default `FromQuery α` instance ([HTTPServer/Query.lean](../AppFrame/Runner/HTTPServer/Query.lean)) turns each `(k, v)` pair into `(k, Lean.Json.str v)` and runs `Lean.FromJson α`. That works directly for `String` and `Option String` fields, but non-string fields (`Nat`, `Bool`) need a custom `FromQuery` or `FromRequestQuery` instance on that struct to override the `low`-priority default.
+- Low-level helpers on `Request` (`req.header`, `req.queryParam`, `req.queryParams`, `req.queryJson`, `req.json`) are available whenever a handler takes `req : HTTPServer.Request` directly.
 
-let server := AppFrame.Runner.HTTPServer.Server.new
-  |>.addRouteExt (AppFrame.Runner.HTTPServer.RouteExt.text "GET" "/hello-world" helloWorld)
-  |>.addRouteExt createRoute
-  |>.addRouteExt searchRoute
-```
+## Runnable Examples
 
-## Extraction Typeclasses (`AppFrame.Runner.HTTPServer.Core`)
-
-`AppFrame.Runner.HTTPServer.Core` defines three scoped CPS extraction typeclasses, each with signature:
-
-```lean
-withExtracted : S → Request → (α → IO Response) → IO Response
-```
-
-1. **`FromRequest S α`**:
-   - Built-in instances for `Request` (passes the raw incoming request) and any `[AppFrame.Runner.State.WithState S α]` (e.g., `AppFrame.Runner.SQLx.Pool`, `AppFrame.Runner.SQLx.TxNestable`, or app config fields).
-   - Both `FromRequestBody` and `FromRequestQuery` have default (`priority := default`) instances delegating to `FromRequest`, so `Request` and `AppFrame.Runner.State.WithState` dependencies work in every route regardless of codec.
-2. **`FromRequestBody S α`**:
-   - Default (`priority := low`) instance in `AppFrame.Runner.HTTPServer.Json` decodes `req.body` with `Lean.FromJson α` and validates with `AppFrame.Validation.Validatable α`.
-3. **`FromRequestQuery S α`**:
-   - Default (`priority := low`) instance in `AppFrame.Runner.HTTPServer.Query` decodes `req.queryParams` with `FromQuery α` and validates with `AppFrame.Validation.Validatable α`.
-   - `FromQuery α` itself has a `(priority := low)` instance from `Lean.FromJson α` that maps each `(k, v)` query pair to `(k, Lean.Json.str v)`.
-
-### Custom Parsers
-Models that only need standard JSON decoding just derive `Lean.FromJson` and `AppFrame.Validation.ValidateFields`. To customize parsing—for example, decoding non-`String` fields (`Nat`, `Bool`) from query strings or parsing `?q=<json>`—implement `FromQuery` or `FromRequestQuery` (or `FromRequestBody`) directly on that type, which overrides the `(priority := low)` default.
-
-## Low-Level `Request` Helpers
-
-For handlers that take `req : AppFrame.Runner.HTTPServer.Request` directly:
-- `req.header "user-agent"` — case-insensitive header lookup (`Option String`)
-- `req.queryParams` — parsed `Array (String × String)` with `%XX` / `+` URL decoding
-- `req.queryParam "q"` — first matching query parameter (`Option String`)
-- `req.queryJson` — `Lean.Json` object built from `req.queryParams`
-- `req.json` — parse `req.body` as `Except String α` via `Lean.FromJson`
-
-## `RouteExt` Lifecycle
-
-When you need custom middleware/guard stages around a typed route, use `RouteExt S I` (or `AppFrame.Runner.HTTPServer.registerRouteGuard` from a compile-time attribute):
-
-1. `beforeValidation : Array (S → Request → IO (Option Response))` — short-circuits if any guard returns `some res`.
-2. `validate : S → Request → (I → IO Response) → IO Response` — extracts and validates `I` in CPS so `AppFrame.Runner.State.WithState` resources stay scoped.
-3. `afterValidation : Array (S → Request → I → IO (Option Response))` — runs with the validated `I`; short-circuits on `some res`.
-4. `handle : S → Request → I → IO Response` — produces the final response.
-
-## Server Setup
-
-```lean
-let server := AppFrame.Runner.HTTPServer.Server.new
-  |>.addRoute helloWorld.route
-  |>.addRoute createSomething.route
-  |>.addRoute search.route
-  |>.getPure "/pure" (fun req => AppFrame.Runner.HTTPServer.Response.text s!"Pure response for {req.path}")
-server.serve "127.0.0.1:3000"
-```
-
-Use `AppFrame.Runner.HTTPServer.Server.withState appState` instead of `AppFrame.Runner.HTTPServer.Server.new` when routes inject dependencies from an application state struct.
+- `lake exe example-http-minimal` ([ExampleHttpMinimal/Main.lean](../ExampleHttpMinimal/Main.lean)) — stateless `Server.new`, `text`/`json` routes, query/body params, `RouteExt.json`, and `getPure`.
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — `Server.withState` injecting `SQLx.Pool` and `SQLx.TxNestable`.
+- See [permissions.md](permissions.md) for route guards and [transactional-batching.md](transactional-batching.md) for `POST /api/batch`.

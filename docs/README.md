@@ -1,39 +1,44 @@
 # AppFrame Documentation
 
-`AppFrame` is a Lean 4 (`leanprover/lean4:v4.36.0`) domain and application-framework prototype modeled after `ExampleInvoicingApp`.
+`AppFrame` is a Lean 4 (`leanprover/lean4:v4.36.0`) framework for building database-backed backend applications, with Rust-backed HTTP (`axum`) and PostgreSQL (`sqlx`) runtimes.
 
-Documentation uses canonical declaration names. Application code can abbreviate
-them with `open AppFrame` and, for runner APIs, `open AppFrame.Runner`.
+## Package Structure
+
+The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with four core libraries and one removable example service:
+
+- `AppFrame` — primitives, `AppFrame.Primitive` / `AppFrame.Model` composite derivers, JSON serialization, validation, and relations
+- `AppFrame.Postgres` — `PgType`, `TableSchema`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
+- `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
+- `AppFrame.Runner` — `State` dependency injection, `HTTPServer`, `SQLx`, `Batching`, and `PgtestServer`
+- `ExampleBackend.InvoicingService` — an independently removable example service; core libraries and their tests do not depend on it
+
+Documentation uses canonical declaration names; application code typically opens `AppFrame` and `AppFrame.Runner`.
 
 ## Contents
 
-- [Project Layout](project-layout.md) — Single root Lake package structure, module-to-path rules, and targets.
-- [Models and Primitives](models-and-primitives.md) — Inventory of `AppFrame`, `AppFrame.UserService`, and `InvoicingService` types and current simplifications.
-- [Deriving and JSON](deriving-and-json.md) — `AppFrame.Primitive`, `AppFrame.Model`, transparent JSON derivers, and scalar JSON instances.
-- [Validation](validation.md) — `AppFrame.Validation`, applicative error accumulation, `Validatable` / `ValidateFields` deriving, and cross-field rules.
-- [PostgreSQL Schema & Table Deriving](postgres.md) — `AppFrame.Postgres.PgType`, `PgTypes`, `Column`, `TableSchema`, tenant-scoped keys, and `deriving AppFrame.Postgres.Table`.
-- [Relations and Navigation](relations.md) — `AppFrame.Relations.Relation`, `WithIncludes`, current relation placement, and open design options.
-- [Runner & SQLx](runner.md) — `AppFrame.Runner.State` (`FromState`, `WithState`, `WithTxState`, `deriving AppFrame.Runner.State.FromState`, `deriving AppFrame.Runner.State.WithTxState`), `AppFrame.Runner.HTTPServer` (`Server S`, `FromRequest`, route attributes), `AppFrame.Runner.SQLx` (`Pool`, `TxNestable`, `SqlParam`), `AppFrame.Runner.PgtestServer`, and `runner_ffi`.
-- [Transactional Batching](transactional-batching.md) — `AppFrame.Runner.Batching` (`POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `TxNestable` transactions and savepoints, and permissions behavior).
-- [Permissions](permissions.md) — `AppFrame.UserService.Permissions` (`Principal`, `Authenticator`, `OwnerTenantIds` / `OwnerTenantSet`, `TenantPermissionChecker`, optional endpoint extractors, route combinators, and `membershipTenantChecker`).
-- [Migrating to Modules](migrate-to-modules.md) — Step-by-step plan and checklist for adopting Lean 4's `module` system (`public import`, `meta import`, `public`/`private` defaults, and `AppFrame`-specific deriving/macro notes).
+- [Deriving and JSON](deriving-and-json.md) — `AppFrame.Primitive`, `AppFrame.Model`, transparent JSON, `tryDerive`, and scalar JSON instances.
+- [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
+- [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
+- [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
+- [Runner, State, and SQLx](runner.md) — `runner_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `PgtestServer`.
+- [HTTPServer](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `RouteExt` lifecycle, and custom parsers.
+- [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `TxNestable` savepoints, and permissions behavior.
+- [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
 
-## Future Design Notes
+### Future Design Notes
 
-- [SQL Schema & DDL](future/sql-schema.md) — Declarative `TableSchema`, PostgreSQL DDL emission, triggers, and replacing C# attributes.
-- [SQL Query & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and parameterized SQL builders.
-- [Navigations & Includes](future/navigations-and-includes.md) — Join metadata, nested `IncludeTree`, ergonomic accessors, and cyclic relation placement.
-- [Codegen, Auth, Batching & Primitives](future/codegen-and-runtime.md) — TypeScript/Zod emitter, tenant permissions, batching, and fixed-point primitives.
+- [SQL Querying, Filtering & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and tenant-scoped SQL builders.
+- [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 
 ## Typical Commands
 
 ```bash
-# Build all libraries and TestBackend
+# Build all libraries, examples, and tests
 lake build
 
-# Run all test suites (appframe-tests, invoicing-service-tests, user-service-tests)
+# Run all 5 test suites (appframe, invoicing-service, user-service, runner, permissions)
 lake test
 
-# Run the TestBackend executable
-./run.sh
+# Print the combined UserService + InvoicingService PostgreSQL DDL
+./schema.sh
 ```

@@ -1,76 +1,54 @@
 # Permissions
 
-`AppFrame.UserService.Permissions` provides optional, compile-time-checked authentication and authorization for `AppFrame.Runner.HTTPServer` endpoints using concrete `AppFrame.UserService.UserId` and `AppFrame.UserService.TenantId` types. Endpoints that do not declare a permission attribute or parameter have zero auth overhead and do not require auth state in `AppState`.
+`AppFrame.UserService.Permissions` ([AppFrame/UserService/Permissions.lean](../AppFrame/UserService/Permissions.lean)) adds opt-in authentication and authorization to `AppFrame.Runner.HTTPServer` routes. Endpoints without permission attributes or parameters incur zero auth overhead and do not require auth state in `AppState`, while protected routes fail at compile time during `Server.addRoute` if `AppState` lacks `Authenticator S` or `TenantPermissionChecker S`.
 
-Import `AppFrame.UserService.Permissions` in services or executables that need endpoint authorization (pure model modules only need `AppFrame.UserService`).
+Import `AppFrame.UserService.Permissions` in services or executables that wire HTTP endpoints; pure model modules only need `AppFrame.UserService`.
 
-## Decorating Endpoints
+## How Global and Tenant Permissions Fit the Route Lifecycle
 
-### Attributes (`@[global_permission ...]` and `@[tenant_permission ...]`)
+Permissions hook into `RouteExt` via `HTTPServer.registerRouteGuard` ([Permissions/Attributes.lean](../AppFrame/UserService/Permissions/Attributes.lean)):
 
-Attach permission attributes directly alongside `@[http_route ...]` (in either order, with bare `entity:action` or quoted `"entity:action"`):
+- **`@[global_permission scope:action]`** attaches `beforeGlobalPerm` to `beforeValidation`. It authenticates the caller (`401` `{"error": "unauthorized", ...}` if missing/invalid) and checks `Principal.permissions` (`403` `{"error": "forbidden", ...}` if absent) **before** JSON parsing or validation runs.
+- **`@[tenant_permission scope:action]`** splits the check across two stages: `beforeAuth` runs in `beforeValidation` (`401` before parsing), and `afterTenantPermWith` runs in `afterValidation` **after** JSON decoding (`400`) and `Validatable` validation (`422`). Deferring the tenant check until `afterValidation` lets `OwnerTenantIds` inspect validated request data; it succeeds if the caller holds the permission globally or in every extracted owner tenant.
 
 ```lean
--- Global permission: requires `foo:bar` on the authenticated Principal
-@[http_route get "/foo-global", global_permission foo:bar]
-def fooGlobal : FooResponse := ...
+private structure AppState where
+  db : SQLx.Pool
+  tx : SQLx.TxNestable
+  auth : UserService.Permissions.RequestAuthenticator
+  checker : UserService.Permissions.TenantChecker
+  deriving State.FromState, State.WithTxState
 
--- Tenant-scoped permission: satisfied by global `foo:bar` OR membership `foo:bar`
--- in every owner tenant extracted from `OwnerTenantIds` parameters (runs after JSON parse & validation)
+private structure FooInput where
+  tenantId : UserService.TenantId
+  message : String
+  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
+
+@[http_route get "/foo-global", global_permission foo:bar]
+private def fooGlobal : FooResponse := ...
+
 @[http_route post "/foo-tenant", tenant_permission foo:bar]
-def fooTenant (input : FooInput) : FooResponse := ...
+private def fooTenant (input : FooInput) : FooResponse := ...
 ```
 
-If an endpoint uses `@[global_permission ...]` or `@[tenant_permission ...]` on a `Server S` whose state `S` does not provide `Authenticator S` (or `TenantPermissionChecker S`), route registration fails at compile time.
+Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.FromState` satisfies `Authenticator S` and `TenantPermissionChecker S`. For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker pool` queries `memberships.permissions` in PostgreSQL.
 
-Under the hood, `@[http_route ...]` builds an explicit `AppFrame.Runner.HTTPServer.RouteExt S I` (`<decl>.routeExt`):
-- `@[global_permission ...]` appends `beforeGlobalPerm` to `beforeValidation` (runs before JSON parsing/validation).
-- `@[tenant_permission ...]` appends `beforeAuth` to `beforeValidation` (`401` before parsing) and `afterTenantPermWith` to `afterValidation` (`403` after JSON parsing and `Validatable` validation).
+## `Permission`, `OwnerTenantIds`, Extractors, and Combinators
 
-### `AppFrame.UserService.Permission`
+- **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.Primitive` wrapping a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).
+- **`OwnerTenantIds α`** extracts a deduplicated `OwnerTenantSet` of owner tenants from a payload. Built-in instances handle `TenantId`, `Array α`, `List α`, and `Option α`, and `deriving OwnerTenantIds` generates an instance from a structure's `tenantId` or `ownerTenantId` field (matching the same convention as `AppFrame.Postgres.Table`).
+- **Parameter extractors** (`Principal`, `OptionalPrincipal`, `Require`, `RequireAll`, `TenantAuthorized`, `TenantAuthorizedAll`) let handlers receive the authenticated `Principal` or enforce permissions directly via parameter types when attributes aren't used.
+- **Route combinators** (`requireAuthRoute`, `requirePermRoute`, `requirePermsRoute`) wrap an already-built `HTTPServer.Route S` at registration time—useful when attaching auth to framework-provided routes such as `/api/batch` from `Server.withBatching`.
 
-`AppFrame.UserService.Permission` is a `AppFrame.Primitive` wrapping a `{scope}:{action}` string (with transparent JSON serialization, `AppFrame.Postgres.PgType`, `BEq`, `Repr`, `DecidableEq`, `ToString`, and `AppFrame.Validation.Validatable`):
+## Practical Caveats
 
-- `AppFrame.UserService.Permission.of scope action` — constructs a `{scope}:{action}` `Permission`.
-- `AppFrame.UserService.Permission.parse s` — validates that `s` is lowercase `{scope}:{action}` with no whitespace into `AppFrame.Validation.Validate AppFrame.UserService.Permission`.
+- If `OwnerTenantIds` extracts an empty `OwnerTenantSet` and the caller does not hold the permission globally, `@[tenant_permission]` returns `403 Forbidden`.
+- `membershipTenantChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) currently queries `SQLx.Pool` rather than `SQLx.TxNestable`, so uncommitted membership rows inserted earlier inside a `/api/batch` transaction are not visible to `@[tenant_permission]` checks in later steps of that transaction.
 
-## Principal and Authentication
+## Runnable Example
 
-- `AppFrame.UserService.Permissions.Principal` holds `userId : AppFrame.UserService.UserId`, `userName : Option String`, and `permissions : Array AppFrame.UserService.Permission` (global permissions, valid across all tenants).
-  - `principal.hasPermission perm` and `principal.hasAllPermissions perms` use exact `BEq` matching.
-- `AppFrame.UserService.Permissions.Authenticator S` is the typeclass for authenticating an `AppFrame.Runner.HTTPServer.Request` from application state `S`.
-  - A low-priority instance automatically bridges `AppFrame.Runner.State.FromState S AppFrame.UserService.Permissions.RequestAuthenticator`, so adding a `RequestAuthenticator` field to `AppState` with `deriving AppFrame.Runner.State.FromState` is enough.
-- `AppFrame.UserService.Permissions.devHeaderAuthenticator lookup (headerName := "x-user")` builds a `RequestAuthenticator` for development and tests.
+[ExampleUserService/Main.lean](../ExampleUserService/Main.lean) demonstrates unprotected routes, `Principal` injection, `@[global_permission]`, `@[tenant_permission]`, and `requirePermRoute` backed by PostgreSQL memberships:
 
-## Owner Tenant Extraction (`OwnerTenantIds`) and Checking
-
-- `AppFrame.UserService.Permissions.OwnerTenantSet` is the deduplicated set of owner tenancies of a payload (backed by `Std.HashSet`). Build it with `ofList`, `singleton`, or `empty`, and combine with `union` (or `++`, `∅`); `toList`, `isEmpty`, and `contains` expose it.
-- `AppFrame.UserService.Permissions.OwnerTenantIds α` extracts those owner tenancies for a request payload `α` (`ownerTenantIds : α → OwnerTenantSet`). Permissions are checked against them.
-  - Built-in instances cover `AppFrame.UserService.TenantId`, `Array α`, `List α`, and `Option α`; extraction is deduplicated.
-  - `deriving AppFrame.UserService.Permissions.OwnerTenantIds` on a structure generates an instance from its `tenantId` or `ownerTenantId` field (requiring type `AppFrame.UserService.TenantId` or `Option AppFrame.UserService.TenantId`). The same two field names mark the owner tenancy column in `AppFrame.Postgres.Table`.
-- `AppFrame.UserService.Permissions.TenantPermissionChecker S` checks whether a `Principal` holds a permission inside a `AppFrame.UserService.TenantId`.
-  - A low-priority instance automatically bridges `AppFrame.Runner.State.FromState S AppFrame.UserService.Permissions.TenantChecker`.
-- `AppFrame.UserService.Permissions.membershipTenantChecker pool` implements `TenantChecker` by querying `memberships.permissions` in PostgreSQL via `AppFrame.Runner.SQLx.Pool`.
-
-## Parameter Extractors & Route Combinators
-
-You can also inspect the caller or require permissions via handler parameters or route combinators:
-
-| Mechanism | Behavior |
-| --- | --- |
-| `AppFrame.UserService.Permissions.Principal` | Injects authenticated caller (`401` if unauthenticated). |
-| `AppFrame.UserService.Permissions.OptionalPrincipal` | Always succeeds with `principal? : Option Principal`. |
-| `AppFrame.UserService.Permissions.Require { value := "foo:bar" }` | Requires authentication (`401`) and global permission (`403` if missing). |
-| `AppFrame.UserService.Permissions.RequireAll [...]` | Requires authentication (`401`) and all listed global permissions (`403` if any missing). |
-| `AppFrame.UserService.Permissions.TenantAuthorized { value := "foo:bar" } α` | Authenticates (`401`), parses & validates JSON body `α` (`400`/`422`), then checks tenant permissions (`403`). |
-| `AppFrame.UserService.Permissions.TenantAuthorizedAll perms α` | Same as `TenantAuthorized`, checking every permission in `perms`. |
-| `requireAuthRoute`, `requirePermRoute`, `requirePermsRoute` | Wrap an existing `AppFrame.Runner.HTTPServer.Route S` at registration time. |
-
-## Status Codes
-
-| Situation | Status | JSON Body |
-| --- | --- | --- |
-| Unauthenticated | `401` | `{"error": "unauthorized", "message": "..."}` |
-| Invalid JSON body | `400` | `{"error": "invalid_json", "message": "..."}` |
-| Validation failure | `422` | `{"error": "validation_failed", "details": [...]}` |
-| Missing permission / empty tenant scope without global perm | `403` | `{"error": "forbidden", "message": "..."}` |
+```bash
+lake exe example-user-service
+```
