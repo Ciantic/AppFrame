@@ -151,7 +151,18 @@ public def main : IO Unit := do
 /-
 Example curl commands (run against `lake exe example-transactional-batching`):
 
-1. Atomic commit (`createOrder` + 2x `addOrderItem` + `finalizeOrder` + root `listOrders`):
+1. Regular (non-transactional) batch — independent root operations run sequentially;
+   a failure in one entry (422) does not stop later entries, and `@[http_not_transactional]`
+   endpoints like `serverInfo` are allowed at the root level:
+curl -sS -X POST http://127.0.0.1:3000/api/batch \
+  -H "Content-Type: application/json" \
+  -d '[
+    {"id": "info", "operationId": "serverInfo"},
+    {"id": "bad", "operationId": "addOrderItem", "body": {"id": "x", "orderId": "ord-1", "description": "", "amount": 0}},
+    {"id": "read", "operationId": "listOrders"}
+  ]'
+
+2. Mixed batch (`[transaction [...], listOrders]`) — atomic commit:
 curl -sS -X POST http://127.0.0.1:3000/api/batch \
   -H "Content-Type: application/json" \
   -d '[
@@ -168,7 +179,7 @@ curl -sS -X POST http://127.0.0.1:3000/api/batch \
     {"id": "read", "operationId": "listOrders"}
   ]'
 
-2. Full rollback on 422 validation failure (`ord-2` is not persisted):
+3. Mixed batch (`[transaction [...], listOrders]`) — full rollback on 422 (`ord-2` is not persisted):
 curl -sS -X POST http://127.0.0.1:3000/api/batch \
   -H "Content-Type: application/json" \
   -d '[
@@ -183,7 +194,7 @@ curl -sS -X POST http://127.0.0.1:3000/api/batch \
     {"id": "read", "operationId": "listOrders"}
   ]'
 
-3. Nested savepoint rollback (`abortParentOnFailure` defaults to false; `item-tmp` rolls back while `ord-3` + `item-3` commit):
+4. Nested savepoint rollback (`abortParentOnFailure` defaults to false; `item-tmp` rolls back while `ord-3` + `item-3` commit):
 curl -sS -X POST http://127.0.0.1:3000/api/batch \
   -H "Content-Type: application/json" \
   -d '[
@@ -206,7 +217,7 @@ curl -sS -X POST http://127.0.0.1:3000/api/batch \
     {"id": "read", "operationId": "listOrders"}
   ]'
 
-4. Opt-out rejections (HTTP 400):
+5. Opt-out rejections (HTTP 400):
 curl -sS -X POST http://127.0.0.1:3000/api/batch \
   -H "Content-Type: application/json" \
   -d '[{"operationId": "health"}]'
