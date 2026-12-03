@@ -12,7 +12,7 @@ public def getMembershipPermissions (pool : AppFrame.Runner.SQLx.Pool) (userId :
     (tenantId : AppFrame.UserService.TenantId) : IO (Array AppFrame.UserService.Permission) := do
   let rows ← pool.query
     "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
-    #[AppFrame.Postgres.toSqlParam userId, AppFrame.Postgres.toSqlParam tenantId]
+    #[userId, tenantId]
   let some row := rows[0]? | return #[]
   match row.get "permissions" with
   | .ok perms => return perms

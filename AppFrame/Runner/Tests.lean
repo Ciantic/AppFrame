@@ -290,22 +290,22 @@ public def main : IO Unit := do
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ARRAY['a', 'b'], ARRAY[10, 20], INTERVAL '2 days 03:00:00')
        RETURNING id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur"
       #[
-        AppFrame.Postgres.toSqlParam (42 : Int32),
-        AppFrame.Postgres.toSqlParam (7 : Int16),
-        AppFrame.Postgres.toSqlParam sampleVersion,
-        AppFrame.Postgres.toSqlParam true,
-        AppFrame.Postgres.toSqlParam (2.5 : Float32),
-        AppFrame.Postgres.toSqlParam (1.5 : Float),
-        AppFrame.Postgres.toSqlParam sampleDecimal,
-        AppFrame.Postgres.toSqlParam ("widget" : String),
-        AppFrame.Postgres.toSqlParam sampleDeletedAt,
-        AppFrame.Postgres.toSqlParam sampleBytes,
-        AppFrame.Postgres.toSqlParam sampleUuid,
-        AppFrame.Postgres.toSqlParam sampleCreatedAt,
-        AppFrame.Postgres.toSqlParam sampleNaiveTs,
-        AppFrame.Postgres.toSqlParam sampleDate,
-        AppFrame.Postgres.toSqlParam sampleTime,
-        AppFrame.Postgres.toSqlParam sampleJson
+        (42 : Int32),
+        (7 : Int16),
+        sampleVersion,
+        true,
+        (2.5 : Float32),
+        (1.5 : Float),
+        sampleDecimal,
+        "widget",
+        sampleDeletedAt,
+        sampleBytes,
+        sampleUuid,
+        sampleCreatedAt,
+        sampleNaiveTs,
+        sampleDate,
+        sampleTime,
+        sampleJson
       ]
     if insertedRows.size != 1 then
       throw <| IO.userError s!"FAIL [insert]: expected 1 row, got {insertedRows.size}"

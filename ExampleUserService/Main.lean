@@ -86,11 +86,11 @@ public def main : IO Unit := do
     let _ ← pool.execute
       "INSERT INTO \"tenants\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[Postgres.toSqlParam tenant1, Postgres.toSqlParam "Acme Corp", Postgres.toSqlParam tenant2, Postgres.toSqlParam "Beta Corp"]
+      #[tenant1, "Acme Corp", tenant2, "Beta Corp"]
     let _ ← pool.execute
       "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[Postgres.toSqlParam aliceId, Postgres.toSqlParam "alice", Postgres.toSqlParam bobId, Postgres.toSqlParam "bob"]
+      #[aliceId, "alice", bobId, "bob"]
 
     -- Seed bob with tenant-scoped `foo:bar` in tenant1 only.
     let fooBar := UserService.Permission.of "foo" "bar"
@@ -98,7 +98,7 @@ public def main : IO Unit := do
       "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\")
        VALUES ($1, $2, $3)
        ON CONFLICT (\"userId\", \"tenantId\") DO UPDATE SET \"permissions\" = EXCLUDED.\"permissions\""
-      #[Postgres.toSqlParam bobId, Postgres.toSqlParam tenant1, Postgres.toSqlParam #[fooBar]]
+      #[bobId, tenant1, #[fooBar]]
 
     let alice : UserService.Permissions.Principal := {
       userId := aliceId

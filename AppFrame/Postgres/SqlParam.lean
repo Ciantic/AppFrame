@@ -55,6 +55,9 @@ public class ToSqlParam (α : Type) where
 public def toSqlParam [ToSqlParam α] (v : α) : SqlParam :=
   ToSqlParam.toSqlParam v
 
+public instance [ToSqlParam α] : CoeHead α SqlParam where
+  coe := toSqlParam
+
 public instance : ToSqlParam SqlParam where
   toSqlParam := id
 

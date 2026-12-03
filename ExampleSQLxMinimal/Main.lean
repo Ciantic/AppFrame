@@ -13,5 +13,5 @@ public def main : IO Unit := do
   SQLx.withPool url fun pool => do
     let rows ← pool.query
       "SELECT $1 AS greeting, current_schema()::text AS schema"
-      #[Postgres.toSqlParam "Hello from SQLx!"]
+      #["Hello from SQLx!"]
     IO.println (Lean.toJson rows |>.compress)

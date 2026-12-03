@@ -27,7 +27,7 @@ def health : String :=
 def exampleQueryViaPool (pool : SQLx.Pool) : IO String := do
   let rows ← pool.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #[Postgres.toSqlParam "Hello from HTTP + SQLx.Pool!"]
+    #["Hello from HTTP + SQLx.Pool!"]
   return Lean.toJson rows |>.compress
 
 -- Demonstrating derived dependency injection (SQLx.TxNestable is derived from Pool)
@@ -35,7 +35,7 @@ def exampleQueryViaPool (pool : SQLx.Pool) : IO String := do
 def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String := do
   let rows ← tx.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #[Postgres.toSqlParam "Hello from HTTP + SQLx.TxNestable!"]
+    #["Hello from HTTP + SQLx.TxNestable!"]
   return Lean.toJson rows |>.compress
 
 -- Dependency injection and request parameter
