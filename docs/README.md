@@ -33,6 +33,7 @@ Documentation uses canonical declaration names; application code typically opens
 
 ### Future Design Notes
 
+- [Typed Application Error Handling](future/error-handling.md) — typed `Except` results, reusable HTTP mappings, constructor attributes, and optional messages.
 - [SQL Querying, Filtering & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and tenant-scoped SQL builders.
 - [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 
