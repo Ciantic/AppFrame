@@ -206,7 +206,9 @@ public def main : IO Unit := do
   assertTrue "Zod Int64" (AppFrame.Zod.toZodString Int64 == "z.number().int()")
   assertTrue "Zod Nat" (AppFrame.Zod.toZodString Nat == "z.number().int().min(0)")
   assertTrue "Zod Float" (AppFrame.Zod.toZodString Float == "z.number()")
-  assertTrue "Zod Timestamp" (AppFrame.Zod.toZodString Std.Time.Timestamp == "z.iso.datetime({ offset: true })")
+  let expectedTimestampZod :=
+    "z.codec(z.iso.datetime({ offset: true }), z.date(), { decode: (s) => new Date(s), encode: (d) => d.toISOString() })"
+  assertTrue "Zod Timestamp" (AppFrame.Zod.toZodString Std.Time.Timestamp == expectedTimestampZod)
   assertTrue "Zod PlainDate" (AppFrame.Zod.toZodString Std.Time.PlainDate == "z.iso.date()")
   assertTrue "Zod Option String" (AppFrame.Zod.toZodString (Option String) == "z.exactOptional(z.string())")
   assertTrue "Zod Array String" (AppFrame.Zod.toZodString (Array String) == "z.array(z.string())")
@@ -216,9 +218,9 @@ public def main : IO Unit := do
   assertTrue "Zod EmailAddress" (AppFrame.Zod.toZodString AppFrame.Primitives.EmailAddress == "z.email().brand<\"EmailAddress\">()")
   assertTrue "Zod LanguageCode" (AppFrame.Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(new RegExp(\"^[a-zA-Z]{2}$\")).brand<\"LanguageCode\">()")
   assertTrue "Zod Version" (AppFrame.Zod.toZodString AppFrame.Primitives.Version == "z.number().int().min(0).brand<\"Version\">()")
-  assertTrue "Zod CreatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.CreatedAt == "z.iso.datetime({ offset: true }).brand<\"CreatedAt\">()")
-  assertTrue "Zod UpdatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.UpdatedAt == "z.iso.datetime({ offset: true }).brand<\"UpdatedAt\">()")
-  assertTrue "Zod DeletedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.DeletedAt == "z.exactOptional(z.iso.datetime({ offset: true }).brand<\"DeletedAt\">())")
+  assertTrue "Zod CreatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.CreatedAt == s!"{expectedTimestampZod}.brand<\"CreatedAt\">()")
+  assertTrue "Zod UpdatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.UpdatedAt == s!"{expectedTimestampZod}.brand<\"UpdatedAt\">()")
+  assertTrue "Zod DeletedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.DeletedAt == s!"z.exactOptional({expectedTimestampZod}.brand<\"DeletedAt\">())")
   assertTrue "Zod ContactEmailWrapper" (AppFrame.Zod.toZodString ContactEmailWrapper == "z.email().brand<\"ContactEmailWrapper\">()")
   assertTrue "Zod InvoiceStatus" (AppFrame.Zod.toZodString InvoiceStatus == "z.enum([\"draft\", \"sent\", \"paid\"])")
 

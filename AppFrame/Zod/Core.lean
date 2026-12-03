@@ -158,6 +158,14 @@ public def int64AsBigInt : ZodExpr :=
     (decode := "(v) => BigInt(v)")
     (encode := "(v) => v.toString()")
 
+/-- Zod v4 codec representing an ISO-8601 datetime with offset on the wire and `Date` in JS. -/
+public def isoDatetimeAsDate : ZodExpr :=
+  .codec
+    (wire := .isoDatetime true)
+    (target := .date)
+    (decode := "(s) => new Date(s)")
+    (encode := "(d) => d.toISOString()")
+
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
 
@@ -338,7 +346,7 @@ public instance : ZodSchema UInt32 where schema := .min .int 0
 public instance : ZodSchema UInt64 where schema := .min .int 0
 public instance : ZodSchema Unit where schema := .null
 public instance : ZodSchema Lean.Json where schema := .unknown
-public instance : ZodSchema Std.Time.Timestamp where schema := .isoDatetime true
+public instance : ZodSchema Std.Time.Timestamp where schema := ZodExpr.isoDatetimeAsDate
 public instance : ZodSchema Std.Time.PlainDateTime where schema := .isoDatetime false
 public instance : ZodSchema Std.Time.PlainDate where schema := .isoDate
 public instance : ZodSchema Std.Time.PlainTime where schema := .isoTime
