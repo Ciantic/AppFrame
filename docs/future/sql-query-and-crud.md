@@ -5,7 +5,7 @@
 
 ## Why Build a Typed Query Layer
 
-Today, handlers write parameterized SQL strings directly against `SQLx.Pool` or `SQLx.TxNestable` using `SqlParam`. A typed query layer parameterized by `AppFrame.Postgres.TableSchema` can eliminate repetitive boilerplate—and enforce tenant isolation and optimistic concurrency by construction—without code-generation steps.
+Today, handlers write parameterized SQL strings directly against `SQLx.Pool` or `SQLx.TxNestable` using `SqlValue`. A typed query layer parameterized by `AppFrame.Postgres.TableSchema` can eliminate repetitive boilerplate—and enforce tenant isolation and optimistic concurrency by construction—without code-generation steps.
 
 ## `Present α` for PATCH Semantics
 
@@ -26,4 +26,4 @@ A filter AST (`and`, `or`, `not`, `cmp col op val`) can be checked against a tab
 
 - Tenant predicates (`"tenantId" = $tenantId`)
 - Optimistic concurrency checks (`"version" = $version`, treating `0` affected rows as a conflict)
-- Parameterized `SqlParam` bindings (`(sql : String) × Array SqlParam`), never string-interpolating user values
+- Parameterized `SqlValue` bindings (`(sql : String) × Array SqlValue`), never string-interpolating user values

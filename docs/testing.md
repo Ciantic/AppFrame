@@ -40,7 +40,7 @@ AppFrameTests/
 ├── Validation.lean            -- AppFrame.Validation
 ├── Zod.lean                   -- AppFrame.Zod
 ├── InductivePrimitives.lean   -- Inductive deriving Primitive (enum + tagged union)
-├── Postgres.lean              -- Pure ToSqlParam / FromSqlValue / SqlRow (no DB)
+├── Postgres.lean              -- Pure ToSqlValue / FromSqlValue / SqlRow (no DB)
 ├── FFI/
 │   └── RegEx.lean             -- RegEx FFI + Validation.pattern (no DB)
 ├── State.lean                 -- FromState / WithState (no DB)

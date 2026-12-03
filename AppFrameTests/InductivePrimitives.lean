@@ -40,8 +40,8 @@ private inductive CustomSqlTag where
 private instance : AppFrame.Postgres.PgType CustomSqlTag where
   pgType := .text
 
-private instance : AppFrame.Postgres.ToSqlParam CustomSqlTag where
-  toSqlParam
+private instance : AppFrame.Postgres.ToSqlValue CustomSqlTag where
+  toSqlValue
     | .alpha c => .text s!"alpha:{c}"
     | .beta => .text "beta"
 
@@ -88,7 +88,7 @@ private def testNullaryEnums : IO Unit := do
   assertTrue "InvoiceStatus Zod" (AppFrame.Zod.toZodString InvoiceStatus == "z.enum([\"draft\", \"sent\", \"paid\"])")
   assertTrue "InvoiceStatus PgType" (AppFrame.Postgres.PgType.pgType InvoiceStatus == .text)
   assertTrue "InvoiceStatus PgType nullable" (!(AppFrame.Postgres.PgType.nullable InvoiceStatus))
-  assertTrue "InvoiceStatus ToSqlParam" (AppFrame.Postgres.toSqlParam InvoiceStatus.paid == .text "paid")
+  assertTrue "InvoiceStatus ToSqlValue" (AppFrame.Postgres.toSqlValue InvoiceStatus.paid == .text "paid")
   assertTrue "InvoiceStatus FromSqlValue ok" ((AppFrame.Postgres.fromSqlValue (.text "sent") |>.toOption) == some InvoiceStatus.sent)
   assertTrue "InvoiceStatus FromSqlValue unknown" ((AppFrame.Postgres.fromSqlValue (α := InvoiceStatus) (.text "void")).isOk == false)
   assertTrue "InvoiceStatus FromSqlValue mismatch" ((AppFrame.Postgres.fromSqlValue (α := InvoiceStatus) (.int64 1)).isOk == false)
@@ -96,7 +96,7 @@ private def testNullaryEnums : IO Unit := do
   assertTrue "InvoiceStatus HashSet" (statusSet.size == 2 && statusSet.contains .draft && statusSet.contains .paid)
 
   assertTrue "PublicPriority PgType" (AppFrame.Postgres.PgType.pgType PublicPriority == .text)
-  assertTrue "PublicPriority ToSqlParam" (AppFrame.Postgres.toSqlParam PublicPriority.high == .text "high")
+  assertTrue "PublicPriority ToSqlValue" (AppFrame.Postgres.toSqlValue PublicPriority.high == .text "high")
   assertTrue "PublicPriority FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.text "low") |>.toOption) == some PublicPriority.low)
   assertTrue "PublicPriority Zod" (AppFrame.Zod.toZodString PublicPriority == "z.enum([\"low\", \"high\"])")
   assertJsonRoundtrip "PublicPriority" PublicPriority.high
@@ -113,7 +113,7 @@ private def testTaggedUnions : IO Unit := do
   assertJsonRoundtrip "PaymentMethod.bankTransfer" pmBank
   assertJsonRoundtrip "PaymentMethod.card" pmCard
   assertTrue "PaymentMethod PgType" (AppFrame.Postgres.PgType.pgType PaymentMethod == .jsonb)
-  assertTrue "PaymentMethod ToSqlParam" (AppFrame.Postgres.toSqlParam pmCard == .jsonb (Lean.toJson pmCard))
+  assertTrue "PaymentMethod ToSqlValue" (AppFrame.Postgres.toSqlValue pmCard == .jsonb (Lean.toJson pmCard))
   assertTrue "PaymentMethod FromSqlValue jsonb" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson pmCard)) |>.toOption) == some pmCard)
   assertTrue "PaymentMethod FromSqlValue json" ((AppFrame.Postgres.fromSqlValue (.json (Lean.toJson pmBank)) |>.toOption) == some pmBank)
   assertTrue "PaymentMethod FromSqlValue mismatch" ((AppFrame.Postgres.fromSqlValue (α := PaymentMethod) (.text "cash")).isOk == false)
@@ -126,13 +126,13 @@ private def testTaggedUnions : IO Unit := do
   let pubEvt : PublicEvent := .renamed "Acme"
   assertJsonRoundtrip "PublicEvent" pubEvt
   assertTrue "PublicEvent PgType" (AppFrame.Postgres.PgType.pgType PublicEvent == .jsonb)
-  assertTrue "PublicEvent ToSqlParam" (AppFrame.Postgres.toSqlParam pubEvt == .jsonb (Lean.toJson pubEvt))
+  assertTrue "PublicEvent ToSqlValue" (AppFrame.Postgres.toSqlValue pubEvt == .jsonb (Lean.toJson pubEvt))
   assertTrue "PublicEvent FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson pubEvt)) |>.toOption) == some pubEvt)
   assertTrue "PublicEvent Zod" (AppFrame.Zod.toZodString PublicEvent == "z.union([z.literal(\"created\"), z.object({\n  renamed: z.object({\n    newName: z.string(),\n  }),\n})])")
 
 private def testOverridesAndRecursive : IO Unit := do
   assertTrue "CustomSqlTag PgType override" (AppFrame.Postgres.PgType.pgType CustomSqlTag == .text)
-  assertTrue "CustomSqlTag ToSqlParam override" (AppFrame.Postgres.toSqlParam (CustomSqlTag.alpha "xyz") == .text "alpha:xyz")
+  assertTrue "CustomSqlTag ToSqlValue override" (AppFrame.Postgres.toSqlValue (CustomSqlTag.alpha "xyz") == .text "alpha:xyz")
   assertTrue "CustomSqlTag FromSqlValue override" ((AppFrame.Postgres.fromSqlValue (.text "alpha:xyz") |>.toOption) == some (CustomSqlTag.alpha "xyz"))
   assertTrue "CustomSqlTag Zod override" (AppFrame.Zod.toZodString CustomSqlTag == "z.string()")
 

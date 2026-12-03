@@ -20,7 +20,7 @@ public structure PoolConfig where
   idleTimeoutMs : UInt64 := 600000
   deriving Repr, BEq
 
-private def toFfiParam : AppFrame.Postgres.SqlParam → AppFrame.FFI.SQLx.FFISqlParam
+private partial def sqlValueToFfiValue : AppFrame.Postgres.SqlValue → AppFrame.FFI.SQLx.FFISqlValue
   | .null => .null
   | .bool v => .bool v
   | .int16 v => .int16 v
@@ -36,11 +36,13 @@ private def toFfiParam : AppFrame.Postgres.SqlParam → AppFrame.FFI.SQLx.FFISql
   | .date v => .date v
   | .time v => .time v
   | .decimal v => .decimal v
+  | .interval m d us => .interval us m d
   | .json v => .json v.compress
   | .jsonb v => .jsonb v.compress
+  | .array vs => .array (vs.map sqlValueToFfiValue)
 
-private def encodeParams (params : Array AppFrame.Postgres.SqlParam) : Array AppFrame.FFI.SQLx.FFISqlParam :=
-  params.map toFfiParam
+private def encodeParams (params : Array AppFrame.Postgres.SqlValue) : Array AppFrame.FFI.SQLx.FFISqlValue :=
+  params.map sqlValueToFfiValue
 
 private partial def ffiValueToSqlValue : AppFrame.FFI.SQLx.FFISqlValue → IO AppFrame.Postgres.SqlValue
   | .null => pure .null
@@ -96,13 +98,13 @@ public def withPool (databaseUrl : String) (f : Pool → IO α) (config : PoolCo
 
 /-- Execute a parameterized PostgreSQL query and return typed `SqlRow`s. -/
 public def Pool.query (pool : Pool) (sql : String)
-    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
+    (params : Array AppFrame.Postgres.SqlValue := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
   let raw ← AppFrame.FFI.SQLx.query pool sql (encodeParams params)
   decodeRows raw
 
 /-- Execute a parameterized PostgreSQL statement and return the number of affected rows. -/
 public def Pool.execute (pool : Pool) (sql : String)
-    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO UInt64 :=
+    (params : Array AppFrame.Postgres.SqlValue := #[]) : IO UInt64 :=
   AppFrame.FFI.SQLx.execute pool sql (encodeParams params)
 
 private inductive TxNestableInner where
@@ -119,7 +121,7 @@ public def TxNestable.fromPool (pool : Pool) : TxNestable :=
 
 /-- Execute a parameterized PostgreSQL query and return typed `SqlRow`s. -/
 public def TxNestable.query (self : TxNestable) (sql : String)
-    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
+    (params : Array AppFrame.Postgres.SqlValue := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
   match self.inner with
   | .pool p => p.query sql params
   | .tx t _ =>
@@ -128,7 +130,7 @@ public def TxNestable.query (self : TxNestable) (sql : String)
 
 /-- Execute a parameterized PostgreSQL statement and return affected rows. -/
 public def TxNestable.execute (self : TxNestable) (sql : String)
-    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO UInt64 :=
+    (params : Array AppFrame.Postgres.SqlValue := #[]) : IO UInt64 :=
   match self.inner with
   | .pool p => p.execute sql params
   | .tx t _ => AppFrame.FFI.SQLx.txExecute t sql (encodeParams params)

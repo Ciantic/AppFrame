@@ -12,19 +12,19 @@
 
 To support multi-tenant foreign keys without coupling `AppFrame.Postgres` to `AppFrame.UserService`, `class PgTenantKey (α : Type) : Prop` acts as a lightweight marker. `AppFrame.UserService.TenantId` implements `PgTenantKey`, and `deriving AppFrame.Postgres.Table` inspects that marker rather than hardcoding a `UserService` dependency.
 
-## Binding Parameters (`ToSqlParam`) and Decoding Rows (`FromSqlValue`)
+## Binding Parameters (`ToSqlValue`) and Decoding Rows (`FromSqlValue`)
 
-HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips. `AppFrame.Postgres` separates SQL serialization into two directional typeclasses:
+HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips. `AppFrame.Postgres` defines a single `SqlValue` representation in [AppFrame/Postgres/SqlValue.lean](../AppFrame/Postgres/SqlValue.lean) with two directional typeclasses:
 
-- **`ToSqlParam α`** ([AppFrame/Postgres/SqlParam.lean](../AppFrame/Postgres/SqlParam.lean)) encodes Lean values into `SqlParam` for query parameters. A `CoeHead` instance lets any `ToSqlParam` value be passed directly inside parameter arrays, and `Option α` maps `none` to `.null`:
+- **`ToSqlValue α`** encodes Lean values into `SqlValue` for query parameters. A `CoeHead` instance lets any `ToSqlValue` value be passed directly inside parameter arrays, and `Option α` maps `none` to `.null`:
   ```lean
   let rows ← pool.query
     "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
     #[userId, tenantId]
   ```
-- **`FromSqlValue α`** ([AppFrame/Postgres/SqlValue.lean](../AppFrame/Postgres/SqlValue.lean)) decodes typed `SqlValue` cells returned inside `SqlRow`s via `row.get "col"` or `row.getAt idx`.
+- **`FromSqlValue α`** decodes typed `SqlValue` cells returned inside `SqlRow`s via `row.get "col"` or `row.getAt idx`.
 
-`AppFrame.Primitive` automatically derives both `ToSqlParam` and `FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)): single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.jsonb` (at `low` priority). When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.Uuid` storing a `String` in Lean but binding as `.uuid` in PostgreSQL—define custom instances for `PgType`, `ToSqlParam`, and `FromSqlValue` on the type (using `(priority := high)` to override structure defaults, or default priority for inductives).
+`AppFrame.Primitive` automatically derives both `ToSqlValue` and `FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)): single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.jsonb` (at `low` priority). When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.Uuid` storing a `String` in Lean but binding as `.uuid` in PostgreSQL—define custom instances for `PgType`, `ToSqlValue`, and `FromSqlValue` on the type (using `(priority := high)` to override structure defaults, or default priority for inductives).
 
 ## Conventions in `deriving AppFrame.Postgres.Table`
 

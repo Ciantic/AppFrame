@@ -1,7 +1,6 @@
 module
 
 public import AppFrame.Postgres.PgType
-public import AppFrame.Postgres.SqlParam
 public import AppFrame.Postgres.SqlValue
 public import AppFrame.Postgres.PgTypes.Int2
 public import AppFrame.Postgres.PgTypes.Int4
@@ -77,43 +76,43 @@ public instance : PgType Circle where pgType := .circle
 public instance : PgType PgLsn where pgType := .pgLsn
 public instance : PgType PgSnapshot where pgType := .pgSnapshot
 
--- ToSqlParam instances
+-- ToSqlValue instances
 
-public instance : ToSqlParam Int2 where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Int4 where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Int8 where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Float4 where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Float8 where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Money where toSqlParam v := .text v.value
-public instance : ToSqlParam Decimal where toSqlParam v := .decimal v.value
-public instance : ToSqlParam Text where toSqlParam v := .text v.value
-public instance : ToSqlParam Bytea where toSqlParam v := .bytea v.value
-public instance : ToSqlParam Timestamp where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Timestamptz where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Date where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Time where toSqlParam v := toSqlParam v.value
-public instance : ToSqlParam Timetz where toSqlParam v := .text v.value
-public instance : ToSqlParam Interval where toSqlParam v := .text v.value
-public instance : ToSqlParam Boolean where toSqlParam v := .bool v.value
-public instance : ToSqlParam Uuid where toSqlParam v := .uuid v.value
-public instance : ToSqlParam Jsonb where toSqlParam v := .jsonb v.value
-public instance : ToSqlParam Json where toSqlParam v := .json v.value
-public instance : ToSqlParam Inet where toSqlParam v := .text v.value
-public instance : ToSqlParam Cidr where toSqlParam v := .text v.value
-public instance : ToSqlParam Macaddr where toSqlParam v := .text v.value
-public instance : ToSqlParam Macaddr8 where toSqlParam v := .text v.value
-public instance : ToSqlParam Tsvector where toSqlParam v := .text v.value
-public instance : ToSqlParam Tsquery where toSqlParam v := .text v.value
-public instance : ToSqlParam Xml where toSqlParam v := .text v.value
-public instance : ToSqlParam Point where toSqlParam v := .text v.value
-public instance : ToSqlParam Line where toSqlParam v := .text v.value
-public instance : ToSqlParam Lseg where toSqlParam v := .text v.value
-public instance : ToSqlParam Box where toSqlParam v := .text v.value
-public instance : ToSqlParam Path where toSqlParam v := .text v.value
-public instance : ToSqlParam Polygon where toSqlParam v := .text v.value
-public instance : ToSqlParam Circle where toSqlParam v := .text v.value
-public instance : ToSqlParam PgLsn where toSqlParam v := .text v.value
-public instance : ToSqlParam PgSnapshot where toSqlParam v := .text v.value
+public instance : ToSqlValue Int2 where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Int4 where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Int8 where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Float4 where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Float8 where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Money where toSqlValue v := .text v.value
+public instance : ToSqlValue Decimal where toSqlValue v := .decimal v.value
+public instance : ToSqlValue Text where toSqlValue v := .text v.value
+public instance : ToSqlValue Bytea where toSqlValue v := .bytea v.value
+public instance : ToSqlValue Timestamp where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Timestamptz where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Date where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Time where toSqlValue v := toSqlValue v.value
+public instance : ToSqlValue Timetz where toSqlValue v := .text v.value
+public instance : ToSqlValue Interval where toSqlValue v := .text v.value
+public instance : ToSqlValue Boolean where toSqlValue v := .bool v.value
+public instance : ToSqlValue Uuid where toSqlValue v := .uuid v.value
+public instance : ToSqlValue Jsonb where toSqlValue v := .jsonb v.value
+public instance : ToSqlValue Json where toSqlValue v := .json v.value
+public instance : ToSqlValue Inet where toSqlValue v := .text v.value
+public instance : ToSqlValue Cidr where toSqlValue v := .text v.value
+public instance : ToSqlValue Macaddr where toSqlValue v := .text v.value
+public instance : ToSqlValue Macaddr8 where toSqlValue v := .text v.value
+public instance : ToSqlValue Tsvector where toSqlValue v := .text v.value
+public instance : ToSqlValue Tsquery where toSqlValue v := .text v.value
+public instance : ToSqlValue Xml where toSqlValue v := .text v.value
+public instance : ToSqlValue Point where toSqlValue v := .text v.value
+public instance : ToSqlValue Line where toSqlValue v := .text v.value
+public instance : ToSqlValue Lseg where toSqlValue v := .text v.value
+public instance : ToSqlValue Box where toSqlValue v := .text v.value
+public instance : ToSqlValue Path where toSqlValue v := .text v.value
+public instance : ToSqlValue Polygon where toSqlValue v := .text v.value
+public instance : ToSqlValue Circle where toSqlValue v := .text v.value
+public instance : ToSqlValue PgLsn where toSqlValue v := .text v.value
+public instance : ToSqlValue PgSnapshot where toSqlValue v := .text v.value
 
 -- FromSqlValue instances
 

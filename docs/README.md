@@ -7,7 +7,7 @@
 The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with core libraries and one removable example service:
 
 - `AppFrame` — primitives, `AppFrame.Primitive` / `AppFrame.Model` composite derivers, JSON serialization, validation, and relations
-- `AppFrame.Postgres` — `PgType`, `SqlParam`/`ToSqlParam`, `SqlValue`/`FromSqlValue`, `TableSchema`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
+- `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `TableSchema`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `WithState`, `WithTxState` dependency injection and transaction abstractions
 - `AppFrame.HTTP` — Axum-backed HTTP server, `@[http_route]`, and CPS request extraction
@@ -23,7 +23,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Deriving and JSON](deriving-and-json.md) — `AppFrame.Primitive`, `AppFrame.Model`, transparent JSON, `tryDerive`, and scalar JSON instances.
 - [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
 - [Zod Schemas](zod.md) — `AppFrame.Zod`, `ZodExpr` AST, `ZodSchema` deriving, branded primitives, and string rendering.
-- [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `ToSqlParam`/`FromSqlValue`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
+- [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `ToSqlValue`/`FromSqlValue`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `FFI.PgtestServer`.
 - [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `RouteExt` lifecycle, and custom parsers.

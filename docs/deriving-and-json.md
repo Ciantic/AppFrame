@@ -26,7 +26,7 @@ In addition, `AppFrame.Primitive` derives:
 
 - `Repr` and `BEq`
 - `AppFrame.Postgres.PgType` ([Postgres/Deriving/PgType.lean](../AppFrame/Postgres/Deriving/PgType.lean)), forwarding `pgType` and `nullable` from the inner field
-- `AppFrame.Postgres.ToSqlParam` and `AppFrame.Postgres.FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)), forwarding SQL parameter binding and row decoding from the inner field
+- `AppFrame.Postgres.ToSqlValue` and `AppFrame.Postgres.FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)), forwarding SQL parameter binding and row decoding from the inner field
 - `AppFrame.Zod.ZodSchema` ([Zod/Deriving.lean](../AppFrame/Zod/Deriving.lean)), branding the inner field's Zod v4 schema with `low` priority
 - `AppFrame.Validation.Validatable` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)), forwarded only if the inner field already has a `Validatable` instance
 - `ToString`, forwarded only if the inner field has a `ToString` instance
@@ -52,8 +52,8 @@ inductive PaymentMethod where
   deriving AppFrame.Primitive
 ```
 
-- **Nullary enums** (no constructor fields) derive Lean's built-in `ToJson`/`FromJson` (constructor name strings), `PgType` / `ToSqlParam` / `FromSqlValue` mapped to PostgreSQL `text` at `low` priority, `ZodSchema` as `z.enum([...])` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported.
-- **Tagged unions with payloads** derive Lean's built-in `ToJson`/`FromJson`, `PgType` / `ToSqlParam` / `FromSqlValue` mapped to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority, `ZodSchema` as a `z.union([...])` matching Lean's JSON layout at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `ZodSchema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the JSON tag/field layout).
+- **Nullary enums** (no constructor fields) derive Lean's built-in `ToJson`/`FromJson` (constructor name strings), `PgType` / `ToSqlValue` / `FromSqlValue` mapped to PostgreSQL `text` at `low` priority, `ZodSchema` as `z.enum([...])` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported.
+- **Tagged unions with payloads** derive Lean's built-in `ToJson`/`FromJson`, `PgType` / `ToSqlValue` / `FromSqlValue` mapped to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority, `ZodSchema` as a `z.union([...])` matching Lean's JSON layout at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `ZodSchema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the JSON tag/field layout).
 
 Because the derived Postgres and Zod instances use `low` priority, you can override any of them with a regular (or `(priority := high)`) custom instance when a type needs a specialized column type or Zod schema.
 

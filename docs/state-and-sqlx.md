@@ -35,9 +35,9 @@ private structure AppState where
 
 ## PostgreSQL Pools and Nestable Transactions (`AppFrame.SQLx`)
 
-[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.connect` and `SQLx.withPool` (which guarantees `pool.close` in a `finally` block), parameterized `query` / `execute` taking `Array AppFrame.Postgres.SqlParam`, and typed `Array AppFrame.Postgres.SqlRow` results.
+[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.connect` and `SQLx.withPool` (which guarantees `pool.close` in a `finally` block), parameterized `query` / `execute` taking `Array AppFrame.Postgres.SqlValue`, and typed `Array AppFrame.Postgres.SqlRow` results.
 
-Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Postgres.ToSqlParam` (which coerces directly to `SqlParam` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Postgres.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Primitive` generates both instances automatically.
+Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Postgres.ToSqlValue` (which coerces directly to `SqlValue` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Postgres.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Primitive` generates both instances automatically.
 
 Rather than exposing raw `commit` and `rollback` methods that callers could forget on an error path, `SQLx.TxNestable` hides transaction lifecycle behind `tx.withTx`:
 

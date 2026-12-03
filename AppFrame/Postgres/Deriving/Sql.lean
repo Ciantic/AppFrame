@@ -2,7 +2,6 @@ module
 
 public meta import Lean
 public meta import Lean.Elab.Deriving.Basic
-public import AppFrame.Postgres.SqlParam
 public import AppFrame.Postgres.SqlValue
 
 namespace AppFrame.Postgres
@@ -18,7 +17,7 @@ private meta def isNullaryInductive (env : Lean.Environment) (indInfo : Lean.Ind
     | some (.ctorInfo ctorInfo) => ctorInfo.numFields == 0
     | _ => false
 
-private meta def mkToSqlParam (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private meta def mkToSqlValue (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
@@ -27,17 +26,17 @@ private meta def mkToSqlParam (declNames : Array Lean.Name) : Lean.Elab.Command.
   if Lean.isStructure env declName then
     let fields := Lean.getStructureFields env declName
     if fields.size != 1 then
-      throwError "AppFrame.Postgres.ToSqlParam deriving only supports single-field structures"
+      throwError "AppFrame.Postgres.ToSqlValue deriving only supports single-field structures"
     let fieldId := Lean.mkIdent fields[0]!
     let cmd ← if isPriv then
       `(
-        instance : AppFrame.Postgres.ToSqlParam $declId where
-          toSqlParam x := AppFrame.Postgres.toSqlParam x.$fieldId
+        instance : AppFrame.Postgres.ToSqlValue $declId where
+          toSqlValue x := AppFrame.Postgres.toSqlValue x.$fieldId
       )
     else
       `(
-        public instance : AppFrame.Postgres.ToSqlParam $declId where
-          toSqlParam x := AppFrame.Postgres.toSqlParam x.$fieldId
+        public instance : AppFrame.Postgres.ToSqlValue $declId where
+          toSqlValue x := AppFrame.Postgres.toSqlValue x.$fieldId
       )
     Lean.Elab.Command.elabCommand cmd
     return true
@@ -51,38 +50,38 @@ private meta def mkToSqlParam (declNames : Array Lean.Name) : Lean.Elab.Command.
       for ctorName in indInfo.ctors do
         let ctorId := Lean.mkIdent ctorName
         let ctorStr := Lean.Syntax.mkStrLit (shortName ctorName)
-        let alt ← `(Lean.Parser.Term.matchAltExpr| | $ctorId => AppFrame.Postgres.SqlParam.text $ctorStr)
+        let alt ← `(Lean.Parser.Term.matchAltExpr| | $ctorId => AppFrame.Postgres.SqlValue.text $ctorStr)
         alts := alts.push alt
       let cmd ← if isPriv then
         `(
-          instance (priority := low) : AppFrame.Postgres.ToSqlParam $declId where
-            toSqlParam x := match x with $alts:matchAlt*
+          instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue x := match x with $alts:matchAlt*
         )
       else
-        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlParam)
+        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlValue)
         `(
-          public def $helperId (x : $declId) : AppFrame.Postgres.SqlParam :=
+          public def $helperId (x : $declId) : AppFrame.Postgres.SqlValue :=
             match x with $alts:matchAlt*
 
-          public instance (priority := low) : AppFrame.Postgres.ToSqlParam $declId where
-            toSqlParam := $helperId
+          public instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue := $helperId
         )
       Lean.Elab.Command.elabCommand cmd
       return true
     else
       let cmd ← if isPriv then
         `(
-          instance (priority := low) : AppFrame.Postgres.ToSqlParam $declId where
-            toSqlParam x := AppFrame.Postgres.SqlParam.jsonb (Lean.toJson x)
+          instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue x := AppFrame.Postgres.SqlValue.jsonb (Lean.toJson x)
         )
       else
-        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlParam)
+        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlValue)
         `(
-          public def $helperId (x : $declId) : AppFrame.Postgres.SqlParam :=
-            AppFrame.Postgres.SqlParam.jsonb (Lean.toJson x)
+          public def $helperId (x : $declId) : AppFrame.Postgres.SqlValue :=
+            AppFrame.Postgres.SqlValue.jsonb (Lean.toJson x)
 
-          public instance (priority := low) : AppFrame.Postgres.ToSqlParam $declId where
-            toSqlParam := $helperId
+          public instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue := $helperId
         )
       Lean.Elab.Command.elabCommand cmd
       return true
@@ -175,7 +174,7 @@ private meta def mkFromSqlValue (declNames : Array Lean.Name) : Lean.Elab.Comman
   | _ => return false
 
 meta initialize
-  Lean.Elab.registerDerivingHandler ``ToSqlParam mkToSqlParam
+  Lean.Elab.registerDerivingHandler ``ToSqlValue mkToSqlValue
   Lean.Elab.registerDerivingHandler ``FromSqlValue mkFromSqlValue
 
 end AppFrame.Postgres

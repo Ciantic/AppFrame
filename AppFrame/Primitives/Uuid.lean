@@ -11,8 +11,8 @@ public structure Uuid where
 public instance (priority := high) : AppFrame.Postgres.PgType Uuid where
   pgType := .uuid
 
-public instance (priority := high) : AppFrame.Postgres.ToSqlParam Uuid where
-  toSqlParam u := .uuid u.value
+public instance (priority := high) : AppFrame.Postgres.ToSqlValue Uuid where
+  toSqlValue u := .uuid u.value
 
 public instance (priority := high) : AppFrame.Postgres.FromSqlValue Uuid where
   fromSqlValue

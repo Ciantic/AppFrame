@@ -5,7 +5,7 @@ public import Lean.Data.Json
 
 namespace AppFrame.Postgres
 
-/-- Typed column value decoded from a PostgreSQL result row. -/
+/-- Typed PostgreSQL value used for both bind parameters and decoded result columns. -/
 public inductive SqlValue where
   | null
   | bool (v : Bool)
@@ -139,6 +139,76 @@ public def kindName : SqlValue → String
   | .array _ => "array"
 
 end SqlValue
+
+/-- Typeclass for encoding Lean values as typed PostgreSQL values (`SqlValue`). -/
+public class ToSqlValue (α : Type) where
+  toSqlValue : α → SqlValue
+
+/-- Encode a value into a typed `SqlValue` using its `ToSqlValue` instance. -/
+public def toSqlValue [ToSqlValue α] (v : α) : SqlValue :=
+  ToSqlValue.toSqlValue v
+
+public instance [ToSqlValue α] : CoeHead α SqlValue where
+  coe := toSqlValue
+
+public instance : ToSqlValue SqlValue where
+  toSqlValue := id
+
+public instance : ToSqlValue String where
+  toSqlValue := .text
+
+public instance : ToSqlValue Bool where
+  toSqlValue := .bool
+
+public instance : ToSqlValue Int16 where
+  toSqlValue := .int16
+
+public instance : ToSqlValue Int32 where
+  toSqlValue := .int32
+
+public instance : ToSqlValue Int64 where
+  toSqlValue := .int64
+
+public instance : ToSqlValue Float32 where
+  toSqlValue := .float32
+
+public instance : ToSqlValue Float where
+  toSqlValue := .float64
+
+public instance : ToSqlValue ByteArray where
+  toSqlValue := .bytea
+
+public instance : ToSqlValue Std.Time.Timestamp where
+  toSqlValue ts :=
+    Std.Time.DateTime.ofTimestampWithZone ts .UTC
+      |>.toISO8601String
+      |> .timestamptz
+
+public instance : ToSqlValue Std.Time.PlainDateTime where
+  toSqlValue pdt :=
+    pdt.toLeanDateTimeString |> .timestamp
+
+public instance : ToSqlValue Std.Time.PlainDate where
+  toSqlValue d :=
+    d.toLeanDateString |> .date
+
+public instance : ToSqlValue Std.Time.PlainTime where
+  toSqlValue t :=
+    t.toLeanTime24Hour |> .time
+
+public instance : ToSqlValue Lean.Json where
+  toSqlValue := .jsonb
+
+public instance [ToSqlValue α] : ToSqlValue (Option α) where
+  toSqlValue
+    | none => .null
+    | some v => toSqlValue v
+
+public instance [Lean.ToJson α] : ToSqlValue (List α) where
+  toSqlValue xs := Lean.toJson xs |> .jsonb
+
+public instance [Lean.ToJson α] : ToSqlValue (Array α) where
+  toSqlValue xs := Lean.toJson xs |> .jsonb
 
 /-- Typeclass for decoding a typed PostgreSQL `SqlValue` into a Lean value. -/
 public class FromSqlValue (α : Type) where

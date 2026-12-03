@@ -55,26 +55,6 @@ where
         .map_err(|e| format!("SQLx task failed to return a result: {e}"))
 }
 
-enum SqlParam {
-    Null,
-    Bool(bool),
-    Int16(i16),
-    Int32(i32),
-    Int64(i64),
-    Float32(f32),
-    Float64(f64),
-    Text(String),
-    Bytea(Vec<u8>),
-    Uuid(String),
-    Timestamptz(String),
-    Timestamp(String),
-    Date(String),
-    Time(String),
-    Decimal(String),
-    Json(String),
-    Jsonb(String),
-}
-
 enum RustSqlValue {
     Null,
     Bool(bool),
@@ -118,37 +98,50 @@ impl<'q> Encode<'q, Postgres> for UntypedNull {
     }
 }
 
-fn decode_param(item: LeanBorrowed<'_>) -> Result<SqlParam, String> {
+fn decode_value(item: LeanBorrowed<'_>) -> Result<RustSqlValue, String> {
     let tag = item.obj_tag();
     unsafe {
         match tag {
-            0 => Ok(SqlParam::Null),
-            1 => Ok(SqlParam::Bool(item.ctor_get_u8(0) != 0)),
-            2 => Ok(SqlParam::Int16(item.ctor_get_u16(0) as i16)),
-            3 => Ok(SqlParam::Int32(item.ctor_get_u32(0) as i32)),
-            4 => Ok(SqlParam::Int64(item.ctor_get_u64(0) as i64)),
-            5 => Ok(SqlParam::Float32(item.ctor_get_f32(0))),
-            6 => Ok(SqlParam::Float64(item.ctor_get_f64(0))),
-            7 => Ok(SqlParam::Text(item.ctor_get(0).as_str().to_owned())),
-            8 => Ok(SqlParam::Bytea(item.ctor_get(0).as_byte_slice().to_vec())),
-            9 => Ok(SqlParam::Uuid(item.ctor_get(0).as_str().to_owned())),
-            10 => Ok(SqlParam::Timestamptz(item.ctor_get(0).as_str().to_owned())),
-            11 => Ok(SqlParam::Timestamp(item.ctor_get(0).as_str().to_owned())),
-            12 => Ok(SqlParam::Date(item.ctor_get(0).as_str().to_owned())),
-            13 => Ok(SqlParam::Time(item.ctor_get(0).as_str().to_owned())),
-            14 => Ok(SqlParam::Decimal(item.ctor_get(0).as_str().to_owned())),
-            15 => Ok(SqlParam::Json(item.ctor_get(0).as_str().to_owned())),
-            16 => Ok(SqlParam::Jsonb(item.ctor_get(0).as_str().to_owned())),
-            _ => Err(format!("Unknown FFISqlParam tag: {tag}")),
+            0 => Ok(RustSqlValue::Null),
+            1 => Ok(RustSqlValue::Bool(item.ctor_get_u8(0) != 0)),
+            2 => Ok(RustSqlValue::Int16(item.ctor_get_u16(0) as i16)),
+            3 => Ok(RustSqlValue::Int32(item.ctor_get_u32(0) as i32)),
+            4 => Ok(RustSqlValue::Int64(item.ctor_get_u64(0) as i64)),
+            5 => Ok(RustSqlValue::Float32(item.ctor_get_f32(0))),
+            6 => Ok(RustSqlValue::Float64(item.ctor_get_f64(0))),
+            7 => Ok(RustSqlValue::Text(item.ctor_get(0).as_str().to_owned())),
+            8 => Ok(RustSqlValue::Bytea(item.ctor_get(0).as_byte_slice().to_vec())),
+            9 => Ok(RustSqlValue::Uuid(item.ctor_get(0).as_str().to_owned())),
+            10 => Ok(RustSqlValue::Timestamptz(item.ctor_get(0).as_str().to_owned())),
+            11 => Ok(RustSqlValue::Timestamp(item.ctor_get(0).as_str().to_owned())),
+            12 => Ok(RustSqlValue::Date(item.ctor_get(0).as_str().to_owned())),
+            13 => Ok(RustSqlValue::Time(item.ctor_get(0).as_str().to_owned())),
+            14 => Ok(RustSqlValue::Decimal(item.ctor_get(0).as_str().to_owned())),
+            15 => Ok(RustSqlValue::Interval {
+                microseconds: item.ctor_get_u64(0) as i64,
+                months: item.ctor_get_u32(8) as i32,
+                days: item.ctor_get_u32(12) as i32,
+            }),
+            16 => Ok(RustSqlValue::Json(item.ctor_get(0).as_str().to_owned())),
+            17 => Ok(RustSqlValue::Jsonb(item.ctor_get(0).as_str().to_owned())),
+            18 => {
+                let arr = item.ctor_get(0).as_array();
+                let mut out = Vec::with_capacity(arr.len());
+                for elem in arr.iter() {
+                    out.push(decode_value(elem)?);
+                }
+                Ok(RustSqlValue::Array(out))
+            }
+            _ => Err(format!("Unknown FFISqlValue tag: {tag}")),
         }
     }
 }
 
-fn decode_params(params: LeanBorrowed<'_>) -> Result<Vec<SqlParam>, String> {
+fn decode_params(params: LeanBorrowed<'_>) -> Result<Vec<RustSqlValue>, String> {
     let arr = params.as_array();
     let mut out = Vec::with_capacity(arr.len());
     for item in arr.iter() {
-        out.push(decode_param(item)?);
+        out.push(decode_value(item)?);
     }
     Ok(out)
 }
@@ -174,42 +167,54 @@ fn parse_naive_time(s: &str) -> Result<NaiveTime, String> {
 
 fn bind_params<'q>(
     mut query: sqlx::query::Query<'q, Postgres, PgArguments>,
-    params: Vec<SqlParam>,
+    params: Vec<RustSqlValue>,
 ) -> Result<sqlx::query::Query<'q, Postgres, PgArguments>, String> {
     for param in params {
         query = match param {
-            SqlParam::Null => query.bind(UntypedNull),
-            SqlParam::Bool(b) => query.bind(b),
-            SqlParam::Int16(n) => query.bind(n),
-            SqlParam::Int32(n) => query.bind(n),
-            SqlParam::Int64(n) => query.bind(n),
-            SqlParam::Float32(f) => query.bind(f),
-            SqlParam::Float64(f) => query.bind(f),
-            SqlParam::Text(s) => query.bind(s),
-            SqlParam::Bytea(bs) => query.bind(bs),
-            SqlParam::Uuid(s) => {
+            RustSqlValue::Null => query.bind(UntypedNull),
+            RustSqlValue::Bool(b) => query.bind(b),
+            RustSqlValue::Int16(n) => query.bind(n),
+            RustSqlValue::Int32(n) => query.bind(n),
+            RustSqlValue::Int64(n) => query.bind(n),
+            RustSqlValue::Float32(f) => query.bind(f),
+            RustSqlValue::Float64(f) => query.bind(f),
+            RustSqlValue::Text(s) => query.bind(s),
+            RustSqlValue::Bytea(bs) => query.bind(bs),
+            RustSqlValue::Uuid(s) => {
                 let u = sqlx::types::Uuid::parse_str(&s)
                     .map_err(|e| format!("Invalid UUID parameter '{s}': {e}"))?;
                 query.bind(u)
             }
-            SqlParam::Timestamptz(s) => {
+            RustSqlValue::Timestamptz(s) => {
                 let dt = DateTime::parse_from_rfc3339(&s)
                     .map_err(|e| format!("Invalid RFC3339 timestamptz parameter '{s}': {e}"))?
                     .with_timezone(&Utc);
                 query.bind(dt)
             }
-            SqlParam::Timestamp(s) => query.bind(parse_naive_datetime(&s)?),
-            SqlParam::Date(s) => query.bind(parse_naive_date(&s)?),
-            SqlParam::Time(s) => query.bind(parse_naive_time(&s)?),
-            SqlParam::Decimal(s) => {
+            RustSqlValue::Timestamp(s) => query.bind(parse_naive_datetime(&s)?),
+            RustSqlValue::Date(s) => query.bind(parse_naive_date(&s)?),
+            RustSqlValue::Time(s) => query.bind(parse_naive_time(&s)?),
+            RustSqlValue::Decimal(s) => {
                 let d = sqlx::types::Decimal::from_str(&s)
                     .map_err(|e| format!("Invalid decimal parameter '{s}': {e}"))?;
                 query.bind(d)
             }
-            SqlParam::Json(s) | SqlParam::Jsonb(s) => {
+            RustSqlValue::Interval {
+                microseconds,
+                months,
+                days,
+            } => query.bind(PgInterval {
+                months,
+                days,
+                microseconds,
+            }),
+            RustSqlValue::Json(s) | RustSqlValue::Jsonb(s) => {
                 let v: Value = serde_json::from_str(&s)
                     .map_err(|e| format!("Invalid JSON parameter '{s}': {e}"))?;
                 query.bind(Json(v))
+            }
+            RustSqlValue::Array(_) => {
+                return Err("Binding SqlValue.array parameters is not yet supported".to_string());
             }
         };
     }
@@ -219,7 +224,7 @@ fn bind_params<'q>(
 async fn run_query<'e, E>(
     executor: E,
     sql: &str,
-    params: Vec<SqlParam>,
+    params: Vec<RustSqlValue>,
 ) -> Result<Vec<Vec<(String, RustSqlValue)>>, String>
 where
     E: Executor<'e, Database = Postgres>,
@@ -237,7 +242,11 @@ where
     Ok(out)
 }
 
-async fn run_execute<'e, E>(executor: E, sql: &str, params: Vec<SqlParam>) -> Result<u64, String>
+async fn run_execute<'e, E>(
+    executor: E,
+    sql: &str,
+    params: Vec<RustSqlValue>,
+) -> Result<u64, String>
 where
     E: Executor<'e, Database = Postgres>,
 {
@@ -322,12 +331,12 @@ struct TxHandle {
 enum TxCommand {
     Query {
         sql: String,
-        params: Vec<SqlParam>,
+        params: Vec<RustSqlValue>,
         reply: oneshot::Sender<Result<Vec<Vec<(String, RustSqlValue)>>, String>>,
     },
     Execute {
         sql: String,
-        params: Vec<SqlParam>,
+        params: Vec<RustSqlValue>,
         reply: oneshot::Sender<Result<u64, String>>,
     },
     Commit {
