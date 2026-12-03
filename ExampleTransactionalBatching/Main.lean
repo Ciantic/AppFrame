@@ -64,8 +64,9 @@ private def health : String :=
   "ok"
 
 @[http_route get "/server-info", http_not_transactional]
-private def serverInfo (tx : SQLx.TxNestable) : IO String :=
-  tx.query "SELECT current_schema()::text AS schema"
+private def serverInfo (tx : SQLx.TxNestable) : IO Lean.Json := do
+  let rows ← tx.query "SELECT current_schema()::text AS schema"
+  return Lean.toJson rows
 
 @[http_route post "/orders"]
 private def createOrder (tx : SQLx.TxNestable) (input : CreateOrderInput) : IO OrderResponse := do
@@ -93,7 +94,7 @@ private def finalizeOrder (tx : SQLx.TxNestable) (input : FinalizeOrderInput) : 
 
 @[http_route get "/orders"]
 private def listOrders (tx : SQLx.TxNestable) : IO Lean.Json := do
-  let raw ← tx.query
+  let rows ← tx.query
     "SELECT o.id, o.customer, o.status,
             COALESCE(
               (SELECT json_agg(json_build_object('id', i.id, 'description', i.description, 'amount', i.amount) ORDER BY i.id)
@@ -102,9 +103,7 @@ private def listOrders (tx : SQLx.TxNestable) : IO Lean.Json := do
             ) AS items
      FROM orders o
      ORDER BY o.id"
-  match Lean.Json.parse raw with
-  | .ok json => pure json
-  | .error err => throw <| IO.userError s!"Invalid JSON from query: {err}"
+  return Lean.toJson rows
 
 private def ensureSchema (pool : SQLx.Pool) : IO Unit := do
   let _ ← pool.execute

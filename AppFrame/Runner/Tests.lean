@@ -1,6 +1,7 @@
 module
 
 import Lean.Data.Json
+import AppFrame.Primitives
 import AppFrame.Validation
 import AppFrame.Validation.Deriving
 import AppFrame.Runner.State
@@ -51,18 +52,19 @@ private def testStaticText : String :=
   "static-ok"
 
 @[http_route text get "/test-db-text"]
-private def testDbText (pool : AppFrame.Runner.SQLx.Pool) : IO String :=
-  pool.query "SELECT current_schema()::text AS schema"
+private def testDbText (pool : AppFrame.Runner.SQLx.Pool) : IO String := do
+  let rows ← pool.query "SELECT current_schema()::text AS schema"
+  return Lean.toJson rows |>.compress
 
 @[http_route json post "/test-db-json"]
 private def testDbJson (req : AppFrame.Runner.HTTPServer.Request) (pool : AppFrame.Runner.SQLx.Pool) (label : String) : IO TestDbPayload := do
-  let raw ← pool.query "SELECT current_schema()::text AS schema"
-  let rows ← match Lean.Json.parse raw with
-    | .ok (.arr rs) => pure rs
-    | _ => throw <| IO.userError "FAIL [testDbJson]: invalid JSON"
-  let schema ← match rows[0]?.bind (fun r => r.getObjValAs? String "schema" |>.toOption) with
-    | some s => pure s
-    | none => throw <| IO.userError "FAIL [testDbJson]: missing schema"
+  let rows ← pool.query "SELECT current_schema()::text AS schema"
+  let schema ← match rows[0]? with
+    | some r =>
+      match (r.get "schema" : Except String String) with
+      | .ok s => pure s
+      | .error err => throw <| IO.userError s!"FAIL [testDbJson]: {err}"
+    | none => throw <| IO.userError "FAIL [testDbJson]: missing row"
   pure { label, method := req.method, path := req.path, schema }
 
 @[http_route text post "/test-tx-insert"]
@@ -72,7 +74,8 @@ private def testTxInsert (req : AppFrame.Runner.HTTPServer.Request) (tx : AppFra
       #[.int32 100, .text req.body]
     if req.body == "fail" then
       throw <| IO.userError "intentional handler failure"
-    tx.query "SELECT id, label FROM nest_test ORDER BY id"
+    let rows ← tx.query "SELECT id, label FROM nest_test ORDER BY id"
+    return Lean.toJson rows |>.compress
 
 @[http_route text post "/test-tx-no-tx"]
 private def testTxNoTx (req : AppFrame.Runner.HTTPServer.Request) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
@@ -80,17 +83,18 @@ private def testTxNoTx (req : AppFrame.Runner.HTTPServer.Request) (tx : AppFrame
     #[.int32 200, .text req.body]
   if req.body == "fail" then
     throw <| IO.userError "intentional handler failure without withTx"
-  tx.query "SELECT id, label FROM nest_test ORDER BY id"
+  let rows ← tx.query "SELECT id, label FROM nest_test ORDER BY id"
+  return Lean.toJson rows |>.compress
 
 @[http_route post "/test-json-input"]
 private def testJsonInput (input : TestCreateInput) (pool : AppFrame.Runner.SQLx.Pool) : IO TestCreateOutput := do
-  let raw ← pool.query "SELECT current_schema()::text AS schema"
-  let rows ← match Lean.Json.parse raw with
-    | .ok (.arr rs) => pure rs
-    | _ => throw <| IO.userError "FAIL [testJsonInput]: invalid JSON"
-  let schema ← match rows[0]?.bind (fun r => r.getObjValAs? String "schema" |>.toOption) with
-    | some s => pure s
-    | none => throw <| IO.userError "FAIL [testJsonInput]: missing schema"
+  let rows ← pool.query "SELECT current_schema()::text AS schema"
+  let schema ← match rows[0]? with
+    | some r =>
+      match (r.get "schema" : Except String String) with
+      | .ok s => pure s
+      | .error err => throw <| IO.userError s!"FAIL [testJsonInput]: {err}"
+    | none => throw <| IO.userError "FAIL [testJsonInput]: missing row"
   pure { id := input.id, content := input.content, schema }
 
 private structure TestQueryInput where
@@ -121,13 +125,13 @@ private def testQueryReversed (query : TestQueryInput) : String :=
 @[http_route post "/test-query-and-body", http_query_param query, http_body_param body]
 private def testQueryAndBody (query : TestQueryInput) (body : TestCreateInput)
     (pool : AppFrame.Runner.SQLx.Pool) : IO TestQueryAndBodyOutput := do
-  let raw ← pool.query "SELECT current_schema()::text AS schema"
-  let rows ← match Lean.Json.parse raw with
-    | .ok (.arr rs) => pure rs
-    | _ => throw <| IO.userError "FAIL [testQueryAndBody]: invalid JSON"
-  let schema ← match rows[0]?.bind (fun r => r.getObjValAs? String "schema" |>.toOption) with
-    | some s => pure s
-    | none => throw <| IO.userError "FAIL [testQueryAndBody]: missing schema"
+  let rows ← pool.query "SELECT current_schema()::text AS schema"
+  let schema ← match rows[0]? with
+    | some r =>
+      match (r.get "schema" : Except String String) with
+      | .ok s => pure s
+      | .error err => throw <| IO.userError s!"FAIL [testQueryAndBody]: {err}"
+    | none => throw <| IO.userError "FAIL [testQueryAndBody]: missing row"
   pure { q := query.q, id := body.id, schema }
 
 @[http_route text post "/test-text-body", http_body_param input]
@@ -168,12 +172,14 @@ private def batchNotBatchable : String :=
   "no-batch"
 
 @[http_route post "/batch/not-transactional", http_not_transactional]
-private def batchNotTransactional (tx : AppFrame.Runner.SQLx.TxNestable) : IO String :=
-  tx.query "SELECT 1 AS ok"
+private def batchNotTransactional (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
+  let rows ← tx.query "SELECT 1 AS ok"
+  return Lean.toJson rows |>.compress
 
 @[http_route post "/batch/pool-and-tx"]
-private def batchPoolAndTx (_pool : AppFrame.Runner.SQLx.Pool) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String :=
-  tx.query "SELECT 1 AS ok"
+private def batchPoolAndTx (_pool : AppFrame.Runner.SQLx.Pool) (tx : AppFrame.Runner.SQLx.TxNestable) : IO String := do
+  let rows ← tx.query "SELECT 1 AS ok"
+  return Lean.toJson rows |>.compress
 
 @[http_route post "/batch/echo", http_query_param query, http_body_param body]
 private def batchEcho (req : AppFrame.Runner.HTTPServer.Request) (query : TestQueryInput) (body : BatchItemInput) : BatchEchoOutput :=
@@ -211,87 +217,118 @@ private def expectField (label : String) (row : Lean.Json) (key : String) (expec
     if actual != expected then
       throw <| IO.userError s!"FAIL [{label}]: field '{key}' expected {expected.compress}, got {actual.compress}"
 
+private def expectCol [AppFrame.Postgres.FromSqlValue α] [BEq α]
+    (label : String) (row : AppFrame.Postgres.SqlRow) (col : String) (expected : α) : IO Unit := do
+  match (row.get col : Except String α) with
+  | .error err =>
+    throw <| IO.userError s!"FAIL [{label}]: column '{col}' decode error: {err}"
+  | .ok actual =>
+    if actual != expected then
+      throw <| IO.userError s!"FAIL [{label}]: column '{col}' value mismatch (got {repr (row.getRaw? col)})"
+
 public def main : IO Unit := do
   let url ← AppFrame.Runner.PgtestServer.start
   AppFrame.Runner.SQLx.withPool url (config := { maxConnections := 4, minConnections := 1 }) fun pool => do
     -- Basic query without parameters
-    let basicJson ← pool.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
-    let basicRows ← parseRows "basic" basicJson
+    let basicRows ← pool.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
     if basicRows.size != 1 then
       throw <| IO.userError s!"FAIL [basic]: expected 1 row, got {basicRows.size}"
     let row0 := basicRows[0]!
-    expectField "basic" row0 "one" (Lean.toJson (1 : Int))
-    expectField "basic" row0 "greeting" (Lean.Json.str "hello")
-    expectField "basic" row0 "flag" (Lean.Json.bool true)
-    expectField "basic" row0 "empty" Lean.Json.null
+    expectCol "basic" row0 "one" (1 : Int32)
+    expectCol "basic" row0 "greeting" ("hello" : String)
+    expectCol "basic" row0 "flag" true
+    expectCol "basic" row0 "empty" (none : Option String)
 
     -- Verify isolated schema from search_path
-    let schemaJson ← pool.query "SELECT current_schema()::text AS schema"
-    let schemaRows ← parseRows "schema" schemaJson
+    let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
     if schemaRows.size != 1 then
       throw <| IO.userError s!"FAIL [schema]: expected 1 row, got {schemaRows.size}"
-    match schemaRows[0]!.getObjValAs? String "schema" with
+    match (schemaRows[0]!.get "schema" : Except String String) with
     | .error err =>
       throw <| IO.userError s!"FAIL [schema]: missing/invalid 'schema': {err}"
     | .ok schema =>
       if !schema.startsWith "test_" then
         throw <| IO.userError s!"FAIL [schema]: expected schema starting with 'test_', got '{schema}'"
 
-    -- Typed SqlParam binds without SQL casts & extended column decoding
+    -- Typed SqlParam binds without SQL casts & extended column decoding via ToSqlParam / FromSqlValue
     let _ ← pool.execute
       "CREATE TABLE sqlx_runner_test (
         id INT4 PRIMARY KEY,
+        small INT2 NOT NULL,
         big INT8 NOT NULL,
         flag BOOL NOT NULL,
+        f32 FLOAT4 NOT NULL,
         ratio FLOAT8 NOT NULL,
         amount NUMERIC(10, 2) NOT NULL,
         name TEXT NOT NULL,
         note TEXT,
+        raw_bytes BYTEA NOT NULL,
         uid UUID NOT NULL,
         created_at TIMESTAMPTZ NOT NULL,
+        naive_ts TIMESTAMP NOT NULL,
+        d DATE NOT NULL,
+        t TIME NOT NULL,
         meta JSONB NOT NULL,
         tags TEXT[] NOT NULL,
         nums INT4[] NOT NULL,
         dur INTERVAL NOT NULL
       )"
 
-    let sampleUuid := "01950000-0000-7000-8000-000000000001"
-    let sampleTs := "2026-11-30T12:00:00Z"
+    let sampleUuid : AppFrame.Primitives.Uuid := { value := "01950000-0000-7000-8000-000000000001" }
+    let sampleTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1796040000
+    let sampleCreatedAt : AppFrame.Primitives.CreatedAt := { value := sampleTs }
+    let sampleDate := Std.Time.PlainDate.ofYearMonthDayClip 2026 11 30
+    let sampleTime := Std.Time.PlainTime.ofHourMinuteSecondsNano 12 34 56 0
+    let sampleNaiveTs : Std.Time.PlainDateTime := { date := sampleDate, time := sampleTime }
+    let sampleBytes := ByteArray.mk #[0xde, 0xad, 0xbe, 0xef]
+    let sampleDecimal : AppFrame.Postgres.PgTypes.Decimal := { value := "12.34" }
     let sampleJson := Lean.Json.mkObj [("k", Lean.Json.str "v")]
-    let insertedJson ← pool.query
-      "INSERT INTO sqlx_runner_test (id, big, flag, ratio, amount, name, note, uid, created_at, meta, tags, nums, dur)
-       VALUES ($1, $2, $3, $4, 12.34, $5, $6, $7, $8, $9, ARRAY['a', 'b'], ARRAY[10, 20], INTERVAL '2 days 03:00:00')
-       RETURNING id, big, flag, ratio, amount, name, note, uid, meta, tags, nums, dur"
+    let sampleVersion : AppFrame.Primitives.Version := { value := 9000000000 }
+    let sampleDeletedAt : AppFrame.Primitives.DeletedAt := {}
+    let insertedRows ← pool.query
+      "INSERT INTO sqlx_runner_test (id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ARRAY['a', 'b'], ARRAY[10, 20], INTERVAL '2 days 03:00:00')
+       RETURNING id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur"
       #[
-        .int32 42,
-        .int64 9000000000,
-        .bool true,
-        .float64 1.5,
-        .text "widget",
-        .null,
-        .uuid sampleUuid,
-        .timestamptz sampleTs,
-        .jsonb sampleJson
+        AppFrame.Postgres.toSqlParam (42 : Int32),
+        AppFrame.Postgres.toSqlParam (7 : Int16),
+        AppFrame.Postgres.toSqlParam sampleVersion,
+        AppFrame.Postgres.toSqlParam true,
+        AppFrame.Postgres.toSqlParam (2.5 : Float32),
+        AppFrame.Postgres.toSqlParam (1.5 : Float),
+        AppFrame.Postgres.toSqlParam sampleDecimal,
+        AppFrame.Postgres.toSqlParam ("widget" : String),
+        AppFrame.Postgres.toSqlParam sampleDeletedAt,
+        AppFrame.Postgres.toSqlParam sampleBytes,
+        AppFrame.Postgres.toSqlParam sampleUuid,
+        AppFrame.Postgres.toSqlParam sampleCreatedAt,
+        AppFrame.Postgres.toSqlParam sampleNaiveTs,
+        AppFrame.Postgres.toSqlParam sampleDate,
+        AppFrame.Postgres.toSqlParam sampleTime,
+        AppFrame.Postgres.toSqlParam sampleJson
       ]
-    let insertedRows ← parseRows "insert" insertedJson
     if insertedRows.size != 1 then
       throw <| IO.userError s!"FAIL [insert]: expected 1 row, got {insertedRows.size}"
     let ins := insertedRows[0]!
-    expectField "insert" ins "id" (Lean.toJson (42 : Int))
-    expectField "insert" ins "big" (Lean.toJson (9000000000 : Int))
-    expectField "insert" ins "flag" (Lean.Json.bool true)
-    expectField "insert" ins "amount" (Lean.Json.str "12.34")
-    expectField "insert" ins "name" (Lean.Json.str "widget")
-    expectField "insert" ins "note" Lean.Json.null
-    expectField "insert" ins "uid" (Lean.Json.str sampleUuid)
-    expectField "insert" ins "meta" sampleJson
-    expectField "insert" ins "tags" (Lean.Json.arr #[Lean.Json.str "a", Lean.Json.str "b"])
-    expectField "insert" ins "nums" (Lean.Json.arr #[Lean.toJson (10 : Int), Lean.toJson (20 : Int)])
-    expectField "insert" ins "dur" (Lean.Json.mkObj [
-      ("months", Lean.toJson (0 : Int)),
-      ("days", Lean.toJson (2 : Int)),
-      ("microseconds", Lean.toJson (10800000000 : Int))
-    ])
+    expectCol "insert" ins "id" (42 : Int32)
+    expectCol "insert" ins "small" (7 : Int16)
+    expectCol "insert" ins "big" sampleVersion
+    expectCol "insert" ins "flag" true
+    expectCol "insert" ins "f32" (2.5 : Float32)
+    expectCol "insert" ins "ratio" (1.5 : Float)
+    expectCol "insert" ins "amount" sampleDecimal
+    expectCol "insert" ins "name" ("widget" : String)
+    expectCol "insert" ins "note" sampleDeletedAt
+    expectCol "insert" ins "raw_bytes" sampleBytes
+    expectCol "insert" ins "uid" sampleUuid
+    expectCol "insert" ins "created_at" sampleCreatedAt
+    expectCol "insert" ins "naive_ts" sampleNaiveTs
+    expectCol "insert" ins "d" sampleDate
+    expectCol "insert" ins "t" sampleTime
+    expectCol "insert" ins "meta" sampleJson
+    expectCol "insert" ins "tags" (#["a", "b"] : Array String)
+    expectCol "insert" ins "nums" (#[10, 20] : Array Int)
+    expectCol "insert" ins "dur" (AppFrame.Postgres.SqlValue.interval 0 2 10800000000)
 
     -- Pool.execute rowsAffected
     let updated ← pool.execute
@@ -318,11 +355,11 @@ public def main : IO Unit := do
     if !rolledBack then
       throw <| IO.userError "FAIL [tx rollback]: expected exception"
 
-    let txRows ← parseRows "tx select" (← pool.query "SELECT id, label FROM tx_test ORDER BY id")
+    let txRows ← pool.query "SELECT id, label FROM tx_test ORDER BY id"
     if txRows.size != 1 then
       throw <| IO.userError s!"FAIL [tx select]: expected 1 committed row, got {txRows.size}"
-    expectField "tx select" txRows[0]! "id" (Lean.toJson (1 : Int))
-    expectField "tx select" txRows[0]! "label" (Lean.Json.str "committed")
+    expectCol "tx select" txRows[0]! "id" (1 : Int32)
+    expectCol "tx select" txRows[0]! "label" ("committed" : String)
 
     -- HTTPServer FromState + FromRequest dependency injection with AppFrame.Runner.SQLx.Pool
     let appState : TestAppState := {
@@ -399,11 +436,11 @@ public def main : IO Unit := do
       if !sp1bRolledBack then
         throw <| IO.userError "FAIL [TxNestable sp1b]: expected exception"
 
-    let nestRows ← parseRows "TxNestable direct" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    let nestRows ← pool.query "SELECT id, label FROM nest_test ORDER BY id"
     if nestRows.size != 2 then
       throw <| IO.userError s!"FAIL [TxNestable direct]: expected 2 rows, got {nestRows.size}"
-    expectField "TxNestable direct 0" nestRows[0]! "id" (Lean.toJson (1 : Int))
-    expectField "TxNestable direct 1" nestRows[1]! "id" (Lean.toJson (2 : Int))
+    expectCol "TxNestable direct 0" nestRows[0]! "id" (1 : Int32)
+    expectCol "TxNestable direct 1" nestRows[1]! "id" (2 : Int32)
 
     -- Route taking AppFrame.Runner.SQLx.TxNestable on TestAppState (starts top-level transaction only when withTx is called)
     let txRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testTxInsert.route
@@ -418,10 +455,10 @@ public def main : IO Unit := do
       topFailed := true
     if !topFailed then
       throw <| IO.userError "FAIL [http tx top-fail]: expected exception"
-    let topRows ← parseRows "http tx top" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    let topRows ← pool.query "SELECT id, label FROM nest_test ORDER BY id"
     if topRows.size != 1 then
       throw <| IO.userError s!"FAIL [http tx top]: expected 1 committed row, got {topRows.size}"
-    expectField "http tx top" topRows[0]! "label" (Lean.Json.str "top-ok")
+    expectCol "http tx top" topRows[0]! "label" ("top-ok" : String)
 
     -- Route taking AppFrame.Runner.SQLx.TxNestable without calling withTx does NOT start a transaction
     let noTxRoute : AppFrame.Runner.HTTPServer.Route TestAppState := testTxNoTx.route
@@ -433,10 +470,10 @@ public def main : IO Unit := do
       noTxFailed := true
     if !noTxFailed then
       throw <| IO.userError "FAIL [http tx no-tx-fail]: expected exception"
-    let noTxRows ← parseRows "http tx no-tx" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    let noTxRows ← pool.query "SELECT id, label FROM nest_test ORDER BY id"
     if noTxRows.size != 1 then
       throw <| IO.userError s!"FAIL [http tx no-tx]: expected 1 persisted row without tx, got {noTxRows.size}"
-    expectField "http tx no-tx" noTxRows[0]! "id" (Lean.toJson (200 : Int))
+    expectCol "http tx no-tx" noTxRows[0]! "id" (200 : Int32)
 
     -- Same route on TestBatchState (uses outer TxNestable via savepoint, not Pool)
     let _ ← pool.execute "DELETE FROM nest_test"
@@ -460,7 +497,7 @@ public def main : IO Unit := do
       expectField "http tx batch ok 0" batchRows[0]! "id" (Lean.toJson (10 : Int))
       expectField "http tx batch ok 1" batchRows[1]! "id" (Lean.toJson (100 : Int))
 
-    let committedBatchRows ← parseRows "http tx batch committed" (← pool.query "SELECT id, label FROM nest_test ORDER BY id")
+    let committedBatchRows ← pool.query "SELECT id, label FROM nest_test ORDER BY id"
     if committedBatchRows.size != 2 then
       throw <| IO.userError s!"FAIL [http tx batch committed]: expected 2 rows, got {committedBatchRows.size}"
 
@@ -476,14 +513,13 @@ public def main : IO Unit := do
       outerRolledBack := true
     if !outerRolledBack then
       throw <| IO.userError "FAIL [http tx batch outer rollback]: expected exception"
-    let afterOuterAbort ← parseRows "http tx batch after outer abort" (← pool.query "SELECT id FROM nest_test")
+    let afterOuterAbort ← pool.query "SELECT id FROM nest_test"
     if afterOuterAbort.size != 0 then
       throw <| IO.userError s!"FAIL [http tx batch after outer abort]: expected 0 rows, got {afterOuterAbort.size}"
 
     -- Direct non-HTTP AppFrame.Runner.State.WithState usage
-    let directWithState ← AppFrame.Runner.State.WithState.withState appState fun (tx : AppFrame.Runner.SQLx.TxNestable) => do
+    let directRows ← AppFrame.Runner.State.WithState.withState appState fun (tx : AppFrame.Runner.SQLx.TxNestable) => do
       tx.query "SELECT current_schema()::text AS schema"
-    let directRows ← parseRows "AppFrame.Runner.State.WithState direct" directWithState
     if directRows.size != 1 then
       throw <| IO.userError s!"FAIL [AppFrame.Runner.State.WithState direct]: expected 1 row, got {directRows.size}"
 
@@ -849,7 +885,7 @@ public def main : IO Unit := do
       expectField "batch commit s1" rS1 "status" (Lean.toJson (200 : Int))
       expectField "batch commit tx1" rTx1 "committed" (Lean.Json.bool true)
     | _ => throw <| IO.userError s!"FAIL [batch commit parse]: {commitRes.body}"
-    let committedRows ← parseRows "batch commit rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    let committedRows ← pool.query "SELECT id FROM nest_test ORDER BY id"
     if committedRows.size != 3 then
       throw <| IO.userError s!"FAIL [batch commit rows]: expected 3 rows, got {committedRows.size}"
 
@@ -876,10 +912,10 @@ public def main : IO Unit := do
       expectField "batch rb ex" rFailEx "committed" (Lean.Json.bool false)
       expectField "batch rb kept" rKept "status" (Lean.toJson (200 : Int))
     | _ => throw <| IO.userError s!"FAIL [batch rollback parse]: {rbRes.body}"
-    let rbRows ← parseRows "batch rb rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    let rbRows ← pool.query "SELECT id FROM nest_test ORDER BY id"
     if rbRows.size != 1 then
       throw <| IO.userError s!"FAIL [batch rb rows]: expected 1 row (id=14), got {rbRows.size}"
-    expectField "batch rb row 0" rbRows[0]! "id" (Lean.toJson (14 : Int))
+    expectCol "batch rb row 0" rbRows[0]! "id" (14 : Int32)
 
     -- Nested savepoint rollback: abortParentOnFailure = false (default) vs true
     let _ ← pool.execute "DELETE FROM nest_test"
@@ -900,11 +936,11 @@ public def main : IO Unit := do
     | .ok (.arr #[outerRes]) =>
       expectField "batch nested outer" outerRes "committed" (Lean.Json.bool true)
     | _ => throw <| IO.userError s!"FAIL [batch nested default parse]: {nestedDefRes.body}"
-    let nestedRows ← parseRows "batch nested default rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    let nestedRows ← pool.query "SELECT id FROM nest_test ORDER BY id"
     if nestedRows.size != 2 then
       throw <| IO.userError s!"FAIL [batch nested default rows]: expected 2 rows (20, 22), got {nestedRows.size}"
-    expectField "batch nested row 0" nestedRows[0]! "id" (Lean.toJson (20 : Int))
-    expectField "batch nested row 1" nestedRows[1]! "id" (Lean.toJson (22 : Int))
+    expectCol "batch nested row 0" nestedRows[0]! "id" (20 : Int32)
+    expectCol "batch nested row 1" nestedRows[1]! "id" (22 : Int32)
 
     let _ ← pool.execute "DELETE FROM nest_test"
     let nestedAbortPayload := "[
@@ -924,7 +960,7 @@ public def main : IO Unit := do
     | .ok (.arr #[outerRes]) =>
       expectField "batch nested abort outer" outerRes "committed" (Lean.Json.bool false)
     | _ => throw <| IO.userError s!"FAIL [batch nested abort parse]: {nestedAbortRes.body}"
-    let nestedAbortRows ← parseRows "batch nested abort rows" (← pool.query "SELECT id FROM nest_test ORDER BY id")
+    let nestedAbortRows ← pool.query "SELECT id FROM nest_test ORDER BY id"
     if nestedAbortRows.size != 0 then
       throw <| IO.userError s!"FAIL [batch nested abort rows]: expected 0 rows, got {nestedAbortRows.size}"
 
@@ -934,9 +970,9 @@ public def main : IO Unit := do
   AppFrame.Runner.SQLx.withPool urlA fun poolA =>
     AppFrame.Runner.SQLx.withPool urlB fun poolB => do
       let _ ← poolA.execute "CREATE TABLE only_in_a (id INT4)"
-      let regRows ← parseRows "isolated pools" (← poolB.query "SELECT to_regclass('only_in_a')::text AS tbl")
+      let regRows ← poolB.query "SELECT to_regclass('only_in_a')::text AS tbl"
       if regRows.size != 1 then
         throw <| IO.userError s!"FAIL [isolated pools]: expected 1 row, got {regRows.size}"
-      expectField "isolated pools" regRows[0]! "tbl" Lean.Json.null
+      expectCol "isolated pools" regRows[0]! "tbl" (none : Option String)
 
   IO.println "Runner tests passed."

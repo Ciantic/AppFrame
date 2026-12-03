@@ -1,11 +1,10 @@
-use std::fmt::Write as _;
 use std::future::Future;
+use std::str::FromStr;
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
-use lean_ffi::{LeanBorrowed, LeanExternalClass, LeanIOResult, LeanOwned, raw::lean_box};
-use serde::Deserialize;
-use serde_json::{Map, Value};
+use lean_ffi::{LeanBorrowed, LeanExternalClass, LeanIOResult, LeanOwned, raw};
+use serde_json::Value;
 use sqlx::postgres::types::PgInterval;
 use sqlx::postgres::{PgArguments, PgPoolOptions, PgRow, PgTypeInfo};
 use sqlx::types::Json;
@@ -54,18 +53,50 @@ where
         .map_err(|e| format!("SQLx task failed to return a result: {e}"))
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "t", content = "v", rename_all = "lowercase")]
 enum SqlParam {
     Null,
     Bool(bool),
+    Int16(i16),
     Int32(i32),
     Int64(i64),
+    Float32(f32),
     Float64(f64),
     Text(String),
+    Bytea(Vec<u8>),
     Uuid(String),
     Timestamptz(String),
-    Jsonb(Value),
+    Timestamp(String),
+    Date(String),
+    Time(String),
+    Decimal(String),
+    Json(String),
+    Jsonb(String),
+}
+
+enum RustSqlValue {
+    Null,
+    Bool(bool),
+    Int16(i16),
+    Int32(i32),
+    Int64(i64),
+    Float32(f32),
+    Float64(f64),
+    Text(String),
+    Bytea(Vec<u8>),
+    Uuid(String),
+    Timestamptz(String),
+    Timestamp(String),
+    Date(String),
+    Time(String),
+    Decimal(String),
+    Interval {
+        microseconds: i64,
+        months: i32,
+        days: i32,
+    },
+    Json(String),
+    Jsonb(String),
+    Array(Vec<RustSqlValue>),
 }
 
 struct UntypedNull;
@@ -85,9 +116,58 @@ impl<'q> Encode<'q, Postgres> for UntypedNull {
     }
 }
 
-fn parse_params(params_json: &str) -> Result<Vec<SqlParam>, String> {
-    serde_json::from_str(params_json)
-        .map_err(|e| format!("Failed to parse SQL parameters JSON: {e}"))
+fn decode_param(item: LeanBorrowed<'_>) -> Result<SqlParam, String> {
+    let tag = item.obj_tag();
+    unsafe {
+        match tag {
+            0 => Ok(SqlParam::Null),
+            1 => Ok(SqlParam::Bool(item.ctor_get_u8(0) != 0)),
+            2 => Ok(SqlParam::Int16(item.ctor_get_u16(0) as i16)),
+            3 => Ok(SqlParam::Int32(item.ctor_get_u32(0) as i32)),
+            4 => Ok(SqlParam::Int64(item.ctor_get_u64(0) as i64)),
+            5 => Ok(SqlParam::Float32(item.ctor_get_f32(0))),
+            6 => Ok(SqlParam::Float64(item.ctor_get_f64(0))),
+            7 => Ok(SqlParam::Text(item.ctor_get(0).as_str().to_owned())),
+            8 => Ok(SqlParam::Bytea(item.ctor_get(0).as_byte_slice().to_vec())),
+            9 => Ok(SqlParam::Uuid(item.ctor_get(0).as_str().to_owned())),
+            10 => Ok(SqlParam::Timestamptz(item.ctor_get(0).as_str().to_owned())),
+            11 => Ok(SqlParam::Timestamp(item.ctor_get(0).as_str().to_owned())),
+            12 => Ok(SqlParam::Date(item.ctor_get(0).as_str().to_owned())),
+            13 => Ok(SqlParam::Time(item.ctor_get(0).as_str().to_owned())),
+            14 => Ok(SqlParam::Decimal(item.ctor_get(0).as_str().to_owned())),
+            15 => Ok(SqlParam::Json(item.ctor_get(0).as_str().to_owned())),
+            16 => Ok(SqlParam::Jsonb(item.ctor_get(0).as_str().to_owned())),
+            _ => Err(format!("Unknown FfiParam tag: {tag}")),
+        }
+    }
+}
+
+fn decode_params(params: LeanBorrowed<'_>) -> Result<Vec<SqlParam>, String> {
+    let arr = params.as_array();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr.iter() {
+        out.push(decode_param(item)?);
+    }
+    Ok(out)
+}
+
+fn parse_naive_datetime(s: &str) -> Result<NaiveDateTime, String> {
+    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f"))
+        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
+        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S"))
+        .map_err(|e| format!("Invalid timestamp parameter '{s}': {e}"))
+}
+
+fn parse_naive_date(s: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .map_err(|e| format!("Invalid date parameter '{s}': {e}"))
+}
+
+fn parse_naive_time(s: &str) -> Result<NaiveTime, String> {
+    NaiveTime::parse_from_str(s, "%H:%M:%S%.f")
+        .or_else(|_| NaiveTime::parse_from_str(s, "%H:%M:%S"))
+        .map_err(|e| format!("Invalid time parameter '{s}': {e}"))
 }
 
 fn bind_params<'q>(
@@ -98,10 +178,13 @@ fn bind_params<'q>(
         query = match param {
             SqlParam::Null => query.bind(UntypedNull),
             SqlParam::Bool(b) => query.bind(b),
+            SqlParam::Int16(n) => query.bind(n),
             SqlParam::Int32(n) => query.bind(n),
             SqlParam::Int64(n) => query.bind(n),
+            SqlParam::Float32(f) => query.bind(f),
             SqlParam::Float64(f) => query.bind(f),
             SqlParam::Text(s) => query.bind(s),
+            SqlParam::Bytea(bs) => query.bind(bs),
             SqlParam::Uuid(s) => {
                 let u = sqlx::types::Uuid::parse_str(&s)
                     .map_err(|e| format!("Invalid UUID parameter '{s}': {e}"))?;
@@ -113,7 +196,19 @@ fn bind_params<'q>(
                     .with_timezone(&Utc);
                 query.bind(dt)
             }
-            SqlParam::Jsonb(v) => query.bind(Json(v)),
+            SqlParam::Timestamp(s) => query.bind(parse_naive_datetime(&s)?),
+            SqlParam::Date(s) => query.bind(parse_naive_date(&s)?),
+            SqlParam::Time(s) => query.bind(parse_naive_time(&s)?),
+            SqlParam::Decimal(s) => {
+                let d = sqlx::types::Decimal::from_str(&s)
+                    .map_err(|e| format!("Invalid decimal parameter '{s}': {e}"))?;
+                query.bind(d)
+            }
+            SqlParam::Json(s) | SqlParam::Jsonb(s) => {
+                let v: Value = serde_json::from_str(&s)
+                    .map_err(|e| format!("Invalid JSON parameter '{s}': {e}"))?;
+                query.bind(Json(v))
+            }
         };
     }
     Ok(query)
@@ -123,7 +218,7 @@ async fn run_query<'e, E>(
     executor: E,
     sql: &str,
     params: Vec<SqlParam>,
-) -> Result<String, String>
+) -> Result<Vec<Vec<(String, RustSqlValue)>>, String>
 where
     E: Executor<'e, Database = Postgres>,
 {
@@ -133,13 +228,11 @@ where
         .await
         .map_err(|e| format!("PostgreSQL query failed: {e}"))?;
 
-    let mut json_rows = Vec::with_capacity(rows.len());
+    let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
-        json_rows.push(Value::Object(row_to_json(row)?));
+        out.push(row_to_values(row)?);
     }
-
-    serde_json::to_string(&json_rows)
-        .map_err(|e| format!("Failed to serialize query rows to JSON: {e}"))
+    Ok(out)
 }
 
 async fn run_execute<'e, E>(
@@ -158,6 +251,69 @@ where
     Ok(res.rows_affected())
 }
 
+fn rust_value_to_lean(val: RustSqlValue) -> LeanOwned {
+    match val {
+        RustSqlValue::Null => LeanOwned::from_box(0),
+        RustSqlValue::Bool(b) => LeanOwned::from_scalar_ctor(1, 1, |obj| unsafe {
+            raw::lean_ffi_ctor_set_uint8(obj, 0, if b { 1 } else { 0 });
+        }),
+        RustSqlValue::Int16(n) => LeanOwned::from_scalar_ctor(2, 2, |obj| unsafe {
+            raw::lean_ffi_ctor_set_uint16(obj, 0, n as u16);
+        }),
+        RustSqlValue::Int32(n) => LeanOwned::from_scalar_ctor(3, 4, |obj| unsafe {
+            raw::lean_ffi_ctor_set_uint32(obj, 0, n as u32);
+        }),
+        RustSqlValue::Int64(n) => LeanOwned::from_scalar_ctor(4, 8, |obj| unsafe {
+            raw::lean_ffi_ctor_set_uint64(obj, 0, n as u64);
+        }),
+        RustSqlValue::Float32(f) => LeanOwned::from_scalar_ctor(5, 4, |obj| unsafe {
+            raw::lean_ffi_ctor_set_float32(obj, 0, f);
+        }),
+        RustSqlValue::Float64(f) => LeanOwned::from_scalar_ctor(6, 8, |obj| unsafe {
+            raw::lean_ffi_ctor_set_float(obj, 0, f);
+        }),
+        RustSqlValue::Text(s) => LeanOwned::from_ctor(7, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Bytea(bs) => LeanOwned::from_ctor(8, vec![LeanOwned::from_bytes(&bs)]),
+        RustSqlValue::Uuid(s) => LeanOwned::from_ctor(9, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Timestamptz(s) => LeanOwned::from_ctor(10, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Timestamp(s) => LeanOwned::from_ctor(11, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Date(s) => LeanOwned::from_ctor(12, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Time(s) => LeanOwned::from_ctor(13, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Decimal(s) => LeanOwned::from_ctor(14, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Interval {
+            microseconds,
+            months,
+            days,
+        } => LeanOwned::from_scalar_ctor(15, 16, |obj| unsafe {
+            raw::lean_ffi_ctor_set_uint64(obj, 0, microseconds as u64);
+            raw::lean_ffi_ctor_set_uint32(obj, 8, months as u32);
+            raw::lean_ffi_ctor_set_uint32(obj, 12, days as u32);
+        }),
+        RustSqlValue::Json(s) => LeanOwned::from_ctor(16, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Jsonb(s) => LeanOwned::from_ctor(17, vec![LeanOwned::from_str(&s)]),
+        RustSqlValue::Array(items) => {
+            let lean_items = items.into_iter().map(rust_value_to_lean).collect();
+            LeanOwned::from_ctor(18, vec![LeanOwned::from_array(lean_items)])
+        }
+    }
+}
+
+fn rust_rows_to_lean(rows: Vec<Vec<(String, RustSqlValue)>>) -> LeanOwned {
+    let lean_rows = rows
+        .into_iter()
+        .map(|cols| {
+            let lean_cols = cols
+                .into_iter()
+                .map(|(name, val)| {
+                    LeanOwned::from_ctor(0, vec![LeanOwned::from_str(&name), rust_value_to_lean(val)])
+                })
+                .collect();
+            LeanOwned::from_array(lean_cols)
+        })
+        .collect();
+    LeanOwned::from_array(lean_rows)
+}
+
 struct TxHandle {
     sender: tokio_mpsc::UnboundedSender<TxCommand>,
 }
@@ -166,7 +322,7 @@ enum TxCommand {
     Query {
         sql: String,
         params: Vec<SqlParam>,
-        reply: oneshot::Sender<Result<String, String>>,
+        reply: oneshot::Sender<Result<Vec<Vec<(String, RustSqlValue)>>, String>>,
     },
     Execute {
         sql: String,
@@ -252,27 +408,27 @@ pub extern "C" fn sqlx_pg_connect(
 pub extern "C" fn sqlx_pg_pool_close(pool: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
     let pool = unsafe { pool.external_data::<PgPool>() }.clone();
     match block_on_sqlx(async move { pool.close().await }) {
-        Ok(()) => LeanIOResult::ok(unsafe { LeanOwned::from_raw(lean_box(0)) }),
+        Ok(()) => LeanIOResult::ok(LeanOwned::from_box(0)),
         Err(msg) => LeanIOResult::error_string(&msg),
     }
 }
 
-/// Execute a parameterized PostgreSQL query against a pool and return rows as JSON.
+/// Execute a parameterized PostgreSQL query against a pool and return typed rows.
 #[unsafe(no_mangle)]
 pub extern "C" fn sqlx_pg_query(
     pool: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
-    params_json: LeanBorrowed<'_>,
+    params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
     let pool = unsafe { pool.external_data::<PgPool>() }.clone();
     let sql_str = sql.as_str().to_owned();
-    let params = match parse_params(params_json.as_str()) {
+    let params = match decode_params(params) {
         Ok(p) => p,
         Err(msg) => return LeanIOResult::error_string(&msg),
     };
 
     match block_on_sqlx(async move { run_query(&pool, &sql_str, params).await }) {
-        Ok(Ok(json)) => LeanIOResult::ok(LeanOwned::from_str(&json)),
+        Ok(Ok(rows)) => LeanIOResult::ok(rust_rows_to_lean(rows)),
         Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
     }
 }
@@ -282,11 +438,11 @@ pub extern "C" fn sqlx_pg_query(
 pub extern "C" fn sqlx_pg_execute(
     pool: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
-    params_json: LeanBorrowed<'_>,
+    params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
     let pool = unsafe { pool.external_data::<PgPool>() }.clone();
     let sql_str = sql.as_str().to_owned();
-    let params = match parse_params(params_json.as_str()) {
+    let params = match decode_params(params) {
         Ok(p) => p,
         Err(msg) => return LeanIOResult::error_string(&msg),
     };
@@ -327,11 +483,11 @@ pub extern "C" fn sqlx_pg_tx_begin(pool: LeanBorrowed<'_>) -> LeanIOResult<LeanO
 pub extern "C" fn sqlx_pg_tx_query(
     tx: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
-    params_json: LeanBorrowed<'_>,
+    params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
     let sender = unsafe { tx.external_data::<TxHandle>() }.sender.clone();
     let sql_str = sql.as_str().to_owned();
-    let params = match parse_params(params_json.as_str()) {
+    let params = match decode_params(params) {
         Ok(p) => p,
         Err(msg) => return LeanIOResult::error_string(&msg),
     };
@@ -351,7 +507,7 @@ pub extern "C" fn sqlx_pg_tx_query(
     });
 
     match res {
-        Ok(Ok(json)) => LeanIOResult::ok(LeanOwned::from_str(&json)),
+        Ok(Ok(rows)) => LeanIOResult::ok(rust_rows_to_lean(rows)),
         Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
     }
 }
@@ -361,11 +517,11 @@ pub extern "C" fn sqlx_pg_tx_query(
 pub extern "C" fn sqlx_pg_tx_execute(
     tx: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
-    params_json: LeanBorrowed<'_>,
+    params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
     let sender = unsafe { tx.external_data::<TxHandle>() }.sender.clone();
     let sql_str = sql.as_str().to_owned();
-    let params = match parse_params(params_json.as_str()) {
+    let params = match decode_params(params) {
         Ok(p) => p,
         Err(msg) => return LeanIOResult::error_string(&msg),
     };
@@ -405,7 +561,7 @@ pub extern "C" fn sqlx_pg_tx_commit(tx: LeanBorrowed<'_>) -> LeanIOResult<LeanOw
     });
 
     match res {
-        Ok(Ok(())) => LeanIOResult::ok(unsafe { LeanOwned::from_raw(lean_box(0)) }),
+        Ok(Ok(())) => LeanIOResult::ok(LeanOwned::from_box(0)),
         Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
     }
 }
@@ -425,13 +581,13 @@ pub extern "C" fn sqlx_pg_tx_rollback(tx: LeanBorrowed<'_>) -> LeanIOResult<Lean
     });
 
     match res {
-        Ok(Ok(())) => LeanIOResult::ok(unsafe { LeanOwned::from_raw(lean_box(0)) }),
+        Ok(Ok(())) => LeanIOResult::ok(LeanOwned::from_box(0)),
         Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
     }
 }
 
-fn row_to_json(row: &PgRow) -> Result<Map<String, Value>, String> {
-    let mut map = Map::with_capacity(row.len());
+fn row_to_values(row: &PgRow) -> Result<Vec<(String, RustSqlValue)>, String> {
+    let mut cols = Vec::with_capacity(row.len());
 
     for (idx, col) in row.columns().iter().enumerate() {
         let col_name = col.name();
@@ -440,16 +596,16 @@ fn row_to_json(row: &PgRow) -> Result<Map<String, Value>, String> {
             .map_err(|e| format!("Column '{col_name}' raw decode error: {e}"))?;
 
         let val = if raw.is_null() {
-            Value::Null
+            RustSqlValue::Null
         } else {
             let type_name = col.type_info().name();
             decode_column(row, idx, col_name, type_name)?
         };
 
-        map.insert(col_name.to_owned(), val);
+        cols.push((col_name.to_owned(), val));
     }
 
-    Ok(map)
+    Ok(cols)
 }
 
 fn decode_column(
@@ -457,104 +613,96 @@ fn decode_column(
     idx: usize,
     col_name: &str,
     type_name: &str,
-) -> Result<Value, String> {
+) -> Result<RustSqlValue, String> {
     let map_err =
         |e: sqlx::Error| format!("Failed to decode column '{col_name}' (type {type_name}): {e}");
 
     match type_name {
-        "BOOL" => Ok(Value::Bool(row.try_get::<bool, _>(idx).map_err(map_err)?)),
-        "INT2" => Ok(Value::from(row.try_get::<i16, _>(idx).map_err(map_err)?)),
-        "INT4" => Ok(Value::from(row.try_get::<i32, _>(idx).map_err(map_err)?)),
-        "INT8" => Ok(Value::from(row.try_get::<i64, _>(idx).map_err(map_err)?)),
-        "FLOAT4" => {
-            let v = row.try_get::<f32, _>(idx).map_err(map_err)?;
-            serde_json::Number::from_f64(f64::from(v))
-                .map(Value::Number)
-                .ok_or_else(|| format!("Non-finite float4 value in column '{col_name}'"))
-        }
-        "FLOAT8" => {
-            let v = row.try_get::<f64, _>(idx).map_err(map_err)?;
-            serde_json::Number::from_f64(v)
-                .map(Value::Number)
-                .ok_or_else(|| format!("Non-finite float8 value in column '{col_name}'"))
-        }
+        "BOOL" => Ok(RustSqlValue::Bool(row.try_get::<bool, _>(idx).map_err(map_err)?)),
+        "INT2" => Ok(RustSqlValue::Int16(row.try_get::<i16, _>(idx).map_err(map_err)?)),
+        "INT4" => Ok(RustSqlValue::Int32(row.try_get::<i32, _>(idx).map_err(map_err)?)),
+        "INT8" => Ok(RustSqlValue::Int64(row.try_get::<i64, _>(idx).map_err(map_err)?)),
+        "FLOAT4" => Ok(RustSqlValue::Float32(row.try_get::<f32, _>(idx).map_err(map_err)?)),
+        "FLOAT8" => Ok(RustSqlValue::Float64(row.try_get::<f64, _>(idx).map_err(map_err)?)),
         "NUMERIC" => {
             let d = row
                 .try_get::<sqlx::types::Decimal, _>(idx)
                 .map_err(map_err)?;
-            Ok(Value::String(d.to_string()))
+            Ok(RustSqlValue::Decimal(d.to_string()))
         }
-        "JSON" | "JSONB" => row.try_get::<Value, _>(idx).map_err(map_err),
+        "JSON" => {
+            let v = row.try_get::<Value, _>(idx).map_err(map_err)?;
+            Ok(RustSqlValue::Json(v.to_string()))
+        }
+        "JSONB" => {
+            let v = row.try_get::<Value, _>(idx).map_err(map_err)?;
+            Ok(RustSqlValue::Jsonb(v.to_string()))
+        }
         "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CHAR" | "CITEXT" | "UNKNOWN" => {
-            Ok(Value::String(row.try_get::<String, _>(idx).map_err(map_err)?))
+            Ok(RustSqlValue::Text(row.try_get::<String, _>(idx).map_err(map_err)?))
         }
         "UUID" => {
             let u = row.try_get::<sqlx::types::Uuid, _>(idx).map_err(map_err)?;
-            Ok(Value::String(u.to_string()))
+            Ok(RustSqlValue::Uuid(u.to_string()))
         }
         "TIMESTAMPTZ" => {
             let dt = row
                 .try_get::<DateTime<Utc>, _>(idx)
                 .map_err(map_err)?;
-            Ok(Value::String(dt.to_rfc3339()))
+            Ok(RustSqlValue::Timestamptz(dt.to_rfc3339()))
         }
         "TIMESTAMP" => {
             let dt = row.try_get::<NaiveDateTime, _>(idx).map_err(map_err)?;
-            Ok(Value::String(dt.to_string()))
+            Ok(RustSqlValue::Timestamp(dt.format("%Y-%m-%dT%H:%M:%S%.9f").to_string()))
         }
         "DATE" => {
             let d = row.try_get::<NaiveDate, _>(idx).map_err(map_err)?;
-            Ok(Value::String(d.to_string()))
+            Ok(RustSqlValue::Date(d.format("%Y-%m-%d").to_string()))
         }
         "TIME" => {
             let t = row.try_get::<NaiveTime, _>(idx).map_err(map_err)?;
-            Ok(Value::String(t.to_string()))
+            Ok(RustSqlValue::Time(t.format("%H:%M:%S%.9f").to_string()))
         }
         "INTERVAL" => {
             let iv = row.try_get::<PgInterval, _>(idx).map_err(map_err)?;
-            Ok(serde_json::json!({
-                "months": iv.months,
-                "days": iv.days,
-                "microseconds": iv.microseconds,
-            }))
+            Ok(RustSqlValue::Interval {
+                microseconds: iv.microseconds,
+                months: iv.months,
+                days: iv.days,
+            })
         }
         "BYTEA" => {
             let bytes = row.try_get::<Vec<u8>, _>(idx).map_err(map_err)?;
-            let mut hex = String::with_capacity(2 + bytes.len() * 2);
-            hex.push_str("\\x");
-            for b in bytes {
-                let _ = write!(&mut hex, "{b:02x}");
-            }
-            Ok(Value::String(hex))
+            Ok(RustSqlValue::Bytea(bytes))
         }
         "TEXT[]" | "VARCHAR[]" => {
             let arr = row.try_get::<Vec<String>, _>(idx).map_err(map_err)?;
-            Ok(Value::Array(arr.into_iter().map(Value::String).collect()))
+            Ok(RustSqlValue::Array(arr.into_iter().map(RustSqlValue::Text).collect()))
         }
         "INT4[]" => {
             let arr = row.try_get::<Vec<i32>, _>(idx).map_err(map_err)?;
-            Ok(Value::Array(arr.into_iter().map(Value::from).collect()))
+            Ok(RustSqlValue::Array(arr.into_iter().map(RustSqlValue::Int32).collect()))
         }
         "INT8[]" => {
             let arr = row.try_get::<Vec<i64>, _>(idx).map_err(map_err)?;
-            Ok(Value::Array(arr.into_iter().map(Value::from).collect()))
+            Ok(RustSqlValue::Array(arr.into_iter().map(RustSqlValue::Int64).collect()))
         }
         "BOOL[]" => {
             let arr = row.try_get::<Vec<bool>, _>(idx).map_err(map_err)?;
-            Ok(Value::Array(arr.into_iter().map(Value::Bool).collect()))
+            Ok(RustSqlValue::Array(arr.into_iter().map(RustSqlValue::Bool).collect()))
         }
         "UUID[]" => {
             let arr = row
                 .try_get::<Vec<sqlx::types::Uuid>, _>(idx)
                 .map_err(map_err)?;
-            Ok(Value::Array(
+            Ok(RustSqlValue::Array(
                 arr.into_iter()
-                    .map(|u| Value::String(u.to_string()))
+                    .map(|u| RustSqlValue::Uuid(u.to_string()))
                     .collect(),
             ))
         }
         _ => match row.try_get::<String, _>(idx) {
-            Ok(s) => Ok(Value::String(s)),
+            Ok(s) => Ok(RustSqlValue::Text(s)),
             Err(e) => Err(format!(
                 "Unsupported PostgreSQL type '{type_name}' for column '{col_name}': {e}"
             )),

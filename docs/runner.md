@@ -34,7 +34,9 @@ private structure AppState where
 
 ## PostgreSQL Pools and Nestable Transactions (`AppFrame.Runner.SQLx`)
 
-[AppFrame/Runner/SQLx.lean](../AppFrame/Runner/SQLx.lean) provides `SQLx.connect` and `SQLx.withPool` (which guarantees `pool.close` in a `finally` block), parameterized `query` / `execute` with typed `SqlParam` bindings (`.null`, `.bool`, `.int32`, `.int64`, `.float64`, `.text`, `.uuid`, `.timestamptz`, `.jsonb`), and JSON row decoding.
+[AppFrame/Runner/SQLx.lean](../AppFrame/Runner/SQLx.lean) provides `SQLx.connect` and `SQLx.withPool` (which guarantees `pool.close` in a `finally` block), parameterized `query` / `execute` taking `Array AppFrame.Postgres.SqlParam`, and typed `Array AppFrame.Postgres.SqlRow` results.
+
+Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Postgres.ToSqlParam` (`toSqlParam`) and decoded from rows using `AppFrame.Postgres.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Primitive` generates both instances automatically.
 
 Rather than exposing raw `commit` and `rollback` methods that callers could forget on an error path, `SQLx.TxNestable` hides transaction lifecycle behind `tx.withTx`:
 

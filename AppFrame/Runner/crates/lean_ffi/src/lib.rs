@@ -46,6 +46,22 @@ pub mod raw {
         pub fn lean_ffi_ctor_get(o: LeanObjPtr, i: u32) -> LeanObjPtr;
         pub fn lean_ffi_mk_empty_array_with_capacity(capacity: usize) -> LeanObjPtr;
         pub fn lean_ffi_array_push(a: LeanObjPtr, v: LeanObjPtr) -> LeanObjPtr;
+        pub fn lean_ffi_obj_tag(o: LeanObjPtr) -> u32;
+        pub fn lean_ffi_ctor_get_uint8(o: LeanObjPtr, offset: u32) -> u8;
+        pub fn lean_ffi_ctor_get_uint16(o: LeanObjPtr, offset: u32) -> u16;
+        pub fn lean_ffi_ctor_get_uint32(o: LeanObjPtr, offset: u32) -> u32;
+        pub fn lean_ffi_ctor_get_uint64(o: LeanObjPtr, offset: u32) -> u64;
+        pub fn lean_ffi_ctor_get_float(o: LeanObjPtr, offset: u32) -> f64;
+        pub fn lean_ffi_ctor_get_float32(o: LeanObjPtr, offset: u32) -> f32;
+        pub fn lean_ffi_ctor_set_uint8(o: LeanObjPtr, offset: u32, v: u8);
+        pub fn lean_ffi_ctor_set_uint16(o: LeanObjPtr, offset: u32, v: u16);
+        pub fn lean_ffi_ctor_set_uint32(o: LeanObjPtr, offset: u32, v: u32);
+        pub fn lean_ffi_ctor_set_uint64(o: LeanObjPtr, offset: u32, v: u64);
+        pub fn lean_ffi_ctor_set_float(o: LeanObjPtr, offset: u32, v: f64);
+        pub fn lean_ffi_ctor_set_float32(o: LeanObjPtr, offset: u32, v: f32);
+        pub fn lean_ffi_sarray_cptr(a: LeanObjPtr) -> *const u8;
+        pub fn lean_ffi_sarray_size(a: LeanObjPtr) -> usize;
+        pub fn lean_ffi_mk_byte_array(data: *const u8, len: usize) -> LeanObjPtr;
     }
 
     #[inline]
@@ -129,6 +145,75 @@ impl<'a> LeanBorrowed<'a> {
         unsafe { LeanBorrowed::from_raw(raw::lean_ffi_ctor_get(self.ptr, i)) }
     }
 
+    /// Return the constructor tag of a Lean object (works for both boxed and scalar objects).
+    pub fn obj_tag(&self) -> u32 {
+        unsafe { raw::lean_ffi_obj_tag(self.ptr) }
+    }
+
+    /// Read a `u8` scalar field at byte `offset` from the start of constructor payload.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor with scalar bytes at `offset`.
+    pub unsafe fn ctor_get_u8(&self, offset: u32) -> u8 {
+        unsafe { raw::lean_ffi_ctor_get_uint8(self.ptr, offset) }
+    }
+
+    /// Read a `u16` scalar field at byte `offset`.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor with scalar bytes at `offset`.
+    pub unsafe fn ctor_get_u16(&self, offset: u32) -> u16 {
+        unsafe { raw::lean_ffi_ctor_get_uint16(self.ptr, offset) }
+    }
+
+    /// Read a `u32` scalar field at byte `offset`.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor with scalar bytes at `offset`.
+    pub unsafe fn ctor_get_u32(&self, offset: u32) -> u32 {
+        unsafe { raw::lean_ffi_ctor_get_uint32(self.ptr, offset) }
+    }
+
+    /// Read a `u64` scalar field at byte `offset`.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor with scalar bytes at `offset`.
+    pub unsafe fn ctor_get_u64(&self, offset: u32) -> u64 {
+        unsafe { raw::lean_ffi_ctor_get_uint64(self.ptr, offset) }
+    }
+
+    /// Read an `f64` scalar field at byte `offset`.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor with scalar bytes at `offset`.
+    pub unsafe fn ctor_get_f64(&self, offset: u32) -> f64 {
+        unsafe { raw::lean_ffi_ctor_get_float(self.ptr, offset) }
+    }
+
+    /// Read an `f32` scalar field at byte `offset`.
+    ///
+    /// # Safety
+    /// `self` must be a valid constructor with scalar bytes at `offset`.
+    pub unsafe fn ctor_get_f32(&self, offset: u32) -> f32 {
+        unsafe { raw::lean_ffi_ctor_get_float32(self.ptr, offset) }
+    }
+
+    /// View a Lean `ByteArray` (`sarray` of `u8`) as a byte slice.
+    ///
+    /// # Safety
+    /// `self` must be a valid Lean `ByteArray`.
+    pub unsafe fn as_byte_slice(&self) -> &'a [u8] {
+        unsafe {
+            let len = raw::lean_ffi_sarray_size(self.ptr);
+            if len == 0 {
+                &[]
+            } else {
+                let ptr = raw::lean_ffi_sarray_cptr(self.ptr);
+                std::slice::from_raw_parts(ptr, len)
+            }
+        }
+    }
+
     /// Access the data pointer stored inside a Lean external object.
     ///
     /// # Safety
@@ -188,6 +273,29 @@ impl LeanOwned {
                 arr = raw::lean_ffi_array_push(arr, item.into_raw());
             }
             Self::from_raw(arr)
+        }
+    }
+
+    /// Create a boxed scalar Lean value (e.g. nullary constructor tag).
+    pub fn from_box(n: usize) -> Self {
+        unsafe { Self::from_raw(raw::lean_box(n)) }
+    }
+
+    /// Create a Lean `ByteArray` from a Rust byte slice.
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        unsafe { Self::from_raw(raw::lean_ffi_mk_byte_array(bytes.as_ptr(), bytes.len())) }
+    }
+
+    /// Allocate a Lean constructor with `num_objs = 0` and `scalar_sz` scalar bytes,
+    /// populated by `fill`.
+    pub fn from_scalar_ctor<F>(tag: u32, scalar_sz: u32, fill: F) -> Self
+    where
+        F: FnOnce(LeanObjPtr),
+    {
+        unsafe {
+            let obj = raw::lean_ffi_alloc_ctor(tag, 0, scalar_sz);
+            fill(obj);
+            Self::from_raw(obj)
         }
     }
 

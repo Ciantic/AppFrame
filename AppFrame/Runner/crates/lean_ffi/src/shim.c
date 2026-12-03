@@ -1,6 +1,7 @@
 #include <lean/lean.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 lean_obj_res lean_ffi_box(size_t n) {
     return lean_box(n);
@@ -99,4 +100,72 @@ lean_obj_res lean_ffi_mk_empty_array_with_capacity(size_t capacity) {
 
 lean_obj_res lean_ffi_array_push(lean_obj_arg a, lean_obj_arg v) {
     return lean_array_push(a, v);
+}
+
+unsigned lean_ffi_obj_tag(b_lean_obj_arg o) {
+    return lean_obj_tag(o);
+}
+
+uint8_t lean_ffi_ctor_get_uint8(b_lean_obj_arg o, unsigned offset) {
+    return lean_ctor_get_uint8(o, offset);
+}
+
+uint16_t lean_ffi_ctor_get_uint16(b_lean_obj_arg o, unsigned offset) {
+    return lean_ctor_get_uint16(o, offset);
+}
+
+uint32_t lean_ffi_ctor_get_uint32(b_lean_obj_arg o, unsigned offset) {
+    return lean_ctor_get_uint32(o, offset);
+}
+
+uint64_t lean_ffi_ctor_get_uint64(b_lean_obj_arg o, unsigned offset) {
+    return lean_ctor_get_uint64(o, offset);
+}
+
+double lean_ffi_ctor_get_float(b_lean_obj_arg o, unsigned offset) {
+    return lean_ctor_get_float(o, offset);
+}
+
+float lean_ffi_ctor_get_float32(b_lean_obj_arg o, unsigned offset) {
+    return lean_ctor_get_float32(o, offset);
+}
+
+void lean_ffi_ctor_set_uint8(b_lean_obj_arg o, unsigned offset, uint8_t v) {
+    lean_ctor_set_uint8(o, offset, v);
+}
+
+void lean_ffi_ctor_set_uint16(b_lean_obj_arg o, unsigned offset, uint16_t v) {
+    lean_ctor_set_uint16(o, offset, v);
+}
+
+void lean_ffi_ctor_set_uint32(b_lean_obj_arg o, unsigned offset, uint32_t v) {
+    lean_ctor_set_uint32(o, offset, v);
+}
+
+void lean_ffi_ctor_set_uint64(b_lean_obj_arg o, unsigned offset, uint64_t v) {
+    lean_ctor_set_uint64(o, offset, v);
+}
+
+void lean_ffi_ctor_set_float(b_lean_obj_arg o, unsigned offset, double v) {
+    lean_ctor_set_float(o, offset, v);
+}
+
+void lean_ffi_ctor_set_float32(b_lean_obj_arg o, unsigned offset, float v) {
+    lean_ctor_set_float32(o, offset, v);
+}
+
+const uint8_t *lean_ffi_sarray_cptr(b_lean_obj_arg a) {
+    return lean_sarray_cptr(a);
+}
+
+size_t lean_ffi_sarray_size(b_lean_obj_arg a) {
+    return lean_sarray_size(a);
+}
+
+lean_obj_res lean_ffi_mk_byte_array(const uint8_t *data, size_t len) {
+    lean_obj_res arr = lean_alloc_sarray(1, len, len);
+    if (len > 0 && data != NULL) {
+        memcpy(lean_sarray_cptr(arr), data, len);
+    }
+    return arr;
 }

@@ -24,29 +24,28 @@ def health : String :=
 
 -- Demonstrating direct dependency injection from AppState
 @[http_route text get "/example-query-pool"]
-def exampleQueryViaPool (pool : SQLx.Pool) : IO String :=
-  pool.query
+def exampleQueryViaPool (pool : SQLx.Pool) : IO String := do
+  let rows ← pool.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #[.text "Hello from HTTP + SQLx.Pool!"]
+    #[Postgres.toSqlParam "Hello from HTTP + SQLx.Pool!"]
+  return Lean.toJson rows |>.compress
 
 -- Demonstrating derived dependency injection (SQLx.TxNestable is derived from Pool)
 @[http_route text get "/example-query-tx"]
-def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String :=
-  tx.query
+def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String := do
+  let rows ← tx.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #[.text "Hello from HTTP + SQLx.TxNestable!"]
+    #[Postgres.toSqlParam "Hello from HTTP + SQLx.TxNestable!"]
+  return Lean.toJson rows |>.compress
 
 -- Dependency injection and request parameter
 @[http_route get "/db-info"]
 def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
-  let raw ← pool.query "SELECT current_schema()::text AS schema"
+  let rows ← pool.query "SELECT current_schema()::text AS schema"
   let schema :=
-    match Lean.Json.parse raw with
-    | .ok (.arr rows) =>
-      match rows[0]? with
-      | some row => row.getObjValAs? String "schema" |>.toOption |>.getD "unknown"
-      | none => "unknown"
-    | _ => "unknown"
+    match rows[0]? with
+    | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "unknown"
+    | none => "unknown"
   pure {
     greeting := "Hello from HTTP + SQLx!"
     schema

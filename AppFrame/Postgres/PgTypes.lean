@@ -1,6 +1,8 @@
 module
 
 public import AppFrame.Postgres.PgType
+public import AppFrame.Postgres.SqlParam
+public import AppFrame.Postgres.SqlValue
 public import AppFrame.Postgres.PgTypes.Int2
 public import AppFrame.Postgres.PgTypes.Int4
 public import AppFrame.Postgres.PgTypes.Int8
@@ -74,5 +76,131 @@ public instance : PgType Polygon where pgType := .polygon
 public instance : PgType Circle where pgType := .circle
 public instance : PgType PgLsn where pgType := .pgLsn
 public instance : PgType PgSnapshot where pgType := .pgSnapshot
+
+-- ToSqlParam instances
+
+public instance : ToSqlParam Int2 where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Int4 where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Int8 where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Float4 where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Float8 where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Money where toSqlParam v := .text v.value
+public instance : ToSqlParam Decimal where toSqlParam v := .decimal v.value
+public instance : ToSqlParam Text where toSqlParam v := .text v.value
+public instance : ToSqlParam Bytea where toSqlParam v := .bytea v.value
+public instance : ToSqlParam Timestamp where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Timestamptz where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Date where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Time where toSqlParam v := toSqlParam v.value
+public instance : ToSqlParam Timetz where toSqlParam v := .text v.value
+public instance : ToSqlParam Interval where toSqlParam v := .text v.value
+public instance : ToSqlParam Boolean where toSqlParam v := .bool v.value
+public instance : ToSqlParam Uuid where toSqlParam v := .uuid v.value
+public instance : ToSqlParam Jsonb where toSqlParam v := .jsonb v.value
+public instance : ToSqlParam Json where toSqlParam v := .json v.value
+public instance : ToSqlParam Inet where toSqlParam v := .text v.value
+public instance : ToSqlParam Cidr where toSqlParam v := .text v.value
+public instance : ToSqlParam Macaddr where toSqlParam v := .text v.value
+public instance : ToSqlParam Macaddr8 where toSqlParam v := .text v.value
+public instance : ToSqlParam Tsvector where toSqlParam v := .text v.value
+public instance : ToSqlParam Tsquery where toSqlParam v := .text v.value
+public instance : ToSqlParam Xml where toSqlParam v := .text v.value
+public instance : ToSqlParam Point where toSqlParam v := .text v.value
+public instance : ToSqlParam Line where toSqlParam v := .text v.value
+public instance : ToSqlParam Lseg where toSqlParam v := .text v.value
+public instance : ToSqlParam Box where toSqlParam v := .text v.value
+public instance : ToSqlParam Path where toSqlParam v := .text v.value
+public instance : ToSqlParam Polygon where toSqlParam v := .text v.value
+public instance : ToSqlParam Circle where toSqlParam v := .text v.value
+public instance : ToSqlParam PgLsn where toSqlParam v := .text v.value
+public instance : ToSqlParam PgSnapshot where toSqlParam v := .text v.value
+
+-- FromSqlValue instances
+
+public instance : FromSqlValue Int2 where
+  fromSqlValue v := Int2.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Int4 where
+  fromSqlValue v := Int4.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Int8 where
+  fromSqlValue v := Int8.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Float4 where
+  fromSqlValue v := Float4.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Float8 where
+  fromSqlValue v := Float8.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Money where
+  fromSqlValue v := Money.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Decimal where
+  fromSqlValue
+    | .decimal s => .ok ⟨s⟩
+    | v => .error s!"expected decimal, got {v.kindName}"
+
+public instance : FromSqlValue Text where
+  fromSqlValue v := Text.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Bytea where
+  fromSqlValue v := Bytea.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Timestamp where
+  fromSqlValue v := Timestamp.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Timestamptz where
+  fromSqlValue v := Timestamptz.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Date where
+  fromSqlValue v := Date.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Time where
+  fromSqlValue v := Time.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Timetz where
+  fromSqlValue v := Timetz.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Interval where
+  fromSqlValue
+    | .interval m d u => .ok ⟨s!"{m} mons {d} days {u} us"⟩
+    | .text s => .ok ⟨s⟩
+    | v => .error s!"expected interval/text, got {v.kindName}"
+
+public instance : FromSqlValue Boolean where
+  fromSqlValue v := Boolean.mk <$> fromSqlValue v
+
+public instance : FromSqlValue Uuid where
+  fromSqlValue
+    | .uuid s => .ok ⟨s⟩
+    | v => .error s!"expected uuid, got {v.kindName}"
+
+public instance : FromSqlValue Jsonb where
+  fromSqlValue
+    | .jsonb j => .ok ⟨j⟩
+    | v => .error s!"expected jsonb, got {v.kindName}"
+
+public instance : FromSqlValue Json where
+  fromSqlValue
+    | .json j => .ok ⟨j⟩
+    | .jsonb j => .ok ⟨j⟩
+    | v => .error s!"expected json, got {v.kindName}"
+
+public instance : FromSqlValue Inet where fromSqlValue v := Inet.mk <$> fromSqlValue v
+public instance : FromSqlValue Cidr where fromSqlValue v := Cidr.mk <$> fromSqlValue v
+public instance : FromSqlValue Macaddr where fromSqlValue v := Macaddr.mk <$> fromSqlValue v
+public instance : FromSqlValue Macaddr8 where fromSqlValue v := Macaddr8.mk <$> fromSqlValue v
+public instance : FromSqlValue Tsvector where fromSqlValue v := Tsvector.mk <$> fromSqlValue v
+public instance : FromSqlValue Tsquery where fromSqlValue v := Tsquery.mk <$> fromSqlValue v
+public instance : FromSqlValue Xml where fromSqlValue v := Xml.mk <$> fromSqlValue v
+public instance : FromSqlValue Point where fromSqlValue v := Point.mk <$> fromSqlValue v
+public instance : FromSqlValue Line where fromSqlValue v := Line.mk <$> fromSqlValue v
+public instance : FromSqlValue Lseg where fromSqlValue v := Lseg.mk <$> fromSqlValue v
+public instance : FromSqlValue Box where fromSqlValue v := Box.mk <$> fromSqlValue v
+public instance : FromSqlValue Path where fromSqlValue v := Path.mk <$> fromSqlValue v
+public instance : FromSqlValue Polygon where fromSqlValue v := Polygon.mk <$> fromSqlValue v
+public instance : FromSqlValue Circle where fromSqlValue v := Circle.mk <$> fromSqlValue v
+public instance : FromSqlValue PgLsn where fromSqlValue v := PgLsn.mk <$> fromSqlValue v
+public instance : FromSqlValue PgSnapshot where fromSqlValue v := PgSnapshot.mk <$> fromSqlValue v
 
 end AppFrame.Postgres.PgTypes

@@ -11,6 +11,14 @@ public structure Uuid where
 public instance (priority := high) : AppFrame.Postgres.PgType Uuid where
   pgType := .uuid
 
+public instance (priority := high) : AppFrame.Postgres.ToSqlParam Uuid where
+  toSqlParam u := .uuid u.value
+
+public instance (priority := high) : AppFrame.Postgres.FromSqlValue Uuid where
+  fromSqlValue
+    | .uuid s => .ok ⟨s⟩
+    | v => .error s!"expected uuid, got {v.kindName}"
+
 public instance : AppFrame.Zod.HasZodSpec Uuid where
   spec := AppFrame.Zod.ZodSpec.uuid |>.wrap (·.value) (fun v => ⟨v⟩)
 

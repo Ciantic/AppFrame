@@ -1,6 +1,6 @@
 module
 
-public import Lean.Data.Json
+public import AppFrame.Postgres
 
 namespace AppFrame.Runner.SQLx
 
@@ -21,39 +21,105 @@ public structure PoolConfig where
   idleTimeoutMs : UInt64 := 600000
   deriving Repr, BEq
 
-/-- Typed bind parameter for parameterized PostgreSQL queries. -/
-public inductive SqlParam where
+/-- FFI transport representation of `SqlParam` (JSON/JSONB carried as compressed JSON string). -/
+private inductive FfiParam where
   | null
   | bool (v : Bool)
+  | int16 (v : Int16)
   | int32 (v : Int32)
   | int64 (v : Int64)
+  | float32 (v : Float32)
   | float64 (v : Float)
   | text (v : String)
+  | bytea (v : ByteArray)
   | uuid (v : String)
   | timestamptz (v : String)
-  | jsonb (v : Lean.Json)
-  deriving BEq
+  | timestamp (v : String)
+  | date (v : String)
+  | time (v : String)
+  | decimal (v : String)
+  | json (v : String)
+  | jsonb (v : String)
 
-namespace SqlParam
+/-- FFI transport representation of `SqlValue` (JSON/JSONB carried as serialized JSON string). -/
+private inductive FfiValue where
+  | null
+  | bool (v : Bool)
+  | int16 (v : Int16)
+  | int32 (v : Int32)
+  | int64 (v : Int64)
+  | float32 (v : Float32)
+  | float64 (v : Float)
+  | text (v : String)
+  | bytea (v : ByteArray)
+  | uuid (v : String)
+  | timestamptz (v : String)
+  | timestamp (v : String)
+  | date (v : String)
+  | time (v : String)
+  | decimal (v : String)
+  | interval (microseconds : Int64) (months : Int32) (days : Int32)
+  | json (v : String)
+  | jsonb (v : String)
+  | array (v : Array FfiValue)
 
-public def toJson : SqlParam → Lean.Json
-  | .null => Lean.Json.mkObj [("t", Lean.Json.str "null")]
-  | .bool v => Lean.Json.mkObj [("t", Lean.Json.str "bool"), ("v", Lean.Json.bool v)]
-  | .int32 v => Lean.Json.mkObj [("t", Lean.Json.str "int32"), ("v", Lean.toJson v.toInt)]
-  | .int64 v => Lean.Json.mkObj [("t", Lean.Json.str "int64"), ("v", Lean.toJson v.toInt)]
-  | .float64 v => Lean.Json.mkObj [("t", Lean.Json.str "float64"), ("v", Lean.toJson v)]
-  | .text v => Lean.Json.mkObj [("t", Lean.Json.str "text"), ("v", Lean.Json.str v)]
-  | .uuid v => Lean.Json.mkObj [("t", Lean.Json.str "uuid"), ("v", Lean.Json.str v)]
-  | .timestamptz v => Lean.Json.mkObj [("t", Lean.Json.str "timestamptz"), ("v", Lean.Json.str v)]
-  | .jsonb v => Lean.Json.mkObj [("t", Lean.Json.str "jsonb"), ("v", v)]
+private def toFfiParam : AppFrame.Postgres.SqlParam → FfiParam
+  | .null => .null
+  | .bool v => .bool v
+  | .int16 v => .int16 v
+  | .int32 v => .int32 v
+  | .int64 v => .int64 v
+  | .float32 v => .float32 v
+  | .float64 v => .float64 v
+  | .text v => .text v
+  | .bytea v => .bytea v
+  | .uuid v => .uuid v
+  | .timestamptz v => .timestamptz v
+  | .timestamp v => .timestamp v
+  | .date v => .date v
+  | .time v => .time v
+  | .decimal v => .decimal v
+  | .json v => .json v.compress
+  | .jsonb v => .jsonb v.compress
 
-public instance : Lean.ToJson SqlParam where
-  toJson := toJson
+private def encodeParams (params : Array AppFrame.Postgres.SqlParam) : Array FfiParam :=
+  params.map toFfiParam
 
-end SqlParam
+private partial def ffiValueToSqlValue : FfiValue → IO AppFrame.Postgres.SqlValue
+  | .null => pure .null
+  | .bool v => pure (.bool v)
+  | .int16 v => pure (.int16 v)
+  | .int32 v => pure (.int32 v)
+  | .int64 v => pure (.int64 v)
+  | .float32 v => pure (.float32 v)
+  | .float64 v => pure (.float64 v)
+  | .text v => pure (.text v)
+  | .bytea v => pure (.bytea v)
+  | .uuid v => pure (.uuid v)
+  | .timestamptz v => pure (.timestamptz v)
+  | .timestamp v => pure (.timestamp v)
+  | .date v => pure (.date v)
+  | .time v => pure (.time v)
+  | .decimal v => pure (.decimal v)
+  | .interval us m d => pure (.interval m d us)
+  | .json s =>
+    match Lean.Json.parse s with
+    | .ok j => pure (.json j)
+    | .error err => throw <| IO.userError s!"Invalid JSON from PostgreSQL column: {err}"
+  | .jsonb s =>
+    match Lean.Json.parse s with
+    | .ok j => pure (.jsonb j)
+    | .error err => throw <| IO.userError s!"Invalid JSONB from PostgreSQL column: {err}"
+  | .array vs => do
+    let decoded ← vs.mapM ffiValueToSqlValue
+    return .array decoded
 
-private def encodeParams (params : Array SqlParam) : String :=
-  params.map SqlParam.toJson |> Lean.Json.arr |>.compress
+private def decodeRows (rawRows : Array (Array (String × FfiValue))) : IO (Array AppFrame.Postgres.SqlRow) :=
+  rawRows.mapM fun cols => do
+    let decodedCols ← cols.mapM fun (name, val) => do
+      let sqlVal ← ffiValueToSqlValue val
+      return (name, sqlVal)
+    return { columns := decodedCols }
 
 @[extern "sqlx_pg_connect"]
 private opaque connectRaw
@@ -67,19 +133,21 @@ private opaque connectRaw
 private opaque poolCloseRaw (pool : @& Pool) : IO Unit
 
 @[extern "sqlx_pg_query"]
-private opaque queryRaw (pool : @& Pool) (sql : @& String) (paramsJson : @& String) : IO String
+private opaque queryRaw (pool : @& Pool) (sql : @& String) (params : @& Array FfiParam) :
+  IO (Array (Array (String × FfiValue)))
 
 @[extern "sqlx_pg_execute"]
-private opaque executeRaw (pool : @& Pool) (sql : @& String) (paramsJson : @& String) : IO UInt64
+private opaque executeRaw (pool : @& Pool) (sql : @& String) (params : @& Array FfiParam) : IO UInt64
 
 @[extern "sqlx_pg_tx_begin"]
 private opaque txBeginRaw (pool : @& Pool) : IO Tx
 
 @[extern "sqlx_pg_tx_query"]
-private opaque txQueryRaw (tx : @& Tx) (sql : @& String) (paramsJson : @& String) : IO String
+private opaque txQueryRaw (tx : @& Tx) (sql : @& String) (params : @& Array FfiParam) :
+  IO (Array (Array (String × FfiValue)))
 
 @[extern "sqlx_pg_tx_execute"]
-private opaque txExecuteRaw (tx : @& Tx) (sql : @& String) (paramsJson : @& String) : IO UInt64
+private opaque txExecuteRaw (tx : @& Tx) (sql : @& String) (params : @& Array FfiParam) : IO UInt64
 
 @[extern "sqlx_pg_tx_commit"]
 private opaque txCommitRaw (tx : @& Tx) : IO Unit
@@ -103,12 +171,15 @@ public def withPool (databaseUrl : String) (f : Pool → IO α) (config : PoolCo
   finally
     pool.close
 
-/-- Execute a parameterized PostgreSQL query and return rows as a JSON array string. -/
-public def Pool.query (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO String :=
-  queryRaw pool sql (encodeParams params)
+/-- Execute a parameterized PostgreSQL query and return typed `SqlRow`s. -/
+public def Pool.query (pool : Pool) (sql : String)
+    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
+  let raw ← queryRaw pool sql (encodeParams params)
+  decodeRows raw
 
 /-- Execute a parameterized PostgreSQL statement and return the number of affected rows. -/
-public def Pool.execute (pool : Pool) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
+public def Pool.execute (pool : Pool) (sql : String)
+    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO UInt64 :=
   executeRaw pool sql (encodeParams params)
 
 private inductive TxNestableInner where
@@ -123,14 +194,18 @@ public structure TxNestable where
 public def TxNestable.fromPool (pool : Pool) : TxNestable :=
   { inner := .pool pool }
 
-/-- Execute a parameterized PostgreSQL query and return rows as JSON. -/
-public def TxNestable.query (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO String :=
+/-- Execute a parameterized PostgreSQL query and return typed `SqlRow`s. -/
+public def TxNestable.query (self : TxNestable) (sql : String)
+    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
   match self.inner with
   | .pool p => p.query sql params
-  | .tx t _ => txQueryRaw t sql (encodeParams params)
+  | .tx t _ =>
+    let raw ← txQueryRaw t sql (encodeParams params)
+    decodeRows raw
 
 /-- Execute a parameterized PostgreSQL statement and return affected rows. -/
-public def TxNestable.execute (self : TxNestable) (sql : String) (params : Array SqlParam := #[]) : IO UInt64 :=
+public def TxNestable.execute (self : TxNestable) (sql : String)
+    (params : Array AppFrame.Postgres.SqlParam := #[]) : IO UInt64 :=
   match self.inner with
   | .pool p => p.execute sql params
   | .tx t _ => txExecuteRaw t sql (encodeParams params)
@@ -156,7 +231,7 @@ public def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α :=
     return (true, res)
 
 private def Tx.exec (tx : Tx) (sql : String) : IO Unit :=
-  discard <| txExecuteRaw tx sql "[]"
+  discard <| txExecuteRaw tx sql #[]
 
 /-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction),
 committing/releasing if `f` returns `(true, res)` or rolling back if `(false, res)` or on error. -/

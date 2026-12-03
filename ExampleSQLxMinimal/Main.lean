@@ -11,7 +11,7 @@ public def main : IO Unit := do
     | some envUrl => pure envUrl
     | none => PgtestServer.start
   SQLx.withPool url fun pool => do
-    let json ← pool.query
+    let rows ← pool.query
       "SELECT $1 AS greeting, current_schema()::text AS schema"
-      #[.text "Hello from SQLx!"]
-    IO.println json
+      #[Postgres.toSqlParam "Hello from SQLx!"]
+    IO.println (Lean.toJson rows |>.compress)

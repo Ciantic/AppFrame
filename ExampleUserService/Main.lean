@@ -69,14 +69,11 @@ public def main : IO Unit := do
     | some envUrl => pure envUrl
     | none => PgtestServer.start
   SQLx.withPool url fun pool => do
-    let schemaJson ← pool.query "SELECT current_schema()::text AS schema"
+    let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
     let schema :=
-      match Lean.Json.parse schemaJson with
-      | .ok (.arr rows) =>
-        match rows[0]? with
-        | some row => row.getObjValAs? String "schema" |>.toOption |>.getD "public"
-        | none => "public"
-      | _ => "public"
+      match schemaRows[0]? with
+      | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
+      | none => "public"
     for stmt in UserService.postgresSchema.map ({ · with schemaName := schema })
         |> Postgres.Ddl.emitSchemaStatements do
       let _ ← pool.execute stmt
@@ -89,11 +86,11 @@ public def main : IO Unit := do
     let _ ← pool.execute
       "INSERT INTO \"tenants\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[.uuid tenant1.value.value, .text "Acme Corp", .uuid tenant2.value.value, .text "Beta Corp"]
+      #[Postgres.toSqlParam tenant1, Postgres.toSqlParam "Acme Corp", Postgres.toSqlParam tenant2, Postgres.toSqlParam "Beta Corp"]
     let _ ← pool.execute
       "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[.uuid aliceId.value.value, .text "alice", .uuid bobId.value.value, .text "bob"]
+      #[Postgres.toSqlParam aliceId, Postgres.toSqlParam "alice", Postgres.toSqlParam bobId, Postgres.toSqlParam "bob"]
 
     -- Seed bob with tenant-scoped `foo:bar` in tenant1 only.
     let fooBar := UserService.Permission.of "foo" "bar"
@@ -101,7 +98,7 @@ public def main : IO Unit := do
       "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\")
        VALUES ($1, $2, $3)
        ON CONFLICT (\"userId\", \"tenantId\") DO UPDATE SET \"permissions\" = EXCLUDED.\"permissions\""
-      #[.uuid bobId.value.value, .uuid tenant1.value.value, .jsonb (Lean.toJson #[fooBar])]
+      #[Postgres.toSqlParam bobId, Postgres.toSqlParam tenant1, Postgres.toSqlParam #[fooBar]]
 
     let alice : UserService.Permissions.Principal := {
       userId := aliceId
