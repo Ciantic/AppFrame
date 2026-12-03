@@ -10,6 +10,11 @@ docs.
 
 - `UserService` is supposed to be more reusable, but it too is not used by other applications at the moment.
 
+## Agent rules
+
+- Do not navigate outside current project directory without explicit permission. 
+- Do not read other git branches without explicit permission.
+
 ## Code style guidelines
 
 This project uses Lean `module`s with explicit visibility markers (`public` / `private`) on declarations. Never use `public section`. 
