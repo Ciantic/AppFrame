@@ -209,6 +209,8 @@ public def main : IO Unit := do
   let expectedTimestampZod :=
     "z.codec(z.iso.datetime({ offset: true }), z.date(), { decode: (s) => new Date(s), encode: (d) => d.toISOString() })"
   assertTrue "Zod Timestamp" (AppFrame.Zod.toZodString Std.Time.Timestamp == expectedTimestampZod)
+  assertTrue "Zod isoDatetimeAsTemporalInstant" (AppFrame.Zod.ZodExpr.isoDatetimeAsTemporalInstant.render ==
+    "z.codec(z.iso.datetime({ offset: true }), z.instanceof(Temporal.Instant), { decode: (s) => Temporal.Instant.from(s), encode: (t) => t.toString() })")
   assertTrue "Zod PlainDate" (AppFrame.Zod.toZodString Std.Time.PlainDate == "z.iso.date()")
   assertTrue "Zod Option String" (AppFrame.Zod.toZodString (Option String) == "z.exactOptional(z.string())")
   assertTrue "Zod Array String" (AppFrame.Zod.toZodString (Array String) == "z.array(z.string())")

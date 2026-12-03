@@ -166,6 +166,14 @@ public def isoDatetimeAsDate : ZodExpr :=
     (decode := "(s) => new Date(s)")
     (encode := "(d) => d.toISOString()")
 
+/-- Zod v4 codec representing an ISO-8601 datetime with offset on the wire and `Temporal.Instant` in JS. -/
+public def isoDatetimeAsTemporalInstant : ZodExpr :=
+  .codec
+    (wire := .isoDatetime true)
+    (target := .raw "z.instanceof(Temporal.Instant)")
+    (decode := "(s) => Temporal.Instant.from(s)")
+    (encode := "(t) => t.toString()")
+
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
 
