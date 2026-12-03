@@ -1,6 +1,6 @@
 # Transactional Batching
 
-`AppFrame.Runner.Batching` adds a `POST` batch endpoint at a path you choose such as `/api/batch` that lets a client combine independent API calls and atomic multi-step database workflows in a single HTTP request.
+`AppFrame.Batching` adds a `POST` batch endpoint at a path you choose such as `/api/batch` that lets a client combine independent API calls and atomic multi-step database workflows in a single HTTP request.
 
 Instead of re-implementing Axum's URL path router in Lean, batch entries dispatch in-process by `operationId`. Each sub-request still runs through the route's full compiled `Handler S` — including `beforeValidation` guards, JSON/query parsing, `Validatable` checks, and `afterValidation` permission checks — so endpoints behave the same way whether called directly or inside a batch.
 
@@ -17,7 +17,7 @@ private structure AppState where
 ```lean
 SQLx.withPool url fun pool => do
   let state : AppState := { tx := SQLx.TxNestable.fromPool pool }
-  let server ← HTTPServer.Server.withState state
+  let server ← HTTP.Server.withState state
     |>.addRoute createOrder.route
     |>.addRoute addOrderItem.route
     |>.addRoute listOrders.route
@@ -34,7 +34,7 @@ If you do not use `Server.withBatching`, `State.WithTxState` is optional and `de
 
 ## Compile-Time Safety and Opt-Outs
 
-`AppFrame.Runner.HTTPServer` has no dependency on `AppFrame.Runner.SQLx`. Instead, `AppFrame.Runner.Batching` registers a compile-time check via `HTTPServer.registerTransactionalCheck` so `@[http_route ...]` can record whether each route is safe to run inside a database transaction.
+`AppFrame.HTTP` has no dependency on `AppFrame.SQLx`. Instead, `AppFrame.Batching` registers a compile-time check via `HTTP.registerTransactionalCheck` so `@[http_route ...]` can record whether each route is safe to run inside a database transaction.
 
 A route is marked `transactional := true` only when its handler takes `SQLx.TxNestable` and does **not** take `SQLx.Pool`. That way, a handler that talks directly to `SQLx.Pool` (bypassing the active transaction) or has no DB handle at all (like a health check) is caught before execution and rejected with `400 Bad Request` if someone puts it inside a `transaction` block.
 

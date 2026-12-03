@@ -1,10 +1,9 @@
 module
 
-import AppFrame.Runner
+import AppFrame.HTTP
 import AppFrame.Model
 
 open AppFrame
-open AppFrame.Runner
 
 structure HelloInfo where
   message : String
@@ -32,7 +31,7 @@ def createSomething (input : CreateInput) : String :=
   "Created: " ++ input.id ++ " (" ++ input.content ++ ")"
 
 @[http_route get "/something-else"]
-def somethingElse (req : HTTPServer.Request) : HelloInfo :=
+def somethingElse (req : HTTP.Request) : HelloInfo :=
   let userAgent := req.header "user-agent" |>.getD "unknown"
   HelloInfo.mk "Something else" req.method req.path userAgent
 
@@ -40,8 +39,8 @@ def somethingElse (req : HTTPServer.Request) : HelloInfo :=
 def exampleOfQueryInput (something : SomethingInput) : String :=
   "Got something: " ++ something.something ++ " (another: " ++ something.another.getD "none" ++ ")"
 
--- Plain handler without attributes, built with `HTTPServer.RouteExt.json`
-def withoutAttributes (query : HTTPServer.Query SomethingInput) (input : CreateInput) : String :=
+-- Plain handler without attributes, built with `HTTP.RouteExt.json`
+def withoutAttributes (query : HTTP.Query SomethingInput) (input : CreateInput) : String :=
   s!"Without attributes: query={query.val.something}, id={input.id}, content={input.content}"
 
 public def main : IO Unit := do
@@ -53,11 +52,11 @@ public def main : IO Unit := do
   IO.println s!"http://{addr}/something-from-query?something=hello"
   IO.println s!"curl --json '\{ \"id\": \"1\", \"content\": \"test\" }' \"http://{addr}/without-attributes?something=hello\""
 
-  let server := HTTPServer.Server.new
+  let server := HTTP.Server.new
     |>.addRoute helloWorld.route
     |>.addRoute somethingElse.route
     |>.addRoute createSomething.route
     |>.addRoute exampleOfQueryInput.route
-    |>.addRouteExt (HTTPServer.RouteExt.json "POST" "/without-attributes" withoutAttributes)
-    |>.getPure "/pure" (fun req => HTTPServer.Response.text s!"Pure response for {req.path}")
+    |>.addRouteExt (HTTP.RouteExt.json "POST" "/without-attributes" withoutAttributes)
+    |>.getPure "/pure" (fun req => HTTP.Response.text s!"Pure response for {req.path}")
   server.serve addr

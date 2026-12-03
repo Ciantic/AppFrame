@@ -1,7 +1,7 @@
 module
 
 public import AppFrame.Validation.Core
-public import AppFrame.Runner.RegEx
+public import AppFrame.FFI.RegEx
 
 namespace AppFrame.Validation
 
@@ -29,7 +29,7 @@ public def andBoth (v1 v2 : α → Validate α) (x : α) : Validate α :=
 
 public def pattern (regex code message : String) (flags : String := "")
     (x : String) : Validate String :=
-  match AppFrame.Runner.RegEx.compile regex flags with
+  match AppFrame.FFI.RegEx.compile regex flags with
   | .ok re => check (re.isMatch x) code message x
   | .error err => Validate.error "invalid_regex" s!"invalid regex '{regex}': {err}"
 

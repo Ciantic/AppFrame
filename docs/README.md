@@ -4,15 +4,19 @@
 
 ## Package Structure
 
-The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with four core libraries and one removable example service:
+The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with core libraries and one removable example service:
 
 - `AppFrame` — primitives, `AppFrame.Primitive` / `AppFrame.Model` composite derivers, JSON serialization, validation, and relations
 - `AppFrame.Postgres` — `PgType`, `SqlParam`/`ToSqlParam`, `SqlValue`/`FromSqlValue`, `TableSchema`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
+- `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
+- `AppFrame.State` — `FromState`, `WithState`, `WithTxState` dependency injection and transaction abstractions
+- `AppFrame.HTTP` — Axum-backed HTTP server, `@[http_route]`, and CPS request extraction
+- `AppFrame.SQLx` — `sqlx`-backed PostgreSQL pool, `TxNestable`, and `WithTxState` deriving
+- `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `HTTP`, `SQLx`, and `State`
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
-- `AppFrame.Runner` — `State` dependency injection, `HTTPServer`, `SQLx`, `RegEx`, `Batching`, and `PgtestServer`
 - `ExampleBackend.InvoicingService` — an independently removable example service; core libraries and their tests do not depend on it
 
-Documentation uses canonical declaration names; application code typically opens `AppFrame` and `AppFrame.Runner`.
+Documentation uses canonical declaration names; application code typically opens `AppFrame`.
 
 ## Contents
 
@@ -21,8 +25,8 @@ Documentation uses canonical declaration names; application code typically opens
 - [Zod Schemas](zod.md) — `AppFrame.Zod`, `ZodExpr` AST, `ZodSchema` deriving, branded primitives, and string rendering.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `ToSqlParam`/`FromSqlValue`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
-- [Runner, State, and SQLx](runner.md) — `runner_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `PgtestServer`.
-- [HTTPServer](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `RouteExt` lifecycle, and custom parsers.
+- [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `FFI.PgtestServer`.
+- [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `RouteExt` lifecycle, and custom parsers.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `TxNestable` savepoints, and permissions behavior.
 - [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
 - [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `--unit` / `--db` / filter flags, and how to add new unit and DB suites.

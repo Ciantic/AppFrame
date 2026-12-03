@@ -16,7 +16,7 @@ When you need a Zod feature that has no dedicated constructor yet (such as `.tra
 Every domain primitive in `AppFrame` derives sensible defaults via `AppFrame.Primitive` (at `low` priority) and overrides only the specific typeclasses it needs:
 
 1. **`Lean.ToJson` / `Lean.FromJson`**: Wire JSON representation (defaults to transparent forwarding of the single field).
-2. **`AppFrame.Validation.Validatable`**: Server-side Lean validation (using combinators from [AppFrame/Validation/Combinators.lean](../AppFrame/Validation/Combinators.lean), including `AppFrame.Runner.RegEx` for ECMA-262 patterns).
+2. **`AppFrame.Validation.Validatable`**: Server-side Lean validation (using combinators from [AppFrame/Validation/Combinators.lean](../AppFrame/Validation/Combinators.lean), including `AppFrame.FFI.RegEx` for ECMA-262 patterns).
 3. **`AppFrame.Zod.ZodSchema`**: Client-side Zod v4 schema (`ZodExpr`).
 
 ```lean
@@ -80,4 +80,4 @@ Nullary `inductive` types derive `z.enum([...])`, and non-recursive tagged union
 
 - **Cross-field rules are not translated automatically**: `ZodSchema` mirrors field types and primitive constraints. Model-level `Validatable` rules (such as date-range comparisons) still run on the server unless you attach a custom `ZodExpr.raw` schema.
 - **No `Present α` or route SDK emitter yet**: `AppFrame.Zod` provides the schema AST, deriving, and string rendering foundation; generating TypeScript files from `@[http_route]` endpoints is a separate iteration.
-- **FFI in `AppFrame.Runner.RegEx`**: `AppFrame.Validation.pattern` calls into `runner_ffi` (`corvus-regex-ecma262`), so compiled binaries link it automatically, while interactive `#eval` in the Lean IDE cannot execute `@[extern]` regex calls without the shared library loaded.
+- **FFI in `AppFrame.FFI.RegEx`**: `AppFrame.Validation.pattern` calls into `appframe_ffi` (`corvus-regex-ecma262`), so compiled binaries link it automatically, while interactive `#eval` in the Lean IDE cannot execute `@[extern]` regex calls without the shared library loaded.

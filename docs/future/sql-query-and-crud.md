@@ -1,7 +1,7 @@
 # Future: SQL Querying, Filtering & CRUD
 
 > [!NOTE]
-> This note outlines unimplemented design ideas for type-safe SQL querying and CRUD builders on top of `AppFrame.Postgres.TableSchema` and `AppFrame.Runner.SQLx`.
+> This note outlines unimplemented design ideas for type-safe SQL querying and CRUD builders on top of `AppFrame.Postgres.TableSchema` and `AppFrame.SQLx`.
 
 ## Why Build a Typed Query Layer
 

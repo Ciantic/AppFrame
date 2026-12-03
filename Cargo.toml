@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["AppFrame/Runner/crates/*"]
+members = ["ffi/*"]
 
 [workspace.package]
 edition = "2024"

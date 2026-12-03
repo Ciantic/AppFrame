@@ -4,14 +4,14 @@ open Lake DSL
 package AppFrame where
   version := v!"0.1.0"
 
-extern_lib runner_ffi pkg := do
+extern_lib appframe_ffi pkg := do
   Job.async do
     proc {
       cmd := "cargo"
-      args := #["build", "--frozen", "--quiet", "--release", "-p", "runner_ffi"]
+      args := #["build", "--frozen", "--quiet", "--release", "-p", "appframe_ffi"]
       cwd := some pkg.dir
     }
-    return pkg.dir / "target" / "release" / nameToStaticLib "runner_ffi"
+    return pkg.dir / "target" / "release" / nameToStaticLib "appframe_ffi"
 
 @[default_target]
 lean_lib AppFrame.Postgres
@@ -23,7 +23,19 @@ lean_lib AppFrame
 lean_lib AppFrame.UserService
 
 @[default_target]
-lean_lib AppFrame.Runner
+lean_lib AppFrame.FFI
+
+@[default_target]
+lean_lib AppFrame.State
+
+@[default_target]
+lean_lib AppFrame.HTTP
+
+@[default_target]
+lean_lib AppFrame.SQLx
+
+@[default_target]
+lean_lib AppFrame.Batching
 
 @[default_target]
 lean_lib ExampleBackend.InvoicingService

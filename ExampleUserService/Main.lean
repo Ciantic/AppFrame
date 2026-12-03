@@ -2,13 +2,14 @@ module
 
 import Lean.Data.Json
 import AppFrame.Validation
-import AppFrame.Runner
-import AppFrame.Runner.PgtestServer
+import AppFrame.State
+import AppFrame.HTTP
+import AppFrame.SQLx
+import AppFrame.FFI.PgtestServer
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 
 open AppFrame
-open AppFrame.Runner
 
 private structure AppState where
   db : SQLx.Pool
@@ -67,7 +68,7 @@ private def fooWrapped : String :=
 public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
-    | none => PgtestServer.start
+    | none => FFI.PgtestServer.start
   SQLx.withPool url fun pool => do
     let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
     let schema :=
@@ -131,7 +132,7 @@ public def main : IO Unit := do
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1}\",\"message\":\"hello\"}' http://{addr}/foo-tenant"
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant2}\",\"message\":\"denied\"}' http://{addr}/foo-tenant"
 
-    let server := HTTPServer.Server.withState state
+    let server := HTTP.Server.withState state
       |>.addRoute health.route
       |>.addRoute me.route
       |>.addRoute fooGlobal.route

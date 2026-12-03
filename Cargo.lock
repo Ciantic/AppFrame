@@ -27,6 +27,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "appframe_ffi"
+version = "0.1.0"
+dependencies = [
+ "http_server",
+ "pgtest-server",
+ "regex_ffi",
+ "sqlx_lean_lib",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1223,16 +1233,6 @@ dependencies = [
  "spki",
  "subtle",
  "zeroize",
-]
-
-[[package]]
-name = "runner_ffi"
-version = "0.1.0"
-dependencies = [
- "http_server",
- "pgtest-server",
- "regex_ffi",
- "sqlx_lean_lib",
 ]
 
 [[package]]

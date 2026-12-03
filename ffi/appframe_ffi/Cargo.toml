@@ -1,0 +1,14 @@
+[package]
+name = "appframe_ffi"
+version = "0.1.0"
+edition.workspace = true
+
+[lib]
+name = "appframe_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+http_server = { path = "../http_server" }
+pgtest-server = { path = "../pgtest-server" }
+regex_ffi = { path = "../regex_ffi" }
+sqlx_lean_lib = { path = "../sqlx_lean_lib" }

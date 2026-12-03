@@ -2,8 +2,8 @@ module
 
 import Lean.Data.Json
 import AppFrame.Validation
-import AppFrame.Runner.State
-import AppFrame.Runner.HTTPServer
+import AppFrame.State
+import AppFrame.HTTP
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -36,7 +36,7 @@ private structure PermTestState where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
   checker : AppFrame.UserService.Permissions.TenantChecker
   label : String
-  deriving AppFrame.Runner.State.FromState
+  deriving AppFrame.State.FromState
 
 private structure AuthResponse where
   userId : String
@@ -196,31 +196,31 @@ private def testOwnerTenantIds : IO Unit := do
   assertEq "OwnerTenantSet.empty isEmpty" (AppFrame.UserService.Permissions.OwnerTenantSet.isEmpty AppFrame.UserService.Permissions.OwnerTenantSet.empty) true
 
 private def testExtractorsAndCombinators : IO Unit := do
-  let publicRoute : AppFrame.Runner.HTTPServer.Route Unit := publicHealth.route
+  let publicRoute : AppFrame.HTTP.Route Unit := publicHealth.route
   let publicRes ← publicRoute.handler () { method := "GET", path := "/perm-public-health" }
   assertEq "public route status" publicRes.status 200
   assertEq "public route body" publicRes.body "ok"
 
   let (state, checkerCalls) ← mkMockState
 
-  let whoRoute : AppFrame.Runner.HTTPServer.Route PermTestState := whoAmI.route
+  let whoRoute : AppFrame.HTTP.Route PermTestState := whoAmI.route
   assertEq "Principal 401" (← whoRoute.handler state { method := "GET", path := "/perm-who-am-i" }).status 401
   assertEq "Principal 200" (← whoRoute.handler state { method := "GET", path := "/perm-who-am-i", headers := #[("X-User", "bob")] }).status 200
 
-  let optRoute : AppFrame.Runner.HTTPServer.Route PermTestState := optionalWho.route
+  let optRoute : AppFrame.HTTP.Route PermTestState := optionalWho.route
   assertEq "OptionalPrincipal anon status" (← optRoute.handler state { method := "GET", path := "/perm-optional-who" }).status 200
   assertEq "OptionalPrincipal auth status" (← optRoute.handler state { method := "GET", path := "/perm-optional-who", headers := #[("x-user", "alice")] }).status 200
 
-  let reqRoute : AppFrame.Runner.HTTPServer.Route PermTestState := globalPatch.route
+  let reqRoute : AppFrame.HTTP.Route PermTestState := globalPatch.route
   assertEq "Require 401" (← reqRoute.handler state { method := "GET", path := "/perm-global-patch" }).status 401
   assertEq "Require 403" (← reqRoute.handler state { method := "GET", path := "/perm-global-patch", headers := #[("x-user", "bob")] }).status 403
   assertEq "Require 200" (← reqRoute.handler state { method := "GET", path := "/perm-global-patch", headers := #[("x-user", "alice")] }).status 200
 
-  let reqAllRoute : AppFrame.Runner.HTTPServer.Route PermTestState := globalAll.route
+  let reqAllRoute : AppFrame.HTTP.Route PermTestState := globalAll.route
   assertEq "RequireAll 403 partial" (← reqAllRoute.handler state { method := "GET", path := "/perm-global-all", headers := #[("x-user", "admin")] }).status 403
   assertEq "RequireAll 200" (← reqAllRoute.handler state { method := "GET", path := "/perm-global-all", headers := #[("x-user", "alice")] }).status 200
 
-  let patchRoute : AppFrame.Runner.HTTPServer.Route PermTestState := patchInvoices.route
+  let patchRoute : AppFrame.HTTP.Route PermTestState := patchInvoices.route
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
@@ -264,7 +264,7 @@ private def testExtractorsAndCombinators : IO Unit := do
   assertEq "TenantAuthorized empty array global 200"
     (← patchRoute.handler state { method := "PATCH", path := "/perm-invoices", headers := #[("x-user", "admin")], body := "[]" }).status 200
 
-  let multiRoute : AppFrame.Runner.HTTPServer.Route PermTestState := postInvoicesMulti.route
+  let multiRoute : AppFrame.HTTP.Route PermTestState := postInvoicesMulti.route
   checkerCalls.set 0
   let multiOk ← multiRoute.handler state {
     method := "POST", path := "/perm-invoices-multi",
@@ -291,22 +291,22 @@ private def testPermissionAttributes : IO Unit := do
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
-  let attrGlobalExt : AppFrame.Runner.HTTPServer.RouteExt PermTestState Unit := attrGlobal.routeExt
+  let attrGlobalExt : AppFrame.HTTP.RouteExt PermTestState Unit := attrGlobal.routeExt
   assertEq "attrGlobal beforeValidation count" attrGlobalExt.beforeValidation.size 1
   assertEq "attrGlobal afterValidation count" attrGlobalExt.afterValidation.size 0
-  let attrGlobalRoute : AppFrame.Runner.HTTPServer.Route PermTestState := attrGlobal.route
+  let attrGlobalRoute : AppFrame.HTTP.Route PermTestState := attrGlobal.route
   assertEq "attr global 401" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global" }).status 401
   assertEq "attr global 403" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "bob")] }).status 403
   assertEq "attr global 200" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "alice")] }).status 200
 
-  let attrGlobalQuotedRoute : AppFrame.Runner.HTTPServer.Route PermTestState := attrGlobalQuoted.route
+  let attrGlobalQuotedRoute : AppFrame.HTTP.Route PermTestState := attrGlobalQuoted.route
   assertEq "attr global quoted 200" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "bob")] }).status 200
   assertEq "attr global quoted 403" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "admin")] }).status 403
 
-  let attrTenantExt : AppFrame.Runner.HTTPServer.RouteExt PermTestState (Array InvoicePatchInput × String) := attrTenant.routeExt
+  let attrTenantExt : AppFrame.HTTP.RouteExt PermTestState (Array InvoicePatchInput × String) := attrTenant.routeExt
   assertEq "attrTenant beforeValidation count" attrTenantExt.beforeValidation.size 1
   assertEq "attrTenant afterValidation count" attrTenantExt.afterValidation.size 1
-  let attrTenantRoute : AppFrame.Runner.HTTPServer.Route PermTestState := attrTenant.route
+  let attrTenantRoute : AppFrame.HTTP.Route PermTestState := attrTenant.route
   assertEq "attr tenant 401 before body" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", body := "{bad" }).status 401
   assertEq "attr tenant 400 bad json" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "{bad" }).status 400
   assertEq "attr tenant 422 validation" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"  \"}]" }).status 422

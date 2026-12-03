@@ -1,8 +1,8 @@
 module
 
 public meta import Lean
-public import AppFrame.Runner.HTTPServer.Core
-public import AppFrame.Runner.HTTPServer.Attributes
+public import AppFrame.HTTP.Core
+public import AppFrame.HTTP.Attributes
 public import AppFrame.UserService.Primitives.Permission
 public meta import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.Core
@@ -58,7 +58,7 @@ meta initialize Lean.registerBuiltinAttribute {
   add := fun decl stx _kind => do
     let permStr ← parsePermSpec "global_permission" stx
     let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit permStr)
-    AppFrame.Runner.HTTPServer.registerRouteGuard decl fun _declName sFVar _inputTy _inputFVar _projExprs _argTys k => do
+    AppFrame.HTTP.registerRouteGuard decl fun _declName sFVar _inputTy _inputFVar _projExprs _argTys k => do
       let authTy := Lean.mkApp (Lean.mkConst ``Authenticator) sFVar
       Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth => do
         let guardExpr ← Lean.Meta.mkAppOptM ``beforeGlobalPerm
@@ -73,7 +73,7 @@ meta initialize Lean.registerBuiltinAttribute {
   add := fun decl stx _kind => do
     let permStr ← parsePermSpec "tenant_permission" stx
     let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit permStr)
-    AppFrame.Runner.HTTPServer.registerRouteGuard decl fun declName sFVar inputTy inputFVar projExprs argTys k => do
+    AppFrame.HTTP.registerRouteGuard decl fun declName sFVar inputTy inputFVar projExprs argTys k => do
       let mut tenantSets : Array Lean.Expr := #[]
       for i in [:projExprs.size] do
         let proj := projExprs[i]!

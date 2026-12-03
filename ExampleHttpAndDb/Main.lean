@@ -1,10 +1,11 @@
 module
 
-import AppFrame.Runner
-import AppFrame.Runner.PgtestServer
+import AppFrame.State
+import AppFrame.HTTP
+import AppFrame.SQLx
+import AppFrame.FFI.PgtestServer
 
 open AppFrame
-open AppFrame.Runner
 
 structure AppState where
   db : SQLx.Pool
@@ -40,7 +41,7 @@ def exampleQueryViaTx (tx : SQLx.TxNestable) : IO String := do
 
 -- Dependency injection and request parameter
 @[http_route get "/db-info"]
-def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
+def dbInfo (req : HTTP.Request) (pool : SQLx.Pool) : IO DbInfo := do
   let rows ← pool.query "SELECT current_schema()::text AS schema"
   let schema :=
     match rows[0]? with
@@ -56,7 +57,7 @@ def dbInfo (req : HTTPServer.Request) (pool : SQLx.Pool) : IO DbInfo := do
 public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
-    | none => PgtestServer.start
+    | none => FFI.PgtestServer.start
   SQLx.withPool url fun pool => do
     let state : AppState := { db := pool, tx := SQLx.TxNestable.fromPool pool }
     let addr := "127.0.0.1:3000"
@@ -65,7 +66,7 @@ public def main : IO Unit := do
     IO.println s!"  GET http://{addr}/example-query-pool"
     IO.println s!"  GET http://{addr}/example-query-tx"
     IO.println s!"  GET http://{addr}/db-info"
-    let server := HTTPServer.Server.withState state
+    let server := HTTP.Server.withState state
       |>.addRoute health.route
       |>.addRoute exampleQueryViaPool.route
       |>.addRoute exampleQueryViaTx.route

@@ -2,11 +2,13 @@ module
 
 import Lean.Data.Json
 import AppFrame.Validation
-import AppFrame.Runner
-import AppFrame.Runner.PgtestServer
+import AppFrame.State
+import AppFrame.HTTP
+import AppFrame.SQLx
+import AppFrame.Batching
+import AppFrame.FFI.PgtestServer
 
 open AppFrame
-open AppFrame.Runner
 
 private structure AppState where
   tx : SQLx.TxNestable
@@ -123,7 +125,7 @@ private def ensureSchema (pool : SQLx.Pool) : IO Unit := do
 public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
-    | none => PgtestServer.start
+    | none => FFI.PgtestServer.start
   SQLx.withPool url fun pool => do
     ensureSchema pool
     let state : AppState := { tx := SQLx.TxNestable.fromPool pool }
@@ -137,7 +139,7 @@ public def main : IO Unit := do
     IO.println s!"  POST http://{addr}/orders/finalize (finalizeOrder)"
     IO.println s!"  GET  http://{addr}/orders          (listOrders)"
     IO.println s!"  POST http://{addr}/api/batch       (batch)"
-    let server ← HTTPServer.Server.withState state
+    let server ← HTTP.Server.withState state
       |>.addRoute health.route
       |>.addRoute serverInfo.route
       |>.addRoute createOrder.route

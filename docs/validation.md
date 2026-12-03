@@ -38,7 +38,7 @@ instance : AppFrame.Validation.Validatable EmailAddress where
 
 [AppFrame/Validation/Combinators.lean](../AppFrame/Validation/Combinators.lean) provides `check`, `field`, string helpers (`nonEmpty`, `trimmedNonEmpty`, `minLength`, `maxLength`), and `optional` / `each` (which tags array element errors with `"[i]"`), along with `Validatable` instances for `Option α` and `Array α`.
 
-When used with `AppFrame.Runner.HTTPServer`, JSON body and query extractors automatically run `AppFrame.Validation.validate` after decoding and return `422 Unprocessable Entity` with `{"error": "validation_failed", "details": [...]}` on failure (see [http-server.md](http-server.md)).
+When used with `AppFrame.HTTP`, JSON body and query extractors automatically run `AppFrame.Validation.validate` after decoding and return `422 Unprocessable Entity` with `{"error": "validation_failed", "details": [...]}` on failure (see [http-server.md](http-server.md)).
 
 ## Practical Caveats
 

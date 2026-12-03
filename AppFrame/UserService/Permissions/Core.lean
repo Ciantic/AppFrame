@@ -1,7 +1,7 @@
 module
 
 import Std.Data.HashSet
-public import AppFrame.Runner.State.Core
+public import AppFrame.State.Core
 public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Models.User
 public import AppFrame.UserService.Models.Tenant
@@ -90,10 +90,10 @@ public structure TenantChecker where
 public class TenantPermissionChecker (S : Type) where
   hasTenantPermission : S → Principal → AppFrame.UserService.TenantId → AppFrame.UserService.Permission → IO Bool
 
-public instance (priority := low) {S : Type} [AppFrame.Runner.State.FromState S TenantChecker] :
+public instance (priority := low) {S : Type} [AppFrame.State.FromState S TenantChecker] :
     TenantPermissionChecker S where
   hasTenantPermission s principal tenantId perm :=
-    (AppFrame.Runner.State.FromState.fromState s : TenantChecker).hasPermission principal tenantId perm
+    (AppFrame.State.FromState.fromState s : TenantChecker).hasPermission principal tenantId perm
 
 /-- Check whether `principal` has `perm` globally or in `tenantId`. -/
 public def checkTenantPermission {S : Type} [TenantPermissionChecker S]

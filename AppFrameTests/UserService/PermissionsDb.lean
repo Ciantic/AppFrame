@@ -2,9 +2,9 @@ module
 
 import Lean.Data.Json
 import AppFrame.Validation
-import AppFrame.Runner.State
-import AppFrame.Runner.HTTPServer
-public import AppFrame.Runner.SQLx
+import AppFrame.State
+import AppFrame.HTTP
+public import AppFrame.SQLx
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -26,8 +26,8 @@ private instance : AppFrame.Validation.Validatable InvoicePatchInput where
 private structure DbPermTestState where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
   checker : AppFrame.UserService.Permissions.TenantChecker
-  pool : AppFrame.Runner.SQLx.Pool
-  deriving AppFrame.Runner.State.FromState
+  pool : AppFrame.SQLx.Pool
+  deriving AppFrame.State.FromState
 
 private structure AuthResponse where
   userId : String
@@ -50,7 +50,7 @@ private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
 private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
-private def testMembershipTenantChecker (pool : AppFrame.Runner.SQLx.Pool) : IO Unit := do
+private def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
   let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
   let t1 := mkTenantId "0001"
@@ -81,7 +81,7 @@ private def testMembershipTenantChecker (pool : AppFrame.Runner.SQLx.Pool) : IO 
     pool
   }
 
-  let dbRoute : AppFrame.Runner.HTTPServer.Route DbPermTestState := patchDbInvoices.route
+  let dbRoute : AppFrame.HTTP.Route DbPermTestState := patchDbInvoices.route
   let dbOk ← dbRoute.handler dbState {
     method := "PATCH", path := "/db-perm-invoices",
     headers := #[("x-user", "bob")],
@@ -103,11 +103,11 @@ private def testMembershipTenantChecker (pool : AppFrame.Runner.SQLx.Pool) : IO 
   }
   assertEq "DB membership 401 unknown user" dbDeniedUnknownUser.status 401
 
-  let attrDbRoute : AppFrame.Runner.HTTPServer.Route DbPermTestState := attrTenantQuoted.route
+  let attrDbRoute : AppFrame.HTTP.Route DbPermTestState := attrTenantQuoted.route
   assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
-public def dbSuite (pool : AppFrame.Runner.SQLx.Pool) : TestSuite := {
+public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
   name := "AppFrame.UserService.PermissionsDb"
   isDb := true
   cases := [
