@@ -20,7 +20,7 @@ private def testWithState : IO Unit := do
   assertEq "WithState.withState" result "got:state-ok"
 
 public def suite : TestSuite := {
-  name := "Runner.State"
+  name := "AppFrame.Runner.State"
   cases := [
     { name := "withState", run := testWithState }
   ]

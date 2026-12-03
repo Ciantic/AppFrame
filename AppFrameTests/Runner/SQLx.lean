@@ -316,7 +316,7 @@ private def testIsolatedPools : IO Unit := do
       expectCol "isolated pools" regRows[0]! "tbl" (none : Option String)
 
 public def dbSuite (pool : AppFrame.Runner.SQLx.Pool) : TestSuite := {
-  name := "Runner.SQLx"
+  name := "AppFrame.Runner.SQLx"
   isDb := true
   cases := [
     { name := "basicQueryAndSchema", run := testBasicQueryAndSchema pool },

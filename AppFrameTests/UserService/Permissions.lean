@@ -322,7 +322,7 @@ private def testPermissionAttributes : IO Unit := do
   assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403
 
 public def suite : TestSuite := {
-  name := "UserService.Permissions"
+  name := "AppFrame.UserService.Permissions"
   cases := [
     { name := "permissionAndPrincipal", run := testPermissionAndPrincipal },
     { name := "ownerTenantIds", run := testOwnerTenantIds },

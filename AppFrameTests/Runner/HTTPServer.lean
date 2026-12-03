@@ -287,7 +287,7 @@ private def testRouteExtBuilders : IO Unit := do
   assertEq "RouteExt.json Query+Body body" plainQbRes.body "\"hello:b2\""
 
 public def suite : TestSuite := {
-  name := "Runner.HTTPServer"
+  name := "AppFrame.Runner.HTTPServer"
   cases := [
     { name := "staticRoute", run := testStaticRoute },
     { name := "jsonInputAndValidation", run := testJsonInputAndValidation },

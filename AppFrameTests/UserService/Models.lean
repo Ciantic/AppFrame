@@ -117,7 +117,7 @@ private def testZodAndValidation : IO Unit := do
   assertTrue "SessionToken empty invalid" (!(AppFrame.Validation.validate (⟨""⟩ : AppFrame.UserService.SessionToken)).isOk)
 
 public def suite : TestSuite := {
-  name := "UserService.Models"
+  name := "AppFrame.UserService.Models"
   cases := [
     { name := "coreModelsAndRelations", run := testCoreModelsAndRelations },
     { name := "userSession", run := testUserSession },

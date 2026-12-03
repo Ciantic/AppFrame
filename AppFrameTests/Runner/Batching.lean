@@ -295,7 +295,7 @@ private def testNestedSavepointRollback (pool : AppFrame.Runner.SQLx.Pool) : IO 
   assertEq "batch nested abort rows" nestedAbortRows.size 0
 
 public def dbSuite (pool : AppFrame.Runner.SQLx.Pool) : TestSuite := {
-  name := "Runner.Batching"
+  name := "AppFrame.Runner.Batching"
   isDb := true
   cases := [
     { name := "routeMetadataAndDupRejection", run := testRouteMetadataAndDupRejection pool },

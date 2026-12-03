@@ -108,7 +108,7 @@ private def testMembershipTenantChecker (pool : AppFrame.Runner.SQLx.Pool) : IO 
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
 public def dbSuite (pool : AppFrame.Runner.SQLx.Pool) : TestSuite := {
-  name := "UserService.PermissionsDb"
+  name := "AppFrame.UserService.PermissionsDb"
   isDb := true
   cases := [
     { name := "membershipTenantChecker", run := testMembershipTenantChecker pool }

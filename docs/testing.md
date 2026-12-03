@@ -22,7 +22,7 @@ lake test -- --db
 
 # Filter by case-insensitive substring of "<SuiteName>.<caseName>"
 lake test -- --unit Zod
-lake test -- Runner.SQLx
+lake test -- AppFrame.Runner.SQLx
 
 # Run the standalone InvoicingService example tests (supports the same flags)
 lake exe invoicing-service-tests

@@ -24,7 +24,7 @@ private def testValidationPattern : IO Unit := do
     ((AppFrame.Validation.pattern "^[a-z]+$" "bad" "bad" "i" "AbC").isOk)
 
 public def suite : TestSuite := {
-  name := "Runner.RegEx"
+  name := "AppFrame.Runner.RegEx"
   cases := [
     { name := "compileAndMatch", run := testCompileAndMatch },
     { name := "validationPattern", run := testValidationPattern }
