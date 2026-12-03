@@ -20,6 +20,10 @@ Prefer pipeline syntax over explicit function application: `x |> f` for function
 `x |>.method` for generalized dot notation (including names such as `get!` or
 `set!`), and `x |>.1` / `x |>.2` for projections.
 
+When calling functions or constructors with more than 2 explicit parameters (or
+whenever adjacent parameters share the same type and could be confused), prefer
+named arguments `(param := value)`.
+
 ## Documentation guidelines
 
 Write docs in an explanatory style rather than as dry specifications:

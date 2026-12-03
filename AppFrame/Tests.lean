@@ -313,10 +313,10 @@ public def main : IO Unit := do
   assertTrue "Validation minNat fail" (!(validateBoundedNat 0).isOk)
   assertTrue "Validation maxNat fail" (!(validateBoundedNat 101).isOk)
   let boundedBigIntExpr := AppFrame.Zod.ZodExpr.codec
-    (.regex .string "^[0-9]+$")
-    (.maxBigInt (.minBigInt (.minBigInt .bigint 0) 1) 100)
-    "(v) => BigInt(v)"
-    "(v) => v.toString()"
+    (wire := .regex .string "^[0-9]+$")
+    (target := .maxBigInt (.minBigInt (.minBigInt .bigint 0) 1) 100)
+    (decode := "(v) => BigInt(v)")
+    (encode := "(v) => v.toString()")
   let expectedBoundedNatZod :=
     "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(0n).min(1n).max(100n), { decode: (v) => BigInt(v), encode: (v) => v.toString() })"
   assertTrue "ZodExpr.minBigInt/maxBigInt render" (boundedBigIntExpr.render == expectedBoundedNatZod)

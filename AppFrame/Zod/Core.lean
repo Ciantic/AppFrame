@@ -132,23 +132,31 @@ public def brandPrimitive (name : String) (inner : ZodExpr) : ZodExpr :=
 
 /-- Wrap an expression in a branded `.named` schema definition. -/
 public def branded (e : ZodExpr) (name : String) (description : Option String := none) : ZodExpr :=
-  .named name (.brand (unwrapNominal e) name) description
+  .named (name := name) (definition := .brand (unwrapNominal e) name) (description := description)
 
 /-- Zod v4 codec representing a non-negative integer as a decimal string on the wire and `bigint` in JS. -/
 public def natAsBigInt : ZodExpr :=
-  .codec (.regex .string "^[0-9]+$") (.minBigInt .bigint 0) "(v) => BigInt(v)" "(v) => v.toString()"
+  .codec
+    (wire := .regex .string "^[0-9]+$")
+    (target := .minBigInt .bigint 0)
+    (decode := "(v) => BigInt(v)")
+    (encode := "(v) => v.toString()")
 
 /-- Zod v4 codec representing an integer as a decimal string on the wire and `bigint` in JS. -/
 public def intAsBigInt : ZodExpr :=
-  .codec (.regex .string "^-?[0-9]+$") .bigint "(v) => BigInt(v)" "(v) => v.toString()"
+  .codec
+    (wire := .regex .string "^-?[0-9]+$")
+    (target := .bigint)
+    (decode := "(v) => BigInt(v)")
+    (encode := "(v) => v.toString()")
 
 /-- Zod v4 codec representing a signed 64-bit integer as a decimal string on the wire and `bigint` in JS. -/
 public def int64AsBigInt : ZodExpr :=
   .codec
-    (.regex .string "^-?[0-9]+$")
-    (.maxBigInt (.minBigInt .bigint Int64.minValue.toInt) Int64.maxValue.toInt)
-    "(v) => BigInt(v)"
-    "(v) => v.toString()"
+    (wire := .regex .string "^-?[0-9]+$")
+    (target := .maxBigInt (.minBigInt .bigint Int64.minValue.toInt) Int64.maxValue.toInt)
+    (decode := "(v) => BigInt(v)")
+    (encode := "(v) => v.toString()")
 
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
