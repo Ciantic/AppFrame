@@ -49,11 +49,14 @@ private meta def mkFromJsonTransparent (declNames : Array Lean.Name) : Lean.Elab
           return ⟨v⟩
     )
   else
+    let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromJsonTransparent)
     `(
+      public def $helperId (j : Lean.Json) : Except String $declId := do
+        let v ← Lean.fromJson? j
+        return ⟨v⟩
+
       public instance (priority := low) : Lean.FromJson $declId where
-        fromJson? j := do
-          let v ← Lean.fromJson? j
-          return ⟨v⟩
+        fromJson? := $helperId
     )
   Lean.Elab.Command.elabCommand cmd
   return true

@@ -35,7 +35,7 @@ public def main : IO Unit := do
     id := customerId
     tenantId := tenantId
     name := "Customer Oy"
-    email := { value := "ap@customer.example" }
+    email := ⟨"ap@customer.example"⟩
     address := "Main St 1"
     businessId := "7654321-0"
     createdAt := { value := ts }
@@ -171,7 +171,7 @@ public def main : IO Unit := do
   let laterTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 86400
   let invalidSent : InvoicingService.InvoiceSent := {
     sent with
-      customerEmail := { value := "not-an-email" }
+      customerEmail := ⟨"not-an-email"⟩
       issueDate := laterTs
       dueDate := ts
   }

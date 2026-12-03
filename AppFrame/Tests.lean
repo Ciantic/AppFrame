@@ -66,7 +66,7 @@ private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
 
 public def main : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := { value := "01950000-0000-7000-8000-000000000001" }
-  let email : AppFrame.Primitives.EmailAddress := { value := "billing@example.com" }
+  let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := { value := "en" }
   let version : AppFrame.Primitives.Version := {}
   let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
@@ -76,7 +76,7 @@ public def main : IO Unit := do
   let deletedAtSet : AppFrame.Primitives.DeletedAt := { value := some ts }
   if uuid != { value := "01950000-0000-7000-8000-000000000001" } then
     throw <| IO.userError "FAIL [AppFrame.Primitives.Uuid]"
-  if email != { value := "billing@example.com" } then
+  if email.value != "billing@example.com" then
     throw <| IO.userError "FAIL [AppFrame.Primitives.EmailAddress]"
   if lang != { value := "en" } then
     throw <| IO.userError "FAIL [AppFrame.Primitives.LanguageCode]"
@@ -157,17 +157,17 @@ public def main : IO Unit := do
   -- Derived Validatable on Model and Primitive wrapper
   let validContact : ContactModel := {
     name := ""
-    primary := { value := "alice@example.com" }
-    secondary := some { value := "bob@example.com" }
-    wrapped := { value := { value := "wrap@example.com" } }
+    primary := ⟨"alice@example.com"⟩
+    secondary := some ⟨"bob@example.com"⟩
+    wrapped := ⟨⟨"wrap@example.com"⟩⟩
   }
   assertTrue "ContactModel valid" ((AppFrame.Validation.validate validContact).isOk)
 
   let invalidContact : ContactModel := {
     name := ""
-    primary := { value := "bad-email" }
-    secondary := some { value := "also-bad" }
-    wrapped := { value := { value := "nope" } }
+    primary := ⟨"bad-email"⟩
+    secondary := some ⟨"also-bad"⟩
+    wrapped := ⟨⟨"nope"⟩⟩
   }
   match AppFrame.Validation.validate invalidContact with
   | .ok _ => throw <| IO.userError "FAIL [ContactModel invalid]: expected errors"
@@ -178,10 +178,10 @@ public def main : IO Unit := do
     assertTrue "ContactModel wrapped field" (errs[2]!.field == some "wrapped" && errs[2]!.code == "invalid_email")
 
   -- Cross-field Validatable override composing validateFields
-  let validRange : DateRangeModel := { email := { value := "ok@example.com" }, startDay := 1, endDay := 5 }
+  let validRange : DateRangeModel := { email := ⟨"ok@example.com"⟩, startDay := 1, endDay := 5 }
   assertTrue "DateRangeModel valid" ((AppFrame.Validation.validate validRange).isOk)
 
-  let invalidRange : DateRangeModel := { email := { value := "bad" }, startDay := 10, endDay := 5 }
+  let invalidRange : DateRangeModel := { email := ⟨"bad"⟩, startDay := 10, endDay := 5 }
   match AppFrame.Validation.validate invalidRange with
   | .ok _ => throw <| IO.userError "FAIL [DateRangeModel invalid]: expected errors"
   | .errors errs =>

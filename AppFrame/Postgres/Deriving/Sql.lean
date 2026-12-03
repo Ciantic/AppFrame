@@ -47,11 +47,14 @@ private meta def mkFromSqlValue (declNames : Array Lean.Name) : Lean.Elab.Comman
           return ⟨inner⟩
     )
   else
+    let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromSqlValue)
     `(
+      public def $helperId (v : AppFrame.Postgres.SqlValue) : Except String $declId := do
+        let inner ← AppFrame.Postgres.fromSqlValue v
+        return ⟨inner⟩
+
       public instance : AppFrame.Postgres.FromSqlValue $declId where
-        fromSqlValue v := do
-          let inner ← AppFrame.Postgres.fromSqlValue v
-          return ⟨inner⟩
+        fromSqlValue := $helperId
     )
   Lean.Elab.Command.elabCommand cmd
   return true

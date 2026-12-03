@@ -20,7 +20,7 @@ public def main : IO Unit := do
   let user : AppFrame.UserService.User := {
     id := userId
     userName := "alice"
-    email := some { value := "alice@example.com" }
+    email := some ⟨"alice@example.com"⟩
     displayName := some "Alice"
   }
   let role : AppFrame.UserService.Role := {

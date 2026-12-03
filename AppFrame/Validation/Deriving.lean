@@ -49,9 +49,13 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
             validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
         )
       else
+        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_validateFields)
         `(
+          public def $helperId (x : $declId) : AppFrame.Validation.Validate $declId :=
+            (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
+
           public instance : AppFrame.Validation.ValidateFields $declId where
-            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
+            validateFields := $helperId
         )
       Lean.Elab.Command.elabCommand cmd
     else

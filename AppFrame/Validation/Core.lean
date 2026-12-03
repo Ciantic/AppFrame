@@ -32,6 +32,15 @@ public def toOption : Validate α → Option α
   | .ok a => some a
   | .errors _ => none
 
+public def toIO (v : Validate α) : IO α :=
+  match v with
+  | .ok a => pure a
+  | .errors errs => throw <| IO.userError (Lean.toJson errs |>.compress)
+
+public def get! [Inhabited α] : Validate α → α
+  | .ok a => a
+  | .errors errs => panic! s!"Validation failed: {Lean.toJson errs |>.compress}"
+
 public def mapErrors (f : ValidationError → ValidationError) : Validate α → Validate α
   | .ok a => .ok a
   | .errors errs => errs.map f |> .errors
