@@ -1,5 +1,5 @@
 [package]
-name = "pgtest-server"
+name = "pgtest_server_ffi"
 version = "0.1.0"
 edition.workspace = true
 

@@ -30,10 +30,10 @@ dependencies = [
 name = "appframe_ffi"
 version = "0.1.0"
 dependencies = [
- "http_server",
- "pgtest-server",
+ "axum_ffi",
+ "pgtest_server_ffi",
  "regex_ffi",
- "sqlx_lean_lib",
+ "sqlx_ffi",
 ]
 
 [[package]]
@@ -113,6 +113,15 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
+]
+
+[[package]]
+name = "axum_ffi"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "lean_ffi",
+ "tokio",
 ]
 
 [[package]]
@@ -602,15 +611,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http_server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "lean_ffi",
- "tokio",
-]
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1017,7 +1017,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "pgtest-server"
+name = "pgtest_server_ffi"
 version = "0.1.0"
 dependencies = [
  "lean_ffi",
@@ -1654,7 +1654,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sqlx_lean_lib"
+name = "sqlx_ffi"
 version = "0.1.0"
 dependencies = [
  "lean_ffi",

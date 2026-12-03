@@ -2,7 +2,7 @@ module
 
 namespace AppFrame.FFI.HTTP
 
--- Flat FFI representations matching `http_server` in Rust (all object fields, no scalar packing).
+-- Flat FFI representations matching `axum_ffi` in Rust (all object fields, no scalar packing).
 public structure RawRequest where
   method : String
   path : String

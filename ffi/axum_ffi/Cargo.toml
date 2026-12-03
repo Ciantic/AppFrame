@@ -1,10 +1,10 @@
 [package]
-name = "http_server"
+name = "axum_ffi"
 version = "0.1.0"
 edition = "2024"
 
 [lib]
-name = "http_server"
+name = "axum_ffi"
 crate-type = ["rlib"]
 
 [dependencies]

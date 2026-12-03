@@ -1,10 +1,10 @@
 [package]
-name = "sqlx_lean_lib"
+name = "sqlx_ffi"
 version = "0.1.0"
 edition.workspace = true
 
 [lib]
-name = "sqlx_lean_lib"
+name = "sqlx_ffi"
 crate-type = ["rlib"]
 
 [dependencies]
