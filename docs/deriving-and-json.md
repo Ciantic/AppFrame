@@ -1,8 +1,8 @@
 # Deriving and JSON Serialization
 
-Domain primitives and models in `AppFrame` are plain Lean 4 `structure`s—there are no framework base classes or runtime reflection registries. Instead, two composite derivers wire up the standard typeclasses needed across serialization, validation, and PostgreSQL mapping:
+Domain primitives and models in `AppFrame` are plain Lean 4 `structure`s and `inductive`s—there are no framework base classes or runtime reflection registries. Instead, two composite derivers wire up the standard typeclasses needed across serialization, validation, and PostgreSQL mapping:
 
-- **`AppFrame.Primitive`** ([AppFrame/Primitive.lean](../AppFrame/Primitive.lean)) for single-field wrapper types such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`.
+- **`AppFrame.Primitive`** ([AppFrame/Primitive.lean](../AppFrame/Primitive.lean)) for single-field wrapper types (such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`) as well as inductive value types (nullary enums and tagged unions).
 - **`AppFrame.Model`** ([AppFrame/Model.lean](../AppFrame/Model.lean)) for multi-field records such as `Tenant`, `User`, or `Membership`.
 
 ```lean
@@ -33,6 +33,29 @@ In addition, `AppFrame.Primitive` derives:
 - `DecidableEq` and `Hashable`, when supported by the inner field
 
 `AppFrame.Model` derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Validation.ValidateFields`, `AppFrame.Zod.ZodSchema`, and (when supported) `DecidableEq` and `Hashable`.
+
+## Inductive Primitives (Enums and Tagged Unions)
+
+`AppFrame.Primitive` also works on `inductive` types, choosing sensible defaults based on whether the constructors carry payloads:
+
+```lean
+inductive InvoiceStatus where
+  | draft
+  | sent
+  | paid
+  deriving AppFrame.Primitive
+
+inductive PaymentMethod where
+  | cash
+  | bankTransfer (iban : String)
+  | card (last4 : String) (brand : String)
+  deriving AppFrame.Primitive
+```
+
+- **Nullary enums** (no constructor fields) derive Lean's built-in `ToJson`/`FromJson` (constructor name strings), `PgType` / `ToSqlParam` / `FromSqlValue` mapped to PostgreSQL `text` at `low` priority, `ZodSchema` as `z.enum([...])` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported.
+- **Tagged unions with payloads** derive Lean's built-in `ToJson`/`FromJson`, `PgType` / `ToSqlParam` / `FromSqlValue` mapped to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority, `ZodSchema` as a `z.union([...])` matching Lean's JSON layout at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `ZodSchema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the JSON tag/field layout).
+
+Because the derived Postgres and Zod instances use `low` priority, you can override any of them with a regular (or `(priority := high)`) custom instance when a type needs a specialized column type or Zod schema.
 
 ## Graceful Skipping with `tryDerive`
 

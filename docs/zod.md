@@ -74,7 +74,7 @@ Why `z.codec(...)` instead of `.transform(...)`?
 
 `Option α` renders as `z.exactOptional(<inner>)` rather than `.nullable()`. Explicit `null` values are reserved for future `{Model}Patch` request types.
 
-Nullary `inductive` types can also derive `AppFrame.Zod.ZodSchema` directly, emitting `z.enum([...])`.
+Nullary `inductive` types derive `z.enum([...])`, and non-recursive tagged unions with payloads derive `z.union([...])` matching Lean's built-in `ToJson`/`FromJson` layout (string literals for nullary constructors, `{ tag: { field: ... } }` for named fields, `{ tag: payload }` for a single unnamed field, and `{ tag: [...] }` for multiple unnamed fields). Both work directly via `deriving AppFrame.Primitive` or `deriving AppFrame.Zod.ZodSchema` at `low` priority; for recursive unions or payloads without `ZodSchema`, `AppFrame.Primitive` skips `ZodSchema` so you can provide a custom instance.
 
 ## Practical Caveats
 
