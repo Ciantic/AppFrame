@@ -52,21 +52,13 @@ lean_exe «example-transactional-batching» where
 lean_exe «example-user-service» where
   root := `ExampleUserService.Main
 
-lean_exe «appframe-tests» where
-  root := `AppFrame.Tests
-
-lean_exe «invoicing-service-tests» where
-  root := `ExampleBackend.InvoicingService.Tests
-
-lean_exe «user-service-tests» where
-  root := `AppFrame.UserService.Tests
-
-lean_exe «runner-tests» where
-  root := `AppFrame.Runner.Tests
-
-lean_exe «permissions-tests» where
-  root := `AppFrame.UserService.Permissions.Tests
+lean_lib AppFrameTests
 
 @[test_driver]
-lean_exe tests where
-  root := `Tests
+lean_exe «appframe-tests» where
+  root := `AppFrameTests.Main
+
+lean_lib ExampleBackend.InvoicingServiceTests
+
+lean_exe «invoicing-service-tests» where
+  root := `ExampleBackend.InvoicingServiceTests.Main

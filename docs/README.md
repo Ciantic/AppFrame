@@ -25,6 +25,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [HTTPServer](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `RouteExt` lifecycle, and custom parsers.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `TxNestable` savepoints, and permissions behavior.
 - [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
+- [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `--unit` / `--db` / filter flags, and how to add new unit and DB suites.
 
 ### Future Design Notes
 
@@ -34,11 +35,17 @@ Documentation uses canonical declaration names; application code typically opens
 ## Typical Commands
 
 ```bash
-# Build all libraries, examples, and tests
+# Build all default libraries and example executables
 lake build
 
-# Run all 5 test suites (appframe, invoicing-service, user-service, runner, permissions)
+# Run all core framework tests (unit + PostgreSQL integration)
 lake test
+
+# Run only pure / in-process unit tests (no Postgres startup)
+lake test -- --unit
+
+# Run the standalone InvoicingService example tests
+lake exe invoicing-service-tests
 
 # Print the combined UserService + InvoicingService PostgreSQL DDL
 ./schema.sh

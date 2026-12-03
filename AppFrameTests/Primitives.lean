@@ -1,0 +1,126 @@
+module
+
+import Std.Data.HashSet
+import AppFrame
+public import AppFrameTests.Harness
+
+namespace AppFrameTests.Primitives
+
+open AppFrameTests.Harness
+
+private structure ContactEmailWrapper where
+  value : AppFrame.Primitives.EmailAddress
+  deriving AppFrame.Primitive
+
+private structure ContactModel where
+  name : String
+  primary : AppFrame.Primitives.EmailAddress
+  secondary : Option AppFrame.Primitives.EmailAddress := none
+  wrapped : ContactEmailWrapper
+  deriving AppFrame.Model
+
+private def testValuesAndEquality : IO Unit := do
+  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
+  let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
+  let version : AppFrame.Primitives.Version := {}
+  let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
+  let createdAt : AppFrame.Primitives.CreatedAt := ⟨ts⟩
+  let updatedAt : AppFrame.Primitives.UpdatedAt := ⟨ts⟩
+  let deletedAt : AppFrame.Primitives.DeletedAt := {}
+  let deletedAtSet : AppFrame.Primitives.DeletedAt := ⟨some ts⟩
+  assertTrue "Uuid" (uuid == ⟨"01950000-0000-7000-8000-000000000001"⟩)
+  assertTrue "EmailAddress" (email.value == "billing@example.com")
+  assertTrue "LanguageCode" (lang == ⟨"en"⟩)
+  assertTrue "Version" (version == ⟨0⟩)
+  assertTrue "timestamps" (
+    createdAt == ⟨ts⟩ && updatedAt == ⟨ts⟩ &&
+    deletedAt == ⟨none⟩ && deletedAtSet == ⟨some ts⟩)
+
+private def testJsonEncodingAndRoundtrip : IO Unit := do
+  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
+  let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
+  let version : AppFrame.Primitives.Version := {}
+  let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
+  let createdAt : AppFrame.Primitives.CreatedAt := ⟨ts⟩
+  let updatedAt : AppFrame.Primitives.UpdatedAt := ⟨ts⟩
+  let deletedAt : AppFrame.Primitives.DeletedAt := {}
+  let deletedAtSet : AppFrame.Primitives.DeletedAt := ⟨some ts⟩
+  assertTrue "transparent JSON encoding" (
+    Lean.toJson uuid == Lean.Json.str "01950000-0000-7000-8000-000000000001" &&
+    Lean.toJson version == Lean.toJson (0 : Int) &&
+    Lean.toJson createdAt == Lean.Json.str "1970-01-01T00:00:00Z" &&
+    Lean.toJson deletedAt == Lean.Json.null &&
+    Lean.toJson deletedAtSet == Lean.Json.str "1970-01-01T00:00:00Z")
+  let date := Std.Time.PlainDate.ofYearMonthDayClip 2026 11 29
+  assertJsonRoundtrip "Uuid" uuid
+  assertJsonRoundtrip "EmailAddress" email
+  assertJsonRoundtrip "LanguageCode" lang
+  assertJsonRoundtrip "Version" version
+  assertJsonRoundtrip "CreatedAt" createdAt
+  assertJsonRoundtrip "UpdatedAt" updatedAt
+  assertJsonRoundtrip "DeletedAt (none)" deletedAt
+  assertJsonRoundtrip "DeletedAt (some)" deletedAtSet
+  assertJsonRoundtrip "Std.Time.PlainDate" date
+
+private def testToStringAndHashable : IO Unit := do
+  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let version : AppFrame.Primitives.Version := {}
+  let validContact : ContactModel := {
+    name := ""
+    primary := ⟨"alice@example.com"⟩
+    secondary := some ⟨"bob@example.com"⟩
+    wrapped := ⟨⟨"wrap@example.com"⟩⟩
+  }
+  assertTrue "ToString Uuid" (toString uuid == "01950000-0000-7000-8000-000000000001")
+  assertTrue "ToString Version" (toString version == "0")
+  assertTrue "ToString nested Primitive" (s!"{validContact.wrapped}" == "wrap@example.com")
+  let uuidSet : Std.HashSet AppFrame.Primitives.Uuid := Std.HashSet.ofList [uuid, uuid]
+  assertTrue "HashSet Primitive size" (uuidSet.size == 1 && uuidSet.contains uuid)
+  let contactSet : Std.HashSet ContactModel := Std.HashSet.ofList [validContact, validContact]
+  assertTrue "HashSet Model size" (contactSet.size == 1 && contactSet.contains validContact)
+
+private def testPrimitiveValidation : IO Unit := do
+  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
+  let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
+  let version : AppFrame.Primitives.Version := {}
+  let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
+  let createdAt : AppFrame.Primitives.CreatedAt := ⟨ts⟩
+  let updatedAt : AppFrame.Primitives.UpdatedAt := ⟨ts⟩
+  let deletedAt : AppFrame.Primitives.DeletedAt := {}
+
+  assertTrue "EmailAddress valid" ((AppFrame.Validation.validate email).isOk)
+  assertTrue "EmailAddress.parse valid" ((AppFrame.Primitives.EmailAddress.parse "user+tag@sub.example.com").isOk)
+  for badEmail in ["", "plainaddress", "@example.com", "user@", "user@domain", "user@.com", "user@a..b.com", "user name@example.com"] do
+    match AppFrame.Primitives.EmailAddress.parse badEmail with
+    | .ok _ => throw <| IO.userError s!"FAIL [EmailAddress invalid]: '{badEmail}' should fail"
+    | .errors errs =>
+      if errs.size != 1 || errs[0]!.code != "invalid_email" then
+        throw <| IO.userError s!"FAIL [EmailAddress invalid error]: unexpected error for '{badEmail}'"
+
+  assertTrue "Uuid valid" ((AppFrame.Validation.validate uuid).isOk)
+  assertTrue "Uuid invalid" (!(AppFrame.Primitives.Uuid.parse "not-a-uuid").isOk)
+  assertTrue "LanguageCode valid" ((AppFrame.Validation.validate lang).isOk)
+  assertTrue "LanguageCode FI valid" ((AppFrame.Primitives.LanguageCode.parse "FI").isOk)
+  assertTrue "LanguageCode invalid" (!(AppFrame.Primitives.LanguageCode.parse "eng").isOk)
+  assertTrue "LanguageCode digits invalid" (!(AppFrame.Primitives.LanguageCode.parse "1a").isOk)
+  assertTrue "LanguageCode empty invalid" (!(AppFrame.Primitives.LanguageCode.parse "").isOk)
+  assertTrue "Version valid" ((AppFrame.Validation.validate version).isOk)
+  assertTrue "Version negative" (!(AppFrame.Validation.validate (⟨-1⟩ : AppFrame.Primitives.Version)).isOk)
+  assertTrue "CreatedAt valid" ((AppFrame.Validation.validate createdAt).isOk)
+  assertTrue "UpdatedAt valid" ((AppFrame.Validation.validate updatedAt).isOk)
+  assertTrue "DeletedAt valid" ((AppFrame.Validation.validate deletedAt).isOk)
+
+public def suite : TestSuite := {
+  name := "AppFrame.Primitives"
+  cases := [
+    { name := "valuesAndEquality", run := testValuesAndEquality },
+    { name := "jsonEncodingAndRoundtrip", run := testJsonEncodingAndRoundtrip },
+    { name := "toStringAndHashable", run := testToStringAndHashable },
+    { name := "validation", run := testPrimitiveValidation }
+  ]
+}
+
+end AppFrameTests.Primitives
