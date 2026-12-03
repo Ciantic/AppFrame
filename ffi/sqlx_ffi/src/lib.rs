@@ -247,7 +247,9 @@ fn bind_array_param<'q>(
             "timestamp" => Ok(query.bind(vec![None::<NaiveDateTime>; len])),
             "date" => Ok(query.bind(vec![None::<NaiveDate>; len])),
             "time" => Ok(query.bind(vec![None::<NaiveTime>; len])),
-            "decimal" => Ok(query.bind(vec![None::<sqlx::types::Decimal>; len])),
+            s if s == "decimal" || s == "numeric" || s.starts_with("numeric(") => {
+                Ok(query.bind(vec![None::<sqlx::types::Decimal>; len]))
+            }
             "interval" => Ok(query.bind(vec![None::<PgInterval>; len])),
             "json" | "jsonb" => Ok(query.bind(vec![None::<Json<Value>>; len])),
             other => Err(format!(

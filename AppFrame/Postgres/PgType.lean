@@ -13,7 +13,7 @@ public inductive PgTypeKind where
   | float4
   | float8
   | money
-  | decimal
+  | numeric (precision : Option Nat := none) (scale : Option Int := none)
   | text
   | bytea
   | timestamp
@@ -54,7 +54,9 @@ public def toSql : PgTypeKind → String
   | .float4 => "float4"
   | .float8 => "float8"
   | .money => "money"
-  | .decimal => "decimal"
+  | .numeric (some precision) (some scale) => s!"numeric({precision}, {scale})"
+  | .numeric (some precision) none => s!"numeric({precision})"
+  | .numeric none _ => "numeric"
   | .text => "text"
   | .bytea => "bytea"
   | .timestamp => "timestamp"

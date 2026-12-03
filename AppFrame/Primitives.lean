@@ -7,3 +7,4 @@ public import AppFrame.Primitives.Version
 public import AppFrame.Primitives.CreatedAt
 public import AppFrame.Primitives.UpdatedAt
 public import AppFrame.Primitives.DeletedAt
+public import AppFrame.Primitives.Decimal

@@ -113,13 +113,31 @@ private def testPrimitiveValidation : IO Unit := do
   assertTrue "UpdatedAt valid" ((AppFrame.Validation.validate updatedAt).isOk)
   assertTrue "DeletedAt valid" ((AppFrame.Validation.validate deletedAt).isOk)
 
+private def testDecimal : IO Unit := do
+  let price : AppFrame.Primitives.Decimal 10 2 := ⟨"19.99"⟩
+  assertEq "Decimal ToString" (toString price) "19.99"
+  assertJsonRoundtrip "Decimal 10 2" price
+  assertEq "Decimal PgType" (AppFrame.Postgres.PgType.pgType (AppFrame.Primitives.Decimal 10 2) |>.toSql) "numeric(10, 2)"
+  assertTrue "Decimal ToSqlValue" (AppFrame.Postgres.toSqlValue price == .decimal "19.99")
+  assertTrue "Decimal FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.decimal "19.99") |>.toOption) == some price)
+
+  assertTrue "Decimal valid" ((AppFrame.Validation.validate price).isOk)
+  assertTrue "Decimal negative valid" ((AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "-99999999.99").isOk)
+  assertTrue "Decimal int valid" ((AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "42").isOk)
+  assertTrue "Decimal too many int digits" (!(AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "100000000.00").isOk)
+  assertTrue "Decimal too many frac digits" (!(AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "1.234").isOk)
+  assertTrue "Decimal non-numeric" (!(AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "12.ab").isOk)
+  assertTrue "Decimal badScale invalid" (!(AppFrame.Validation.validate (⟨"1"⟩ : AppFrame.Primitives.Decimal 2 3)).isOk)
+  assertTrue "Decimal ZodSchema" (((AppFrame.Zod.ZodSchema.schema (α := AppFrame.Primitives.Decimal 10 2)).render.splitOn "Decimal_10_2").length > 1)
+
 public def suite : TestSuite := {
   name := "AppFrame.Primitives"
   cases := [
     { name := "valuesAndEquality", run := testValuesAndEquality },
     { name := "jsonEncodingAndRoundtrip", run := testJsonEncodingAndRoundtrip },
     { name := "toStringAndHashable", run := testToStringAndHashable },
-    { name := "validation", run := testPrimitiveValidation }
+    { name := "validation", run := testPrimitiveValidation },
+    { name := "decimal", run := testDecimal }
   ]
 }
 

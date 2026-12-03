@@ -46,6 +46,10 @@ private def testToAndFromSqlValue : IO Unit := do
   assertTrue "PgType List ContactEmailWrapper" (AppFrame.Postgres.PgType.pgType (List ContactEmailWrapper) == .array .text)
   assertTrue "PgType List JsonOnlyItem fallback" (AppFrame.Postgres.PgType.pgType (List JsonOnlyItem) == .jsonb)
   assertEq "PgTypeKind.array toSql" (AppFrame.Postgres.PgTypeKind.array .text |>.toSql) "text[]"
+  assertEq "PgTypeKind.numeric unconstrained" (AppFrame.Postgres.PgTypeKind.numeric none none |>.toSql) "numeric"
+  assertEq "PgTypeKind.numeric precision" (AppFrame.Postgres.PgTypeKind.numeric (some 10) none |>.toSql) "numeric(10)"
+  assertEq "PgTypeKind.numeric precision+scale" (AppFrame.Postgres.PgTypeKind.numeric (some 10) (some 2) |>.toSql) "numeric(10, 2)"
+  assertEq "PgTypeKind.numeric negative scale" (AppFrame.Postgres.PgTypeKind.numeric (some 10) (some (-2)) |>.toSql) "numeric(10, -2)"
 
   let tags : List String := ["a", "b"]
   assertTrue "ToSqlValue List String" (AppFrame.Postgres.toSqlValue tags == .array #[.text "a", .text "b"])
