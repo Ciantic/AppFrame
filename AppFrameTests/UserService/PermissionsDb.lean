@@ -67,13 +67,13 @@ private def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit :=
     "CREATE TABLE IF NOT EXISTS \"memberships\" (
       \"userId\" uuid NOT NULL,
       \"tenantId\" uuid NOT NULL,
-      \"permissions\" jsonb NOT NULL DEFAULT '[]'::jsonb,
+      \"permissions\" text[] NOT NULL DEFAULT '{}'::text[],
       PRIMARY KEY (\"userId\", \"tenantId\")
     )"
   let _ ← pool.execute "DELETE FROM \"memberships\""
   let _ ← pool.execute
     "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
-    #[.uuid bob.userId.value.value, .uuid t1.value.value, .jsonb (Lean.toJson #[pPatch])]
+    #[bob.userId, t1, #[pPatch]]
 
   let dbState : DbPermTestState := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser

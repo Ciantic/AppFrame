@@ -11,6 +11,10 @@ private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
   deriving AppFrame.Primitive
 
+private structure JsonOnlyItem where
+  label : String
+  deriving Lean.ToJson, Lean.FromJson, BEq
+
 private def testToAndFromSqlValue : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
@@ -40,6 +44,21 @@ private def testToAndFromSqlValue : IO Unit := do
   assertTrue "FromSqlValue PgTypes.Decimal" ((AppFrame.Postgres.fromSqlValue (.decimal "12.34") |>.toOption) == some (⟨"12.34"⟩ : AppFrame.Postgres.PgTypes.Decimal))
   assertTrue "ToSqlValue PgTypes.Bytea" (AppFrame.Postgres.toSqlValue (⟨ByteArray.mk #[1, 2, 3]⟩ : AppFrame.Postgres.PgTypes.Bytea) == .bytea (ByteArray.mk #[1, 2, 3]))
   assertTrue "FromSqlValue PgTypes.Bytea" ((AppFrame.Postgres.fromSqlValue (.bytea (ByteArray.mk #[1, 2, 3])) |>.toOption) == some (⟨ByteArray.mk #[1, 2, 3]⟩ : AppFrame.Postgres.PgTypes.Bytea))
+
+  assertTrue "PgType List String" (AppFrame.Postgres.PgType.pgType (List String) == .array .text)
+  assertTrue "PgType Array Int32" (AppFrame.Postgres.PgType.pgType (Array Int32) == .array .int4)
+  assertTrue "PgType List ContactEmailWrapper" (AppFrame.Postgres.PgType.pgType (List ContactEmailWrapper) == .array .text)
+  assertTrue "PgType List JsonOnlyItem fallback" (AppFrame.Postgres.PgType.pgType (List JsonOnlyItem) == .jsonb)
+  assertEq "PgTypeKind.array toSql" (AppFrame.Postgres.PgTypeKind.array .text |>.toSql) "text[]"
+
+  let tags : List String := ["a", "b"]
+  assertTrue "ToSqlValue List String" (AppFrame.Postgres.toSqlValue tags == .array #[.text "a", .text "b"])
+  assertTrue "FromSqlValue List String" ((AppFrame.Postgres.fromSqlValue (.array #[.text "a", .text "b"]) |>.toOption) == some tags)
+  assertTrue "ToSqlValue Array ContactEmailWrapper" (AppFrame.Postgres.toSqlValue #[wrappedEmail] == .array #[.text email.value])
+  assertTrue "FromSqlValue Array ContactEmailWrapper" ((AppFrame.Postgres.fromSqlValue (.array #[.text email.value]) |>.toOption) == some #[wrappedEmail])
+  let jsonItems : List JsonOnlyItem := [{ label := "x" }]
+  assertTrue "ToSqlValue List JsonOnlyItem fallback" (AppFrame.Postgres.toSqlValue jsonItems == .jsonb (Lean.toJson jsonItems))
+  assertTrue "FromSqlValue List JsonOnlyItem fallback" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson jsonItems)) |>.toOption) == some jsonItems)
 
 private def testSqlRow : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩

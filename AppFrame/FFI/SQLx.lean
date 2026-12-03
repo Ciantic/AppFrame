@@ -36,7 +36,7 @@ public inductive FFISqlValue where
   | interval (microseconds : Int64) (months : Int32) (days : Int32)
   | json (v : String)
   | jsonb (v : String)
-  | array (v : Array FFISqlValue)
+  | array (elemType : String) (v : Array FFISqlValue)
 
 public instance : Inhabited FFISqlValue := ⟨.null⟩
 

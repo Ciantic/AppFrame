@@ -130,7 +130,7 @@ private def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let sampleDeletedAt : AppFrame.Primitives.DeletedAt := {}
   let insertedRows ← pool.query
     "INSERT INTO sqlx_runner_test (id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, ARRAY['a', 'b'], ARRAY[10, 20], INTERVAL '2 days 03:00:00')
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, INTERVAL '2 days 03:00:00')
      RETURNING id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur"
     #[
       (42 : Int32),
@@ -148,7 +148,9 @@ private def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
       sampleNaiveTs,
       sampleDate,
       sampleTime,
-      sampleJson
+      sampleJson,
+      (#["a", "b"] : Array String),
+      (#[10, 20] : Array Int32)
     ]
   assertEq "insert row count" insertedRows.size 1
   let ins := insertedRows[0]!
@@ -173,9 +175,12 @@ private def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
   expectCol "insert" ins "dur" (AppFrame.Postgres.SqlValue.interval 0 2 10800000000)
 
   let updated ← pool.execute
-    "UPDATE sqlx_runner_test SET name = $1 WHERE id = $2"
-    #[.text "gadget", .int32 42]
+    "UPDATE sqlx_runner_test SET name = $1, tags = $2 WHERE id = $3"
+    #[.text "gadget", (#[] : Array String), .int32 42]
   assertEq "execute rowsAffected" updated 1
+  let emptyTagRows ← pool.query "SELECT tags FROM sqlx_runner_test WHERE id = $1" #[(42 : Int32)]
+  assertEq "empty tags row count" emptyTagRows.size 1
+  expectCol "empty tags" emptyTagRows[0]! "tags" (#[] : Array String)
 
 private def testTransactions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let _ ← pool.execute "CREATE TABLE IF NOT EXISTS tx_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"

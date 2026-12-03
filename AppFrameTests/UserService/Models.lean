@@ -57,6 +57,9 @@ private def testCoreModelsAndRelations : IO Unit := do
   let membershipSchema := AppFrame.Postgres.Table.schema AppFrame.UserService.Membership
   assertTrue "Membership Table"
     (membershipSchema.name == "memberships" && membershipSchema.primaryKey == ["userId", "tenantId"] && membershipSchema.foreignKeys.length == 2)
+  let permCol? := membershipSchema.columns.find? (·.name == "permissions")
+  assertTrue "Membership permissions column is text[]"
+    (permCol?.map (fun c => (c.pgType, c.nullable, c.defaultSql)) == some (.array .text, false, some "'{}'::text[]"))
 
 private def testUserSession : IO Unit := do
   let userId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩

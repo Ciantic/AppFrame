@@ -42,6 +42,7 @@ public inductive PgTypeKind where
   | circle
   | pgLsn
   | pgSnapshot
+  | array (elem : PgTypeKind)
   deriving Repr, BEq, DecidableEq
 
 namespace PgTypeKind
@@ -82,6 +83,7 @@ public def toSql : PgTypeKind → String
   | .circle => "circle"
   | .pgLsn => "pg_lsn"
   | .pgSnapshot => "pg_snapshot"
+  | .array elem => s!"{elem.toSql}[]"
 
 public instance : ToString PgTypeKind where
   toString := toSql
@@ -113,7 +115,13 @@ public instance : PgType Std.Time.PlainDateTime where pgType := .timestamp
 public instance : PgType Std.Time.PlainDate where pgType := .date
 public instance : PgType Std.Time.PlainTime where pgType := .time
 public instance : PgType Lean.Json where pgType := .jsonb
-public instance {α : Type} : PgType (List α) where pgType := .jsonb
-public instance {α : Type} : PgType (Array α) where pgType := .jsonb
+public instance [PgType α] : PgType (List α) where
+  pgType := .array (PgType.pgType α)
+
+public instance [PgType α] : PgType (Array α) where
+  pgType := .array (PgType.pgType α)
+
+public instance (priority := low) {α : Type} : PgType (List α) where pgType := .jsonb
+public instance (priority := low) {α : Type} : PgType (Array α) where pgType := .jsonb
 
 end AppFrame.Postgres

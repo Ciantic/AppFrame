@@ -78,7 +78,10 @@ enum RustSqlValue {
     },
     Json(String),
     Jsonb(String),
-    Array(Vec<RustSqlValue>),
+    Array {
+        elem_type: String,
+        items: Vec<RustSqlValue>,
+    },
 }
 
 struct UntypedNull;
@@ -125,12 +128,16 @@ fn decode_value(item: LeanBorrowed<'_>) -> Result<RustSqlValue, String> {
             16 => Ok(RustSqlValue::Json(item.ctor_get(0).as_str().to_owned())),
             17 => Ok(RustSqlValue::Jsonb(item.ctor_get(0).as_str().to_owned())),
             18 => {
-                let arr = item.ctor_get(0).as_array();
+                let elem_type = item.ctor_get(0).as_str().to_owned();
+                let arr = item.ctor_get(1).as_array();
                 let mut out = Vec::with_capacity(arr.len());
                 for elem in arr.iter() {
                     out.push(decode_value(elem)?);
                 }
-                Ok(RustSqlValue::Array(out))
+                Ok(RustSqlValue::Array {
+                    elem_type,
+                    items: out,
+                })
             }
             _ => Err(format!("Unknown FFISqlValue tag: {tag}")),
         }
@@ -213,12 +220,114 @@ fn bind_params<'q>(
                     .map_err(|e| format!("Invalid JSON parameter '{s}': {e}"))?;
                 query.bind(Json(v))
             }
-            RustSqlValue::Array(_) => {
-                return Err("Binding SqlValue.array parameters is not yet supported".to_string());
-            }
+            RustSqlValue::Array { elem_type, items } => bind_array_param(query, &elem_type, items)?,
         };
     }
     Ok(query)
+}
+
+fn bind_array_param<'q>(
+    query: sqlx::query::Query<'q, Postgres, PgArguments>,
+    elem_type: &str,
+    items: Vec<RustSqlValue>,
+) -> Result<sqlx::query::Query<'q, Postgres, PgArguments>, String> {
+    let Some(first) = items.iter().find(|v| !matches!(v, RustSqlValue::Null)) else {
+        let len = items.len();
+        return match elem_type {
+            "" | "text" | "varchar" => Ok(query.bind(vec![None::<String>; len])),
+            "boolean" | "bool" => Ok(query.bind(vec![None::<bool>; len])),
+            "int2" => Ok(query.bind(vec![None::<i16>; len])),
+            "int4" => Ok(query.bind(vec![None::<i32>; len])),
+            "int8" => Ok(query.bind(vec![None::<i64>; len])),
+            "float4" => Ok(query.bind(vec![None::<f32>; len])),
+            "float8" => Ok(query.bind(vec![None::<f64>; len])),
+            "bytea" => Ok(query.bind(vec![None::<Vec<u8>>; len])),
+            "uuid" => Ok(query.bind(vec![None::<sqlx::types::Uuid>; len])),
+            "timestamptz" => Ok(query.bind(vec![None::<DateTime<Utc>>; len])),
+            "timestamp" => Ok(query.bind(vec![None::<NaiveDateTime>; len])),
+            "date" => Ok(query.bind(vec![None::<NaiveDate>; len])),
+            "time" => Ok(query.bind(vec![None::<NaiveTime>; len])),
+            "decimal" => Ok(query.bind(vec![None::<sqlx::types::Decimal>; len])),
+            "interval" => Ok(query.bind(vec![None::<PgInterval>; len])),
+            "json" | "jsonb" => Ok(query.bind(vec![None::<Json<Value>>; len])),
+            other => Err(format!(
+                "Unsupported empty/null SqlValue.array element type '{other}'"
+            )),
+        };
+    };
+
+    macro_rules! collect_array {
+        ($pat:pat => $expr:expr, $expected:literal) => {{
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    RustSqlValue::Null => out.push(None),
+                    $pat => out.push(Some($expr)),
+                    _ => return Err(format!("Mixed element types in SqlValue.array (expected {})", $expected)),
+                }
+            }
+            Ok(query.bind(out))
+        }};
+    }
+
+    match first {
+        RustSqlValue::Null => unreachable!(),
+        RustSqlValue::Bool(_) => collect_array!(RustSqlValue::Bool(v) => v, "bool"),
+        RustSqlValue::Int16(_) => collect_array!(RustSqlValue::Int16(v) => v, "int16"),
+        RustSqlValue::Int32(_) => collect_array!(RustSqlValue::Int32(v) => v, "int32"),
+        RustSqlValue::Int64(_) => collect_array!(RustSqlValue::Int64(v) => v, "int64"),
+        RustSqlValue::Float32(_) => collect_array!(RustSqlValue::Float32(v) => v, "float32"),
+        RustSqlValue::Float64(_) => collect_array!(RustSqlValue::Float64(v) => v, "float64"),
+        RustSqlValue::Text(_) => collect_array!(RustSqlValue::Text(v) => v, "text"),
+        RustSqlValue::Bytea(_) => collect_array!(RustSqlValue::Bytea(v) => v, "bytea"),
+        RustSqlValue::Uuid(_) => collect_array!(
+            RustSqlValue::Uuid(s) => sqlx::types::Uuid::parse_str(&s)
+                .map_err(|e| format!("Invalid UUID array element '{s}': {e}"))?,
+            "uuid"
+        ),
+        RustSqlValue::Timestamptz(_) => collect_array!(
+            RustSqlValue::Timestamptz(s) => DateTime::parse_from_rfc3339(&s)
+                .map_err(|e| format!("Invalid RFC3339 timestamptz array element '{s}': {e}"))?
+                .with_timezone(&Utc),
+            "timestamptz"
+        ),
+        RustSqlValue::Timestamp(_) => collect_array!(
+            RustSqlValue::Timestamp(s) => parse_naive_datetime(&s)?,
+            "timestamp"
+        ),
+        RustSqlValue::Date(_) => collect_array!(
+            RustSqlValue::Date(s) => parse_naive_date(&s)?,
+            "date"
+        ),
+        RustSqlValue::Time(_) => collect_array!(
+            RustSqlValue::Time(s) => parse_naive_time(&s)?,
+            "time"
+        ),
+        RustSqlValue::Decimal(_) => collect_array!(
+            RustSqlValue::Decimal(s) => sqlx::types::Decimal::from_str(&s)
+                .map_err(|e| format!("Invalid decimal array element '{s}': {e}"))?,
+            "decimal"
+        ),
+        RustSqlValue::Interval { .. } => collect_array!(
+            RustSqlValue::Interval { microseconds, months, days } => PgInterval {
+                months,
+                days,
+                microseconds,
+            },
+            "interval"
+        ),
+        RustSqlValue::Json(_) | RustSqlValue::Jsonb(_) => collect_array!(
+            RustSqlValue::Json(s) | RustSqlValue::Jsonb(s) => {
+                let v: Value = serde_json::from_str(&s)
+                    .map_err(|e| format!("Invalid JSON array element '{s}': {e}"))?;
+                Json(v)
+            },
+            "json/jsonb"
+        ),
+        RustSqlValue::Array { .. } => {
+            Err("Nested SqlValue.array parameters are not supported".to_string())
+        }
+    }
 }
 
 async fn run_query<'e, E>(
@@ -298,9 +407,12 @@ fn rust_value_to_lean(val: RustSqlValue) -> LeanOwned {
         }),
         RustSqlValue::Json(s) => LeanOwned::from_ctor(16, vec![LeanOwned::from_str(&s)]),
         RustSqlValue::Jsonb(s) => LeanOwned::from_ctor(17, vec![LeanOwned::from_str(&s)]),
-        RustSqlValue::Array(items) => {
+        RustSqlValue::Array { elem_type, items } => {
             let lean_items = items.into_iter().map(rust_value_to_lean).collect();
-            LeanOwned::from_ctor(18, vec![LeanOwned::from_array(lean_items)])
+            LeanOwned::from_ctor(
+                18,
+                vec![LeanOwned::from_str(&elem_type), LeanOwned::from_array(lean_items)],
+            )
         }
     }
 }
@@ -699,37 +811,43 @@ fn decode_column(
         }
         "TEXT[]" | "VARCHAR[]" => {
             let arr = row.try_get::<Vec<String>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array(
-                arr.into_iter().map(RustSqlValue::Text).collect(),
-            ))
+            Ok(RustSqlValue::Array {
+                elem_type: "text".to_string(),
+                items: arr.into_iter().map(RustSqlValue::Text).collect(),
+            })
         }
         "INT4[]" => {
             let arr = row.try_get::<Vec<i32>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array(
-                arr.into_iter().map(RustSqlValue::Int32).collect(),
-            ))
+            Ok(RustSqlValue::Array {
+                elem_type: "int4".to_string(),
+                items: arr.into_iter().map(RustSqlValue::Int32).collect(),
+            })
         }
         "INT8[]" => {
             let arr = row.try_get::<Vec<i64>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array(
-                arr.into_iter().map(RustSqlValue::Int64).collect(),
-            ))
+            Ok(RustSqlValue::Array {
+                elem_type: "int8".to_string(),
+                items: arr.into_iter().map(RustSqlValue::Int64).collect(),
+            })
         }
         "BOOL[]" => {
             let arr = row.try_get::<Vec<bool>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array(
-                arr.into_iter().map(RustSqlValue::Bool).collect(),
-            ))
+            Ok(RustSqlValue::Array {
+                elem_type: "boolean".to_string(),
+                items: arr.into_iter().map(RustSqlValue::Bool).collect(),
+            })
         }
         "UUID[]" => {
             let arr = row
                 .try_get::<Vec<sqlx::types::Uuid>, _>(idx)
                 .map_err(map_err)?;
-            Ok(RustSqlValue::Array(
-                arr.into_iter()
+            Ok(RustSqlValue::Array {
+                elem_type: "uuid".to_string(),
+                items: arr
+                    .into_iter()
                     .map(|u| RustSqlValue::Uuid(u.to_string()))
                     .collect(),
-            ))
+            })
         }
         _ => match row.try_get::<String, _>(idx) {
             Ok(s) => Ok(RustSqlValue::Text(s)),

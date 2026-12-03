@@ -77,7 +77,9 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
         else if short == "Version" then
           `(some "0")
         else if innerTy.isAppOfArity ``List 1 || innerTy.isAppOfArity ``Array 1 then
-          `(some "'[]'::jsonb")
+          `(match AppFrame.Postgres.PgType.pgType $fieldTyStx with
+            | AppFrame.Postgres.PgTypeKind.array elem => some ("'{}'::" ++ elem.toSql ++ "[]")
+            | _ => some "'[]'::jsonb")
         else if isId then
           `(if AppFrame.Postgres.PgType.pgType $fieldTyStx == AppFrame.Postgres.PgTypeKind.uuid then some "uuidv7()" else none)
         else

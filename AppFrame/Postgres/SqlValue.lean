@@ -2,6 +2,7 @@ module
 
 public import Std.Time
 public import Lean.Data.Json
+public import AppFrame.Postgres.PgType
 
 namespace AppFrame.Postgres
 
@@ -25,7 +26,7 @@ public inductive SqlValue where
   | interval (months : Int32) (days : Int32) (microseconds : Int64)
   | json (v : Lean.Json)
   | jsonb (v : Lean.Json)
-  | array (v : Array SqlValue)
+  | array (v : Array SqlValue) (elemType : Option PgTypeKind := none)
 
 public partial def sqlValueBeq : SqlValue → SqlValue → Bool
   | .null, .null => true
@@ -46,7 +47,7 @@ public partial def sqlValueBeq : SqlValue → SqlValue → Bool
   | .interval m1 d1 u1, .interval m2 d2 u2 => m1 == m2 && d1 == d2 && u1 == u2
   | .json a, .json b => a == b
   | .jsonb a, .jsonb b => a == b
-  | .array a, .array b =>
+  | .array a _, .array b _ =>
     a.size == b.size && (Array.zip a b |>.all fun (x, y) => sqlValueBeq x y)
   | _, _ => false
 
@@ -72,7 +73,7 @@ public partial def sqlValueRepr : SqlValue → Std.Format
   | .interval m d u => f!"SqlValue.interval {repr m} {repr d} {repr u}"
   | .json v => f!"SqlValue.json {repr v.compress}"
   | .jsonb v => f!"SqlValue.jsonb {repr v.compress}"
-  | .array vs =>
+  | .array vs _ =>
     let elems := vs.toList.map sqlValueRepr
     f!"SqlValue.array #[{Std.Format.joinSep elems ", "}]"
 
@@ -111,7 +112,7 @@ public partial def toJson : SqlValue → Lean.Json
     ]
   | .json v => v
   | .jsonb v => v
-  | .array vs => vs.map toJson |> Lean.Json.arr
+  | .array vs _ => vs.map toJson |> Lean.Json.arr
 
 public instance : Lean.ToJson SqlValue where
   toJson := toJson
@@ -136,7 +137,7 @@ public def kindName : SqlValue → String
   | .interval _ _ _ => "interval"
   | .json _ => "json"
   | .jsonb _ => "jsonb"
-  | .array _ => "array"
+  | .array _ _ => "array"
 
 end SqlValue
 
@@ -204,10 +205,16 @@ public instance [ToSqlValue α] : ToSqlValue (Option α) where
     | none => .null
     | some v => toSqlValue v
 
-public instance [Lean.ToJson α] : ToSqlValue (List α) where
+public instance [ToSqlValue α] [PgType α] : ToSqlValue (List α) where
+  toSqlValue xs := .array (xs.toArray.map toSqlValue) (some (PgType.pgType α))
+
+public instance [ToSqlValue α] [PgType α] : ToSqlValue (Array α) where
+  toSqlValue xs := .array (xs.map toSqlValue) (some (PgType.pgType α))
+
+public instance (priority := low) [Lean.ToJson α] : ToSqlValue (List α) where
   toSqlValue xs := Lean.toJson xs |> .jsonb
 
-public instance [Lean.ToJson α] : ToSqlValue (Array α) where
+public instance (priority := low) [Lean.ToJson α] : ToSqlValue (Array α) where
   toSqlValue xs := Lean.toJson xs |> .jsonb
 
 /-- Typeclass for decoding a typed PostgreSQL `SqlValue` into a Lean value. -/
@@ -308,17 +315,28 @@ public instance [FromSqlValue α] : FromSqlValue (Option α) where
     | .null => .ok none
     | v => some <$> fromSqlValue v
 
-public instance [Lean.FromJson α] : FromSqlValue (List α) where
+public instance [FromSqlValue α] : FromSqlValue (List α) where
   fromSqlValue
-    | .jsonb j => Lean.fromJson? j
-    | .json j => Lean.fromJson? j
-    | v => expectMismatch "json/jsonb" v
+    | .array vs _ => (vs.mapM fromSqlValue).map Array.toList
+    | v => expectMismatch "array" v
 
-public instance [Lean.FromJson α] : FromSqlValue (Array α) where
+public instance [FromSqlValue α] : FromSqlValue (Array α) where
+  fromSqlValue
+    | .array vs _ => vs.mapM fromSqlValue
+    | v => expectMismatch "array" v
+
+public instance (priority := low) [Lean.FromJson α] : FromSqlValue (List α) where
   fromSqlValue
     | .jsonb j => Lean.fromJson? j
     | .json j => Lean.fromJson? j
-    | .array vs => vs.mapM fun elem => Lean.fromJson? elem.toJson
+    | .array vs _ => (vs.mapM fun elem => Lean.fromJson? elem.toJson).map Array.toList
+    | v => expectMismatch "json/jsonb/array" v
+
+public instance (priority := low) [Lean.FromJson α] : FromSqlValue (Array α) where
+  fromSqlValue
+    | .jsonb j => Lean.fromJson? j
+    | .json j => Lean.fromJson? j
+    | .array vs _ => vs.mapM fun elem => Lean.fromJson? elem.toJson
     | v => expectMismatch "json/jsonb/array" v
 
 /-- A single row returned by a PostgreSQL query, pairing column names with typed `SqlValue`s. -/

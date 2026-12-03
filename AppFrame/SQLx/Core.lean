@@ -39,7 +39,8 @@ private partial def sqlValueToFfiValue : AppFrame.Postgres.SqlValue → AppFrame
   | .interval m d us => .interval us m d
   | .json v => .json v.compress
   | .jsonb v => .jsonb v.compress
-  | .array vs => .array (vs.map sqlValueToFfiValue)
+  | .array vs elemType =>
+    .array (elemType.map AppFrame.Postgres.PgTypeKind.toSql |>.getD "") (vs.map sqlValueToFfiValue)
 
 private def encodeParams (params : Array AppFrame.Postgres.SqlValue) : Array AppFrame.FFI.SQLx.FFISqlValue :=
   params.map sqlValueToFfiValue
@@ -69,7 +70,7 @@ private partial def ffiValueToSqlValue : AppFrame.FFI.SQLx.FFISqlValue → IO Ap
     match Lean.Json.parse s with
     | .ok j => pure (.jsonb j)
     | .error err => throw <| IO.userError s!"Invalid JSONB from PostgreSQL column: {err}"
-  | .array vs => do
+  | .array _ vs => do
     let decoded ← vs.mapM ffiValueToSqlValue
     return .array decoded
 

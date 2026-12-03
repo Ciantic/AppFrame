@@ -7,6 +7,7 @@
 `class PgType (α : Type)` ([AppFrame/Postgres/PgType.lean](../AppFrame/Postgres/PgType.lean)) maps each Lean field type to a `PgTypeKind` and `nullable : Bool := false`.
 
 - `Option α` automatically inherits `PgType α` with `nullable := true`.
+- `List α` and `Array α` map to PostgreSQL arrays (`.array (PgType.pgType α)`, emitted as `<elem>[]`) whenever `α` has a `PgType` instance, and fall back to `.jsonb` at `low` priority otherwise.
 - `AppFrame.Primitive` derives `PgType` by forwarding the inner field's mapping for single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions with payloads to `.jsonb` (at `low` priority so custom instances can override). `AppFrame.Primitives.Uuid` overrides this with `instance (priority := high)` so UUIDs map to `.uuid` rather than `.text`.
 - When you need a PostgreSQL type without a built-in Lean equivalent (such as `jsonb`, `inet`, `timestamptz`, or `decimal`), [AppFrame/Postgres/PgTypes.lean](../AppFrame/Postgres/PgTypes.lean) provides 35 explicit wrapper types under `AppFrame.Postgres.PgTypes`.
 
@@ -32,7 +33,7 @@ Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lea
 
 1. **Primary keys**: If the structure has an `id` field, it becomes the single-column primary key (with `DEFAULT uuidv7()` when its `PgType` is `.uuid`). If there is no `id` field—as in `AppFrame.UserService.Membership`—all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`).
 2. **Owner tenant and composite foreign keys**: A field named `tenantId` or `ownerTenantId` whose type has `PgTenantKey` sets `TableSchema.ownerTenantColumn` and adds `UNIQUE (ownerTenantCol, id)`. Any other non-`id` `*Id` field adds an index and a foreign key to `{other}s`. If both the current table and the referenced table have an `ownerTenantColumn`, the foreign key is emitted as a composite tenant-scoped FK (`(tenantCol, col) → refTable (refTenantCol, id)`); otherwise it is a single-column FK. Secondary `PgTenantKey` fields with other names (e.g. `partnerTenantId`) stay normal foreign keys.
-3. **Automatic defaults**: `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'[]'::jsonb`.
+3. **Automatic defaults**: `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'{}'::<elem>[]` for PostgreSQL array columns or `'[]'::jsonb` for `jsonb` fallback columns.
 4. **Naming (`SchemaNaming`)**: By default, columns keep their Lean `camelCase` names (`"createdAt"`, `"tenantId"`) and table names are pluralized `snake_case` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).
 
 ## Emitting DDL
