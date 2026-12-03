@@ -124,7 +124,7 @@ private def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let sampleTime := Std.Time.PlainTime.ofHourMinuteSecondsNano 12 34 56 0
   let sampleNaiveTs : Std.Time.PlainDateTime := { date := sampleDate, time := sampleTime }
   let sampleBytes := ByteArray.mk #[0xde, 0xad, 0xbe, 0xef]
-  let sampleDecimal : AppFrame.Postgres.PgTypes.Decimal := ⟨"12.34"⟩
+  let sampleDecimal : AppFrame.Postgres.SqlValue := .decimal "12.34"
   let sampleJson := Lean.Json.mkObj [("k", Lean.Json.str "v")]
   let sampleVersion : AppFrame.Primitives.Version := ⟨9000000000⟩
   let sampleDeletedAt : AppFrame.Primitives.DeletedAt := {}

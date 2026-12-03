@@ -9,7 +9,6 @@
 - `Option α` automatically inherits `PgType α` with `nullable := true`.
 - `List α` and `Array α` map to PostgreSQL arrays (`.array (PgType.pgType α)`, emitted as `<elem>[]`) whenever `α` has a `PgType` instance, and fall back to `.jsonb` at `low` priority otherwise.
 - `AppFrame.Primitive` derives `PgType` by forwarding the inner field's mapping for single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions with payloads to `.jsonb` (at `low` priority so custom instances can override). `AppFrame.Primitives.Uuid` overrides this with `instance (priority := high)` so UUIDs map to `.uuid` rather than `.text`.
-- When you need a PostgreSQL type without a built-in Lean equivalent (such as `jsonb`, `inet`, `timestamptz`, or `decimal`), [AppFrame/Postgres/PgTypes.lean](../AppFrame/Postgres/PgTypes.lean) provides 35 explicit wrapper types under `AppFrame.Postgres.PgTypes`.
 
 To support multi-tenant foreign keys without coupling `AppFrame.Postgres` to `AppFrame.UserService`, `class PgTenantKey (α : Type) : Prop` acts as a lightweight marker. `AppFrame.UserService.TenantId` implements `PgTenantKey`, and `deriving AppFrame.Postgres.Table` inspects that marker rather than hardcoding a `UserService` dependency.
 

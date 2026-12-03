@@ -40,10 +40,6 @@ private def testToAndFromSqlValue : IO Unit := do
   assertTrue "FromSqlValue DeletedAt null" ((AppFrame.Postgres.fromSqlValue .null |>.toOption) == some deletedAt)
   assertTrue "FromSqlValue DeletedAt some" ((AppFrame.Postgres.fromSqlValue (.timestamptz "1970-01-01T00:00:00Z") |>.toOption) == some deletedAtSet)
   assertTrue "FromSqlValue derived Primitive" ((AppFrame.Postgres.fromSqlValue (.text email.value) |>.toOption) == some wrappedEmail)
-  assertTrue "FromSqlValue PgTypes.Int2" ((AppFrame.Postgres.fromSqlValue (.int16 7) |>.toOption) == some (⟨7⟩ : AppFrame.Postgres.PgTypes.Int2))
-  assertTrue "FromSqlValue PgTypes.Decimal" ((AppFrame.Postgres.fromSqlValue (.decimal "12.34") |>.toOption) == some (⟨"12.34"⟩ : AppFrame.Postgres.PgTypes.Decimal))
-  assertTrue "ToSqlValue PgTypes.Bytea" (AppFrame.Postgres.toSqlValue (⟨ByteArray.mk #[1, 2, 3]⟩ : AppFrame.Postgres.PgTypes.Bytea) == .bytea (ByteArray.mk #[1, 2, 3]))
-  assertTrue "FromSqlValue PgTypes.Bytea" ((AppFrame.Postgres.fromSqlValue (.bytea (ByteArray.mk #[1, 2, 3])) |>.toOption) == some (⟨ByteArray.mk #[1, 2, 3]⟩ : AppFrame.Postgres.PgTypes.Bytea))
 
   assertTrue "PgType List String" (AppFrame.Postgres.PgType.pgType (List String) == .array .text)
   assertTrue "PgType Array Int32" (AppFrame.Postgres.PgType.pgType (Array Int32) == .array .int4)
