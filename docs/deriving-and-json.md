@@ -26,6 +26,7 @@ In addition, `AppFrame.Primitive` derives:
 
 - `Repr` and `BEq`
 - `AppFrame.Postgres.PgType` ([Postgres/Deriving/PgType.lean](../AppFrame/Postgres/Deriving/PgType.lean)), forwarding `pgType` and `nullable` from the inner field
+- `AppFrame.Postgres.ToSqlParam` and `AppFrame.Postgres.FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)), forwarding SQL parameter binding and row decoding from the inner field
 - `AppFrame.Zod.ZodSchema` ([Zod/Deriving.lean](../AppFrame/Zod/Deriving.lean)), branding the inner field's Zod v4 schema with `low` priority
 - `AppFrame.Validation.Validatable` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)), forwarded only if the inner field already has a `Validatable` instance
 - `ToString`, forwarded only if the inner field has a `ToString` instance

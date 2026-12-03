@@ -12,6 +12,20 @@
 
 To support multi-tenant foreign keys without coupling `AppFrame.Postgres` to `AppFrame.UserService`, `class PgTenantKey (α : Type) : Prop` acts as a lightweight marker. `AppFrame.UserService.TenantId` implements `PgTenantKey`, and `deriving AppFrame.Postgres.Table` inspects that marker rather than hardcoding a `UserService` dependency.
 
+## Binding Parameters (`ToSqlParam`) and Decoding Rows (`FromSqlValue`)
+
+HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips. `AppFrame.Postgres` separates SQL serialization into two directional typeclasses:
+
+- **`ToSqlParam α`** ([AppFrame/Postgres/SqlParam.lean](../AppFrame/Postgres/SqlParam.lean)) encodes Lean values into `SqlParam` for query parameters. A `CoeHead` instance lets any `ToSqlParam` value be passed directly inside parameter arrays, and `Option α` maps `none` to `.null`:
+  ```lean
+  let rows ← pool.query
+    "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
+    #[userId, tenantId]
+  ```
+- **`FromSqlValue α`** ([AppFrame/Postgres/SqlValue.lean](../AppFrame/Postgres/SqlValue.lean)) decodes typed `SqlValue` cells returned inside `SqlRow`s via `row.get "col"` or `row.getAt idx`.
+
+`AppFrame.Primitive` automatically derives both `ToSqlParam` and `FromSqlValue` by forwarding to the inner field ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)). When a primitive's database representation differs from its inner Lean type—such as `AppFrame.Primitives.Uuid` storing a `String` in Lean but binding as `.uuid` in PostgreSQL—define `(priority := high)` instances for `PgType`, `ToSqlParam`, and `FromSqlValue` on the wrapper type.
+
 ## Conventions in `deriving AppFrame.Postgres.Table`
 
 Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) generates `instance : AppFrame.Postgres.Table <Model>` using the following conventions:
