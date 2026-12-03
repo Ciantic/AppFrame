@@ -10,11 +10,14 @@ public structure TaxRate where
   value : Float
   deriving Primitive
 
-public instance : AppFrame.Zod.HasZodSpec TaxRate where
-  spec := AppFrame.Zod.ZodSpec.float
-    |>.finite "invalid_tax_rate" "must be a finite number"
-    |>.minFloat 0 "invalid_tax_rate" "must be a non-negative number"
-    |>.brand "TaxRate"
-    |>.wrap (·.value) (fun v => ⟨v⟩)
+public instance : AppFrame.Validation.Validatable TaxRate where
+  validate t :=
+    (fun v => ⟨v⟩) <$> AppFrame.Validation.andBoth
+      (AppFrame.Validation.finite "invalid_tax_rate" "must be a finite number")
+      (AppFrame.Validation.minFloat 0 "invalid_tax_rate" "must be a non-negative number")
+      t.value
+
+public instance : AppFrame.Zod.ZodSchema TaxRate where
+  schema := AppFrame.Zod.ZodExpr.min .number 0 |>.branded "TaxRate"
 
 end InvoicingService

@@ -14,9 +14,9 @@ private def assertJsonRoundtrip [Lean.ToJson α] [Lean.FromJson α] [BEq α]
     throw <| IO.userError s!"FAIL [{label}]: JSON decode error: {err}"
 
 public def main : IO Unit := do
-  let money : InvoicingService.Money := { amount := 125.50 }
+  let money : InvoicingService.Money := { amount := 12550 }
   let taxRate : InvoicingService.TaxRate := { value := 0.255 }
-  if money != { amount := 125.50 } || taxRate != { value := 0.255 } then
+  if money != { amount := 12550 } || taxRate != { value := 0.255 } then
     throw <| IO.userError "FAIL [InvoicingService primitives]"
   let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
   let tenantId : UserService.TenantId := { value := { value := "01950000-0000-7000-8000-000000000001" } }
@@ -83,8 +83,8 @@ public def main : IO Unit := do
     dueDate := ts
     notes := ""
     netAmount := money
-    taxAmount := { amount := 32.0 }
-    totalAmount := { amount := 157.50 }
+    taxAmount := { amount := 3200 }
+    totalAmount := { amount := 15750 }
   }
   let rowSent : InvoicingService.InvoiceRowSent := {
     id := { value := { value := "01950000-0000-7000-8000-000000000007" } }
@@ -113,9 +113,17 @@ public def main : IO Unit := do
   if invoiceWithDetails.included.2.length != 1 || customerWithInvoices.included.length != 1 then
     throw <| IO.userError "FAIL [InvoicingService relations]"
   if Lean.toJson sellerId != Lean.Json.str "01950000-0000-7000-8000-000000000002" ||
-     Lean.toJson money != Lean.toJson (125.50 : Float) then
+     Lean.toJson money != Lean.Json.str "12550" then
     throw <| IO.userError "FAIL [InvoicingService transparent JSON]"
   assertJsonRoundtrip "InvoicingService.Money" money
+  let bigMoney : InvoicingService.Money := { amount := 9007199254740993 }
+  if Lean.toJson bigMoney != Lean.Json.str "9007199254740993" then
+    throw <| IO.userError "FAIL [InvoicingService.Money large bigint JSON]"
+  assertJsonRoundtrip "InvoicingService.Money large" bigMoney
+  if (Lean.fromJson? (α := InvoicingService.Money) (Lean.Json.str "12.5")).isOk ||
+     (Lean.fromJson? (α := InvoicingService.Money) (Lean.Json.str "")).isOk ||
+     (Lean.fromJson? (α := InvoicingService.Money) (Lean.toJson (12550 : Int))).isOk then
+    throw <| IO.userError "FAIL [InvoicingService.Money rejects invalid JSON]"
   assertJsonRoundtrip "InvoicingService.TaxRate" taxRate
   assertJsonRoundtrip "InvoicingService.Seller" seller
   assertJsonRoundtrip "InvoicingService.Customer" customer
@@ -175,18 +183,22 @@ public def main : IO Unit := do
        errs[1]!.field != some "dueDate" || errs[1]!.code != "invalid_due_date" then
       throw <| IO.userError s!"FAIL [InvoiceSent invalid]: unexpected errors: {repr errs}"
 
+  let expectedMoneyZod :=
+    "z.codec(z.string().regex(new RegExp(\"^-?[0-9]+$\")), z.bigint().min(-9223372036854775808n).max(9223372036854775807n), { decode: (v) => BigInt(v), encode: (v) => v.toString() }).brand<\"Money\">()"
   if AppFrame.Zod.toZodString InvoicingService.InvoiceId != "z.uuid().brand<\"InvoiceId\">()" ||
-     AppFrame.Zod.toZodString InvoicingService.Money != "z.number().brand<\"Money\">()" ||
+     AppFrame.Zod.toZodString InvoicingService.Money != expectedMoneyZod ||
      AppFrame.Zod.toZodString InvoicingService.TaxRate != "z.number().min(0).brand<\"TaxRate\">()" then
     throw <| IO.userError "FAIL [InvoicingService ZodSchema primitives]"
+  if !(AppFrame.Zod.schemaOf InvoicingService.Money |>.usesCodec) ||
+     !(AppFrame.Zod.schemaOf InvoicingService.Invoice |>.usesCodec) then
+    throw <| IO.userError "FAIL [InvoicingService usesCodec]"
   let invoiceRef := AppFrame.Zod.toZodRefString InvoicingService.Invoice
   if !invoiceRef.contains "id: InvoiceIdSchema," ||
      !invoiceRef.contains "tenantId: TenantIdSchema," ||
      !invoiceRef.contains "customerId: z.exactOptional(CustomerIdSchema)," ||
      !invoiceRef.contains "deletedAt: DeletedAtSchema," then
     throw <| IO.userError s!"FAIL [InvoicingService.Invoice ZodSchema]:\n{invoiceRef}"
-  if !(Validation.validate ({ amount := 12.5 } : InvoicingService.Money)).isOk ||
-     (Validation.validate ({ amount := 0.0 / 0.0 } : InvoicingService.Money)).isOk ||
+  if !(Validation.validate ({ amount := 1250 } : InvoicingService.Money)).isOk ||
      !(Validation.validate ({ value := 0.255 } : InvoicingService.TaxRate)).isOk ||
      (Validation.validate ({ value := -0.1 } : InvoicingService.TaxRate)).isOk ||
      !(Validation.validate invoice.id).isOk ||

@@ -22,9 +22,9 @@ public structure InvoiceRow where
   unit : Option String := none
   unitPrice : Option Money := none
   taxRate : Option TaxRate := none
-  netAmount : Money := { amount := 0.0 }
-  taxAmount : Money := { amount := 0.0 }
-  totalAmount : Money := { amount := 0.0 }
+  netAmount : Money := { amount := 0 }
+  taxAmount : Money := { amount := 0 }
+  totalAmount : Money := { amount := 0 }
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}

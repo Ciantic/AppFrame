@@ -10,12 +10,13 @@ public structure LanguageCode where
 
 namespace LanguageCode
 
-public instance : AppFrame.Zod.HasZodSpec LanguageCode where
-  spec := AppFrame.Zod.ZodSpec.string
-    |>.pattern "^[a-zA-Z]{2}$"
-        "invalid_language_code" "must be a 2-letter ISO 639-1 language code"
-    |>.brand "LanguageCode" (some "ISO 639-1 language code.")
-    |>.wrap (·.value) (fun v => ⟨v⟩)
+public instance : AppFrame.Validation.Validatable LanguageCode where
+  validate lc := (fun v => ⟨v⟩) <$> AppFrame.Validation.pattern "^[a-zA-Z]{2}$"
+    "invalid_language_code" "must be a 2-letter ISO 639-1 language code" "" lc.value
+
+public instance : AppFrame.Zod.ZodSchema LanguageCode where
+  schema := AppFrame.Zod.ZodExpr.regex .string "^[a-zA-Z]{2}$"
+    |>.branded "LanguageCode" (some "ISO 639-1 language code.")
 
 public def validate (lc : LanguageCode) : AppFrame.Validation.Validate LanguageCode :=
   AppFrame.Validation.validate lc

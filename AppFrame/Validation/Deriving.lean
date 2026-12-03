@@ -111,12 +111,12 @@ public def tryDeriveForwardValidatable (declName : Lean.Name) : Lean.Elab.Comman
   let fieldId := Lean.mkIdent fieldName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : AppFrame.Validation.Validatable $declId where
+      instance (priority := low) : AppFrame.Validation.Validatable $declId where
         validate x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
     )
   else
     `(
-      public instance : AppFrame.Validation.Validatable $declId where
+      public instance (priority := low) : AppFrame.Validation.Validatable $declId where
         validate x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
     )
   Lean.Elab.Command.elabCommand cmd

@@ -20,6 +20,27 @@ private structure DateRangeModel where
   endDay : Nat
   deriving AppFrame.Model
 
+private structure BigNat where
+  value : Nat
+  deriving Repr, BEq
+
+private instance : Lean.ToJson BigNat where
+  toJson b := AppFrame.Json.natAsStringToJson b.value
+
+private instance : Lean.FromJson BigNat where
+  fromJson? j := BigNat.mk <$> AppFrame.Json.natAsStringFromJson? j
+
+private instance : AppFrame.Validation.Validatable BigNat where
+  validate := pure
+
+private instance : AppFrame.Zod.ZodSchema BigNat where
+  schema := AppFrame.Zod.ZodExpr.natAsBigInt |>.branded "BigNat"
+
+private structure BigNatModel where
+  label : String
+  amount : BigNat
+  deriving AppFrame.Model
+
 private inductive InvoiceStatus where
   | draft
   | sent
@@ -231,21 +252,24 @@ public def main : IO Unit := do
   assertTrue "UpdatedAt valid" ((AppFrame.Validation.validate updatedAt).isOk)
   assertTrue "DeletedAt valid" ((AppFrame.Validation.validate deletedAt).isOk)
 
-  -- ZodSpec combinator chaining & error accumulation
-  let tagSpec := AppFrame.Zod.ZodSpec.string |>.minLen 3 |>.maxLen 5
-  assertTrue "ZodSpec tag schema" (tagSpec.schema.render == "z.string().min(3).max(5)")
-  assertTrue "ZodSpec tag ok" ((tagSpec.validate "abcd").isOk)
-  match tagSpec.validate "a" with
-  | .ok _ => throw <| IO.userError "FAIL [ZodSpec tag minLen]"
+  -- Validation combinator chaining & error accumulation
+  let validateTag := AppFrame.Validation.andBoth
+    (AppFrame.Validation.minLength 3)
+    (AppFrame.Validation.maxLength 5)
+  assertTrue "Validation tag ok" ((validateTag "abcd").isOk)
+  match validateTag "a" with
+  | .ok _ => throw <| IO.userError "FAIL [Validation tag minLength]"
   | .errors errs =>
-    assertTrue "ZodSpec tag minLen code" (errs.size == 1 && errs[0]!.code == "min_length")
-  let rateSpec := AppFrame.Zod.ZodSpec.float |>.finite |>.minFloat 0
-  match rateSpec.validate (0.0 / 0.0) with
-  | .ok _ => throw <| IO.userError "FAIL [ZodSpec float NaN]"
+    assertTrue "Validation tag minLength code" (errs.size == 1 && errs[0]!.code == "min_length")
+  let validateRate := AppFrame.Validation.andBoth
+    (AppFrame.Validation.finite "invalid_number" "must be finite")
+    (AppFrame.Validation.minFloat 0)
+  match validateRate (0.0 / 0.0) with
+  | .ok _ => throw <| IO.userError "FAIL [Validation float NaN]"
   | .errors errs =>
-    assertTrue "ZodSpec float NaN accumulates" (errs.size == 2)
+    assertTrue "Validation float NaN accumulates" (errs.size == 2)
 
-  -- AppFrame.Runner.RegEx FFI (corvus-regex-ecma262)
+  -- AppFrame.Runner.RegEx FFI & Validation.pattern
   match AppFrame.Runner.RegEx.compile "^[a-z]+$" "i" with
   | .error err => throw <| IO.userError s!"FAIL [RegEx compile]: {err}"
   | .ok re =>
@@ -255,12 +279,56 @@ public def main : IO Unit := do
   match AppFrame.Runner.RegEx.compile "[" with
   | .ok _ => throw <| IO.userError "FAIL [RegEx invalid]: expected compile error"
   | .error _ => pure ()
-  let ciSpec := AppFrame.Zod.ZodSpec.string |>.pattern "^[a-z]+$" "bad" "bad" "i"
-  assertTrue "ZodSpec.pattern flags render" (ciSpec.schema.render == "z.string().regex(new RegExp(\"^[a-z]+$\", \"i\"))")
-  assertTrue "ZodSpec.pattern flags match" ((ciSpec.validate "AbC").isOk)
-  let slashSpec := AppFrame.Zod.ZodSpec.string |>.pattern "^a/b$" "bad" "bad"
-  assertTrue "ZodSpec.pattern slash render"
-    (slashSpec.schema.render == "z.string().regex(new RegExp(\"^a/b$\"))")
+  assertTrue "Validation.pattern flags match"
+    ((AppFrame.Validation.pattern "^[a-z]+$" "bad" "bad" "i" "AbC").isOk)
+  assertTrue "ZodExpr.regex flags render"
+    ((AppFrame.Zod.ZodExpr.regex .string "^[a-z]+$" "i").render == "z.string().regex(new RegExp(\"^[a-z]+$\", \"i\"))")
+  assertTrue "ZodExpr.regex slash render"
+    ((AppFrame.Zod.ZodExpr.regex .string "^a/b$").render == "z.string().regex(new RegExp(\"^a/b$\"))")
+
+  -- Bidirectional codecs (AppFrame.Json + ZodExpr.codec / natAsBigInt / intAsBigInt / int64AsBigInt)
+  let hugeNat : BigNat := { value := 123456789012345678901234567890 }
+  assertTrue "BigNat ToJson string" (Lean.toJson hugeNat == Lean.Json.str "123456789012345678901234567890")
+  assertJsonRoundtrip "BigNat" hugeNat
+  assertTrue "BigNat FromJson rejects empty" ((Lean.fromJson? (α := BigNat) (Lean.Json.str "")).isOk == false)
+  assertTrue "BigNat FromJson rejects negative" ((Lean.fromJson? (α := BigNat) (Lean.Json.str "-1")).isOk == false)
+  assertTrue "BigNat FromJson rejects alpha" ((Lean.fromJson? (α := BigNat) (Lean.Json.str "12a")).isOk == false)
+  assertTrue "BigNat FromJson rejects space" ((Lean.fromJson? (α := BigNat) (Lean.Json.str " 1")).isOk == false)
+  assertTrue "BigNat FromJson rejects number" ((Lean.fromJson? (α := BigNat) (Lean.toJson (42 : Nat))).isOk == false)
+  let expectedBigNatZod :=
+    "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(0n), { decode: (v) => BigInt(v), encode: (v) => v.toString() }).brand<\"BigNat\">()"
+  assertTrue "BigNat Zod render" (AppFrame.Zod.toZodString BigNat == expectedBigNatZod)
+  assertTrue "BigNat usesCodec" (AppFrame.Zod.schemaOf BigNat |>.usesCodec)
+  assertTrue "BigNat usesBrand" (AppFrame.Zod.schemaOf BigNat |>.usesBrand)
+  let bigModel : BigNatModel := { label := "tx", amount := hugeNat }
+  assertJsonRoundtrip "BigNatModel" bigModel
+  assertTrue "BigNatModel usesCodec" (AppFrame.Zod.schemaOf BigNatModel |>.usesCodec)
+  assertTrue "BigNatModel ref" ((AppFrame.Zod.toZodRefString BigNatModel).contains "amount: BigNatSchema,")
+  assertTrue "BigNatModel collectNamed" ((AppFrame.Zod.schemaOf BigNatModel |>.collectNamed |>.map (·.name)) == #["BigNat", "BigNatModel"])
+
+  let validateBoundedNat := AppFrame.Validation.andBoth
+    (AppFrame.Validation.minNat 1)
+    (AppFrame.Validation.maxNat 100)
+  assertTrue "Validation minNat/maxNat ok" ((validateBoundedNat 50).isOk)
+  assertTrue "Validation minNat fail" (!(validateBoundedNat 0).isOk)
+  assertTrue "Validation maxNat fail" (!(validateBoundedNat 101).isOk)
+  let boundedBigIntExpr := AppFrame.Zod.ZodExpr.codec
+    (.regex .string "^[0-9]+$")
+    (.maxBigInt (.minBigInt (.minBigInt .bigint 0) 1) 100)
+    "(v) => BigInt(v)"
+    "(v) => v.toString()"
+  let expectedBoundedNatZod :=
+    "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(0n).min(1n).max(100n), { decode: (v) => BigInt(v), encode: (v) => v.toString() })"
+  assertTrue "ZodExpr.minBigInt/maxBigInt render" (boundedBigIntExpr.render == expectedBoundedNatZod)
+
+  assertTrue "intAsString encode" (AppFrame.Json.intAsStringToJson (-42) == Lean.Json.str "-42")
+  assertTrue "intAsString decode" ((AppFrame.Json.intAsStringFromJson? (Lean.Json.str "-42")).toOption == some (-42))
+  assertTrue "intAsString reject dash" ((AppFrame.Json.intAsStringFromJson? (Lean.Json.str "-")).isOk == false)
+  assertTrue "intAsString reject plus" ((AppFrame.Json.intAsStringFromJson? (Lean.Json.str "+1")).isOk == false)
+
+  assertTrue "int64AsString encode min" (AppFrame.Json.int64AsStringToJson Int64.minValue == Lean.Json.str "-9223372036854775808")
+  assertTrue "int64AsString decode min" ((AppFrame.Json.int64AsStringFromJson? (Lean.Json.str "-9223372036854775808")).toOption == some Int64.minValue)
+  assertTrue "int64AsString reject overflow" ((AppFrame.Json.int64AsStringFromJson? (Lean.Json.str "9223372036854775808")).isOk == false)
 
   -- AppFrame.Postgres ToSqlParam / FromSqlValue
   assertTrue "ToSqlParam Uuid" (AppFrame.Postgres.toSqlParam uuid == .uuid uuid.value)

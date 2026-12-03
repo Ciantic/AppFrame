@@ -6,14 +6,21 @@ open AppFrame
 
 namespace InvoicingService
 
+/-- Monetary amount in integer minor units (e.g. cents), serialized as a decimal string on the wire and `bigint` in JS. -/
 public structure Money where
-  amount : Float
+  amount : Int64
   deriving Primitive
 
-public instance : AppFrame.Zod.HasZodSpec Money where
-  spec := AppFrame.Zod.ZodSpec.float
-    |>.finite "invalid_money" "must be a finite number"
-    |>.brand "Money"
-    |>.wrap (·.amount) (fun v => ⟨v⟩)
+public instance : Lean.ToJson Money where
+  toJson m := AppFrame.Json.int64AsStringToJson m.amount
+
+public instance : Lean.FromJson Money where
+  fromJson? j := Money.mk <$> AppFrame.Json.int64AsStringFromJson? j
+
+public instance : AppFrame.Validation.Validatable Money where
+  validate := pure
+
+public instance : AppFrame.Zod.ZodSchema Money where
+  schema := AppFrame.Zod.ZodExpr.int64AsBigInt |>.branded "Money"
 
 end InvoicingService

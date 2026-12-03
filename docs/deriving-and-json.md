@@ -20,7 +20,7 @@ structure Tenant where
 
 Wrapping domain concepts in single-field structures prevents mixing up IDs or raw strings in Lean, but you usually do not want JSON payloads to look like `{"id": {"value": "..."}, "email": {"value": "a@b.com"}}`.
 
-`AppFrame.Primitive` avoids that by deriving `AppFrame.Deriving.ToJsonTransparent` and `AppFrame.Deriving.FromJsonTransparent` ([AppFrame/Deriving/JsonTransparent.lean](../AppFrame/Deriving/JsonTransparent.lean)) instead of Lean's default struct JSON deriver. A `Tenant` value serializes directly as `{"id": "...", "name": "Acme"}`.
+`AppFrame.Primitive` avoids that by deriving `AppFrame.Deriving.ToJsonTransparent` and `AppFrame.Deriving.FromJsonTransparent` ([AppFrame/Deriving/JsonTransparent.lean](../AppFrame/Deriving/JsonTransparent.lean)) at `low` priority instead of Lean's default struct JSON deriver. A `Tenant` value serializes directly as `{"id": "...", "name": "Acme"}`, and a custom `ToJson`/`FromJson` instance (such as `Money` using `AppFrame.Json.int64AsStringToJson` / `int64AsStringFromJson?`) can override the wire format without priority conflicts.
 
 In addition, `AppFrame.Primitive` derives:
 
@@ -49,4 +49,4 @@ Lean 4.36.0 does not ship built-in `Lean.ToJson` / `Lean.FromJson` instances for
 ## Current Simplifications
 
 - `AppFrame.Primitives.Uuid` wraps `String` rather than a 128-bit integer representation.
-- Numeric quantities in the `InvoicingService` example (`Money`, `TaxRate`, `quantity`) currently use `Float` instead of fixed-point integers, which is why those types have `Repr` and `BEq` but not `DecidableEq` or `Hashable`.
+- Numeric quantities in the `InvoicingService` example (`TaxRate`, `quantity`) currently use `Float` instead of fixed-point integers, which is why those types have `Repr` and `BEq` but not `DecidableEq` or `Hashable`. (`Money` uses `Int64` minor units with `AppFrame.Json.int64AsStringToJson`/`int64AsStringFromJson?` and `ZodExpr.int64AsBigInt`.)

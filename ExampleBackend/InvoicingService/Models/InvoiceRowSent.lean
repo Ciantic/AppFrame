@@ -22,9 +22,9 @@ public structure InvoiceRowSent where
   unit : String
   unitPrice : Money
   taxRate : TaxRate
-  netAmount : Money := { amount := 0.0 }
-  taxAmount : Money := { amount := 0.0 }
-  totalAmount : Money := { amount := 0.0 }
+  netAmount : Money := { amount := 0 }
+  taxAmount : Money := { amount := 0 }
+  totalAmount : Money := { amount := 0 }
   deriving Model, Postgres.Table
 
 @[expose]

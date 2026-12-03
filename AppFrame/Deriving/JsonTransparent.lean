@@ -21,12 +21,12 @@ private meta def mkToJsonTransparent (declNames : Array Lean.Name) : Lean.Elab.C
   let declId := Lean.mkIdent declName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : Lean.ToJson $declId where
+      instance (priority := low) : Lean.ToJson $declId where
         toJson x := Lean.toJson x.$fieldId
     )
   else
     `(
-      public instance : Lean.ToJson $declId where
+      public instance (priority := low) : Lean.ToJson $declId where
         toJson x := Lean.toJson x.$fieldId
     )
   Lean.Elab.Command.elabCommand cmd
@@ -43,14 +43,14 @@ private meta def mkFromJsonTransparent (declNames : Array Lean.Name) : Lean.Elab
   let declId := Lean.mkIdent declName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : Lean.FromJson $declId where
+      instance (priority := low) : Lean.FromJson $declId where
         fromJson? j := do
           let v ← Lean.fromJson? j
           return ⟨v⟩
     )
   else
     `(
-      public instance : Lean.FromJson $declId where
+      public instance (priority := low) : Lean.FromJson $declId where
         fromJson? j := do
           let v ← Lean.fromJson? j
           return ⟨v⟩

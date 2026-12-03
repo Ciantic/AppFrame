@@ -19,8 +19,11 @@ public instance (priority := high) : AppFrame.Postgres.FromSqlValue Uuid where
     | .uuid s => .ok ⟨s⟩
     | v => .error s!"expected uuid, got {v.kindName}"
 
-public instance : AppFrame.Zod.HasZodSpec Uuid where
-  spec := AppFrame.Zod.ZodSpec.uuid |>.wrap (·.value) (fun v => ⟨v⟩)
+public instance : AppFrame.Validation.Validatable Uuid where
+  validate u := (fun v => ⟨v⟩) <$> AppFrame.Validation.uuid "invalid_uuid" "must be a valid UUID" u.value
+
+public instance : AppFrame.Zod.ZodSchema Uuid where
+  schema := .uuid
 
 namespace Uuid
 

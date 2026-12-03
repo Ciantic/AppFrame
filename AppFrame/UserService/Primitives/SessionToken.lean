@@ -13,10 +13,10 @@ public structure SessionToken where
   value : String
   deriving AppFrame.Primitive
 
-public instance : AppFrame.Zod.HasZodSpec SessionToken where
-  spec := AppFrame.Zod.ZodSpec.string
-    |>.nonEmpty
-    |>.brand "SessionToken"
-    |>.wrap (·.value) (fun v => ⟨v⟩)
+public instance : AppFrame.Validation.Validatable SessionToken where
+  validate t := (fun v => ⟨v⟩) <$> AppFrame.Validation.nonEmpty t.value
+
+public instance : AppFrame.Zod.ZodSchema SessionToken where
+  schema := AppFrame.Zod.ZodExpr.min .string 1 |>.branded "SessionToken"
 
 end AppFrame.UserService

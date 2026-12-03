@@ -24,9 +24,9 @@ public structure Invoice where
   language : Option Primitives.LanguageCode := none
   issueDate : Option Std.Time.PlainDate := none
   dueDate : Option Std.Time.PlainDate := none
-  netAmount : Money := { amount := 0.0 }
-  taxAmount : Money := { amount := 0.0 }
-  totalAmount : Money := { amount := 0.0 }
+  netAmount : Money := { amount := 0 }
+  taxAmount : Money := { amount := 0 }
+  totalAmount : Money := { amount := 0 }
   notes : Option String := none
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt

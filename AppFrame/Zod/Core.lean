@@ -15,7 +15,9 @@ public inductive ZodExpr where
   | isoTime
   | number
   | int
+  | bigint
   | boolean
+  | date
   | null
   | void
   | unknown
@@ -24,6 +26,8 @@ public inductive ZodExpr where
   | regex (inner : ZodExpr) (pattern : String) (flags : String := "")
   | min (inner : ZodExpr) (n : Int)
   | max (inner : ZodExpr) (n : Int)
+  | minBigInt (inner : ZodExpr) (n : Int)
+  | maxBigInt (inner : ZodExpr) (n : Int)
   | nullable (inner : ZodExpr)
   | optional (inner : ZodExpr)
   | exactOptional (inner : ZodExpr)
@@ -34,6 +38,7 @@ public inductive ZodExpr where
   | union (members : Array ZodExpr)
   | brand (inner : ZodExpr) (name : String)
   | named (name : String) (definition : ZodExpr) (description : Option String := none)
+  | codec (wire : ZodExpr) (target : ZodExpr) (decode : String) (encode : String)
   | lazy (inner : ZodExpr)
   | raw (expr : String)
   deriving Inhabited
@@ -70,7 +75,9 @@ public partial def beqZodExpr (a b : ZodExpr) : Bool :=
   | .isoTime, .isoTime => true
   | .number, .number => true
   | .int, .int => true
+  | .bigint, .bigint => true
   | .boolean, .boolean => true
+  | .date, .date => true
   | .null, .null => true
   | .void, .void => true
   | .unknown, .unknown => true
@@ -79,6 +86,8 @@ public partial def beqZodExpr (a b : ZodExpr) : Bool :=
   | .regex i1 p1 f1, .regex i2 p2 f2 => p1 == p2 && f1 == f2 && beqZodExpr i1 i2
   | .min i1 n1, .min i2 n2 => n1 == n2 && beqZodExpr i1 i2
   | .max i1 n1, .max i2 n2 => n1 == n2 && beqZodExpr i1 i2
+  | .minBigInt i1 n1, .minBigInt i2 n2 => n1 == n2 && beqZodExpr i1 i2
+  | .maxBigInt i1 n1, .maxBigInt i2 n2 => n1 == n2 && beqZodExpr i1 i2
   | .nullable i1, .nullable i2 => beqZodExpr i1 i2
   | .optional i1, .optional i2 => beqZodExpr i1 i2
   | .exactOptional i1, .exactOptional i2 => beqZodExpr i1 i2
@@ -89,6 +98,8 @@ public partial def beqZodExpr (a b : ZodExpr) : Bool :=
   | .union m1, .union m2 => beqArr m1 m2
   | .brand i1 n1, .brand i2 n2 => n1 == n2 && beqZodExpr i1 i2
   | .named n1 d1 desc1, .named n2 d2 desc2 => n1 == n2 && desc1 == desc2 && beqZodExpr d1 d2
+  | .codec w1 t1 d1 e1, .codec w2 t2 d2 e2 =>
+    d1 == d2 && e1 == e2 && beqZodExpr w1 w2 && beqZodExpr t1 t2
   | .lazy i1, .lazy i2 => beqZodExpr i1 i2
   | .raw s1, .raw s2 => s1 == s2
   | _, _ => false
@@ -119,6 +130,26 @@ public def brandPrimitive (name : String) (inner : ZodExpr) : ZodExpr :=
   | .nullable x => .named name (.nullable (.brand (unwrapNominal x) name))
   | _ => .named name (.brand u name)
 
+/-- Wrap an expression in a branded `.named` schema definition. -/
+public def branded (e : ZodExpr) (name : String) (description : Option String := none) : ZodExpr :=
+  .named name (.brand (unwrapNominal e) name) description
+
+/-- Zod v4 codec representing a non-negative integer as a decimal string on the wire and `bigint` in JS. -/
+public def natAsBigInt : ZodExpr :=
+  .codec (.regex .string "^[0-9]+$") (.minBigInt .bigint 0) "(v) => BigInt(v)" "(v) => v.toString()"
+
+/-- Zod v4 codec representing an integer as a decimal string on the wire and `bigint` in JS. -/
+public def intAsBigInt : ZodExpr :=
+  .codec (.regex .string "^-?[0-9]+$") .bigint "(v) => BigInt(v)" "(v) => v.toString()"
+
+/-- Zod v4 codec representing a signed 64-bit integer as a decimal string on the wire and `bigint` in JS. -/
+public def int64AsBigInt : ZodExpr :=
+  .codec
+    (.regex .string "^-?[0-9]+$")
+    (.maxBigInt (.minBigInt .bigint Int64.minValue.toInt) Int64.maxValue.toInt)
+    "(v) => BigInt(v)"
+    "(v) => v.toString()"
+
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
 
@@ -146,7 +177,9 @@ private partial def renderAux (useRefs : Bool) (indent : Nat) : ZodExpr → Stri
   | .isoTime => "z.iso.time()"
   | .number => "z.number()"
   | .int => "z.number().int()"
+  | .bigint => "z.bigint()"
   | .boolean => "z.boolean()"
+  | .date => "z.date()"
   | .null => "z.null()"
   | .void => "z.void()"
   | .unknown => "z.unknown()"
@@ -159,6 +192,8 @@ private partial def renderAux (useRefs : Bool) (indent : Nat) : ZodExpr → Stri
     s!"{renderAux useRefs indent inner}.regex(new RegExp({jsonStr pat}{flagsArg}))"
   | .min inner n => s!"{renderAux useRefs indent inner}.min({n})"
   | .max inner n => s!"{renderAux useRefs indent inner}.max({n})"
+  | .minBigInt inner n => s!"{renderAux useRefs indent inner}.min({n}n)"
+  | .maxBigInt inner n => s!"{renderAux useRefs indent inner}.max({n}n)"
   | .nullable inner => s!"{renderAux useRefs indent inner}.nullable()"
   | .optional inner => s!"{renderAux useRefs indent inner}.optional()"
   | .exactOptional inner => s!"z.exactOptional({renderAux useRefs indent inner})"
@@ -189,6 +224,8 @@ private partial def renderAux (useRefs : Bool) (indent : Nat) : ZodExpr → Stri
   | .brand inner name => s!"{renderAux useRefs indent inner}.brand<{jsonStr name}>()"
   | .named name defn _ =>
     if useRefs then s!"{name}Schema" else renderAux useRefs indent defn
+  | .codec wire target dec enc =>
+    s!"z.codec({renderAux useRefs indent wire}, {renderAux useRefs indent target}, \{ decode: {dec}, encode: {enc} })"
   | .lazy inner => s!"z.lazy(() => {renderAux useRefs indent inner})"
   | .raw expr => expr
 
@@ -203,11 +240,11 @@ public def renderTopLevel : ZodExpr → String
 
 private partial def collectNamedAux (e : ZodExpr) (acc : Array NamedZodDef) : Array NamedZodDef :=
   match e with
-  | .regex inner _ _ | .min inner _ | .max inner _ | .nullable inner
-  | .optional inner | .exactOptional inner | .array inner
+  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
   | .brand inner _ | .lazy inner =>
     collectNamedAux inner acc
-  | .record k v =>
+  | .record k v | .codec k v _ _ =>
     acc |> collectNamedAux k |> collectNamedAux v
   | .tuple elems | .union elems =>
     elems.foldl (fun a el => collectNamedAux el a) acc
@@ -231,15 +268,29 @@ public def collectNamed (e : ZodExpr) : Array NamedZodDef :=
 /-- Return `true` if `.brand` appears anywhere in the `ZodExpr`. -/
 public partial def usesBrand : ZodExpr → Bool
   | .brand _ _ => true
-  | .regex inner _ _ | .min inner _ | .max inner _ | .nullable inner
-  | .optional inner | .exactOptional inner | .array inner
+  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
   | .named _ inner _ | .lazy inner =>
     usesBrand inner
-  | .record k v => usesBrand k || usesBrand v
+  | .record k v | .codec k v _ _ => usesBrand k || usesBrand v
   | .tuple elems | .union elems => elems.any usesBrand
   | .object fields catchall =>
     fields.any (fun (_, el, _) => usesBrand el) ||
       (match catchall with | none => false | some ca => usesBrand ca)
+  | _ => false
+
+/-- Return `true` if `.codec` appears anywhere in the `ZodExpr`. -/
+public partial def usesCodec : ZodExpr → Bool
+  | .codec _ _ _ _ => true
+  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .brand inner _ | .named _ inner _ | .lazy inner =>
+    usesCodec inner
+  | .record k v => usesCodec k || usesCodec v
+  | .tuple elems | .union elems => elems.any usesCodec
+  | .object fields catchall =>
+    fields.any (fun (_, el, _) => usesCodec el) ||
+      (match catchall with | none => false | some ca => usesCodec ca)
   | _ => false
 
 end ZodExpr
