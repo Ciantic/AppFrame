@@ -68,7 +68,7 @@ meta initialize Lean.registerBuiltinAttribute {
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `tenant_permission
-  descr := "Attach `beforeValidation` authentication + optional `X-Tenant-Id` pre-check and `afterValidation` tenant permission guards (`scope:action`) to a `@[http_route ...]` typed route"
+  descr := "Attach `beforeValidation` authentication and `afterValidation` tenant permission guards (`scope:action`) to a `@[http_route ...]` typed route"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let permStr ← parsePermSpec "tenant_permission" stx
@@ -92,8 +92,7 @@ meta initialize Lean.registerBuiltinAttribute {
       let checkerTy := Lean.mkApp (Lean.mkConst ``TenantPermissionChecker) sFVar
       Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth =>
         Lean.Meta.withLocalDecl `instChecker .instImplicit checkerTy fun instChecker => do
-          let beforeGuard ← Lean.Meta.mkAppOptM ``beforeHeaderTenantPerm
-            #[some sFVar, some instAuth, some instChecker, some permExpr, some (Lean.mkStrLit "x-tenant-id")]
+          let beforeGuard ← Lean.Meta.mkAppOptM ``beforeAuth #[some sFVar, some instAuth]
           let afterGuard ← Lean.Meta.mkAppOptM ``afterTenantPermWith
             #[some sFVar, some inputTy, some instAuth, some instChecker,
               some permExpr, some extractFn]

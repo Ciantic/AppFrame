@@ -63,13 +63,11 @@ public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : AppFrame.UserSe
       else
         return some forbiddenResponse
 
-/-- `RouteExt.beforeValidation` guard over application state `S` (providing `Authenticator S`
-and `TenantPermissionChecker S`, typically via `FromState`) that authenticates the caller
-(`401`) and, when the `X-Tenant-Id` header is present and non-empty, checks `perm` against
-that tenant (`400` if invalid UUID, `403` if denied) before request parsing/validation.
-When the header is absent or empty, returns `none` so `afterValidation` performs the
-tenant check. -/
-public def beforeHeaderTenantPerm {S : Type} [Authenticator S] [TenantPermissionChecker S]
+-- Unused for now: routes may accept multi-tenant payloads (e.g., inserting/updating
+-- rows across multiple tenants in one request), where a single `X-Tenant-Id` header
+-- would confuse the implementation layer. Kept as a reference if single-tenant
+-- pre-validation short-circuiting is ever needed.
+private def unused_beforeHeaderTenantPerm {S : Type} [Authenticator S] [TenantPermissionChecker S]
     (perm : AppFrame.UserService.Permission)
     (headerName : String := "x-tenant-id") :
     S → AppFrame.HTTP.Request → IO (Option AppFrame.HTTP.Response) :=

@@ -9,7 +9,7 @@ Import `AppFrame.UserService.Permissions` in services or executables that wire H
 Permissions hook into `RouteExt` via `HTTP.registerRouteGuard` ([Permissions/Attributes.lean](../AppFrame/UserService/Permissions/Attributes.lean)):
 
 - **`@[global_permission scope:action]`** attaches `beforeGlobalPerm` to `beforeValidation`. It authenticates the caller (`401` `{"error": "unauthorized", ...}` if missing/invalid) and checks `Principal.permissions` (`403` `{"error": "forbidden", ...}` if absent) **before** JSON parsing or validation runs.
-- **`@[tenant_permission scope:action]`** splits the check across two stages: `beforeHeaderTenantPerm` runs in `beforeValidation` (`401` if unauthenticated, and if the optional `X-Tenant-Id` header is present and non-empty, `400` for an invalid UUID or `403` if denied before parsing), and `afterTenantPermWith` runs in `afterValidation` **after** JSON decoding (`400`) and `Validatable` validation (`422`). When `X-Tenant-Id` is absent, `beforeValidation` trusts `afterValidation` to enforce the tenant check; keeping `afterTenantPermWith` in `afterValidation` also guarantees that a valid `X-Tenant-Id` header cannot bypass checks on different owner tenants inside the request payload.
+- **`@[tenant_permission scope:action]`** splits the check across two stages: `beforeAuth` runs in `beforeValidation` (`401` before parsing), and `afterTenantPermWith` runs in `afterValidation` **after** JSON decoding (`400`) and `Validatable` validation (`422`). Deferring the tenant check until `afterValidation` lets `OwnerTenantIds` inspect validated request data; it succeeds if the caller holds the permission globally or in every extracted owner tenant.
 
 ```lean
 private structure AppState where

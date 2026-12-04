@@ -321,39 +321,6 @@ private def testPermissionAttributes : IO Unit := do
   assertEq "attr tenant mixed 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := mixedBody }).status 403
   assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403
 
-  -- X-Tenant-Id header short-circuiting in beforeValidation
-  checkerCalls.set 0
-  assertEq "attr tenant X-Tenant-Id invalid uuid 400 before body"
-    (← attrTenantRoute.handler state {
-      method := "PATCH", path := "/perm-attr-tenant",
-      headers := #[("x-user", "bob"), ("X-Tenant-Id", "not-a-uuid")],
-      body := "{bad"
-    }).status 400
-  assertEq "attr tenant X-Tenant-Id invalid uuid skips checker" (← checkerCalls.get) 0
-
-  checkerCalls.set 0
-  assertEq "attr tenant X-Tenant-Id denied 403 before body"
-    (← attrTenantRoute.handler state {
-      method := "PATCH", path := "/perm-attr-tenant",
-      headers := #[("x-user", "bob"), ("X-Tenant-Id", t2.value.value)],
-      body := "{bad"
-    }).status 403
-  assertEq "attr tenant X-Tenant-Id denied calls checker once" (← checkerCalls.get) 1
-
-  assertEq "attr tenant X-Tenant-Id allowed header still checks body mixed 403"
-    (← attrTenantRoute.handler state {
-      method := "PATCH", path := "/perm-attr-tenant",
-      headers := #[("x-user", "bob"), ("X-Tenant-Id", t1.value.value)],
-      body := mixedBody
-    }).status 403
-
-  assertEq "attr tenant X-Tenant-Id empty header defers to afterValidation 200"
-    (← attrTenantRoute.handler state {
-      method := "PATCH", path := "/perm-attr-tenant",
-      headers := #[("x-user", "bob"), ("X-Tenant-Id", "   ")],
-      body := t1Body
-    }).status 200
-
 public def suite : TestSuite := {
   name := "AppFrame.UserService.Permissions"
   cases := [
