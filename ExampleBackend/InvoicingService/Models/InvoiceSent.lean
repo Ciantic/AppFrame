@@ -14,7 +14,7 @@ namespace InvoicingService
 
 public structure InvoiceSentId where
   value : Primitives.Uuid
-  deriving Primitive
+  deriving DbColumn
 
 public structure InvoiceSent where
   id : InvoiceSentId
@@ -41,7 +41,7 @@ public structure InvoiceSent where
   netAmount : Money
   taxAmount : Money
   totalAmount : Money
-  deriving Model, Postgres.Table
+  deriving DbTable
 
 public instance : Validation.Validatable InvoiceSent where
   validate x :=

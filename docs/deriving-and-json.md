@@ -1,65 +1,65 @@
 # Deriving and JSON Serialization
 
-Domain primitives and models in `AppFrame` are plain Lean 4 `structure`s and `inductive`s—there are no framework base classes or runtime reflection registries. Instead, two composite derivers wire up the standard typeclasses needed across serialization, validation, and PostgreSQL mapping:
+Domain primitives, value objects, and models in `AppFrame` are plain Lean 4 `structure`s and `inductive`s—there are no framework base classes or runtime reflection registries. Instead, `AppFrame` separates **wire & value semantics** from **PostgreSQL persistence** using orthogonal composite derivers:
 
-- **`AppFrame.Primitive`** ([AppFrame/Primitive.lean](../AppFrame/Primitive.lean)) for single-field wrapper types (such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`) as well as inductive value types (nullary enums and tagged unions).
-- **`AppFrame.Model`** ([AppFrame/Model.lean](../AppFrame/Model.lean)) for multi-field records such as `Tenant`, `User`, or `Membership`.
+- **`AppFrame.Payload`** ([AppFrame/Payload.lean](../AppFrame/Payload.lean)) for structures (single- or multi-field) and inductive value types (nullary enums and tagged unions) that serialize as normal JSON objects/values.
+- **`AppFrame.Transparent`** ([AppFrame/Transparent.lean](../AppFrame/Transparent.lean)) for single-field wrapper types (such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`) that should unwrap transparently on the wire.
+- **`AppFrame.Postgres.Column`** ([Postgres/Deriving/Column.lean](../AppFrame/Postgres/Deriving/Column.lean)) and **`AppFrame.Postgres.Table`** ([Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) for PostgreSQL column and table instances.
+- **`AppFrame.DbColumn`** (single-field `structure` → `Transparent` + `Postgres.Column`; `inductive` or multi-field `structure` → `Payload` + `Postgres.Column`; for a 1-field non-transparent JSONB object, write `deriving Payload, Postgres.Column`) and **`AppFrame.DbTable`** (`Payload` + `Postgres.Table`) ([AppFrame/DbDeriving.lean](../AppFrame/DbDeriving.lean)) as shorthands for persisted types.
 
 ```lean
 structure EmailAddress where
   value : String
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 structure Tenant where
   id : TenantId
   name : String
-  deriving AppFrame.Model
+  deriving AppFrame.DbTable
 ```
 
-## Transparent Primitives vs. Models
+## Transparent Wrappers vs. Payloads
 
 Wrapping domain concepts in single-field structures prevents mixing up IDs or raw strings in Lean, but you usually do not want JSON payloads to look like `{"id": {"value": "..."}, "email": {"value": "a@b.com"}}`.
 
-`AppFrame.Primitive` avoids that by deriving `AppFrame.Deriving.ToJsonTransparent` and `AppFrame.Deriving.FromJsonTransparent` ([AppFrame/Deriving/JsonTransparent.lean](../AppFrame/Deriving/JsonTransparent.lean)) at `low` priority instead of Lean's default struct JSON deriver. A `Tenant` value serializes directly as `{"id": "...", "name": "Acme"}`, and a custom `ToJson`/`FromJson` instance (such as `Money` using `AppFrame.Json.int64AsStringToJson` / `int64AsStringFromJson?`) can override the wire format without priority conflicts.
+`AppFrame.Transparent` avoids that by deriving `AppFrame.Deriving.ToJsonTransparent` and `AppFrame.Deriving.FromJsonTransparent` ([AppFrame/Deriving/JsonTransparent.lean](../AppFrame/Deriving/JsonTransparent.lean)) at `low` priority instead of Lean's default struct JSON deriver, and tagging the type with `AppFrame.IsTransparent`. A `Tenant` value serializes directly as `{"id": "...", "name": "Acme"}`, and a custom `ToJson`/`FromJson` instance (such as `Money` using `AppFrame.Json.int64AsStringToJson` / `int64AsStringFromJson?`) can override the wire format without priority conflicts.
 
-In addition, `AppFrame.Primitive` derives:
+In addition, `AppFrame.Transparent` (which only accepts single-field structures) derives:
 
 - `Repr` and `BEq`
-- `AppFrame.Postgres.PgType` ([Postgres/Deriving/PgType.lean](../AppFrame/Postgres/Deriving/PgType.lean)), forwarding `pgType` and `nullable` from the inner field
-- `AppFrame.Postgres.ToSqlValue` and `AppFrame.Postgres.FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)), forwarding SQL parameter binding and row decoding from the inner field
-- `AppFrame.Zod.ZodSchema` ([Zod/Deriving.lean](../AppFrame/Zod/Deriving.lean)), branding the inner field's Zod v4 schema with `low` priority
+- `AppFrame.Zod.ZodSchema` ([Zod/Deriving.lean](../AppFrame/Zod/Deriving.lean)), branding the inner field's Zod v4 schema at `low` priority
 - `AppFrame.Validation.Validatable` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)), forwarded only if the inner field already has a `Validatable` instance
-- `ToString`, forwarded only if the inner field has a `ToString` instance
+- `ToString`, forwarded at `low` priority only if the inner field has a `ToString` instance
 - `DecidableEq` and `Hashable`, when supported by the inner field
 
-`AppFrame.Model` derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Validation.ValidateFields`, `AppFrame.Zod.ZodSchema`, and (when supported) `DecidableEq` and `Hashable`.
+`AppFrame.Payload` (which does not depend on `AppFrame.Postgres`) derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Validation.ValidateFields` (for structures), `AppFrame.Zod.ZodSchema` (as a named `z.object`), and (when supported) `DecidableEq` and `Hashable`.
 
-## Inductive Primitives (Enums and Tagged Unions)
+## Inductive Payloads (Enums and Tagged Unions)
 
-`AppFrame.Primitive` also works on `inductive` types, choosing sensible defaults based on whether the constructors carry payloads:
+`AppFrame.Payload` (and `AppFrame.DbColumn` when persisted) also works on `inductive` types, choosing sensible defaults based on whether the constructors carry payloads:
 
 ```lean
 inductive InvoiceStatus where
   | draft
   | sent
   | paid
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 inductive PaymentMethod where
   | cash
   | bankTransfer (iban : String)
   | card (last4 : String) (brand : String)
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 ```
 
-- **Nullary enums** (no constructor fields) derive Lean's built-in `ToJson`/`FromJson` (constructor name strings), `PgType` / `ToSqlValue` / `FromSqlValue` mapped to PostgreSQL `text` at `low` priority, `ZodSchema` as `z.enum([...])` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported.
-- **Tagged unions with payloads** derive Lean's built-in `ToJson`/`FromJson`, `PgType` / `ToSqlValue` / `FromSqlValue` mapped to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority, `ZodSchema` as a `z.union([...])` matching Lean's JSON layout at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `ZodSchema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the JSON tag/field layout).
+- **Nullary enums** (no constructor fields) derive Lean's built-in `ToJson`/`FromJson` (constructor name strings), `ZodSchema` as `z.enum([...])` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported. With `DbColumn` (or `Postgres.Column`), `PgType` / `ToSqlValue` / `FromSqlValue` map to PostgreSQL `text` at `low` priority.
+- **Tagged unions with payloads** derive Lean's built-in `ToJson`/`FromJson`, `ZodSchema` as a `z.union([...])` matching Lean's JSON layout at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `ZodSchema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the JSON tag/field layout). With `DbColumn` (or `Postgres.Column`), `PgType` / `ToSqlValue` / `FromSqlValue` map to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority.
 
-Because the derived Postgres and Zod instances use `low` priority, you can override any of them with a regular (or `(priority := high)`) custom instance when a type needs a specialized column type or Zod schema.
+Because the derived Postgres and Zod instances use `low` priority, you can override any of them with a regular custom instance when a type needs a specialized column type or Zod schema.
 
 ## Graceful Skipping with `tryDerive`
 
-Not every field supports `DecidableEq` or `Hashable`—most notably `Float`. Rather than forcing models with `Float` fields (such as `InvoicingService.Money` or `Invoice`) to drop `AppFrame.Model` or `AppFrame.Primitive`, `AppFrame.Deriving.tryDerive` ([AppFrame/Deriving/Basic.lean](../AppFrame/Deriving/Basic.lean)) attempts `deriving instance <Class>` and snapshots/restores the compiler environment and message log if it fails. Supported instances are generated; unsupported ones are skipped without errors.
+Not every field supports `DecidableEq` or `Hashable`—most notably `Float`. Rather than forcing models with `Float` fields (such as `InvoicingService.Money` or `Invoice`) to drop `AppFrame.Payload` or `AppFrame.Transparent`, `AppFrame.Deriving.tryDerive` ([AppFrame/Deriving/Basic.lean](../AppFrame/Deriving/Basic.lean)) attempts `deriving instance <Class>` and snapshots/restores the compiler environment and message log if it fails. Supported instances are generated; unsupported ones are skipped without errors.
 
 ## Scalar JSON Instances
 

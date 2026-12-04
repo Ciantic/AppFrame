@@ -9,7 +9,7 @@ namespace InvoicingService
 
 public structure SellerId where
   value : Primitives.Uuid
-  deriving Primitive
+  deriving DbColumn
 
 public structure Seller where
   id : SellerId
@@ -22,6 +22,6 @@ public structure Seller where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving Model, Postgres.Table
+  deriving DbTable
 
 end InvoicingService

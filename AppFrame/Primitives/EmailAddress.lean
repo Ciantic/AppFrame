@@ -1,12 +1,12 @@
 module
 
 public import AppFrame.Validation
-public import AppFrame.Primitive
+public import AppFrame.DbDeriving
 
 namespace AppFrame.Primitives
 public structure EmailAddress where
   value : String
-  deriving Primitive
+  deriving DbColumn
 
 namespace EmailAddress
 

@@ -9,14 +9,14 @@ open AppFrameTests.Harness
 
 private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
-  deriving AppFrame.Primitive
+  deriving AppFrame.Transparent
 
 private structure ContactModel where
   name : String
   primary : AppFrame.Primitives.EmailAddress
   secondary : Option AppFrame.Primitives.EmailAddress := none
   wrapped : ContactEmailWrapper
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private structure BigNat where
   value : Nat
@@ -37,7 +37,7 @@ private instance : AppFrame.Zod.ZodSchema BigNat where
 private structure BigNatModel where
   label : String
   amount : BigNat
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private def testScalarsAndContainers : IO Unit := do
   assertTrue "Zod String" (AppFrame.Zod.toZodString String == "z.string()")

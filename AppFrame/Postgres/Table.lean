@@ -48,7 +48,7 @@ public structure Index where
 public structure TableSchema where
   name : String
   schemaName : String := "public"
-  columns : List Column := []
+  columns : List ColumnDef := []
   primaryKey : List String := []
   ownerTenantColumn : Option String := none
   rlsEnabled : Bool := false

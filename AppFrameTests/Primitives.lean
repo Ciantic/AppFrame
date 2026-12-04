@@ -10,14 +10,14 @@ open AppFrameTests.Harness
 
 private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 private structure ContactModel where
   name : String
   primary : AppFrame.Primitives.EmailAddress
   secondary : Option AppFrame.Primitives.EmailAddress := none
   wrapped : ContactEmailWrapper
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private def testValuesAndEquality : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
@@ -75,11 +75,11 @@ private def testToStringAndHashable : IO Unit := do
   }
   assertTrue "ToString Uuid" (toString uuid == "01950000-0000-7000-8000-000000000001")
   assertTrue "ToString Version" (toString version == "0")
-  assertTrue "ToString nested Primitive" (s!"{validContact.wrapped}" == "wrap@example.com")
+  assertTrue "ToString nested Transparent" (s!"{validContact.wrapped}" == "wrap@example.com")
   let uuidSet : Std.HashSet AppFrame.Primitives.Uuid := Std.HashSet.ofList [uuid, uuid]
-  assertTrue "HashSet Primitive size" (uuidSet.size == 1 && uuidSet.contains uuid)
+  assertTrue "HashSet Transparent size" (uuidSet.size == 1 && uuidSet.contains uuid)
   let contactSet : Std.HashSet ContactModel := Std.HashSet.ofList [validContact, validContact]
-  assertTrue "HashSet Model size" (contactSet.size == 1 && contactSet.contains validContact)
+  assertTrue "HashSet Payload size" (contactSet.size == 1 && contactSet.contains validContact)
 
 private def testPrimitiveValidation : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩

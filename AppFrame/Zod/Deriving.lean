@@ -22,6 +22,14 @@ private def getFieldTypeStx (env : Lean.Environment) (declName fieldName : Lean.
     Lean.Meta.forallTelescopeReducing cinfo.type fun _ body =>
       Lean.PrettyPrinter.delab body
 
+private def isTransparentType (env : Lean.Environment) (declName : Lean.Name) :
+    Lean.Elab.Command.CommandElabM Bool := do
+  if !env.contains `AppFrame.IsTransparent then
+    return false
+  Lean.Elab.Command.liftTermElabM do
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM `AppFrame.IsTransparent #[Lean.mkConst declName])
+    return inst.isSome
+
 private def mkZodSchema (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
@@ -32,7 +40,7 @@ private def mkZodSchema (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
 
   if Lean.isStructure env declName then
     let fields := Lean.getStructureFields env declName
-    if fields.size == 1 then
+    if fields.size == 1 && (← isTransparentType env declName) then
       let fieldTyStx ← getFieldTypeStx env declName fields[0]!
       let cmd ← if isPriv then
         `(

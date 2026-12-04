@@ -13,7 +13,7 @@ When you need a Zod feature that has no dedicated constructor yet (such as `.tra
 
 ## Primitives: Orthogonal Concerns
 
-Every domain primitive in `AppFrame` derives sensible defaults via `AppFrame.Primitive` (at `low` priority) and overrides only the specific typeclasses it needs:
+Every domain wrapper in `AppFrame` derives sensible defaults via `AppFrame.Transparent` (at `low` priority) and overrides only the specific typeclasses it needs:
 
 1. **`Lean.ToJson` / `Lean.FromJson`**: Wire JSON representation (defaults to transparent forwarding of the single field).
 2. **`AppFrame.Validation.Validatable`**: Server-side Lean validation (using combinators from [AppFrame/Validation/Combinators.lean](../AppFrame/Validation/Combinators.lean), including `AppFrame.FFI.RegEx` for ECMA-262 patterns).
@@ -28,7 +28,7 @@ public instance : AppFrame.Zod.ZodSchema Version where
   schema := .min .int 0 |>.branded "Version"
 ```
 
-When a primitive has no extra constraints (such as `UserId` wrapping `Uuid`), `AppFrame.Primitive` automatically derives `ZodSchema` at `low` priority via `ZodExpr.brandPrimitive`—stripping any outer `.named` or `.brand` from the inner field so `UserId` becomes `z.uuid().brand<"UserId">()` rather than double-branding `Uuid`—and forwards `Validatable` from `Uuid`.
+When a wrapper has no extra constraints (such as `UserId` wrapping `Uuid`), `AppFrame.Transparent` automatically derives `ZodSchema` at `low` priority via `ZodExpr.brandPrimitive`—stripping any outer `.named` or `.brand` from the inner field so `UserId` becomes `z.uuid().brand<"UserId">()` rather than double-branding `Uuid`—and forwards `Validatable` from `Uuid`.
 
 ## Codecs: Different Wire vs. JS Representations
 
@@ -37,7 +37,7 @@ JSON has no `bigint` or `Date` type, and JavaScript `number` loses precision abo
 ```lean
 public structure Money where
   amount : Int64
-  deriving Primitive
+  deriving DbColumn
 
 public instance : Lean.ToJson Money where
   toJson m := AppFrame.Json.int64AsStringToJson m.amount
@@ -60,7 +60,7 @@ Why `z.codec(...)` instead of `.transform(...)`?
 
 ## Models, `Option`, and Enums
 
-`AppFrame.Model` derives `ZodSchema` for multi-field structures using `.named` and `.object`:
+`AppFrame.Payload` (and `AppFrame.DbTable` / `AppFrame.DbColumn`) derives `ZodSchema` for structures using `.named` and `.object`:
 
 ```lean
 #eval AppFrame.Zod.toZodRefString AppFrame.UserService.User
@@ -74,7 +74,7 @@ Why `z.codec(...)` instead of `.transform(...)`?
 
 `Option α` renders as `z.exactOptional(<inner>)` rather than `.nullable()`. Explicit `null` values are reserved for future `{Model}Patch` request types.
 
-Nullary `inductive` types derive `z.enum([...])`, and non-recursive tagged unions with payloads derive `z.union([...])` matching Lean's built-in `ToJson`/`FromJson` layout (string literals for nullary constructors, `{ tag: { field: ... } }` for named fields, `{ tag: payload }` for a single unnamed field, and `{ tag: [...] }` for multiple unnamed fields). Both work directly via `deriving AppFrame.Primitive` or `deriving AppFrame.Zod.ZodSchema` at `low` priority; for recursive unions or payloads without `ZodSchema`, `AppFrame.Primitive` skips `ZodSchema` so you can provide a custom instance.
+Nullary `inductive` types derive `z.enum([...])`, and non-recursive tagged unions with payloads derive `z.union([...])` matching Lean's built-in `ToJson`/`FromJson` layout (string literals for nullary constructors, `{ tag: { field: ... } }` for named fields, `{ tag: payload }` for a single unnamed field, and `{ tag: [...] }` for multiple unnamed fields). Both work directly via `deriving AppFrame.Payload` (or `AppFrame.DbColumn`) or `deriving AppFrame.Zod.ZodSchema` at `low` priority; for recursive unions or payloads without `ZodSchema`, `AppFrame.Payload` skips `ZodSchema` so you can provide a custom instance.
 
 ## Practical Caveats
 

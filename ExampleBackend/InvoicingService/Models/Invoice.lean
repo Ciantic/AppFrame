@@ -13,7 +13,7 @@ namespace InvoicingService
 
 public structure InvoiceId where
   value : Primitives.Uuid
-  deriving Primitive
+  deriving DbColumn
 
 public structure Invoice where
   id : InvoiceId
@@ -32,7 +32,7 @@ public structure Invoice where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving Model, Postgres.Table
+  deriving DbTable
 
 @[expose]
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=

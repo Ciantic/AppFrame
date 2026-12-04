@@ -7,7 +7,7 @@ namespace AppFrame.UserService
 /-- A permission identifier in `{scope}:{action}` format (e.g. `"invoice:patch"`). -/
 public structure Permission where
   value : String
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 namespace Permission
 

@@ -9,11 +9,26 @@ open AppFrameTests.Harness
 
 private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 private structure JsonOnlyItem where
   label : String
   deriving Lean.ToJson, Lean.FromJson, BEq
+
+private structure AddressJsonb where
+  street : String
+  city : String
+  deriving AppFrame.DbColumn
+
+private structure SingleFieldNote where
+  note : AppFrame.Primitives.EmailAddress
+  deriving AppFrame.Payload, AppFrame.Postgres.Column
+
+private structure CustomerWithAddress where
+  id : AppFrame.Primitives.Uuid
+  address : AddressJsonb
+  note : SingleFieldNote
+  deriving AppFrame.DbTable
 
 private def testToAndFromSqlValue : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
@@ -67,11 +82,33 @@ private def testSqlRow : IO Unit := do
   assertTrue "SqlRow.get option none" ((testRow.get "note" |>.toOption) == some (none : Option String))
   assertTrue "SqlRow.getAt ok" ((testRow.getAt 0 |>.toOption) == some uuid)
 
+private def testStructDbColumn : IO Unit := do
+  let addr : AddressJsonb := { street := "Main St 1", city := "Helsinki" }
+  assertTrue "AddressJsonb PgType" (AppFrame.Postgres.PgType.pgType AddressJsonb == .jsonb)
+  assertTrue "AddressJsonb ToSqlValue" (AppFrame.Postgres.toSqlValue addr == .jsonb (Lean.toJson addr))
+  assertTrue "AddressJsonb FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson addr)) |>.toOption) == some addr)
+
+  let sfn : SingleFieldNote := { note := ⟨"a@b.com"⟩ }
+  assertTrue "SingleFieldNote PgType is jsonb" (AppFrame.Postgres.PgType.pgType SingleFieldNote == .jsonb)
+  assertTrue "SingleFieldNote ToJson is object" (Lean.toJson sfn == Lean.Json.mkObj [("note", Lean.Json.str "a@b.com")])
+  assertTrue "SingleFieldNote ToSqlValue is jsonb" (AppFrame.Postgres.toSqlValue sfn == .jsonb (Lean.toJson sfn))
+  assertTrue "SingleFieldNote FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson sfn)) |>.toOption) == some sfn)
+  assertTrue "SingleFieldNote Zod is object" (AppFrame.Zod.toZodString SingleFieldNote == "z.object({\n  note: z.email().brand<\"EmailAddress\">(),\n})")
+  match AppFrame.Validation.validate ({ note := ⟨"bad"⟩ } : SingleFieldNote) with
+  | .ok _ => throw <| IO.userError "FAIL [SingleFieldNote invalid]: expected error"
+  | .errors errs =>
+    assertTrue "SingleFieldNote validation field prefix" (errs.size == 1 && errs[0]!.field == some "note" && errs[0]!.code == "invalid_email")
+
+  let cols := (AppFrame.Postgres.Table.schema (α := CustomerWithAddress)).columns
+  assertTrue "CustomerWithAddress address col jsonb" (cols.any fun c => c.name == "address" && c.pgType == .jsonb)
+  assertTrue "CustomerWithAddress note col jsonb" (cols.any fun c => c.name == "note" && c.pgType == .jsonb)
+
 public def suite : TestSuite := {
   name := "AppFrame.Postgres"
   cases := [
     { name := "toAndFromSqlValue", run := testToAndFromSqlValue },
-    { name := "sqlRow", run := testSqlRow }
+    { name := "sqlRow", run := testSqlRow },
+    { name := "structDbColumn", run := testStructDbColumn }
   ]
 }
 

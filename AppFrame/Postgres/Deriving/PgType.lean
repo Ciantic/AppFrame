@@ -11,6 +11,20 @@ private meta def isNullaryInductive (env : Lean.Environment) (indInfo : Lean.Ind
     | some (.ctorInfo ctorInfo) => ctorInfo.numFields == 0
     | _ => false
 
+private meta def isTransparentType (env : Lean.Environment) (declName : Lean.Name) :
+    Lean.Elab.Command.CommandElabM Bool := do
+  if !env.contains `AppFrame.IsTransparent then
+    return false
+  Lean.Elab.Command.liftTermElabM do
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM `AppFrame.IsTransparent #[Lean.mkConst declName])
+    return inst.isSome
+
+private meta def hasToJsonInstance (declName : Lean.Name) :
+    Lean.Elab.Command.CommandElabM Bool := do
+  Lean.Elab.Command.liftTermElabM do
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``Lean.ToJson #[Lean.mkConst declName])
+    return inst.isSome
+
 private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
@@ -19,28 +33,40 @@ private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let isPriv := Lean.isPrivateName declName
   if Lean.isStructure env declName then
     let fields := Lean.getStructureFields env declName
-    if fields.size != 1 then
-      throwError "AppFrame.Postgres.PgType deriving only supports single-field structures"
-    let projName := declName ++ fields[0]!
-    let some cinfo := env.find? projName
-      | throwError "Could not find projection {projName}"
-    let fieldTyStx ← Lean.Elab.Command.liftTermElabM do
-      Lean.Meta.forallTelescopeReducing cinfo.type fun _ body =>
-        Lean.PrettyPrinter.delab body
-    let cmd ← if isPriv then
-      `(
-        instance : AppFrame.Postgres.PgType $declId where
-          pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
-          nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
-      )
+    if fields.size == 1 && ((← isTransparentType env declName) || !(← hasToJsonInstance declName)) then
+      let projName := declName ++ fields[0]!
+      let some cinfo := env.find? projName
+        | throwError "Could not find projection {projName}"
+      let fieldTyStx ← Lean.Elab.Command.liftTermElabM do
+        Lean.Meta.forallTelescopeReducing cinfo.type fun _ body =>
+          Lean.PrettyPrinter.delab body
+      let cmd ← if isPriv then
+        `(
+          instance (priority := low) : AppFrame.Postgres.PgType $declId where
+            pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
+            nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
+        )
+      else
+        `(
+          public instance (priority := low) : AppFrame.Postgres.PgType $declId where
+            pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
+            nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
+        )
+      Lean.Elab.Command.elabCommand cmd
+      return true
     else
-      `(
-        public instance : AppFrame.Postgres.PgType $declId where
-          pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
-          nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
-      )
-    Lean.Elab.Command.elabCommand cmd
-    return true
+      let cmd ← if isPriv then
+        `(
+          instance (priority := low) : AppFrame.Postgres.PgType $declId where
+            pgType := AppFrame.Postgres.PgTypeKind.jsonb
+        )
+      else
+        `(
+          public instance (priority := low) : AppFrame.Postgres.PgType $declId where
+            pgType := AppFrame.Postgres.PgTypeKind.jsonb
+        )
+      Lean.Elab.Command.elabCommand cmd
+      return true
 
   match env.find? declName with
   | some (.inductInfo indInfo) =>

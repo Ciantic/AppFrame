@@ -11,7 +11,7 @@ public structure Membership where
   userId : UserId
   tenantId : TenantId
   permissions : List Permission := []
-  deriving AppFrame.Model, AppFrame.Postgres.Table
+  deriving AppFrame.DbTable
 
 @[expose]
 public def Membership.userRel : AppFrame.Relations.Relation Membership User :=

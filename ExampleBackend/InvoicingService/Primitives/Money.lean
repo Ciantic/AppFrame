@@ -9,7 +9,7 @@ namespace InvoicingService
 /-- Monetary amount in integer minor units (e.g. cents), serialized as a decimal string on the wire and `bigint` in JS. -/
 public structure Money where
   amount : Int64
-  deriving Primitive
+  deriving DbColumn
 
 public instance : Lean.ToJson Money where
   toJson m := AppFrame.Json.int64AsStringToJson m.amount

@@ -9,7 +9,7 @@ namespace AppFrame.UserService
 
 public structure UserSessionId where
   value : AppFrame.Primitives.Uuid
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 public structure UserSession where
   id : UserSessionId
@@ -19,7 +19,7 @@ public structure UserSession where
   revokedAt : Option Std.Time.Timestamp := none
   createdAt : AppFrame.Primitives.CreatedAt
   updatedAt : AppFrame.Primitives.UpdatedAt
-  deriving AppFrame.Model, AppFrame.Postgres.Table
+  deriving AppFrame.DbTable
 
 @[expose]
 public def UserSession.userRel : AppFrame.Relations.Relation UserSession User :=

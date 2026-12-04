@@ -11,7 +11,7 @@ namespace InvoicingService
 
 public structure InvoiceRowSentId where
   value : Primitives.Uuid
-  deriving Primitive
+  deriving DbColumn
 
 public structure InvoiceRowSent where
   id : InvoiceRowSentId
@@ -25,7 +25,7 @@ public structure InvoiceRowSent where
   netAmount : Money := { amount := 0 }
   taxAmount : Money := { amount := 0 }
   totalAmount : Money := { amount := 0 }
-  deriving Model, Postgres.Table
+  deriving DbTable
 
 @[expose]
 public def InvoiceSent.rowsRel : Relations.Relation InvoiceSent InvoiceRowSent :=

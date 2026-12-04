@@ -43,16 +43,17 @@ private def mkValidateFields (declNames : Array Lean.Name) : Lean.Elab.Command.C
     let hasInst ← Lean.Elab.Command.liftTermElabM (hasValidatableInstance declName fieldName)
     if hasInst then
       let fieldId := Lean.mkIdent fieldName
+      let fieldStr := Lean.Syntax.mkStrLit fieldName.toString
       let cmd ← if isPriv then
         `(
           instance : AppFrame.Validation.ValidateFields $declId where
-            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
+            validateFields x := (fun v => ⟨v⟩) <$> AppFrame.Validation.field $fieldStr (AppFrame.Validation.validate x.$fieldId)
         )
       else
         let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_validateFields)
         `(
           public def $helperId (x : $declId) : AppFrame.Validation.Validate $declId :=
-            (fun v => ⟨v⟩) <$> AppFrame.Validation.validate x.$fieldId
+            (fun v => ⟨v⟩) <$> AppFrame.Validation.field $fieldStr (AppFrame.Validation.validate x.$fieldId)
 
           public instance : AppFrame.Validation.ValidateFields $declId where
             validateFields := $helperId

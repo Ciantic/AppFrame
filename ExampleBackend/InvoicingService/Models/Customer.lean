@@ -9,7 +9,7 @@ namespace InvoicingService
 
 public structure CustomerId where
   value : Primitives.Uuid
-  deriving Primitive
+  deriving DbColumn
 
 public structure Customer where
   id : CustomerId
@@ -24,6 +24,6 @@ public structure Customer where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving Model, Postgres.Table
+  deriving DbTable
 
 end InvoicingService

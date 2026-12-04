@@ -40,12 +40,12 @@ public meta def tryDeriveForwardToString (declName : Lean.Name) : Lean.Elab.Comm
   let fieldId := Lean.mkIdent fieldName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : ToString $declId where
+      instance (priority := low) : ToString $declId where
         toString x := toString x.$fieldId
     )
   else
     `(
-      public instance : ToString $declId where
+      public instance (priority := low) : ToString $declId where
         toString x := toString x.$fieldId
     )
   Lean.Elab.Command.elabCommand cmd

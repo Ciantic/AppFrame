@@ -13,7 +13,7 @@ public def quoteTable (schemaName tableName : String) : String :=
 private def joinIdents (cols : List String) : String :=
   cols.map quoteIdent |> String.intercalate ", "
 
-public def emitColumn (c : Column) : String :=
+public def emitColumn (c : ColumnDef) : String :=
   let base := s!"{quoteIdent c.name} {c.pgType.toSql}"
   let generated := match c.generatedSql with
     | some expr => s!" GENERATED ALWAYS AS ({expr}) STORED"

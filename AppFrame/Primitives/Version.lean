@@ -1,12 +1,12 @@
 module
 
 public import AppFrame.Validation
-public import AppFrame.Primitive
+public import AppFrame.DbDeriving
 
 namespace AppFrame.Primitives
 public structure Version where
   value : Int64 := 0
-  deriving Primitive
+  deriving DbColumn
 
 namespace Version
 

@@ -11,7 +11,7 @@ namespace InvoicingService
 
 public structure InvoiceRowId where
   value : Primitives.Uuid
-  deriving Primitive
+  deriving DbColumn
 
 public structure InvoiceRow where
   id : InvoiceRowId
@@ -28,7 +28,7 @@ public structure InvoiceRow where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving Model, Postgres.Table
+  deriving DbTable
 
 @[expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=

@@ -35,7 +35,7 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 
 ## `Permission`, `OwnerTenantIds`, Extractors, and Combinators
 
-- **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.Primitive` wrapping a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).
+- **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.DbColumn` transparent wrapper around a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).
 - **`OwnerTenantIds α`** extracts a deduplicated `OwnerTenantSet` of owner tenants from a payload. Built-in instances handle `TenantId`, `Array α`, `List α`, and `Option α`, and `deriving OwnerTenantIds` generates an instance from a structure's `tenantId` or `ownerTenantId` field (matching the same convention as `AppFrame.Postgres.Table`).
 - **Parameter extractors** (`Principal`, `OptionalPrincipal`, `Require`, `RequireAll`, `TenantAuthorized`, `TenantAuthorizedAll`) let handlers receive the authenticated `Principal` or enforce permissions directly via parameter types when attributes aren't used.
 - **Route combinators** (`requireAuthRoute`, `requirePermRoute`, `requirePermsRoute`) wrap an already-built `HTTP.Route S` at registration time—useful when attaching auth to framework-provided routes such as `/api/batch` from `Server.withBatching`.

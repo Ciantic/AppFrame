@@ -8,7 +8,7 @@ namespace InvoicingService
 
 public structure TaxRate where
   value : Float
-  deriving Primitive
+  deriving DbColumn
 
 public instance : AppFrame.Validation.Validatable TaxRate where
   validate t :=

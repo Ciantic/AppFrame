@@ -12,7 +12,7 @@ Combining checks with `<$>` and `<*>` runs every branch and concatenates all `Va
 
 Validation splits into two typeclasses so models get automatic per-field checks without blocking custom cross-field rules:
 
-- **`AppFrame.Model` derives `ValidateFields α`** ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)). For each field, the deriver checks whether `Validatable <FieldType>` exists. Fields that have one are checked with `Validation.field "<name>" (validate x.<name>)`; fields without one (such as bare `String`, `CreatedAt`, or `Std.Time.PlainDate`) pass through as `pure x.<name>`.
+- **`AppFrame.Payload` (and `AppFrame.DbTable` / `AppFrame.DbColumn`) derives `ValidateFields α`** ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)) for structures. For each field, the deriver checks whether `Validatable <FieldType>` exists. Fields that have one are checked with `Validation.field "<name>" (validate x.<name>)`; fields without one (such as bare `String`, `CreatedAt`, or `Std.Time.PlainDate`) pass through as `pure x.<name>`.
 - **`Validatable α` is the single entry point** (`AppFrame.Validation.validate`). A `low`-priority fallback instance delegates `Validatable α` to `ValidateFields α`.
 
 Because the fallback is `low` priority, any model can define its own `Validatable` instance that runs `validateFields` and adds cross-field rules—without overlapping instances and without callers needing to know which models have custom rules:
@@ -27,7 +27,7 @@ instance : AppFrame.Validation.Validatable InvoiceSent where
               "invalid_due_date" "dueDate must be on or after issueDate" x)
 ```
 
-For single-field wrappers, `AppFrame.Primitive` forwards `Validatable` transparently (without adding `".value"` to the error field path) when the wrapped type is already `Validatable`. When the inner type has no `Validatable` instance—such as `EmailAddress` wrapping `String`—`Primitive` skips deriving `Validatable`, leaving room for a custom validator ([AppFrame/Primitives/EmailAddress.lean](../AppFrame/Primitives/EmailAddress.lean)):
+For single-field wrappers, `AppFrame.Transparent` forwards `Validatable` transparently (without adding `".value"` to the error field path) when the wrapped type is already `Validatable`. When the inner type has no `Validatable` instance—such as `EmailAddress` wrapping `String`—`Transparent` skips deriving `Validatable`, leaving room for a custom validator ([AppFrame/Primitives/EmailAddress.lean](../AppFrame/Primitives/EmailAddress.lean)):
 
 ```lean
 instance : AppFrame.Validation.Validatable EmailAddress where
@@ -42,5 +42,5 @@ When used with `AppFrame.HTTP`, JSON body and query extractors automatically run
 
 ## Practical Caveats
 
-- Bare fields whose types have no `Validatable` instance (such as `String`) pass `ValidateFields` unchecked. Wrap constrained scalars in a validated `Primitive` (like `EmailAddress` or `UserService.Permission`) or write a `Validatable` instance on the struct using `Validation.field` and combinators.
+- Bare fields whose types have no `Validatable` instance (such as `String`) pass `ValidateFields` unchecked. Wrap constrained scalars in a validated `Transparent` wrapper (like `EmailAddress` or `UserService.Permission`) or write a `Validatable` instance on the struct using `Validation.field` and combinators.
 - Because `Validate` does not implement `Monad`, `do` notation is not available on `Validate`; compose independent checks with `<$>` / `<*>` and dependent checks with `Validate.andThen`.

@@ -8,7 +8,7 @@
 
 - `Option α` automatically inherits `PgType α` with `nullable := true`.
 - `List α` and `Array α` map to PostgreSQL arrays (`.array (PgType.pgType α)`, emitted as `<elem>[]`) whenever `α` has a `PgType` instance, and fall back to `.jsonb` at `low` priority otherwise.
-- `AppFrame.Primitive` derives `PgType` by forwarding the inner field's mapping for single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions with payloads to `.jsonb` (at `low` priority so custom instances can override). `AppFrame.Primitives.Uuid` overrides this with `instance (priority := high)` so UUIDs map to `.uuid` rather than `.text`.
+- `AppFrame.Postgres.Column` ([Postgres/Deriving/Column.lean](../AppFrame/Postgres/Deriving/Column.lean), also included in `AppFrame.DbColumn`, which pairs single-field structs with `Transparent` and inductives/multi-field structs with `Payload`) derives `PgType` at `low` priority by forwarding the inner field's mapping for `AppFrame.Transparent` single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions or non-transparent structures (including multi-field JSONB structs) to `.jsonb`. `AppFrame.Primitives.Uuid` uses `deriving Transparent` and defines custom `PgType`, `ToSqlValue`, and `FromSqlValue` instances so UUIDs map to `.uuid` rather than `.text`.
 
 To support multi-tenant foreign keys without coupling `AppFrame.Postgres` to `AppFrame.UserService`, `class PgTenantKey (α : Type) : Prop` acts as a lightweight marker. `AppFrame.UserService.TenantId` implements `PgTenantKey`, and `deriving AppFrame.Postgres.Table` inspects that marker rather than hardcoding a `UserService` dependency.
 
@@ -24,7 +24,7 @@ HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID
   ```
 - **`FromSqlValue α`** decodes typed `SqlValue` cells returned inside `SqlRow`s via `row.get "col"` or `row.getAt idx`.
 
-`AppFrame.Primitive` automatically derives both `ToSqlValue` and `FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)): single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.jsonb` (at `low` priority). When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.Uuid` storing a `String` in Lean but binding as `.uuid` in PostgreSQL—define custom instances for `PgType`, `ToSqlValue`, and `FromSqlValue` on the type (using `(priority := high)` to override structure defaults, or default priority for inductives).
+`AppFrame.Postgres.Column` automatically derives both `ToSqlValue` and `FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)) at `low` priority: `Transparent` single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions or non-transparent structures encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.jsonb`. When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.Uuid` storing a `String` in Lean but binding as `.uuid` in PostgreSQL—derive `Transparent` without `Postgres.Column` (or override the `low`-priority derived instances) and define custom instances for `PgType`, `ToSqlValue`, and `FromSqlValue`.
 
 ## Conventions in `deriving AppFrame.Postgres.Table`
 

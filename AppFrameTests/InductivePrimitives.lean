@@ -12,12 +12,12 @@ private inductive InvoiceStatus where
   | draft
   | sent
   | paid
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 public inductive PublicPriority where
   | low
   | high
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 private inductive PaymentMethod where
   | cash
@@ -25,17 +25,17 @@ private inductive PaymentMethod where
   | coords : Int → Int → PaymentMethod
   | bankTransfer (iban : String)
   | card (last4 : String) (brand : String)
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 public inductive PublicEvent where
   | created
   | renamed (newName : String)
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 private inductive CustomSqlTag where
   | alpha (code : String)
   | beta
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 private instance : AppFrame.Postgres.PgType CustomSqlTag where
   pgType := .text
@@ -59,13 +59,13 @@ private instance : AppFrame.Zod.ZodSchema CustomSqlTag where
 private inductive RecursiveExpr where
   | lit (n : Int)
   | neg (inner : RecursiveExpr)
-  deriving AppFrame.Primitive
+  deriving AppFrame.DbColumn
 
 private structure InductiveOrderModel where
   id : AppFrame.Primitives.Uuid
   status : InvoiceStatus
   payment : PaymentMethod
-  deriving AppFrame.Model, AppFrame.Postgres.Table
+  deriving AppFrame.DbTable
 
 public inductive ContactChannel where
   | none
@@ -73,12 +73,12 @@ public inductive ContactChannel where
   | pair : AppFrame.Primitives.EmailAddress → AppFrame.Primitives.EmailAddress → ContactChannel
   | email (addr : AppFrame.Primitives.EmailAddress) (cc : Option AppFrame.Primitives.EmailAddress)
   | sms (phone : String)
-  deriving AppFrame.Primitive
+  deriving AppFrame.Payload
 
 private structure NotificationModel where
   title : String
   channel : ContactChannel
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private def testNullaryEnums : IO Unit := do
   assertTrue "InvoiceStatus ToJson" (Lean.toJson InvoiceStatus.sent == Lean.Json.str "sent")

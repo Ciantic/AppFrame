@@ -26,7 +26,7 @@ private instance : AppFrame.Zod.ZodSchema BigNat where
 private structure BigNatModel where
   label : String
   amount : BigNat
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private def testNatAsStringCodec : IO Unit := do
   let hugeNat : BigNat := ⟨123456789012345678901234567890⟩

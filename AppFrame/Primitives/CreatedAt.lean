@@ -2,12 +2,12 @@ module
 
 public import Std.Time
 public import AppFrame.Validation
-public import AppFrame.Primitive
+public import AppFrame.DbDeriving
 
 namespace AppFrame.Primitives
 public structure CreatedAt where
   value : Std.Time.Timestamp
-  deriving Primitive
+  deriving DbColumn
 
 public instance : AppFrame.Validation.Validatable CreatedAt where
   validate := pure

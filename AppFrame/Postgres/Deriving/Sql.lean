@@ -17,6 +17,20 @@ private meta def isNullaryInductive (env : Lean.Environment) (indInfo : Lean.Ind
     | some (.ctorInfo ctorInfo) => ctorInfo.numFields == 0
     | _ => false
 
+private meta def isTransparentType (env : Lean.Environment) (declName : Lean.Name) :
+    Lean.Elab.Command.CommandElabM Bool := do
+  if !env.contains `AppFrame.IsTransparent then
+    return false
+  Lean.Elab.Command.liftTermElabM do
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM `AppFrame.IsTransparent #[Lean.mkConst declName])
+    return inst.isSome
+
+private meta def hasToJsonInstance (declName : Lean.Name) :
+    Lean.Elab.Command.CommandElabM Bool := do
+  Lean.Elab.Command.liftTermElabM do
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``Lean.ToJson #[Lean.mkConst declName])
+    return inst.isSome
+
 private meta def mkToSqlValue (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
@@ -25,21 +39,37 @@ private meta def mkToSqlValue (declNames : Array Lean.Name) : Lean.Elab.Command.
   let isPriv := Lean.isPrivateName declName
   if Lean.isStructure env declName then
     let fields := Lean.getStructureFields env declName
-    if fields.size != 1 then
-      throwError "AppFrame.Postgres.ToSqlValue deriving only supports single-field structures"
-    let fieldId := Lean.mkIdent fields[0]!
-    let cmd ← if isPriv then
-      `(
-        instance : AppFrame.Postgres.ToSqlValue $declId where
-          toSqlValue x := AppFrame.Postgres.toSqlValue x.$fieldId
-      )
+    if fields.size == 1 && ((← isTransparentType env declName) || !(← hasToJsonInstance declName)) then
+      let fieldId := Lean.mkIdent fields[0]!
+      let cmd ← if isPriv then
+        `(
+          instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue x := AppFrame.Postgres.toSqlValue x.$fieldId
+        )
+      else
+        `(
+          public instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue x := AppFrame.Postgres.toSqlValue x.$fieldId
+        )
+      Lean.Elab.Command.elabCommand cmd
+      return true
     else
-      `(
-        public instance : AppFrame.Postgres.ToSqlValue $declId where
-          toSqlValue x := AppFrame.Postgres.toSqlValue x.$fieldId
-      )
-    Lean.Elab.Command.elabCommand cmd
-    return true
+      let cmd ← if isPriv then
+        `(
+          instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue x := AppFrame.Postgres.SqlValue.jsonb (Lean.toJson x)
+        )
+      else
+        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlValue)
+        `(
+          public def $helperId (x : $declId) : AppFrame.Postgres.SqlValue :=
+            AppFrame.Postgres.SqlValue.jsonb (Lean.toJson x)
+
+          public instance (priority := low) : AppFrame.Postgres.ToSqlValue $declId where
+            toSqlValue := $helperId
+        )
+      Lean.Elab.Command.elabCommand cmd
+      return true
 
   match env.find? declName with
   | some (.inductInfo indInfo) =>
@@ -95,27 +125,49 @@ private meta def mkFromSqlValue (declNames : Array Lean.Name) : Lean.Elab.Comman
   let isPriv := Lean.isPrivateName declName
   if Lean.isStructure env declName then
     let fields := Lean.getStructureFields env declName
-    if fields.size != 1 then
-      throwError "AppFrame.Postgres.FromSqlValue deriving only supports single-field structures"
-    let cmd ← if isPriv then
-      `(
-        instance : AppFrame.Postgres.FromSqlValue $declId where
-          fromSqlValue v := do
+    if fields.size == 1 && ((← isTransparentType env declName) || !(← hasToJsonInstance declName)) then
+      let cmd ← if isPriv then
+        `(
+          instance (priority := low) : AppFrame.Postgres.FromSqlValue $declId where
+            fromSqlValue v := do
+              let inner ← AppFrame.Postgres.fromSqlValue v
+              return ⟨inner⟩
+        )
+      else
+        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromSqlValue)
+        `(
+          public def $helperId (v : AppFrame.Postgres.SqlValue) : Except String $declId := do
             let inner ← AppFrame.Postgres.fromSqlValue v
             return ⟨inner⟩
-      )
-    else
-      let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromSqlValue)
-      `(
-        public def $helperId (v : AppFrame.Postgres.SqlValue) : Except String $declId := do
-          let inner ← AppFrame.Postgres.fromSqlValue v
-          return ⟨inner⟩
 
-        public instance : AppFrame.Postgres.FromSqlValue $declId where
-          fromSqlValue := $helperId
-      )
-    Lean.Elab.Command.elabCommand cmd
-    return true
+          public instance (priority := low) : AppFrame.Postgres.FromSqlValue $declId where
+            fromSqlValue := $helperId
+        )
+      Lean.Elab.Command.elabCommand cmd
+      return true
+    else
+      let cmd ← if isPriv then
+        `(
+          instance (priority := low) : AppFrame.Postgres.FromSqlValue $declId where
+            fromSqlValue
+              | AppFrame.Postgres.SqlValue.jsonb j => Lean.fromJson? j
+              | AppFrame.Postgres.SqlValue.json j => Lean.fromJson? j
+              | v => AppFrame.Postgres.expectMismatch "json/jsonb" v
+        )
+      else
+        let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromSqlValue)
+        `(
+          public def $helperId (v : AppFrame.Postgres.SqlValue) : Except String $declId :=
+            match v with
+            | AppFrame.Postgres.SqlValue.jsonb j => Lean.fromJson? j
+            | AppFrame.Postgres.SqlValue.json j => Lean.fromJson? j
+            | v => AppFrame.Postgres.expectMismatch "json/jsonb" v
+
+          public instance (priority := low) : AppFrame.Postgres.FromSqlValue $declId where
+            fromSqlValue := $helperId
+        )
+      Lean.Elab.Command.elabCommand cmd
+      return true
 
   match env.find? declName with
   | some (.inductInfo indInfo) =>

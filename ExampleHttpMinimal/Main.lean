@@ -1,7 +1,7 @@
 module
 
 import AppFrame.HTTP
-import AppFrame.Model
+import AppFrame.Payload
 
 open AppFrame
 

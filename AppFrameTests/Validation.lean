@@ -9,20 +9,20 @@ open AppFrameTests.Harness
 
 private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
-  deriving AppFrame.Primitive
+  deriving AppFrame.Transparent
 
 private structure ContactModel where
   name : String
   primary : AppFrame.Primitives.EmailAddress
   secondary : Option AppFrame.Primitives.EmailAddress := none
   wrapped : ContactEmailWrapper
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private structure DateRangeModel where
   email : AppFrame.Primitives.EmailAddress
   startDay : Nat
   endDay : Nat
-  deriving AppFrame.Model
+  deriving AppFrame.Payload
 
 private instance : AppFrame.Validation.Validatable DateRangeModel where
   validate x :=

@@ -5,7 +5,7 @@ public import AppFrame.Postgres.PgType
 namespace AppFrame.Postgres
 
 /-- Schema definition for a PostgreSQL table column. -/
-public structure Column where
+public structure ColumnDef where
   name : String
   pgType : PgTypeKind
   nullable : Bool := false
@@ -16,15 +16,15 @@ public structure Column where
   generatedSql : Option String := none
   deriving Repr, BEq
 
-namespace Column
+namespace ColumnDef
 
-/-- Construct a `Column` by resolving `PgType` and nullability from Lean type `α`. -/
+/-- Construct a `ColumnDef` by resolving `PgType` and nullability from Lean type `α`. -/
 public def of (α : Type) [PgType α] (name : String)
     (primaryKey : Bool := false)
     (unique : Bool := false)
     (isOwnerTenant : Bool := false)
     (defaultSql : Option String := none)
-    (generatedSql : Option String := none) : Column where
+    (generatedSql : Option String := none) : ColumnDef where
   name := name
   pgType := PgType.pgType α
   nullable := PgType.nullable α
@@ -34,6 +34,6 @@ public def of (α : Type) [PgType α] (name : String)
   defaultSql := defaultSql
   generatedSql := generatedSql
 
-end Column
+end ColumnDef
 
 end AppFrame.Postgres
