@@ -17,11 +17,13 @@ private structure AppState where
 ```lean
 SQLx.withPool url fun pool => do
   let state : AppState := { tx := SQLx.TxNestable.fromPool pool }
-  let server ← HTTP.Server.withState state
+  let router ← HTTP.Router.empty
     |>.addRoute createOrder.route
     |>.addRoute addOrderItem.route
     |>.addRoute listOrders.route
     |>.withBatching "/api/batch"
+  let server := HTTP.Server.withState state
+    |>.addEndpoints router.toEndpoints
   server.serve addr
 ```
 
@@ -30,7 +32,7 @@ Two deriving clauses do different jobs here:
 - **`deriving State.FromState`** lets handlers extract `SQLx.TxNestable` from `AppState` on normal requests. When `tx` is created with `TxNestable.fromPool pool`, it lazily runs queries on the pool until a transaction is actually started.
 - **`deriving State.WithTxState`** is only needed if you call `.withBatching`. It teaches `BatchExecutor` how to swap an active transaction or savepoint into `AppState` (`{ s with tx := activeTx }`) for the duration of a transaction block, so every sub-request inside that block shares the same database transaction.
 
-If you do not use `Server.withBatching`, `State.WithTxState` is optional and `deriving State.FromState` alone is enough.
+If you do not use `Router.withBatching`, `State.WithTxState` is optional and `deriving State.FromState` alone is enough.
 
 ## Compile-Time Safety and Opt-Outs
 
@@ -38,7 +40,7 @@ If you do not use `Server.withBatching`, `State.WithTxState` is optional and `de
 
 A route is marked `transactional := true` only when its handler takes `SQLx.TxNestable` and does **not** take `SQLx.Pool`. That way, a handler that talks directly to `SQLx.Pool` (bypassing the active transaction) or has no DB handle at all (like a health check) is caught before execution and rejected with `400 Bad Request` if someone puts it inside a `transaction` block.
 
-Every `@[http_route ...]` declaration also gets a default `operationId` equal to its unqualified Lean function name (such as `createOrder`). `Server.withBatching` indexes all registered routes by `operationId` and fails fast at startup if two routes have the same `operationId`. You can customize or opt out per route:
+Every `@[http_route ...]` declaration also gets a default `operationId` equal to its unqualified Lean function name (such as `createOrder`). `Router.withBatching` indexes all registered routes by `operationId` and fails fast at startup if two routes have the same `operationId`. You can customize or opt out per route:
 
 - **`@[http_operation_id "customName"]`** — overrides the default `operationId` when two modules define functions with the same name.
 - **`@[http_not_batchable]`** — prevents the route from being called via `/api/batch` at all.
@@ -70,7 +72,7 @@ For example, a single request can create an order, add items, finalize it atomic
 ]
 ```
 
-Before running any operations, `BatchExecutor` validates the whole payload (rejecting empty batches, duplicate `id`s, unknown or non-batchable `operationId`s, non-transactional routes inside transactions, and requests exceeding `BatchOptions.maxOperations` or `BatchOptions.maxTransactionDepth`) with `400 Bad Request`. You can pass custom `BatchOptions` as the second argument to `Server.withBatching "/api/batch" { maxOperations := 50 }`.
+Before running any operations, `BatchExecutor` validates the whole payload (rejecting empty batches, duplicate `id`s, unknown or non-batchable `operationId`s, non-transactional routes inside transactions, and requests exceeding `BatchOptions.maxOperations` or `BatchOptions.maxTransactionDepth`) with `400 Bad Request`. You can pass custom `BatchOptions` as the second argument to `Router.withBatching "/api/batch" { maxOperations := 50 }`.
 
 ## Authentication and Permissions
 
@@ -81,7 +83,7 @@ Before running any operations, `BatchExecutor` validates the whole payload (reje
 
 Two current limitations to keep in mind:
 
-- `Server.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. To authenticate `/api/batch` once and share the `Principal` with every sub-request, build an authenticated `HTTP.Router`, call `router.withBatching "/api/batch"`, and mount it with `server.scope UserService.Permissions.authenticate router`.
+- `Router.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. To authenticate `/api/batch` once and share the `Principal` with every sub-request, build an authenticated `HTTP.Router`, call `authed.withBatching "/api/batch"`, and mount it with `router.scope UserService.Permissions.authenticate authed`.
 - `membershipTenantChecker` in [Membership.lean](../AppFrame/UserService/Permissions/Membership.lean) currently queries `SQLx.Pool` rather than `SQLx.TxNestable`, so `@[tenant_permission]` checks in later steps of a batch transaction will not see uncommitted membership rows inserted earlier in the same transaction.
 
 ## Runnable Example

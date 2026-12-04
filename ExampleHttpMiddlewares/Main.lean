@@ -62,14 +62,16 @@ public def main : IO Unit := do
   IO.println s!"  curl -H 'X-Request-Id: abc-123' http://{addr}/request-id"
   IO.println s!"  curl -H 'X-Request-Id: abc-123' http://{addr}/context"
 
-  let server := HTTP.Server.new |>.addRoutes #[
-    showUserAgent.route
-      |>.withMiddleware withUserAgent,
-    showRequestId.route
-      |>.withMiddleware withRequestId,
-    showContext.route
-      |>.withMiddleware logContext
-      |>.withMiddleware withUserAgent
-      |>.withMiddleware withRequestId
-  ]
+  let router := HTTP.Router.empty
+    |>.addRoute (showUserAgent.route |>.withMiddleware withUserAgent)
+    |>.addRoute (showRequestId.route |>.withMiddleware withRequestId)
+    |>.addRoute (
+      showContext.route
+        |>.withMiddleware logContext
+        |>.withMiddleware withUserAgent
+        |>.withMiddleware withRequestId
+    )
+
+  let server := HTTP.Server.new
+    |>.addEndpoints router.toEndpoints
   server.serve addr

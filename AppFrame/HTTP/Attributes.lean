@@ -2,7 +2,7 @@ module
 
 public meta import Lean
 public import AppFrame.HTTP.Core
-public import AppFrame.HTTP.RouteExt
+public import AppFrame.HTTP.Route
 public import AppFrame.HTTP.Helpers
 public import AppFrame.HTTP.Json
 public import AppFrame.HTTP.Query
@@ -34,7 +34,7 @@ public abbrev TransactionalCheck := Array Lean.Expr → Lean.MetaM Bool
 private initialize transactionalChecksRef : IO.Ref (Array TransactionalCheck) ←
   IO.mkRef #[]
 
-/-- Register a compile-time `TransactionalCheck` executed when `@[http_route]` elaborates `decl.routeExt`. -/
+/-- Register a compile-time `TransactionalCheck` executed when `@[http_route]` elaborates `decl.route`. -/
 public def registerTransactionalCheck (check : TransactionalCheck) : IO Unit :=
   transactionalChecksRef.modify (·.push check)
 
@@ -76,7 +76,7 @@ private def registerParamSource (decl : Lean.Name) (attrName : String)
       let existing := m.find? decl |>.getD {}
       m.insert decl (existing.insert paramName source)
 
-/-- Register a compile-time `RouteGuard` for `decl`, executed when `@[http_route]` elaborates `decl.routeExt`. -/
+/-- Register a compile-time `RouteGuard` for `decl`, executed when `@[http_route]` elaborates `decl.route`. -/
 public def registerRouteGuard (decl : Lean.Name) (guard : RouteGuard) : Lean.CoreM Unit :=
   Lean.modifyEnv fun env =>
     routeGuardExt.modifyState env fun m =>
@@ -149,7 +149,7 @@ private def wrapParamSources (fnExpr : Lean.Expr) (xs : Array Lean.Expr)
       Lean.Meta.mkLambdaFVars lamVars (Lean.mkAppN fnExpr callArgs)
   go 0 #[] #[]
 
-private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : String)
+private def buildDerivedRoute (decl : Lean.Name) (attrName method path : String)
     (modeName : Lean.Name) (defaultExtractClass : Lean.Name) :
     Lean.CoreM Unit := do
   let info ← Lean.getConstInfo decl
@@ -194,39 +194,39 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
               isTransactional := true
               break
         withExtractorInstances extractClasses sFVar argTys 0 #[] fun instFVars => do
-          let baseRouteExt ← Lean.Meta.mkAppOptM ``RouteExt.fromFn
+          let baseRoute ← Lean.Meta.mkAppOptM ``Route.fromFn
             #[some (Lean.mkConst modeName), some sFVar, none, none, none,
               some (Lean.mkStrLit method), some (Lean.mkStrLit path), some wrappedFn]
-          let routeExtType ← Lean.instantiateMVars (← Lean.Meta.inferType baseRouteExt)
+          let routeType ← Lean.instantiateMVars (← Lean.Meta.inferType baseRoute)
           let iMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
-          let expectedTy := Lean.mkApp2 (Lean.mkConst ``RouteExt) sFVar
+          let expectedTy := Lean.mkApp2 (Lean.mkConst ``Route) sFVar
             (Lean.mkApp2 (Lean.mkConst ``AppFrame.State.WithCtx)
               (Lean.mkApp (Lean.mkConst ``Validated) iMVar) sFVar)
-          if !(← Lean.Meta.isDefEq routeExtType expectedTy) then
-            throwError "@[{attrName}] internal error: unexpected `RouteExt.fromFn` type"
+          if !(← Lean.Meta.isDefEq routeType expectedTy) then
+            throwError "@[{attrName}] internal error: unexpected `Route.fromFn` type"
           let inputTy ← Lean.instantiateMVars iMVar
           Lean.Meta.withLocalDecl `input .default inputTy fun inputFVar => do
             let projExprs ← mkProjections inputFVar xs.size
             withRouteGuards decl guards sFVar inputTy inputFVar projExprs argTys 0 #[] #[] #[]
               fun guardInstFVars middlewares afterGuards => do
-                let mut routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withOperationId
-                  #[baseRouteExt, Lean.mkStrLit opId]
+                let mut routeBody ← Lean.Meta.mkAppM ``Route.withOperationId
+                  #[baseRoute, Lean.mkStrLit opId]
                 if !isBatchable then
-                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withBatchable
-                    #[routeExtBody, Lean.mkConst ``Bool.false]
+                  routeBody ← Lean.Meta.mkAppM ``Route.withBatchable
+                    #[routeBody, Lean.mkConst ``Bool.false]
                 if isTransactional then
-                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withTransactional
-                    #[routeExtBody, Lean.mkConst ``Bool.true]
+                  routeBody ← Lean.Meta.mkAppM ``Route.withTransactional
+                    #[routeBody, Lean.mkConst ``Bool.true]
                 for mw in middlewares.reverse do
-                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withMiddleware #[routeExtBody, mw]
+                  routeBody ← Lean.Meta.mkAppM ``Route.withMiddleware #[routeBody, mw]
                 for g in afterGuards.reverse do
-                  routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withAfterValidation #[routeExtBody, g]
+                  routeBody ← Lean.Meta.mkAppM ``Route.withAfterValidation #[routeBody, g]
                 let binders := #[sFVar] ++ instFVars ++ guardInstFVars
-                let fullVal ← Lean.Meta.mkLambdaFVars binders routeExtBody
-                let fullType ← Lean.Meta.mkForallFVars binders routeExtType
+                let fullVal ← Lean.Meta.mkLambdaFVars binders routeBody
+                let fullType ← Lean.Meta.mkForallFVars binders routeType
                 return (← Lean.instantiateMVars fullType, ← Lean.instantiateMVars fullVal)
   Lean.addAndCompile <| .defnDecl {
-    name := Lean.Name.mkStr decl "routeExt"
+    name := Lean.Name.mkStr decl "route"
     levelParams := info.levelParams
     type := ty
     value := val
@@ -322,50 +322,45 @@ private def parseHttpRouteConfig (stx : Lean.Syntax) : Lean.CoreM HttpRouteConfi
     | none => throwError "invalid @[http_route] syntax; expected path string literal"
   return { codec, method, path }
 
-private partial def withRouteExtBinders (ty : Lean.Expr) (xs : Array Lean.Expr)
+private partial def withRouteBinders (ty : Lean.Expr) (xs : Array Lean.Expr)
     (k : Array Lean.Expr → Lean.Expr → Lean.MetaM α) : Lean.MetaM α := do
-  if ty.isAppOf ``RouteExt then
+  if ty.isAppOf ``Route then
     k xs ty
   else
     match ty with
     | .forallE n d b bi =>
       Lean.Meta.withLocalDecl n bi d fun x =>
-        withRouteExtBinders (b.instantiate1 x) (xs.push x) k
+        withRouteBinders (b.instantiate1 x) (xs.push x) k
     | _ => k xs ty
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `http_route
-  descr := "Derive `<decl>.routeExt`, `<decl>.handler`, and `<decl>.route` from `@[http_route (json|text)? <method> \"/path\"]`"
+  descr := "Derive `<decl>.route` and `<decl>.handler` from `@[http_route (json|text)? <method> \"/path\"]`"
   applicationTime := .afterCompilation
   add := fun decl stx _kind => do
     let cfg ← parseHttpRouteConfig stx
     if cfg.codec == "text" then
-      buildDerivedRouteExt decl "http_route" cfg.method cfg.path ``TextMode ``FromRequest
+      buildDerivedRoute decl "http_route" cfg.method cfg.path ``TextMode ``FromRequest
     else
-      buildDerivedRouteExt decl "http_route" cfg.method cfg.path ``JsonMode ``FromRequestBody
+      buildDerivedRoute decl "http_route" cfg.method cfg.path ``JsonMode ``FromRequestBody
 
-    let routeExtName := Lean.Name.mkStr decl "routeExt"
-    let targetInfo ← Lean.getConstInfo routeExtName
+    let routeName := Lean.Name.mkStr decl "route"
+    let targetInfo ← Lean.getConstInfo routeName
 
-    let ((handlerType, handlerVal), (routeType, routeVal)) ← Lean.Meta.MetaM.run' do
-      withRouteExtBinders targetInfo.type #[] fun xs retType => do
+    let (handlerType, handlerVal) ← Lean.Meta.MetaM.run' do
+      withRouteBinders targetInfo.type #[] fun xs retType => do
         let sOutMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
         let sInMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
-        if !(← Lean.Meta.isDefEq retType (Lean.mkApp2 (Lean.mkConst ``RouteExt) sOutMVar sInMVar)) then
-          throwError "@[http_route] internal error: `{routeExtName}` does not have type `AppFrame.HTTP.RouteExt SOut SIn`"
-        let targetExpr := Lean.mkConst routeExtName (targetInfo.levelParams.map Lean.Level.param)
-        let appliedRouteExt := Lean.mkAppN targetExpr xs
-        let handlerBody ← Lean.Meta.mkAppOptM ``RouteExt.toHandler
-          #[some sOutMVar, some sInMVar, some appliedRouteExt]
+        if !(← Lean.Meta.isDefEq retType (Lean.mkApp2 (Lean.mkConst ``Route) sOutMVar sInMVar)) then
+          throwError "@[http_route] internal error: `{routeName}` does not have type `AppFrame.HTTP.Route SOut SIn`"
+        let targetExpr := Lean.mkConst routeName (targetInfo.levelParams.map Lean.Level.param)
+        let appliedRoute := Lean.mkAppN targetExpr xs
+        let handlerBody ← Lean.Meta.mkAppOptM ``Route.toHandler
+          #[some sOutMVar, some sInMVar, some appliedRoute]
         let handlerTypeBody := Lean.mkApp (Lean.mkConst ``Handler) sOutMVar
-        let routeBody ← Lean.Meta.mkAppOptM ``RouteExt.toRoute
-          #[some sOutMVar, some sInMVar, some appliedRouteExt]
-        let routeTypeBody := Lean.mkApp (Lean.mkConst ``Route) sOutMVar
         return (
-          (← Lean.instantiateMVars (← Lean.Meta.mkForallFVars xs handlerTypeBody),
-           ← Lean.instantiateMVars (← Lean.Meta.mkLambdaFVars xs handlerBody)),
-          (← Lean.instantiateMVars (← Lean.Meta.mkForallFVars xs routeTypeBody),
-           ← Lean.instantiateMVars (← Lean.Meta.mkLambdaFVars xs routeBody))
+          ← Lean.instantiateMVars (← Lean.Meta.mkForallFVars xs handlerTypeBody),
+          ← Lean.instantiateMVars (← Lean.Meta.mkLambdaFVars xs handlerBody)
         )
 
     Lean.addAndCompile <| .defnDecl {
@@ -373,14 +368,6 @@ meta initialize Lean.registerBuiltinAttribute {
       levelParams := targetInfo.levelParams
       type := handlerType
       value := handlerVal
-      hints := .regular 0
-      safety := .safe
-    }
-    Lean.addAndCompile <| .defnDecl {
-      name := Lean.Name.mkStr decl "route"
-      levelParams := targetInfo.levelParams
-      type := routeType
-      value := routeVal
       hints := .regular 0
       safety := .safe
     }

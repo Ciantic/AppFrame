@@ -1,7 +1,8 @@
 module
 
 public import AppFrame.HTTP.Core
-public import AppFrame.HTTP.RouteExt
+public import AppFrame.HTTP.Route
+public import AppFrame.HTTP.Router
 public import AppFrame.HTTP.Helpers
 public import AppFrame.HTTP.Json
 public import AppFrame.HTTP.Query

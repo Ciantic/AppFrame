@@ -44,7 +44,7 @@ AppFrameTests/
 ├── FFI/
 │   └── RegEx.lean             -- RegEx FFI + Validation.pattern (no DB)
 ├── State.lean                 -- FromState / WithState (no DB)
-├── HTTP.lean                  -- In-process @[http_route] / RouteExt / query & body tests (no DB)
+├── HTTP.lean                  -- In-process @[http_route] / Route / query & body tests (no DB)
 ├── SQLx.lean                  -- [db] Pool, transactions, TxNestable savepoints, DI, isolated pools
 ├── Batching.lean              -- [db] /\$batch validation, forwarding, commits, savepoint rollbacks
 └── UserService/

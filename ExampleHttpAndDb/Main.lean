@@ -66,9 +66,11 @@ public def main : IO Unit := do
     IO.println s!"  GET http://{addr}/example-query-pool"
     IO.println s!"  GET http://{addr}/example-query-tx"
     IO.println s!"  GET http://{addr}/db-info"
-    let server := HTTP.Server.withState state
+    let router := HTTP.Router.empty
       |>.addRoute health.route
       |>.addRoute exampleQueryViaPool.route
       |>.addRoute exampleQueryViaTx.route
       |>.addRoute dbInfo.route
+    let server := HTTP.Server.withState state
+      |>.addEndpoints router.toEndpoints
     server.serve addr

@@ -101,32 +101,33 @@ private def batchThrow (input : BatchItemInput) (tx : AppFrame.SQLx.TxNestable) 
     #[.int32 (Int32.ofInt input.id), .text input.label]
   throw <| IO.userError "boom-in-tx"
 
-private def mkBatchedServer (pool : AppFrame.SQLx.Pool) :
-    IO (TestBatchState × AppFrame.HTTP.Route TestBatchState) := do
-  let rFail400 : AppFrame.HTTP.Route TestBatchState :=
+private def mkBatchedRouter (pool : AppFrame.SQLx.Pool) :
+    IO (TestBatchState × AppFrame.HTTP.Route TestBatchState TestBatchState) := do
+  let rFail400 : AppFrame.HTTP.Route TestBatchState TestBatchState :=
     { method := "POST"
       path := "/batch/fail400"
       operationId := some "batchFail400"
       batchable := true
       transactional := true
-      handler := fun _ _ => pure (AppFrame.HTTP.Response.text "bad-400" (status := 400)) }
+      middleware := AppFrame.HTTP.Middleware.id
+      handle := fun _ _ => pure (AppFrame.HTTP.Response.text "bad-400" (status := 400)) }
 
   let batchInitState : TestBatchState := { db := pool, tx := AppFrame.SQLx.TxNestable.fromPool pool }
-  let batchedServer ← AppFrame.HTTP.Server.withState batchInitState
-    |>.addRoute (batchStaticText.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchDbText.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchTxInsert.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchTxInsertCustom.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchNotBatchable.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchNotTransactional.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchPoolAndTx.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchEcho.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchInnerTx.route : AppFrame.HTTP.Route TestBatchState)
-    |>.addRoute (batchThrow.route : AppFrame.HTTP.Route TestBatchState)
+  let batchedRouter ← (AppFrame.HTTP.Router.empty : AppFrame.HTTP.Router TestBatchState)
+    |>.addRoute batchStaticText.route
+    |>.addRoute batchDbText.route
+    |>.addRoute batchTxInsert.route
+    |>.addRoute batchTxInsertCustom.route
+    |>.addRoute batchNotBatchable.route
+    |>.addRoute batchNotTransactional.route
+    |>.addRoute batchPoolAndTx.route
+    |>.addRoute batchEcho.route
+    |>.addRoute batchInnerTx.route
+    |>.addRoute batchThrow.route
     |>.addRoute rFail400
     |>.withBatching "/$batch" { maxOperations := 10, maxTransactionDepth := 3 }
 
-  let some batchRoute := batchedServer.routes.find? (fun r => r.path == "/$batch")
+  let some batchRoute := batchedRouter.routes.find? (fun r => r.path == "/$batch")
     | throw <| IO.userError "FAIL [withBatching]: missing /$batch route"
   return (batchInitState, batchRoute)
 
@@ -135,13 +136,13 @@ private def ensureBatchTable (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let _ ← pool.execute "DELETE FROM batch_test"
 
 private def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  let rStatic : AppFrame.HTTP.Route TestBatchState := batchStaticText.route
-  let rPoolOnly : AppFrame.HTTP.Route TestBatchState := batchDbText.route
-  let rTxOnly : AppFrame.HTTP.Route TestBatchState := batchTxInsert.route
-  let rCustomOp : AppFrame.HTTP.Route TestBatchState := batchTxInsertCustom.route
-  let rNoBatch : AppFrame.HTTP.Route TestBatchState := batchNotBatchable.route
-  let rNoTx : AppFrame.HTTP.Route TestBatchState := batchNotTransactional.route
-  let rPoolAndTx : AppFrame.HTTP.Route TestBatchState := batchPoolAndTx.route
+  let rStatic := batchStaticText.route (S := TestBatchState)
+  let rPoolOnly := batchDbText.route (S := TestBatchState)
+  let rTxOnly := batchTxInsert.route (S := TestBatchState)
+  let rCustomOp := batchTxInsertCustom.route (S := TestBatchState)
+  let rNoBatch := batchNotBatchable.route (S := TestBatchState)
+  let rNoTx := batchNotTransactional.route (S := TestBatchState)
+  let rPoolAndTx := batchPoolAndTx.route (S := TestBatchState)
 
   assertTrue "route meta static" (rStatic.operationId == some "batchStaticText" && rStatic.batchable && !rStatic.transactional)
   assertTrue "route meta poolOnly" (!rPoolOnly.transactional)
@@ -151,18 +152,18 @@ private def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Un
   assertTrue "route meta noTx" (!rNoTx.transactional)
   assertTrue "route meta poolAndTx" (!rPoolAndTx.transactional)
 
-  let dupServer := AppFrame.HTTP.Server.withState ({ db := pool, tx := AppFrame.SQLx.TxNestable.fromPool pool } : TestBatchState)
+  let dupRouter := (AppFrame.HTTP.Router.empty : AppFrame.HTTP.Router TestBatchState)
     |>.addRoute rTxOnly
     |>.addRoute (rStatic.withOperationId "batchTxInsert")
-  assertThrows "batch dup operationId" (dupServer.withBatching "/api/batch")
+  assertThrows "batch dup operationId" (dupRouter.withBatching "/api/batch")
 
-  let (_, batchRoute) ← mkBatchedServer pool
+  let (_, batchRoute) ← mkBatchedRouter pool
   assertTrue "/$batch metadata" (!batchRoute.batchable && !batchRoute.transactional && batchRoute.operationId == some "batch")
 
 private def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  let (batchInitState, batchRoute) ← mkBatchedServer pool
+  let (batchInitState, batchRoute) ← mkBatchedRouter pool
   let callBatch (body : String) (headers : Array AppFrame.HTTP.Header := #[]) :=
-    batchRoute.handler batchInitState {
+    batchRoute.toHandler batchInitState {
       method := "POST"
       path := "/$batch"
       headers
@@ -200,9 +201,9 @@ private def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit :=
 
 private def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
   ensureBatchTable pool
-  let (batchInitState, batchRoute) ← mkBatchedServer pool
+  let (batchInitState, batchRoute) ← mkBatchedRouter pool
   let callBatch (body : String) :=
-    batchRoute.handler batchInitState { method := "POST", path := "/$batch", body }
+    batchRoute.toHandler batchInitState { method := "POST", path := "/$batch", body }
 
   let commitPayload := "[
     {\"id\":\"s1\",\"operationId\":\"batchStaticText\"},
@@ -249,9 +250,9 @@ private def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
 
 private def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
   ensureBatchTable pool
-  let (batchInitState, batchRoute) ← mkBatchedServer pool
+  let (batchInitState, batchRoute) ← mkBatchedRouter pool
   let callBatch (body : String) :=
-    batchRoute.handler batchInitState { method := "POST", path := "/$batch", body }
+    batchRoute.toHandler batchInitState { method := "POST", path := "/$batch", body }
 
   let nestedDefaultPayload := "[
     {\"id\":\"outer\",\"kind\":\"transaction\",\"operations\":[

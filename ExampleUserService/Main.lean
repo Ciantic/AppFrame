@@ -138,7 +138,10 @@ public def main : IO Unit := do
       |>.addRoute fooTenant.route
       |>.addRoute (fooWrapped.route |>.withMiddleware (UserService.Permissions.requirePerm fooBar))
 
-    let server := HTTP.Server.withState state
+    let router := HTTP.Router.empty
       |>.addRoute health.route
       |>.scope UserService.Permissions.authenticate authed
+
+    let server := HTTP.Server.withState state
+      |>.addEndpoints router.toEndpoints
     server.serve addr

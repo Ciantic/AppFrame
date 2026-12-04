@@ -4,6 +4,7 @@ public import Lean.Data.Json
 public import AppFrame.Validation.Core
 public import AppFrame.State.Core
 public import AppFrame.HTTP.Core
+public import AppFrame.HTTP.Route
 public import AppFrame.HTTP.Helpers
 public import AppFrame.HTTP.Json
 public import AppFrame.UserService.Permissions.Core

@@ -207,13 +207,15 @@ private def testHttpStateDiWithPool (pool : AppFrame.SQLx.Pool) : IO Unit := do
     dupA := 1
     dupB := 2
   }
-  let server := AppFrame.HTTP.Server.withState appState
+  let router := AppFrame.HTTP.Router.empty
     |>.addRoute testStaticText.route
     |>.addRoute testDbText.route
     |>.addRoute testDbJson.route
-  let (r0, r1, r2) ← match server.routes.toList with
+  let server := AppFrame.HTTP.Server.withState appState
+    |>.addEndpoints router.toEndpoints
+  let (r0, r1, r2) ← match server.endpoints.toList with
     | [a, b, c] => pure (a, b, c)
-    | _ => throw <| IO.userError s!"FAIL [http di]: expected 3 routes, got {server.routes.size}"
+    | _ => throw <| IO.userError s!"FAIL [http di]: expected 3 endpoints, got {server.endpoints.size}"
 
   let res0 ← r0.handler server.state { method := "GET", path := "/sqlx-test-static" }
   assertEq "http di static status" res0.status 200
@@ -267,7 +269,7 @@ private def testTxNestableDirectAndHttp (pool : AppFrame.SQLx.Pool) : IO Unit :=
     dupA := 1
     dupB := 2
   }
-  let txRoute : AppFrame.HTTP.Route TestAppState := testTxInsert.route
+  let txRoute : AppFrame.HTTP.Endpoint TestAppState := testTxInsert.route |>.toEndpoint
   let _ ← pool.execute "DELETE FROM nest_test"
   let okRes ← txRoute.handler appState { method := "POST", path := "/sqlx-test-tx-insert", body := "top-ok" }
   assertEq "http tx top-ok" okRes.status 200
@@ -277,7 +279,7 @@ private def testTxNestableDirectAndHttp (pool : AppFrame.SQLx.Pool) : IO Unit :=
   assertEq "http tx top count" topRows.size 1
   expectCol "http tx top" topRows[0]! "label" ("top-ok" : String)
 
-  let noTxRoute : AppFrame.HTTP.Route TestAppState := testTxNoTx.route
+  let noTxRoute : AppFrame.HTTP.Endpoint TestAppState := testTxNoTx.route |>.toEndpoint
   let _ ← pool.execute "DELETE FROM nest_test"
   assertThrows "http tx no-tx-fail" do
     noTxRoute.handler appState { method := "POST", path := "/sqlx-test-tx-no-tx", body := "fail" }
@@ -286,7 +288,7 @@ private def testTxNestableDirectAndHttp (pool : AppFrame.SQLx.Pool) : IO Unit :=
   expectCol "http tx no-tx" noTxRows[0]! "id" (200 : Int32)
 
   let _ ← pool.execute "DELETE FROM nest_test"
-  let batchRoute : AppFrame.HTTP.Route TestBatchState := testTxInsert.route
+  let batchRoute : AppFrame.HTTP.Endpoint TestBatchState := testTxInsert.route |>.toEndpoint
   pool.withTx fun outerTx => do
     let _ ← outerTx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 10, .text "batch-outer"]
     let batchState : TestBatchState := { db := pool, tx := outerTx }

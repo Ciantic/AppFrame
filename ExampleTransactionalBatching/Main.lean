@@ -139,7 +139,7 @@ public def main : IO Unit := do
     IO.println s!"  POST http://{addr}/orders/finalize (finalizeOrder)"
     IO.println s!"  GET  http://{addr}/orders          (listOrders)"
     IO.println s!"  POST http://{addr}/api/batch       (batch)"
-    let server ← HTTP.Server.withState state
+    let router ← HTTP.Router.empty
       |>.addRoute health.route
       |>.addRoute serverInfo.route
       |>.addRoute createOrder.route
@@ -147,6 +147,8 @@ public def main : IO Unit := do
       |>.addRoute finalizeOrder.route
       |>.addRoute listOrders.route
       |>.withBatching "/api/batch"
+    let server := HTTP.Server.withState state
+      |>.addEndpoints router.toEndpoints
     server.serve addr
 
 /-

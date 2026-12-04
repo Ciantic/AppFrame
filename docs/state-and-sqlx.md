@@ -24,7 +24,7 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 
 `deriving State.FromState` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates `FromState` instances for every non-dependent field whose type is **unique** in the structure. If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
 
-`deriving State.WithTxState` ([SQLx/State.lean](../AppFrame/SQLx/State.lean)) is an opt-in deriver for structures with a unique `SQLx.TxNestable` field, teaching `BatchExecutor` how to swap an active transaction into `AppState`. If you do not use `Server.withBatching`, `deriving State.FromState` alone is enough.
+`deriving State.WithTxState` ([SQLx/State.lean](../AppFrame/SQLx/State.lean)) is an opt-in deriver for structures with a unique `SQLx.TxNestable` field, teaching `BatchExecutor` how to swap an active transaction into `AppState`. If you do not use `Router.withBatching`, `deriving State.FromState` alone is enough.
 
 ```lean
 private structure AppState where

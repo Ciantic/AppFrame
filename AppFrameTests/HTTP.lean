@@ -79,13 +79,13 @@ private def testTextBody (input : TestCreateInput) : String :=
 private def appState : HttpTestState := { label := "http-unit" }
 
 private def testStaticRoute : IO Unit := do
-  let r : AppFrame.HTTP.Route HttpTestState := testStaticText.route
+  let r : AppFrame.HTTP.Endpoint HttpTestState := testStaticText.route |>.toEndpoint
   let res ← r.handler appState { method := "GET", path := "/http-test-static" }
   assertEq "static status" res.status 200
   assertEq "static body" res.body "static-ok"
 
 private def testJsonInputAndValidation : IO Unit := do
-  let jsonInputRoute : AppFrame.HTTP.Route HttpTestState := testJsonInput.route
+  let jsonInputRoute : AppFrame.HTTP.Endpoint HttpTestState := testJsonInput.route |>.toEndpoint
   let jsonOkRes ← jsonInputRoute.handler appState {
     method := "POST"
     path := "/http-test-json-input"
@@ -152,7 +152,7 @@ private structure TraceTag where
 private def testCtxRoute (rid : RequestId) (tag : TraceTag) (state : HttpTestState) : String :=
   s!"{state.label}:{rid.val}:{tag.val}"
 
-private def testRouteExtLifecycle : IO Unit := do
+private def testRouteLifecycle : IO Unit := do
   let addHeaderMw : AppFrame.HTTP.Middleware HttpTestState HttpTestState := fun next state req => do
     let res ← next state req
     return res.withHeader "x-mw" "applied"
@@ -160,7 +160,7 @@ private def testRouteExtLifecycle : IO Unit := do
     if req.header "x-block" == some "1" then
       return (AppFrame.HTTP.Response.text "blocked-before" (status := 401) |> some)
     return none
-  let validateMw := AppFrame.HTTP.RouteExt.validateCps (S := HttpTestState) (I := TestCreateInput)
+  let validateMw := AppFrame.HTTP.Route.validateCps (S := HttpTestState) (I := TestCreateInput)
     fun _ req k => AppFrame.HTTP.withValidatedJsonBody req k
   let afterMw :
       AppFrame.HTTP.Middleware
@@ -171,36 +171,38 @@ private def testRouteExtLifecycle : IO Unit := do
         return AppFrame.HTTP.Response.text "blocked-after" (status := 403)
       let res ← next w req
       return res.withHeader "x-validated-id" w.ctx.val.id
-  let baseRouteExt : AppFrame.HTTP.RouteExt HttpTestState
+  let baseRoute : AppFrame.HTTP.Route HttpTestState
       (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) := {
     method := "POST"
-    path := "/route-ext-direct"
+    path := "/route-direct"
     middleware := addHeaderMw |>.andThen blockMw |>.andThen validateMw
     handle := fun w _ => pure (AppFrame.HTTP.Response.text s!"ok:{w.inner.label}:{w.ctx.val.id}")
   }
-  let routeExt := baseRouteExt |>.withAfterValidation afterMw
-  let extServer := AppFrame.HTTP.Server.withState appState
-    |>.addRouteExt routeExt
+  let route := baseRoute |>.withAfterValidation afterMw
+  let router := AppFrame.HTTP.Router.empty
+    |>.addRoute route
     |>.use (fun next state req => do
       let res ← next state req
-      return res.withHeader "x-server-mw" "yes")
-  let some tr := extServer.routes[0]?
-    | throw <| IO.userError "FAIL [RouteExt]: expected 1 route in extServer"
-  let trBefore ← tr.handler appState { method := "POST", path := "/route-ext-direct", headers := #[("x-block", "1")], body := "{bad" }
-  assertEq "RouteExt middleware block status" trBefore.status 401
-  assertEq "RouteExt middleware block body" trBefore.body "blocked-before"
-  assertEq "RouteExt outer middleware header on short-circuit" (trBefore.headers.find? (·.1 == "x-mw") |>.map (·.2)) (some "applied")
-  assertEq "RouteExt server.use header on short-circuit" (trBefore.headers.find? (·.1 == "x-server-mw") |>.map (·.2)) (some "yes")
-  let trValErr ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"\",\"content\":\"x\"}" }
-  assertEq "RouteExt validate status" trValErr.status 422
-  let trAfter ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"forbidden\",\"content\":\"x\"}" }
-  assertEq "RouteExt afterValidation status" trAfter.status 403
-  assertEq "RouteExt afterValidation body" trAfter.body "blocked-after"
-  let trOk ← tr.handler appState { method := "POST", path := "/route-ext-direct", body := "{\"id\":\"ok-1\",\"content\":\"x\"}" }
-  assertEq "RouteExt handle status" trOk.status 200
-  assertEq "RouteExt handle body" trOk.body "ok:http-unit:ok-1"
-  assertEq "RouteExt handle header" (trOk.headers.find? (·.1 == "x-mw") |>.map (·.2)) (some "applied")
-  assertEq "RouteExt afterValidation response header" (trOk.headers.find? (·.1 == "x-validated-id") |>.map (·.2)) (some "ok-1")
+      return res.withHeader "x-router-mw" "yes")
+  let server := AppFrame.HTTP.Server.withState appState
+    |>.addEndpoints router.toEndpoints
+  let some tr := server.endpoints[0]?
+    | throw <| IO.userError "FAIL [Route]: expected 1 endpoint in server"
+  let trBefore ← tr.handler appState { method := "POST", path := "/route-direct", headers := #[("x-block", "1")], body := "{bad" }
+  assertEq "Route middleware block status" trBefore.status 401
+  assertEq "Route middleware block body" trBefore.body "blocked-before"
+  assertEq "Route outer middleware header on short-circuit" (trBefore.headers.find? (·.1 == "x-mw") |>.map (·.2)) (some "applied")
+  assertEq "Route router.use header on short-circuit" (trBefore.headers.find? (·.1 == "x-router-mw") |>.map (·.2)) (some "yes")
+  let trValErr ← tr.handler appState { method := "POST", path := "/route-direct", body := "{\"id\":\"\",\"content\":\"x\"}" }
+  assertEq "Route validate status" trValErr.status 422
+  let trAfter ← tr.handler appState { method := "POST", path := "/route-direct", body := "{\"id\":\"forbidden\",\"content\":\"x\"}" }
+  assertEq "Route afterValidation status" trAfter.status 403
+  assertEq "Route afterValidation body" trAfter.body "blocked-after"
+  let trOk ← tr.handler appState { method := "POST", path := "/route-direct", body := "{\"id\":\"ok-1\",\"content\":\"x\"}" }
+  assertEq "Route handle status" trOk.status 200
+  assertEq "Route handle body" trOk.body "ok:http-unit:ok-1"
+  assertEq "Route handle header" (trOk.headers.find? (·.1 == "x-mw") |>.map (·.2)) (some "applied")
+  assertEq "Route afterValidation response header" (trOk.headers.find? (·.1 == "x-validated-id") |>.map (·.2)) (some "ok-1")
 
 private def testQueryParamsAndAttributes : IO Unit := do
   let qReq : AppFrame.HTTP.Request := {
@@ -213,7 +215,7 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "queryParam utf8" (qReq.queryParam "utf8") (some "ä")
   assertEq "queryParam missing" (qReq.queryParam "missing") none
 
-  let queryRoute : AppFrame.HTTP.Route HttpTestState := testQueryInput.route
+  let queryRoute : AppFrame.HTTP.Endpoint HttpTestState := testQueryInput.route |>.toEndpoint
   let queryOkRes ← queryRoute.handler appState {
     method := "GET"
     path := "/http-test-query-input"
@@ -242,7 +244,7 @@ private def testQueryParamsAndAttributes : IO Unit := do
   | .error err => throw <| IO.userError s!"FAIL [http query validation 422]: invalid JSON '{queryValErrRes.body}': {err}"
   | .ok j => expectField "http query validation 422" j "error" (Lean.Json.str "validation_failed")
 
-  let queryRevRoute : AppFrame.HTTP.Route HttpTestState := testQueryReversed.route
+  let queryRevRoute : AppFrame.HTTP.Endpoint HttpTestState := testQueryReversed.route |>.toEndpoint
   let queryRevRes ← queryRevRoute.handler appState {
     method := "GET"
     path := "/http-test-query-reversed"
@@ -251,7 +253,7 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "http query reversed status" queryRevRes.status 200
   assertEq "http query reversed body" queryRevRes.body "\"query-rev:ok\""
 
-  let queryAndBodyRoute : AppFrame.HTTP.Route HttpTestState := testQueryAndBody.route
+  let queryAndBodyRoute : AppFrame.HTTP.Endpoint HttpTestState := testQueryAndBody.route |>.toEndpoint
   let qbRes ← queryAndBodyRoute.handler appState {
     method := "POST"
     path := "/http-test-query-and-body"
@@ -266,7 +268,7 @@ private def testQueryParamsAndAttributes : IO Unit := do
     expectField "http query+body" j "id" (Lean.Json.str "b1")
     expectField "http query+body" j "label" (Lean.Json.str "http-unit")
 
-  let textBodyRoute : AppFrame.HTTP.Route HttpTestState := testTextBody.route
+  let textBodyRoute : AppFrame.HTTP.Endpoint HttpTestState := testTextBody.route |>.toEndpoint
   let textBodyRes ← textBodyRoute.handler appState {
     method := "POST"
     path := "/http-test-text-body"
@@ -275,49 +277,49 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "http text body status" textBodyRes.status 200
   assertEq "http text body" textBodyRes.body "text-body:t1:hello"
 
-private def testRouteExtBuilders : IO Unit := do
-  let plainTextExt : AppFrame.HTTP.RouteExt HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated Unit) HttpTestState) :=
-    AppFrame.HTTP.RouteExt.text "GET" "/plain-text" ("plain-ok" : String)
-  let plainTextRes ← plainTextExt.toHandler appState { method := "GET", path := "/plain-text" }
-  assertEq "RouteExt.text 0-arg status" plainTextRes.status 200
-  assertEq "RouteExt.text 0-arg body" plainTextRes.body "plain-ok"
+private def testRouteBuilders : IO Unit := do
+  let plainText : AppFrame.HTTP.Route HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated Unit) HttpTestState) :=
+    AppFrame.HTTP.Route.text "GET" "/plain-text" ("plain-ok" : String)
+  let plainTextRes ← plainText.toHandler appState { method := "GET", path := "/plain-text" }
+  assertEq "Route.text 0-arg status" plainTextRes.status 200
+  assertEq "Route.text 0-arg body" plainTextRes.body "plain-ok"
 
-  let plainJsonExt : AppFrame.HTTP.RouteExt HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) :=
-    AppFrame.HTTP.RouteExt.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
+  let plainJson : AppFrame.HTTP.Route HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) :=
+    AppFrame.HTTP.Route.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
       |>.withAfterValidationGuard fun _ _ input =>
         if input.id == "denied" then
           AppFrame.HTTP.Response.text "denied" (status := 403) |> some |> pure
         else
           pure none
-  let plainJsonDenied ← plainJsonExt.toHandler appState {
+  let plainJsonDenied ← plainJson.toHandler appState {
     method := "POST"
     path := "/plain-json"
     body := "{\"id\":\"denied\",\"content\":\"x\"}"
   }
-  assertEq "RouteExt.json afterValidation status" plainJsonDenied.status 403
-  assertEq "RouteExt.json afterValidation body" plainJsonDenied.body "denied"
+  assertEq "Route.json afterValidation status" plainJsonDenied.status 403
+  assertEq "Route.json afterValidation body" plainJsonDenied.body "denied"
 
-  let plainJsonOk ← plainJsonExt.toHandler appState {
+  let plainJsonOk ← plainJson.toHandler appState {
     method := "POST"
     path := "/plain-json"
     body := "{\"id\":\"p1\",\"content\":\"x\"}"
   }
-  assertEq "RouteExt.json ok status" plainJsonOk.status 200
-  assertEq "RouteExt.json ok body" plainJsonOk.body "\"plain:p1\""
+  assertEq "Route.json ok status" plainJsonOk.status 200
+  assertEq "Route.json ok body" plainJsonOk.body "\"plain:p1\""
 
-  let plainQueryBodyExt : AppFrame.HTTP.RouteExt HttpTestState
+  let plainQueryBody : AppFrame.HTTP.Route HttpTestState
       (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (TestQueryInput × TestCreateInput)) HttpTestState) :=
-    AppFrame.HTTP.RouteExt.json "POST" "/plain-qb"
+    AppFrame.HTTP.Route.json "POST" "/plain-qb"
       (fun (q : AppFrame.HTTP.Query TestQueryInput) (b : AppFrame.HTTP.Body TestCreateInput) =>
         s!"{q.val.q}:{b.val.id}")
-  let plainQbRes ← plainQueryBodyExt.toHandler appState {
+  let plainQbRes ← plainQueryBody.toHandler appState {
     method := "POST"
     path := "/plain-qb"
     query := "q=hello"
     body := "{\"id\":\"b2\",\"content\":\"ok\"}"
   }
-  assertEq "RouteExt.json Query+Body status" plainQbRes.status 200
-  assertEq "RouteExt.json Query+Body body" plainQbRes.body "\"hello:b2\""
+  assertEq "Route.json Query+Body status" plainQbRes.status 200
+  assertEq "Route.json Query+Body body" plainQbRes.body "\"hello:b2\""
 
 private def testTypedMiddlewareStack : IO Unit := do
   let withRequestId {S : Type} : AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx RequestId S) :=
@@ -331,11 +333,13 @@ private def testTypedMiddlewareStack : IO Unit := do
       let rid : RequestId := AppFrame.State.FromState.fromState state
       next { ctx := { val := s!"trace-{rid.val}" }, inner := state } req
   let stack := withRequestId |>.andThen withTraceTag
-  let server := AppFrame.HTTP.Server.withState appState
+  let router := AppFrame.HTTP.Router.empty
     |>.scope stack (AppFrame.HTTP.Router.empty |>.addRoute testCtxRoute.route)
-  let some route := server.routes[0]?
-    | throw <| IO.userError "FAIL [typedMiddlewareStack]: expected 1 route"
-  let res ← route.handler appState { method := "GET", path := "/http-test-ctx", headers := #[("x-request-id", "req-42")] }
+  let server := AppFrame.HTTP.Server.withState appState
+    |>.addEndpoints router.toEndpoints
+  let some endpoint := server.endpoints[0]?
+    | throw <| IO.userError "FAIL [typedMiddlewareStack]: expected 1 endpoint"
+  let res ← endpoint.handler appState { method := "GET", path := "/http-test-ctx", headers := #[("x-request-id", "req-42")] }
   assertEq "typed middleware stack status" res.status 200
   assertEq "typed middleware stack body" res.body "http-unit:req-42:trace-req-42"
   assertEq "typed middleware stack response header"
@@ -346,9 +350,9 @@ public def suite : TestSuite := {
   cases := [
     { name := "staticRoute", run := testStaticRoute },
     { name := "jsonInputAndValidation", run := testJsonInputAndValidation },
-    { name := "routeExtLifecycle", run := testRouteExtLifecycle },
+    { name := "routeLifecycle", run := testRouteLifecycle },
     { name := "queryParamsAndAttributes", run := testQueryParamsAndAttributes },
-    { name := "routeExtBuilders", run := testRouteExtBuilders },
+    { name := "routeBuilders", run := testRouteBuilders },
     { name := "typedMiddlewareStack", run := testTypedMiddlewareStack }
   ]
 }
