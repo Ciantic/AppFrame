@@ -104,50 +104,41 @@ private def mkZodSchema (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
         let some (.ctorInfo ctorInfo) := env.find? ctorName
           | return false
         let ctorLit := Lean.Syntax.mkStrLit (shortTypeName ctorName)
+        let kindEntry ← `(("kind", AppFrame.Zod.ZodExpr.literal $ctorLit, false))
         if ctorInfo.numFields == 0 then
-          variantStxs := variantStxs.push (← `(AppFrame.Zod.ZodExpr.literal $ctorLit))
+          variantStxs := variantStxs.push (← `(AppFrame.Zod.ZodExpr.object #[$kindEntry] none))
         else
           let fieldsOpt ← Lean.Elab.Command.liftTermElabM do
             Lean.Meta.forallTelescopeReducing ctorInfo.type fun fvars _ => do
-              let mut acc : Array (Lean.Name × Bool × Lean.Term) := #[]
+              let mut acc : Array (Lean.Name × Lean.Term) := #[]
               for fv in fvars do
                 let lDecl ← fv.fvarId!.getDecl
                 let fieldTy := lDecl.type
                 if fieldTy.hasFVar then
                   return none
+                let isNamed := !lDecl.userName.isAnonymous && !lDecl.userName.hasMacroScopes && !lDecl.userName.isInternal
+                if !isNamed || shortTypeName lDecl.userName == "kind" then
+                  return none
                 let hasInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Zod.ZodSchema #[fieldTy])
                 if hasInst.isNone then
                   return none
                 let fieldTyStx ← Lean.PrettyPrinter.delab fieldTy
-                let isNamed := !lDecl.userName.isAnonymous && !lDecl.userName.hasMacroScopes && !lDecl.userName.isInternal
-                acc := acc.push (lDecl.userName, isNamed, fieldTyStx)
+                acc := acc.push (lDecl.userName, fieldTyStx)
               return some acc
           let some fields := fieldsOpt
             | return false
-          let allNamed := fields.all (·.2.1)
-          let payloadStx ←
-            if allNamed then
-              let mut fieldEntries : Array Lean.Term := #[]
-              for (fieldName, _, fieldTyStx) in fields do
-                let fieldNameLit := Lean.Syntax.mkStrLit (shortTypeName fieldName)
-                let entry ← `(($fieldNameLit, AppFrame.Zod.ZodSchema.schema $fieldTyStx, false))
-                fieldEntries := fieldEntries.push entry
-              `(AppFrame.Zod.ZodExpr.object #[$fieldEntries,*] none)
-            else if fields.size == 1 then
-              let fieldTyStx := fields[0]!.2.2
-              `(AppFrame.Zod.ZodSchema.schema $fieldTyStx)
-            else
-              let mut elemSchemas : Array Lean.Term := #[]
-              for (_, _, fieldTyStx) in fields do
-                elemSchemas := elemSchemas.push (← `(AppFrame.Zod.ZodSchema.schema $fieldTyStx))
-              `(AppFrame.Zod.ZodExpr.tuple #[$elemSchemas,*])
-          let variant ← `(AppFrame.Zod.ZodExpr.object #[($ctorLit, $payloadStx, false)] none)
+          let mut fieldEntries : Array Lean.Term := #[kindEntry]
+          for (fieldName, fieldTyStx) in fields do
+            let fieldNameLit := Lean.Syntax.mkStrLit (shortTypeName fieldName)
+            let entry ← `(($fieldNameLit, AppFrame.Zod.ZodSchema.schema $fieldTyStx, false))
+            fieldEntries := fieldEntries.push entry
+          let variant ← `(AppFrame.Zod.ZodExpr.object #[$fieldEntries,*] none)
           variantStxs := variantStxs.push variant
       let bodyStx ←
         if variantStxs.size == 1 then
           pure variantStxs[0]!
         else
-          `(AppFrame.Zod.ZodExpr.union #[$variantStxs,*])
+          `(AppFrame.Zod.ZodExpr.discriminatedUnion "kind" #[$variantStxs,*])
       let cmd ← if isPriv then
         `(
           instance (priority := low) : AppFrame.Zod.ZodSchema $declId where

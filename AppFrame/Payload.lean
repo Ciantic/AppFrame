@@ -3,6 +3,7 @@ module
 public import Lean.Data.Json
 public import AppFrame.Json
 public import AppFrame.Zod
+public import AppFrame.Deriving.JsonTagged
 public meta import AppFrame.Deriving.Basic
 public meta import AppFrame.Validation.Deriving
 public meta import AppFrame.Zod.Deriving
@@ -34,7 +35,7 @@ private meta def mkPayload (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     if Lean.isStructure env declName then
       Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, Lean.ToJson, Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema for $declId))
     else
-      Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, Lean.ToJson, Lean.FromJson for $declId))
+      Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, AppFrame.Deriving.ToJsonTagged, AppFrame.Deriving.FromJsonTagged for $declId))
       if isNullaryInductive env declName then
         Lean.Elab.Command.elabCommand (← `(deriving instance AppFrame.Zod.ZodSchema for $declId))
       else

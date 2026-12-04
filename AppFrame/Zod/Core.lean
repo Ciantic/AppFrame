@@ -36,6 +36,7 @@ public inductive ZodExpr where
   | tuple (elems : Array ZodExpr)
   | object (fields : Array (String × ZodExpr × Bool)) (catchall : Option ZodExpr)
   | union (members : Array ZodExpr)
+  | discriminatedUnion (discriminator : String) (members : Array ZodExpr)
   | brand (inner : ZodExpr) (name : String)
   | named (name : String) (definition : ZodExpr) (description : Option String := none)
   | codec (wire : ZodExpr) (target : ZodExpr) (decode : String) (encode : String)
@@ -96,6 +97,7 @@ public partial def beqZodExpr (a b : ZodExpr) : Bool :=
   | .tuple e1, .tuple e2 => beqArr e1 e2
   | .object f1 c1, .object f2 c2 => beqFields f1 f2 && beqOpt c1 c2
   | .union m1, .union m2 => beqArr m1 m2
+  | .discriminatedUnion d1 m1, .discriminatedUnion d2 m2 => d1 == d2 && beqArr m1 m2
   | .brand i1 n1, .brand i2 n2 => n1 == n2 && beqZodExpr i1 i2
   | .named n1 d1 desc1, .named n2 d2 desc2 => n1 == n2 && desc1 == desc2 && beqZodExpr d1 d2
   | .codec w1 t1 d1 e1, .codec w2 t2 d2 e2 =>
@@ -245,6 +247,9 @@ private partial def renderAux (useRefs : Bool) (indent : Nat) : ZodExpr → Stri
   | .union members =>
     let items := members.toList.map (renderAux useRefs indent) |> String.intercalate ", "
     s!"z.union([{items}])"
+  | .discriminatedUnion disc members =>
+    let items := members.toList.map (renderAux useRefs indent) |> String.intercalate ", "
+    s!"z.discriminatedUnion({jsonStr disc}, [{items}])"
   | .brand inner name => s!"{renderAux useRefs indent inner}.brand<{jsonStr name}>()"
   | .named name defn _ =>
     if useRefs then s!"{name}Schema" else renderAux useRefs indent defn
@@ -270,7 +275,7 @@ private partial def collectNamedAux (e : ZodExpr) (acc : Array NamedZodDef) : Ar
     collectNamedAux inner acc
   | .record k v | .codec k v _ _ =>
     acc |> collectNamedAux k |> collectNamedAux v
-  | .tuple elems | .union elems =>
+  | .tuple elems | .union elems | .discriminatedUnion _ elems =>
     elems.foldl (fun a el => collectNamedAux el a) acc
   | .object fields catchall =>
     let acc1 := fields.foldl (fun a (_, el, _) => collectNamedAux el a) acc
@@ -297,7 +302,7 @@ public partial def usesBrand : ZodExpr → Bool
   | .named _ inner _ | .lazy inner =>
     usesBrand inner
   | .record k v | .codec k v _ _ => usesBrand k || usesBrand v
-  | .tuple elems | .union elems => elems.any usesBrand
+  | .tuple elems | .union elems | .discriminatedUnion _ elems => elems.any usesBrand
   | .object fields catchall =>
     fields.any (fun (_, el, _) => usesBrand el) ||
       (match catchall with | none => false | some ca => usesBrand ca)
@@ -311,7 +316,7 @@ public partial def usesCodec : ZodExpr → Bool
   | .brand inner _ | .named _ inner _ | .lazy inner =>
     usesCodec inner
   | .record k v => usesCodec k || usesCodec v
-  | .tuple elems | .union elems => elems.any usesCodec
+  | .tuple elems | .union elems | .discriminatedUnion _ elems => elems.any usesCodec
   | .object fields catchall =>
     fields.any (fun (_, el, _) => usesCodec el) ||
       (match catchall with | none => false | some ca => usesCodec ca)

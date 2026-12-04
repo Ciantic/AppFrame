@@ -198,7 +198,11 @@ public def tryDeriveForwardValidatable (declName : Lean.Name) : Lean.Elab.Comman
           for expr in fieldExprs[1:] do
             body ← `($body <*> $expr)
           let ctorStr := Lean.Syntax.mkStrLit (shortName ctorName)
-          let wrappedBody ← `(AppFrame.Validation.field $ctorStr $body)
+          let wrappedBody ←
+            if allNamed then
+              pure body
+            else
+              `(AppFrame.Validation.field $ctorStr $body)
           let alt ← `(Lean.Parser.Term.matchAltExpr| | $pat => $wrappedBody)
           alts := alts.push alt
 

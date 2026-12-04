@@ -21,8 +21,6 @@ public inductive PublicPriority where
 
 private inductive PaymentMethod where
   | cash
-  | note : String → PaymentMethod
-  | coords : Int → Int → PaymentMethod
   | bankTransfer (iban : String)
   | card (last4 : String) (brand : String)
   deriving AppFrame.DbColumn
@@ -69,8 +67,6 @@ private structure InductiveOrderModel where
 
 public inductive ContactChannel where
   | none
-  | rawEmail : AppFrame.Primitives.EmailAddress → ContactChannel
-  | pair : AppFrame.Primitives.EmailAddress → AppFrame.Primitives.EmailAddress → ContactChannel
   | email (addr : AppFrame.Primitives.EmailAddress) (cc : Option AppFrame.Primitives.EmailAddress)
   | sms (phone : String)
   deriving AppFrame.Payload
@@ -103,13 +99,14 @@ private def testNullaryEnums : IO Unit := do
 
 private def testTaggedUnions : IO Unit := do
   let pmCash : PaymentMethod := .cash
-  let pmNote : PaymentMethod := .note "hello"
-  let pmCoords : PaymentMethod := .coords 10 (-20)
   let pmBank : PaymentMethod := .bankTransfer "FI2112345600000785"
   let pmCard : PaymentMethod := .card "4242" "visa"
+  assertTrue "PaymentMethod.cash json" (Lean.toJson pmCash == Lean.Json.mkObj [("kind", Lean.Json.str "cash")])
+  assertTrue "PaymentMethod.bankTransfer json"
+    (Lean.toJson pmBank == Lean.Json.mkObj [("kind", Lean.Json.str "bankTransfer"), ("iban", Lean.Json.str "FI2112345600000785")])
+  assertTrue "PaymentMethod.card json"
+    (Lean.toJson pmCard == Lean.Json.mkObj [("kind", Lean.Json.str "card"), ("last4", Lean.Json.str "4242"), ("brand", Lean.Json.str "visa")])
   assertJsonRoundtrip "PaymentMethod.cash" pmCash
-  assertJsonRoundtrip "PaymentMethod.note" pmNote
-  assertJsonRoundtrip "PaymentMethod.coords" pmCoords
   assertJsonRoundtrip "PaymentMethod.bankTransfer" pmBank
   assertJsonRoundtrip "PaymentMethod.card" pmCard
   assertTrue "PaymentMethod PgType" (AppFrame.Postgres.PgType.pgType PaymentMethod == .jsonb)
@@ -120,7 +117,7 @@ private def testTaggedUnions : IO Unit := do
   let pmSet : Std.HashSet PaymentMethod := Std.HashSet.ofList [pmCash, pmCard, pmCard]
   assertTrue "PaymentMethod HashSet" (pmSet.size == 2 && pmSet.contains pmCard)
   let expectedPmZod :=
-    "z.union([z.literal(\"cash\"), z.object({\n  note: z.string(),\n}), z.object({\n  coords: z.tuple([z.number().int(), z.number().int()]),\n}), z.object({\n  bankTransfer: z.object({\n    iban: z.string(),\n  }),\n}), z.object({\n  card: z.object({\n    last4: z.string(),\n    brand: z.string(),\n  }),\n})])"
+    "z.discriminatedUnion(\"kind\", [z.object({\n  kind: z.literal(\"cash\"),\n}), z.object({\n  kind: z.literal(\"bankTransfer\"),\n  iban: z.string(),\n}), z.object({\n  kind: z.literal(\"card\"),\n  last4: z.string(),\n  brand: z.string(),\n})])"
   assertTrue "PaymentMethod Zod" (AppFrame.Zod.toZodString PaymentMethod == expectedPmZod)
 
   let pubEvt : PublicEvent := .renamed "Acme"
@@ -128,7 +125,10 @@ private def testTaggedUnions : IO Unit := do
   assertTrue "PublicEvent PgType" (AppFrame.Postgres.PgType.pgType PublicEvent == .jsonb)
   assertTrue "PublicEvent ToSqlValue" (AppFrame.Postgres.toSqlValue pubEvt == .jsonb (Lean.toJson pubEvt))
   assertTrue "PublicEvent FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson pubEvt)) |>.toOption) == some pubEvt)
-  assertTrue "PublicEvent Zod" (AppFrame.Zod.toZodString PublicEvent == "z.union([z.literal(\"created\"), z.object({\n  renamed: z.object({\n    newName: z.string(),\n  }),\n})])")
+  assertTrue "PublicEvent Zod" (AppFrame.Zod.toZodString PublicEvent == "z.discriminatedUnion(\"kind\", [z.object({\n  kind: z.literal(\"created\"),\n}), z.object({\n  kind: z.literal(\"renamed\"),\n  newName: z.string(),\n})])")
+
+  let omittedCcJson := Lean.Json.mkObj [("kind", Lean.Json.str "email"), ("addr", Lean.Json.str "a@b.com")]
+  assertTrue "ContactChannel omitted Option" ((Lean.fromJson? (α := ContactChannel) omittedCcJson |>.toOption) == some (.email ⟨"a@b.com"⟩ none))
 
 private def testOverridesAndRecursive : IO Unit := do
   assertTrue "CustomSqlTag PgType override" (AppFrame.Postgres.PgType.pgType CustomSqlTag == .text)
@@ -137,6 +137,8 @@ private def testOverridesAndRecursive : IO Unit := do
   assertTrue "CustomSqlTag Zod override" (AppFrame.Zod.toZodString CustomSqlTag == "z.string()")
 
   let recExpr : RecursiveExpr := .neg (.lit 42)
+  assertTrue "RecursiveExpr json"
+    (Lean.toJson recExpr == Lean.Json.mkObj [("kind", Lean.Json.str "neg"), ("inner", Lean.Json.mkObj [("kind", Lean.Json.str "lit"), ("n", Lean.toJson (42 : Int))])])
   assertJsonRoundtrip "RecursiveExpr" recExpr
   assertTrue "RecursiveExpr PgType" (AppFrame.Postgres.PgType.pgType RecursiveExpr == .jsonb)
   assertTrue "RecursiveExpr FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson recExpr)) |>.toOption) == some recExpr)
@@ -159,21 +161,13 @@ private def testModelAndValidationIntegration : IO Unit := do
   | .ok _ => throw <| IO.userError "FAIL [ContactChannel.email invalid]: expected errors"
   | .errors errs =>
     assertTrue "ContactChannel.email error count" (errs.size == 2)
-    assertTrue "ContactChannel.email addr field" (errs[0]!.field == some "email.addr" && errs[0]!.code == "invalid_email")
-    assertTrue "ContactChannel.email cc field" (errs[1]!.field == some "email.cc" && errs[1]!.code == "invalid_email")
-  match AppFrame.Validation.validate (ContactChannel.rawEmail ⟨"bad"⟩) with
-  | .ok _ => throw <| IO.userError "FAIL [ContactChannel.rawEmail invalid]: expected errors"
-  | .errors errs =>
-    assertTrue "ContactChannel.rawEmail field" (errs.size == 1 && errs[0]!.field == some "rawEmail")
-  match AppFrame.Validation.validate (ContactChannel.pair ⟨"a@b.com"⟩ ⟨"bad"⟩) with
-  | .ok _ => throw <| IO.userError "FAIL [ContactChannel.pair invalid]: expected errors"
-  | .errors errs =>
-    assertTrue "ContactChannel.pair field" (errs.size == 1 && errs[0]!.field == some "pair.[1]")
+    assertTrue "ContactChannel.email addr field" (errs[0]!.field == some "addr" && errs[0]!.code == "invalid_email")
+    assertTrue "ContactChannel.email cc field" (errs[1]!.field == some "cc" && errs[1]!.code == "invalid_email")
   let badNotif : NotificationModel := { title := "hi", channel := .email ⟨"nope"⟩ none }
   match AppFrame.Validation.validate badNotif with
   | .ok _ => throw <| IO.userError "FAIL [NotificationModel invalid]: expected errors"
   | .errors errs =>
-    assertTrue "NotificationModel nested path" (errs.size == 1 && errs[0]!.field == some "channel.email.addr" && errs[0]!.code == "invalid_email")
+    assertTrue "NotificationModel nested path" (errs.size == 1 && errs[0]!.field == some "channel.addr" && errs[0]!.code == "invalid_email")
 
 public def suite : TestSuite := {
   name := "AppFrame.InductivePrimitives"
