@@ -49,6 +49,10 @@ lean_exe «example-http-minimal» where
   root := `ExampleHttpMinimal.Main
 
 @[default_target]
+lean_exe «example-http-middlewares» where
+  root := `ExampleHttpMiddlewares.Main
+
+@[default_target]
 lean_exe «example-sqlx-minimal» where
   root := `ExampleSQLxMinimal.Main
 
