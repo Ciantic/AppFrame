@@ -54,6 +54,24 @@ private instance : AppFrame.Postgres.FromSqlValue CustomSqlTag where
 private instance : AppFrame.Zod.ZodSchema CustomSqlTag where
   schema := .raw "z.string()"
 
+private inductive CustomJsonOverridden where
+  | one (x : String)
+  | two
+  deriving AppFrame.DbColumn
+
+private instance : Lean.ToJson CustomJsonOverridden where
+  toJson
+    | .one x => Lean.Json.str s!"one:{x}"
+    | .two => Lean.Json.str "two"
+
+private instance : Lean.FromJson CustomJsonOverridden where
+  fromJson?
+    | .str "two" => .ok .two
+    | .str s =>
+      if s.startsWith "one:" then .ok (.one (s.drop 4).toString)
+      else .error s!"unexpected '{s}'"
+    | _ => .error "expected string"
+
 private inductive RecursiveExpr where
   | lit (n : Int)
   | neg (inner : RecursiveExpr)
@@ -135,6 +153,12 @@ private def testOverridesAndRecursive : IO Unit := do
   assertTrue "CustomSqlTag ToSqlValue override" (AppFrame.Postgres.toSqlValue (CustomSqlTag.alpha "xyz") == .text "alpha:xyz")
   assertTrue "CustomSqlTag FromSqlValue override" ((AppFrame.Postgres.fromSqlValue (.text "alpha:xyz") |>.toOption) == some (CustomSqlTag.alpha "xyz"))
   assertTrue "CustomSqlTag Zod override" (AppFrame.Zod.toZodString CustomSqlTag == "z.string()")
+
+  let customJsonVal : CustomJsonOverridden := .one "abc"
+  assertTrue "CustomJsonOverridden ToSqlValue picks up custom ToJson"
+    (AppFrame.Postgres.toSqlValue customJsonVal == .jsonb (Lean.Json.str "one:abc"))
+  assertTrue "CustomJsonOverridden FromSqlValue picks up custom FromJson"
+    ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.Json.str "one:abc")) |>.toOption) == some customJsonVal)
 
   let recExpr : RecursiveExpr := .neg (.lit 42)
   assertTrue "RecursiveExpr json"

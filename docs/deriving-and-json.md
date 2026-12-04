@@ -57,6 +57,22 @@ inductive PaymentMethod where
 
 Because the derived Postgres and Zod instances use `low` priority, you can override any of them with a regular custom instance when a type needs a specialized column type or Zod schema.
 
+## Customizing Serialization
+
+All JSON, Zod, Validation, and Postgres instances emitted by `Payload`, `Transparent`, `Postgres.Column`, and `DbColumn` use `low` priority, so a regular `instance` declaration overrides them without priority conflicts. For `jsonb`-backed types (`Payload` structs and structural inductives), `ToSqlValue` and `FromSqlValue` resolve `Lean.ToJson`/`Lean.FromJson` at the call site—so overriding `ToJson`/`FromJson` after `deriving DbColumn` automatically updates the `jsonb` SQL codec as well.
+
+When an `inductive` uses shapes outside `JsonTagged`'s rules (such as unnamed positional fields or a field named `kind`), derive `AppFrame.Postgres.Column` directly alongside `Repr` / `BEq` and provide your own `ToJson` / `FromJson` instances:
+
+```lean
+inductive WeirdPayload where
+  | pos : String → Int → WeirdPayload
+  | item (kind : String)
+  deriving Repr, BEq, DecidableEq, Hashable, AppFrame.Postgres.Column
+
+instance : Lean.ToJson WeirdPayload where ...
+instance : Lean.FromJson WeirdPayload where ...
+```
+
 ## Graceful Skipping with `tryDerive`
 
 Not every field supports `DecidableEq` or `Hashable`—most notably `Float`. Rather than forcing models with `Float` fields (such as `InvoicingService.Money` or `Invoice`) to drop `AppFrame.Payload` or `AppFrame.Transparent`, `AppFrame.Deriving.tryDerive` ([AppFrame/Deriving/Basic.lean](../AppFrame/Deriving/Basic.lean)) attempts `deriving instance <Class>` and snapshots/restores the compiler environment and message log if it fails. Supported instances are generated; unsupported ones are skipped without errors.
