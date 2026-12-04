@@ -24,28 +24,28 @@ public structure Response where
   body : String := ""
   deriving Repr, Inhabited
 
-/-- Typeclass for scoped extraction of a handler parameter `α` from state `S` and `Request`. -/
-public class FromRequest (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
+/-- Typeclass for scoped extraction of a handler parameter `I` from state `S` and `Request`. -/
+public class FromRequest (S : Type) (I : Type) where
+  withExtracted : S → Request → (I → IO Response) → IO Response
 
 public instance {S : Type} : FromRequest S Request where
   withExtracted _ req k := k req
 
-public instance (priority := low) {S α : Type} [AppFrame.State.WithState S α] : FromRequest S α where
+public instance (priority := low) {S I : Type} [AppFrame.State.WithState S I] : FromRequest S I where
   withExtracted s _ k := AppFrame.State.WithState.withState s k
 
-/-- Typeclass for scoped extraction of a request body handler parameter `α`. -/
-public class FromRequestBody (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
+/-- Typeclass for scoped extraction of a request body handler parameter `I`. -/
+public class FromRequestBody (S : Type) (I : Type) where
+  withExtracted : S → Request → (I → IO Response) → IO Response
 
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromRequestBody S α where
+public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestBody S I where
   withExtracted := FromRequest.withExtracted
 
-/-- Typeclass for scoped extraction of a query-parameter handler parameter `α`. -/
-public class FromRequestQuery (S : Type) (α : Type) where
-  withExtracted : S → Request → (α → IO Response) → IO Response
+/-- Typeclass for scoped extraction of a query-parameter handler parameter `I`. -/
+public class FromRequestQuery (S : Type) (I : Type) where
+  withExtracted : S → Request → (I → IO Response) → IO Response
 
-public instance (priority := default) {S α : Type} [FromRequest S α] : FromRequestQuery S α where
+public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestQuery S I where
   withExtracted := FromRequest.withExtracted
 
 /-- A route handler producing an HTTP `Response` in `IO`. -/

@@ -37,8 +37,8 @@ public def withValidatedQueryInput {α : Type} [FromQuery α] [AppFrame.Validati
     | .errors errs => Response.validationError errs |> pure
     | .ok valid => k valid
 
-public instance (priority := low) {S α : Type} [FromQuery α] [AppFrame.Validation.Validatable α] :
-    FromRequestQuery S α where
+public instance (priority := low) {S I : Type} [FromQuery I] [AppFrame.Validation.Validatable I] :
+    FromRequestQuery S I where
   withExtracted _ req k := withValidatedQueryInput req k
 
 end AppFrame.HTTP

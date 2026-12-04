@@ -97,33 +97,33 @@ public class ExtractParam (Mode : Type) (S : Type) (P : Type) (V : outParam Type
   withExtracted : S → Request → (V → IO Response) → IO Response
   toParam : V → P
 
-public instance {S α : Type} [FromRequestQuery S α] :
-    ExtractParam TextMode S (Query α) α where
+public instance {S I : Type} [FromRequestQuery S I] :
+    ExtractParam TextMode S (Query I) I where
   withExtracted := FromRequestQuery.withExtracted
   toParam := Query.mk
 
-public instance {S α : Type} [FromRequestQuery S α] :
-    ExtractParam JsonMode S (Query α) α where
+public instance {S I : Type} [FromRequestQuery S I] :
+    ExtractParam JsonMode S (Query I) I where
   withExtracted := FromRequestQuery.withExtracted
   toParam := Query.mk
 
-public instance {S α : Type} [FromRequestBody S α] :
-    ExtractParam TextMode S (Body α) α where
+public instance {S I : Type} [FromRequestBody S I] :
+    ExtractParam TextMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
 
-public instance {S α : Type} [FromRequestBody S α] :
-    ExtractParam JsonMode S (Body α) α where
+public instance {S I : Type} [FromRequestBody S I] :
+    ExtractParam JsonMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
 
-public instance (priority := low) {S α : Type} [FromRequest S α] :
-    ExtractParam TextMode S α α where
+public instance (priority := low) {S I : Type} [FromRequest S I] :
+    ExtractParam TextMode S I I where
   withExtracted := FromRequest.withExtracted
   toParam := id
 
-public instance (priority := low) {S α : Type} [FromRequestBody S α] :
-    ExtractParam JsonMode S α α where
+public instance (priority := low) {S I : Type} [FromRequestBody S I] :
+    ExtractParam JsonMode S I I where
   withExtracted := FromRequestBody.withExtracted
   toParam := id
 
