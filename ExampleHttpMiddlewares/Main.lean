@@ -17,7 +17,7 @@ private structure RequestId where
 attaches it to state via `State.WithCtx`. -/
 private def withUserAgent {S : Type} :
     HTTP.Middleware S (State.WithCtx UserAgent S) :=
-  fun next state req =>
+  HTTP.Middleware.ofFn fun next state req =>
     let ua : UserAgent := { value := req.header "user-agent" |>.getD "unknown" }
     next { ctx := ua, inner := state } req
 
@@ -25,7 +25,7 @@ private def withUserAgent {S : Type} :
 attaches it to state via `State.WithCtx`. -/
 private def withRequestId {S : Type} :
     HTTP.Middleware S (State.WithCtx RequestId S) :=
-  fun next state req =>
+  HTTP.Middleware.ofFn fun next state req =>
     let reqId : RequestId := { value := req.header "x-request-id" |>.getD "missing" }
     next { ctx := reqId, inner := state } req
 
@@ -34,7 +34,7 @@ private def logContext {S : Type}
     [State.FromState S RequestId]
     [State.FromState S UserAgent] :
     HTTP.Middleware S S :=
-  fun next state req => do
+  HTTP.Middleware.ofFn fun next state req => do
     let reqId : RequestId := State.FromState.fromState state
     let ua : UserAgent := State.FromState.fromState state
     IO.println s!"[{reqId.value}] {req.method} {req.path} ({ua.value})"

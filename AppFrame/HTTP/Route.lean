@@ -4,22 +4,47 @@ public import AppFrame.HTTP.Core
 
 namespace AppFrame.HTTP
 
-/-- A composable middleware adapting a `Handler SIn` into a `Handler SOut`.
+/-- Route-level metadata that middlewares can inspect or update when attached to a `Route`. -/
+public structure RouteMeta where
+  operationId : Option String := none
+  batchable : Bool := true
+  transactional : Bool := false
+  permissions : List String := []
+  tenantPermissions : List String := []
+  requireAuth : Bool := false
+  deriving Repr, BEq
+
+/-- A composable middleware adapting a `Handler SIn` into a `Handler SOut`,
+optionally updating route-level metadata (`RouteMeta`).
 Non-enriching middlewares use `Middleware S S`. -/
-public abbrev Middleware (SOut : Type) (SIn : Type) := Handler SIn → Handler SOut
+public structure Middleware (SOut : Type) (SIn : Type) where
+  apply : Handler SIn → Handler SOut
+  updateMeta : RouteMeta → RouteMeta := id
 
-/-- Identity middleware that passes state and requests through unchanged. -/
+/-- Lift a plain handler transformer into a `Middleware` that leaves `RouteMeta` unchanged. -/
+public def Middleware.ofFn {SOut SIn : Type} (apply : Handler SIn → Handler SOut) :
+    Middleware SOut SIn :=
+  { apply }
+
+/-- Return a copy of `mw` that also applies `f` to `RouteMeta` after `mw.updateMeta`. -/
+public def Middleware.withMeta {SOut SIn : Type} (mw : Middleware SOut SIn)
+    (f : RouteMeta → RouteMeta) : Middleware SOut SIn :=
+  { mw with updateMeta := fun m => f (mw.updateMeta m) }
+
+/-- Identity middleware that passes state, requests, and `RouteMeta` through unchanged. -/
 public def Middleware.id {S : Type} : Middleware S S :=
-  fun next => next
+  { apply := fun next => next }
 
-/-- Compose two middlewares left-to-right: `mw1` runs first (outer), then `mw2` (inner). -/
+/-- Compose two middlewares left-to-right: `mw1` runs first (outer), then `mw2` (inner).
+Metadata updates are applied inner-to-outer (`mw2` then `mw1`), so outer middlewares can override inner ones. -/
 public def Middleware.andThen {S1 S2 S3 : Type}
     (mw1 : Middleware S1 S2) (mw2 : Middleware S2 S3) : Middleware S1 S3 :=
-  fun next => mw1 (mw2 next)
+  { apply := fun next => mw1.apply (mw2.apply next)
+    updateMeta := fun m => mw1.updateMeta (mw2.updateMeta m) }
 
 /-- Lift a short-circuiting pre-handler guard into a `Middleware S S`. -/
 public def Middleware.guard {S : Type} (g : S → Request → IO (Option Response)) : Middleware S S :=
-  fun next state req => do
+  Middleware.ofFn fun next state req => do
     if let some res ← g state req then
       return res
     next state req
@@ -40,6 +65,9 @@ public structure Route (SOut : Type) (SIn : Type) where
   operationId : Option String := none
   batchable : Bool := true
   transactional : Bool := false
+  permissions : List String := []
+  tenantPermissions : List String := []
+  requireAuth : Bool := false
 
 /-- Construct a `Route S S` from a plain `Handler S` with identity middleware. -/
 public def Route.ofHandler {S : Type} (method path : String) (handler : Handler S) : Route S S :=
@@ -52,39 +80,62 @@ public def Route.ofHandler {S : Type} (method path : String) (handler : Handler 
 state-enriching validation `Middleware S (WithCtx (Validated I) S)`. -/
 public def Route.validateCps {S I : Type} (f : S → Request → (I → IO Response) → IO Response) :
     Middleware S (AppFrame.State.WithCtx (Validated I) S) :=
-  fun next state req =>
+  Middleware.ofFn fun next state req =>
     f state req fun input =>
       next { ctx := { val := input }, inner := state } req
 
 /-- Build a state-enriching validation `Middleware` from an `IO (Except Response I)` validator. -/
 public def Route.validateExcept {S I : Type} (f : S → Request → IO (Except Response I)) :
     Middleware S (AppFrame.State.WithCtx (Validated I) S) :=
-  fun next state req => do
+  Middleware.ofFn fun next state req => do
     match ← f state req with
     | .ok input => next { ctx := { val := input }, inner := state } req
     | .error res => pure res
 
-/-- Wrap a `Route` with an outer `Middleware SNew SOut` running before `route.middleware`. -/
+/-- Extract the `RouteMeta` fields from a `Route`. -/
+public def Route.meta {SOut SIn : Type} (route : Route SOut SIn) : RouteMeta :=
+  { operationId := route.operationId
+    batchable := route.batchable
+    transactional := route.transactional
+    permissions := route.permissions
+    tenantPermissions := route.tenantPermissions
+    requireAuth := route.requireAuth }
+
+/-- Replace the `RouteMeta` fields on a `Route`. -/
+public def Route.withMeta {SOut SIn : Type} (route : Route SOut SIn) (m : RouteMeta) : Route SOut SIn :=
+  { route with
+    operationId := m.operationId
+    batchable := m.batchable
+    transactional := m.transactional
+    permissions := m.permissions
+    tenantPermissions := m.tenantPermissions
+    requireAuth := m.requireAuth }
+
+/-- Wrap a `Route` with an outer `Middleware SNew SOut` running before `route.middleware`,
+applying `mw.updateMeta` to the route's metadata. -/
 public def Route.withMiddleware {SNew SOut SIn : Type} (route : Route SOut SIn)
     (mw : Middleware SNew SOut) : Route SNew SIn :=
-  { route with middleware := mw.andThen route.middleware }
+  { route.withMeta (mw.updateMeta route.meta) with
+    middleware := mw.andThen route.middleware }
 
 /-- Wrap a `Route` with an array of homogeneous outer middlewares applied outer-to-inner (`mws[0]` runs first). -/
 public def Route.withMiddlewares {SOut SIn : Type} (route : Route SOut SIn)
     (mws : Array (Middleware SOut SOut)) : Route SOut SIn :=
-  { route with middleware := mws.foldr (fun mw acc => mw.andThen acc) route.middleware }
+  mws.foldr (fun mw acc => acc.withMiddleware mw) route
 
-/-- Wrap `route.handle` with an inner `Middleware SIn SIn` (running after `route.middleware`, e.g. after validation). -/
+/-- Wrap `route.handle` with an inner `Middleware SIn SIn` (running after `route.middleware`, e.g. after validation),
+applying `mw.updateMeta` to the route's metadata. -/
 public def Route.withAfterValidation {SOut SIn : Type} (route : Route SOut SIn)
     (mw : Middleware SIn SIn) : Route SOut SIn :=
-  { route with handle := mw route.handle }
+  { route.withMeta (mw.updateMeta route.meta) with
+    handle := mw.apply route.handle }
 
 /-- Convenience helper to wrap `route.handle` with a short-circuiting post-validation guard. -/
 public def Route.withAfterValidationGuard {SOut SIn I : Type}
     (route : Route SOut (AppFrame.State.WithCtx (Validated I) SIn))
     (guard : SIn → Request → I → IO (Option Response)) :
     Route SOut (AppFrame.State.WithCtx (Validated I) SIn) :=
-  route.withAfterValidation fun next w req => do
+  route.withAfterValidation <| Middleware.ofFn fun next w req => do
     if let some res ← guard w.inner req w.ctx.val then
       return res
     next w req
@@ -103,7 +154,7 @@ public def Route.withTransactional {SOut SIn : Type} (route : Route SOut SIn) (t
 
 /-- Compile a `Route SOut SIn` into an erased `Handler SOut`. -/
 public def Route.toHandler {SOut SIn : Type} (route : Route SOut SIn) : Handler SOut :=
-  route.middleware route.handle
+  route.middleware.apply route.handle
 
 /-- Seal a `Route SOut SIn` into a homogeneous `Route SOut SOut` by folding `middleware` into `handle`. -/
 public def Route.seal {SOut SIn : Type} (route : Route SOut SIn) : Route SOut SOut :=

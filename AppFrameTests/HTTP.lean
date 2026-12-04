@@ -153,9 +153,10 @@ private def testCtxRoute (rid : RequestId) (tag : TraceTag) (state : HttpTestSta
   s!"{state.label}:{rid.val}:{tag.val}"
 
 private def testRouteLifecycle : IO Unit := do
-  let addHeaderMw : AppFrame.HTTP.Middleware HttpTestState HttpTestState := fun next state req => do
-    let res ← next state req
-    return res.withHeader "x-mw" "applied"
+  let addHeaderMw : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
+    AppFrame.HTTP.Middleware.ofFn fun next state req => do
+      let res ← next state req
+      return res.withHeader "x-mw" "applied"
   let blockMw : AppFrame.HTTP.Middleware HttpTestState HttpTestState := AppFrame.HTTP.Middleware.guard fun _ req => do
     if req.header "x-block" == some "1" then
       return (AppFrame.HTTP.Response.text "blocked-before" (status := 401) |> some)
@@ -166,7 +167,7 @@ private def testRouteLifecycle : IO Unit := do
       AppFrame.HTTP.Middleware
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState)
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) :=
-    fun next w req => do
+    AppFrame.HTTP.Middleware.ofFn fun next w req => do
       if w.ctx.val.id == "forbidden" then
         return AppFrame.HTTP.Response.text "blocked-after" (status := 403)
       let res ← next w req
@@ -181,7 +182,7 @@ private def testRouteLifecycle : IO Unit := do
   let route := baseRoute |>.withAfterValidation afterMw
   let router := AppFrame.HTTP.Router.empty
     |>.addRoute route
-    |>.use (fun next state req => do
+    |>.use (AppFrame.HTTP.Middleware.ofFn fun next state req => do
       let res ← next state req
       return res.withHeader "x-router-mw" "yes")
   let server := AppFrame.HTTP.Server.withState appState
@@ -323,13 +324,13 @@ private def testRouteBuilders : IO Unit := do
 
 private def testTypedMiddlewareStack : IO Unit := do
   let withRequestId {S : Type} : AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx RequestId S) :=
-    fun next state req => do
+    AppFrame.HTTP.Middleware.ofFn fun next state req => do
       let rid : RequestId := { val := req.header "x-request-id" |>.getD "gen-0" }
       let res ← next { ctx := rid, inner := state } req
       return res.withHeader "x-request-id" rid.val
   let withTraceTag {S : Type} [AppFrame.State.FromState S RequestId] :
       AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx TraceTag S) :=
-    fun next state req => do
+    AppFrame.HTTP.Middleware.ofFn fun next state req => do
       let rid : RequestId := AppFrame.State.FromState.fromState state
       next { ctx := { val := s!"trace-{rid.val}" }, inner := state } req
   let stack := withRequestId |>.andThen withTraceTag
@@ -345,6 +346,41 @@ private def testTypedMiddlewareStack : IO Unit := do
   assertEq "typed middleware stack response header"
     (res.headers.find? (·.1 == "x-request-id") |>.map (·.2)) (some "req-42")
 
+private def testMiddlewareRouteMeta : IO Unit := do
+  let makeBatchable : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
+    AppFrame.HTTP.Middleware.id |>.withMeta fun m => { m with batchable := true }
+  let makeNonBatchable : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
+    AppFrame.HTTP.Middleware.id |>.withMeta fun m => { m with batchable := false }
+  let makeTransactional : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
+    AppFrame.HTTP.Middleware.id |>.withMeta fun m => { m with transactional := true }
+  let setOpId (opId : String) : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
+    AppFrame.HTTP.Middleware.id |>.withMeta fun m => { m with operationId := some opId }
+
+  let base := AppFrame.HTTP.Route.ofHandler (S := HttpTestState) "GET" "/meta"
+    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
+    |>.withBatchable false
+
+  -- Middleware can enable batchable := true and update transactional / operationId
+  let r1 := base
+    |>.withMiddleware makeBatchable
+    |>.withAfterValidation makeTransactional
+  assertEq "middleware sets batchable := true" r1.batchable true
+  assertEq "afterValidation sets transactional := true" r1.transactional true
+
+  -- Outer middleware in `andThen` overrides inner middleware
+  let composed := makeNonBatchable |>.andThen makeBatchable
+  let r2 := base |>.withMiddleware composed
+  assertEq "outer andThen overrides inner batchable" r2.batchable false
+
+  -- Router.use and Router.scope propagate RouteMeta
+  let scopedRouter := AppFrame.HTTP.Router.empty
+    |>.scope (setOpId "scopedOp") (AppFrame.HTTP.Router.empty |>.addRoute base)
+    |>.use makeBatchable
+  let some scopedRoute := scopedRouter.routes[0]?
+    | throw <| IO.userError "FAIL [middlewareRouteMeta]: expected 1 route"
+  assertEq "Router.scope sets operationId" scopedRoute.operationId (some "scopedOp")
+  assertEq "Router.use sets batchable := true" scopedRoute.batchable true
+
 public def suite : TestSuite := {
   name := "AppFrame.HTTP"
   cases := [
@@ -353,7 +389,8 @@ public def suite : TestSuite := {
     { name := "routeLifecycle", run := testRouteLifecycle },
     { name := "queryParamsAndAttributes", run := testQueryParamsAndAttributes },
     { name := "routeBuilders", run := testRouteBuilders },
-    { name := "typedMiddlewareStack", run := testTypedMiddlewareStack }
+    { name := "typedMiddlewareStack", run := testTypedMiddlewareStack },
+    { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta }
   ]
 }
 

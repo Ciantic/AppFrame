@@ -288,15 +288,20 @@ private def testExtractorsAndCombinators : IO Unit := do
   assertEq "TenantAuthorizedAll 200" multiOk.status 200
   assertEq "TenantAuthorizedAll only checks missing perm" (← checkerCalls.get) 1
 
-  let wrappedAuth : AppFrame.HTTP.Endpoint PermTestState :=
-    publicHealth.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
+  let authRoute := publicHealth.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate
+  assertEq "authenticate sets requireAuth" authRoute.requireAuth true
+  assertEq "authenticate leaves permissions empty" authRoute.permissions []
+  let wrappedAuth : AppFrame.HTTP.Endpoint PermTestState := authRoute.toEndpoint
   assertEq "authenticate 401" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health" }).status 401
   assertEq "authenticate 200" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 200
 
   let authAndPerm :=
     AppFrame.UserService.Permissions.authenticate (S := PermTestState)
       |>.andThen (AppFrame.UserService.Permissions.requirePerm pPatch)
-  let wrappedPerm := publicHealth.route |>.withMiddleware authAndPerm |>.toEndpoint
+  let permRoute := publicHealth.route |>.withMiddleware authAndPerm
+  assertEq "requirePerm sets requireAuth" permRoute.requireAuth true
+  assertEq "requirePerm sets permissions" permRoute.permissions [pPatch.value]
+  let wrappedPerm := permRoute.toEndpoint
   assertEq "requirePerm 401" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health" }).status 401
   assertEq "requirePerm 403" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 403
   authCalls.set 0
@@ -306,7 +311,10 @@ private def testExtractorsAndCombinators : IO Unit := do
   let authAndPerms :=
     AppFrame.UserService.Permissions.authenticate (S := PermTestState)
       |>.andThen (AppFrame.UserService.Permissions.requirePerms [pPatch, pQuery])
-  let wrappedPerms := publicHealth.route |>.withMiddleware authAndPerms |>.toEndpoint
+  let permsRoute := publicHealth.route |>.withMiddleware authAndPerms
+  assertEq "requirePerms sets requireAuth" permsRoute.requireAuth true
+  assertEq "requirePerms sets permissions" permsRoute.permissions [pPatch.value, pQuery.value]
+  let wrappedPerms := permsRoute.toEndpoint
   assertEq "requirePerms 403" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "admin")] }).status 403
   assertEq "requirePerms 200" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
 
@@ -321,6 +329,11 @@ private def testPermissionAttributes : IO Unit := do
     |>.addRoute attrTenant.route
   let router := AppFrame.HTTP.Router.empty
     |>.scope AppFrame.UserService.Permissions.authenticate authedRouter
+  let some scopedTenantRoute := router.routes[2]?
+    | throw <| IO.userError "FAIL [Permissions]: expected scopedTenantRoute"
+  assertEq "scoped attrTenant sets requireAuth" scopedTenantRoute.requireAuth true
+  assertEq "scoped attrTenant leaves global permissions empty" scopedTenantRoute.permissions []
+  assertEq "scoped attrTenant sets tenantPermissions" scopedTenantRoute.tenantPermissions [pPatch.value]
   let server := AppFrame.HTTP.Server.withState state
     |>.addEndpoints router.toEndpoints
   let some attrGlobalRoute := server.endpoints[0]?

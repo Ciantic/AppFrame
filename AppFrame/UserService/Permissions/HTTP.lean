@@ -53,20 +53,34 @@ public structure OptionalPrincipal where
   principal? : Option Principal
   deriving Repr, BEq, Inhabited
 
+private def appendUniquePerms (existing : List String)
+    (perms : List AppFrame.UserService.Permission) : List String :=
+  perms.foldl (fun acc perm =>
+    if acc.contains perm.value then acc else acc ++ [perm.value]) existing
+
+private def addPermissions (perms : List AppFrame.UserService.Permission)
+    (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
+  { m with permissions := appendUniquePerms m.permissions perms }
+
+private def addTenantPermissions (perms : List AppFrame.UserService.Permission)
+    (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
+  { m with tenantPermissions := appendUniquePerms m.tenantPermissions perms }
+
 /-- State-enriching `Middleware` that authenticates the caller (`401` if unauthenticated)
 and attaches `Principal` to state as `WithCtx Principal S`. -/
 public def authenticate {S : Type} [Authenticator S] :
     AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx Principal S) :=
-  fun next state req => do
+  AppFrame.HTTP.Middleware.ofFn (fun next state req => do
     match ← Authenticator.authenticate state req with
     | some principal => next { ctx := principal, inner := state } req
-    | none => return unauthorizedResponse
+    | none => return unauthorizedResponse)
+    |>.withMeta fun m => { m with requireAuth := true }
 
 /-- State-enriching `Middleware` for optionally authenticated routes; never short-circuits with `401`.
 Attaches `OptionalPrincipal` to state as `WithCtx OptionalPrincipal S`. -/
 public def authenticateOptional {S : Type} [Authenticator S] :
     AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx OptionalPrincipal S) :=
-  fun next state req => do
+  AppFrame.HTTP.Middleware.ofFn fun next state req => do
     let principal? ← Authenticator.authenticate state req
     next { ctx := { principal? }, inner := state } req
 
@@ -74,23 +88,25 @@ public def authenticateOptional {S : Type} [Authenticator S] :
 Requires `Principal` in state `S` (provided by `authenticate`). -/
 public def requirePerm {S : Type} [AppFrame.State.FromState S Principal]
     (perm : AppFrame.UserService.Permission) : AppFrame.HTTP.Middleware S S :=
-  fun next state req => do
+  AppFrame.HTTP.Middleware.ofFn (fun next state req => do
     let principal : Principal := AppFrame.State.FromState.fromState state
     if principal.hasPermission perm then
       next state req
     else
-      return forbiddenResponse
+      return forbiddenResponse)
+    |>.withMeta (addPermissions [perm])
 
 /-- `Middleware` requiring all global permissions in `perms` (`403` if any are absent).
 Requires `Principal` in state `S` (provided by `authenticate`). -/
 public def requirePerms {S : Type} [AppFrame.State.FromState S Principal]
     (perms : List AppFrame.UserService.Permission) : AppFrame.HTTP.Middleware S S :=
-  fun next state req => do
+  AppFrame.HTTP.Middleware.ofFn (fun next state req => do
     let principal : Principal := AppFrame.State.FromState.fromState state
     if principal.hasAllPermissions perms then
       next state req
     else
-      return forbiddenResponse
+      return forbiddenResponse)
+    |>.withMeta (addPermissions perms)
 
 /-- Post-validation `Middleware` checking `perm` globally or in every owner tenant extracted by `extractTenants`.
 Reads `Principal` and `HTTP.Validated I` from state `S` without re-authenticating. -/
@@ -100,14 +116,15 @@ public def afterTenantPermWith {S I : Type}
     [TenantPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractTenants : I → OwnerTenantSet) :
     AppFrame.HTTP.Middleware S S :=
-  fun next state req => do
+  AppFrame.HTTP.Middleware.ofFn (fun next state req => do
     let principal : Principal := AppFrame.State.FromState.fromState state
     let validated : AppFrame.HTTP.Validated I := AppFrame.State.FromState.fromState state
     let allowed ← checkTenantPermissions state principal (extractTenants validated.val) [perm]
     if allowed then
       next state req
     else
-      return forbiddenResponse
+      return forbiddenResponse)
+    |>.withMeta (addTenantPermissions [perm])
 
 /-- Post-validation `Middleware` checking `perm` globally or in every owner tenant of `I`.
 Reads `Principal` and `HTTP.Validated I` from state `S` without re-authenticating. -/
