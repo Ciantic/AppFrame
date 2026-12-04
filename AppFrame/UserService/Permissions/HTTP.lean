@@ -23,6 +23,10 @@ public instance (priority := low) {S : Type} [AppFrame.State.FromState S Request
   authenticate s req :=
     (AppFrame.State.FromState.fromState s : RequestAuthenticator).authenticate req
 
+public instance (priority := 5) {E S : Type} [Authenticator S] :
+    Authenticator (AppFrame.State.WithCtx E S) where
+  authenticate w req := Authenticator.authenticate w.inner req
+
 /-- Development/testing authenticator that resolves a header (default `x-user`) via `lookup`. -/
 public def devHeaderAuthenticator (lookup : String → IO (Option Principal))
     (headerName : String := "x-user") : RequestAuthenticator :=
@@ -87,26 +91,32 @@ public def requirePerms {S : Type} [AppFrame.State.FromState S Principal]
     else
       return forbiddenResponse
 
-/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant extracted by `extractTenants`.
-Reads `Principal` from state `S` without re-authenticating. -/
+/-- Post-validation `Middleware` checking `perm` globally or in every owner tenant extracted by `extractTenants`.
+Reads `Principal` and `HTTP.Validated I` from state `S` without re-authenticating. -/
 public def afterTenantPermWith {S I : Type}
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal]
+    [AppFrame.State.FromState S (AppFrame.HTTP.Validated I)]
+    [TenantPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractTenants : I → OwnerTenantSet) :
-    S → AppFrame.HTTP.Request → I → IO (Option AppFrame.HTTP.Response) :=
-  fun state _ input => do
+    AppFrame.HTTP.Middleware S S :=
+  fun next state req => do
     let principal : Principal := AppFrame.State.FromState.fromState state
-    let allowed ← checkTenantPermissions state principal (extractTenants input) [perm]
+    let validated : AppFrame.HTTP.Validated I := AppFrame.State.FromState.fromState state
+    let allowed ← checkTenantPermissions state principal (extractTenants validated.val) [perm]
     if allowed then
-      return none
+      next state req
     else
-      return some forbiddenResponse
+      return forbiddenResponse
 
-/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant of `I`.
-Reads `Principal` from state `S` without re-authenticating. -/
+/-- Post-validation `Middleware` checking `perm` globally or in every owner tenant of `I`.
+Reads `Principal` and `HTTP.Validated I` from state `S` without re-authenticating. -/
 public def afterTenantPerm {S I : Type}
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] [OwnerTenantIds I]
-    (perm : AppFrame.UserService.Permission) : S → AppFrame.HTTP.Request → I → IO (Option AppFrame.HTTP.Response) :=
-  afterTenantPermWith perm OwnerTenantIds.ownerTenantIds
+    [AppFrame.State.FromState S Principal]
+    [AppFrame.State.FromState S (AppFrame.HTTP.Validated I)]
+    [TenantPermissionChecker S]
+    [OwnerTenantIds I]
+    (perm : AppFrame.UserService.Permission) : AppFrame.HTTP.Middleware S S :=
+  afterTenantPermWith (I := I) perm OwnerTenantIds.ownerTenantIds
 
 /-- Extractor requiring global permission `perm` on the `Principal` in state `S`. -/
 public structure Require (perm : AppFrame.UserService.Permission) where

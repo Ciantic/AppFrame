@@ -328,11 +328,11 @@ private def testPermissionAttributes : IO Unit := do
   let some attrTenantRoute := server.routes[2]?
     | throw <| IO.userError "FAIL [Permissions]: expected attrTenantRoute"
 
-  let attrGlobalExt : AppFrame.HTTP.RouteExt
+  let _attrGlobalExt : AppFrame.HTTP.RouteExt
       (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
-      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
-      Unit := attrGlobal.routeExt
-  assertEq "attrGlobal afterValidation count" attrGlobalExt.afterValidation.size 0
+      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated Unit)
+        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)) :=
+    attrGlobal.routeExt
   assertEq "attr global 401" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global" }).status 401
   assertEq "attr global 403" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "bob")] }).status 403
   authCalls.set 0
@@ -342,11 +342,11 @@ private def testPermissionAttributes : IO Unit := do
   assertEq "attr global quoted 200" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "bob")] }).status 200
   assertEq "attr global quoted 403" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "admin")] }).status 403
 
-  let attrTenantExt : AppFrame.HTTP.RouteExt
+  let _attrTenantExt : AppFrame.HTTP.RouteExt
       (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
-      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
-      (Array InvoicePatchInput × String × AppFrame.UserService.Permissions.Principal) := attrTenant.routeExt
-  assertEq "attrTenant afterValidation count" attrTenantExt.afterValidation.size 1
+      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array InvoicePatchInput × String × AppFrame.UserService.Permissions.Principal))
+        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)) :=
+    attrTenant.routeExt
   assertEq "attr tenant 401 before body" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", body := "{bad" }).status 401
   assertEq "attr tenant 400 bad json" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "{bad" }).status 400
   assertEq "attr tenant 422 validation" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"  \"}]" }).status 422

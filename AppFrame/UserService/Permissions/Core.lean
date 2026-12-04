@@ -95,6 +95,11 @@ public instance (priority := low) {S : Type} [AppFrame.State.FromState S TenantC
   hasTenantPermission s principal tenantId perm :=
     (AppFrame.State.FromState.fromState s : TenantChecker).hasPermission principal tenantId perm
 
+public instance (priority := 5) {E S : Type} [TenantPermissionChecker S] :
+    TenantPermissionChecker (AppFrame.State.WithCtx E S) where
+  hasTenantPermission w principal tenantId perm :=
+    TenantPermissionChecker.hasTenantPermission w.inner principal tenantId perm
+
 /-- Check whether `principal` has `perm` globally or in `tenantId`. -/
 public def checkTenantPermission {S : Type} [TenantPermissionChecker S]
     (state : S) (principal : Principal) (tenantId : AppFrame.UserService.TenantId) (perm : AppFrame.UserService.Permission) : IO Bool := do

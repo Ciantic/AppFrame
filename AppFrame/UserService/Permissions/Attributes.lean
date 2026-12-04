@@ -90,12 +90,14 @@ meta initialize Lean.registerBuiltinAttribute {
       let extractFn ← Lean.Meta.mkLambdaFVars #[inputFVar] combinedTenants
       let fromPrincipalTy := Lean.mkApp2 (Lean.mkConst ``AppFrame.State.FromState) sFVar (Lean.mkConst ``Principal)
       let checkerTy := Lean.mkApp (Lean.mkConst ``TenantPermissionChecker) sFVar
+      let validatedStateTy := Lean.mkApp2 (Lean.mkConst ``AppFrame.State.WithCtx)
+        (Lean.mkApp (Lean.mkConst ``AppFrame.HTTP.Validated) inputTy) sFVar
       Lean.Meta.withLocalDecl `instPrincipal .instImplicit fromPrincipalTy fun instPrincipal =>
         Lean.Meta.withLocalDecl `instChecker .instImplicit checkerTy fun instChecker => do
-          let afterGuard ← Lean.Meta.mkAppOptM ``afterTenantPermWith
-            #[some sFVar, some inputTy, some instPrincipal, some instChecker,
+          let afterMw ← Lean.Meta.mkAppOptM ``afterTenantPermWith
+            #[some validatedStateTy, some inputTy, none, none, none,
               some permExpr, some extractFn]
-          k #[instPrincipal, instChecker] #[] #[afterGuard]
+          k #[instPrincipal, instChecker] #[] #[afterMw]
 }
 
 end

@@ -198,7 +198,13 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
             #[some (Lean.mkConst modeName), some sFVar, none, none, none,
               some (Lean.mkStrLit method), some (Lean.mkStrLit path), some wrappedFn]
           let routeExtType ← Lean.instantiateMVars (← Lean.Meta.inferType baseRouteExt)
-          let inputTy := routeExtType.appArg!
+          let iMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
+          let expectedTy := Lean.mkApp2 (Lean.mkConst ``RouteExt) sFVar
+            (Lean.mkApp2 (Lean.mkConst ``AppFrame.State.WithCtx)
+              (Lean.mkApp (Lean.mkConst ``Validated) iMVar) sFVar)
+          if !(← Lean.Meta.isDefEq routeExtType expectedTy) then
+            throwError "@[{attrName}] internal error: unexpected `RouteExt.fromFn` type"
+          let inputTy ← Lean.instantiateMVars iMVar
           Lean.Meta.withLocalDecl `input .default inputTy fun inputFVar => do
             let projExprs ← mkProjections inputFVar xs.size
             withRouteGuards decl guards sFVar inputTy inputFVar projExprs argTys 0 #[] #[] #[]
@@ -213,7 +219,7 @@ private def buildDerivedRouteExt (decl : Lean.Name) (attrName method path : Stri
                     #[routeExtBody, Lean.mkConst ``Bool.true]
                 for mw in middlewares.reverse do
                   routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withMiddleware #[routeExtBody, mw]
-                for g in afterGuards do
+                for g in afterGuards.reverse do
                   routeExtBody ← Lean.Meta.mkAppM ``RouteExt.withAfterValidation #[routeExtBody, g]
                 let binders := #[sFVar] ++ instFVars ++ guardInstFVars
                 let fullVal ← Lean.Meta.mkLambdaFVars binders routeExtBody
@@ -345,16 +351,15 @@ meta initialize Lean.registerBuiltinAttribute {
       withRouteExtBinders targetInfo.type #[] fun xs retType => do
         let sOutMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
         let sInMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
-        let iMVar ← Lean.Meta.mkFreshExprMVar (Lean.mkSort 1)
-        if !(← Lean.Meta.isDefEq retType (Lean.mkApp3 (Lean.mkConst ``RouteExt) sOutMVar sInMVar iMVar)) then
-          throwError "@[http_route] internal error: `{routeExtName}` does not have type `AppFrame.HTTP.RouteExt SOut SIn I`"
+        if !(← Lean.Meta.isDefEq retType (Lean.mkApp2 (Lean.mkConst ``RouteExt) sOutMVar sInMVar)) then
+          throwError "@[http_route] internal error: `{routeExtName}` does not have type `AppFrame.HTTP.RouteExt SOut SIn`"
         let targetExpr := Lean.mkConst routeExtName (targetInfo.levelParams.map Lean.Level.param)
         let appliedRouteExt := Lean.mkAppN targetExpr xs
         let handlerBody ← Lean.Meta.mkAppOptM ``RouteExt.toHandler
-          #[some sOutMVar, some sInMVar, some iMVar, some appliedRouteExt]
+          #[some sOutMVar, some sInMVar, some appliedRouteExt]
         let handlerTypeBody := Lean.mkApp (Lean.mkConst ``Handler) sOutMVar
         let routeBody ← Lean.Meta.mkAppOptM ``RouteExt.toRoute
-          #[some sOutMVar, some sInMVar, some iMVar, some appliedRouteExt]
+          #[some sOutMVar, some sInMVar, some appliedRouteExt]
         let routeTypeBody := Lean.mkApp (Lean.mkConst ``Route) sOutMVar
         return (
           (← Lean.instantiateMVars (← Lean.Meta.mkForallFVars xs handlerTypeBody),

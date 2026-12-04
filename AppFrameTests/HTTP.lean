@@ -160,17 +160,25 @@ private def testRouteExtLifecycle : IO Unit := do
     if req.header "x-block" == some "1" then
       return (AppFrame.HTTP.Response.text "blocked-before" (status := 401) |> some)
     return none
-  let routeExt : AppFrame.HTTP.RouteExt HttpTestState HttpTestState TestCreateInput := {
+  let validateMw := AppFrame.HTTP.RouteExt.validateCps (S := HttpTestState) (I := TestCreateInput)
+    fun _ req k => AppFrame.HTTP.withValidatedJsonBody req k
+  let afterMw :
+      AppFrame.HTTP.Middleware
+        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState)
+        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) :=
+    fun next w req => do
+      if w.ctx.val.id == "forbidden" then
+        return AppFrame.HTTP.Response.text "blocked-after" (status := 403)
+      let res ← next w req
+      return res.withHeader "x-validated-id" w.ctx.val.id
+  let baseRouteExt : AppFrame.HTTP.RouteExt HttpTestState
+      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) := {
     method := "POST"
     path := "/route-ext-direct"
-    middleware := addHeaderMw |>.andThen blockMw
-    validate := fun _ req k => AppFrame.HTTP.withValidatedJsonBody req k
-    afterValidation := #[fun _ _ input => do
-      if input.id == "forbidden" then
-        return (AppFrame.HTTP.Response.text "blocked-after" (status := 403) |> some)
-      return none]
-    handle := fun s _ input => pure (AppFrame.HTTP.Response.text s!"ok:{s.label}:{input.id}")
+    middleware := addHeaderMw |>.andThen blockMw |>.andThen validateMw
+    handle := fun w _ => pure (AppFrame.HTTP.Response.text s!"ok:{w.inner.label}:{w.ctx.val.id}")
   }
+  let routeExt := baseRouteExt |>.withAfterValidation afterMw
   let extServer := AppFrame.HTTP.Server.withState appState
     |>.addRouteExt routeExt
     |>.use (fun next state req => do
@@ -192,6 +200,7 @@ private def testRouteExtLifecycle : IO Unit := do
   assertEq "RouteExt handle status" trOk.status 200
   assertEq "RouteExt handle body" trOk.body "ok:http-unit:ok-1"
   assertEq "RouteExt handle header" (trOk.headers.find? (·.1 == "x-mw") |>.map (·.2)) (some "applied")
+  assertEq "RouteExt afterValidation response header" (trOk.headers.find? (·.1 == "x-validated-id") |>.map (·.2)) (some "ok-1")
 
 private def testQueryParamsAndAttributes : IO Unit := do
   let qReq : AppFrame.HTTP.Request := {
@@ -267,15 +276,15 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "http text body" textBodyRes.body "text-body:t1:hello"
 
 private def testRouteExtBuilders : IO Unit := do
-  let plainTextExt : AppFrame.HTTP.RouteExt HttpTestState HttpTestState Unit :=
+  let plainTextExt : AppFrame.HTTP.RouteExt HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated Unit) HttpTestState) :=
     AppFrame.HTTP.RouteExt.text "GET" "/plain-text" ("plain-ok" : String)
   let plainTextRes ← plainTextExt.toHandler appState { method := "GET", path := "/plain-text" }
   assertEq "RouteExt.text 0-arg status" plainTextRes.status 200
   assertEq "RouteExt.text 0-arg body" plainTextRes.body "plain-ok"
 
-  let plainJsonExt : AppFrame.HTTP.RouteExt HttpTestState HttpTestState TestCreateInput :=
+  let plainJsonExt : AppFrame.HTTP.RouteExt HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated TestCreateInput) HttpTestState) :=
     AppFrame.HTTP.RouteExt.json "POST" "/plain-json" (fun (input : TestCreateInput) => s!"plain:{input.id}")
-      |>.withAfterValidation fun _ _ input =>
+      |>.withAfterValidationGuard fun _ _ input =>
         if input.id == "denied" then
           AppFrame.HTTP.Response.text "denied" (status := 403) |> some |> pure
         else
@@ -296,7 +305,8 @@ private def testRouteExtBuilders : IO Unit := do
   assertEq "RouteExt.json ok status" plainJsonOk.status 200
   assertEq "RouteExt.json ok body" plainJsonOk.body "\"plain:p1\""
 
-  let plainQueryBodyExt : AppFrame.HTTP.RouteExt HttpTestState HttpTestState (TestQueryInput × TestCreateInput) :=
+  let plainQueryBodyExt : AppFrame.HTTP.RouteExt HttpTestState
+      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (TestQueryInput × TestCreateInput)) HttpTestState) :=
     AppFrame.HTTP.RouteExt.json "POST" "/plain-qb"
       (fun (q : AppFrame.HTTP.Query TestQueryInput) (b : AppFrame.HTTP.Body TestCreateInput) =>
         s!"{q.val.q}:{b.val.id}")

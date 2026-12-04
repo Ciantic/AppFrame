@@ -104,7 +104,7 @@ public def Router.addRoute {S : Type} (router : Router S) (route : Route S) : Ro
   { router with routes := router.routes.push route }
 
 /-- Register a pre-built `RouteExt` on a `Router` by erasing it to a `Route`. -/
-public def Router.addRouteExt {SOut SIn I : Type} (router : Router SOut) (route : RouteExt SOut SIn I) : Router SOut :=
+public def Router.addRouteExt {SOut SIn : Type} (router : Router SOut) (route : RouteExt SOut SIn) : Router SOut :=
   router.addRoute route.toRoute
 
 /-- Register an array of pre-built `Route`s on a `Router`. -/
@@ -125,7 +125,7 @@ public def Server.addRoute {S : Type} (server : Server S) (route : Route S) : Se
   { server with routes := server.routes.push route }
 
 /-- Register a pre-built `RouteExt` by erasing it to a `Route`. -/
-public def Server.addRouteExt {SOut SIn I : Type} (server : Server SOut) (route : RouteExt SOut SIn I) : Server SOut :=
+public def Server.addRouteExt {SOut SIn : Type} (server : Server SOut) (route : RouteExt SOut SIn) : Server SOut :=
   server.addRoute route.toRoute
 
 /-- Register an array of pre-built `Route`s. -/

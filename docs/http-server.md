@@ -54,12 +54,12 @@ If you prefer not to use attributes, `RouteExt.json` and `RouteExt.text` ([HTTP/
 
 ## Route Lifecycle, Typed Middlewares, and Decoupled Guards (`RouteExt`)
 
-Under the hood, every typed route compiles to a four-stage `RouteExt SOut SIn I` pipeline:
+Under the hood, every typed route compiles to a `RouteExt SOut SIn` ([HTTP/RouteExt.lean](../AppFrame/HTTP/RouteExt.lean)) with an open splice point between two pieces:
 
-1. `middleware` — an outer `Middleware SOut SIn := Handler SIn → Handler SOut` wrapper adapting outer state `SOut` into inner state `SIn` before `validate` and wrapping the resulting `Response`.
-2. `validate` — extracts and validates `I` in CPS using `SIn`.
-3. `afterValidation` — runs with `SIn` and the validated `I` (e.g. `@[tenant_permission]`).
-4. `handle` — executes the handler with `SIn` and `I`, producing the `Response`.
+- `middleware : Middleware SOut SIn` — starts as the state-enriching validation middleware `Middleware S (WithCtx (Validated I) S)` (wrapping `I` in `Validated I` so it never shadows fields in `S`), and `withMiddleware` wraps outer middlewares before validation.
+- `handle : Handler SIn` — runs with the validated input in `SIn`, and `withAfterValidation` wraps inner middlewares around `handle` after validation (e.g. `@[tenant_permission]` or response wrappers inspecting `Validated I`).
+
+`RouteExt.toHandler` is simply `route.middleware route.handle`.
 
 Because `Middleware SOut SIn` can change the state type, middlewares can enrich `S` with per-request values via `AppFrame.State.WithCtx E S` ([State/Core.lean](../AppFrame/State/Core.lean)) without recomputing them downstream. `WithCtx E S` provides `FromState (WithCtx E S) E` at high priority while delegating all other `FromState`, `WithState`, and `WithTxState` dependencies to `S`.
 
