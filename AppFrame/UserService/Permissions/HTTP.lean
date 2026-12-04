@@ -63,6 +63,39 @@ public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : AppFrame.UserSe
       else
         return some forbiddenResponse
 
+/-- `RouteExt.beforeValidation` guard over application state `S` (providing `Authenticator S`
+and `TenantPermissionChecker S`, typically via `FromState`) that authenticates the caller
+(`401`) and, when the `X-Tenant-Id` header is present and non-empty, checks `perm` against
+that tenant (`400` if invalid UUID, `403` if denied) before request parsing/validation.
+When the header is absent or empty, returns `none` so `afterValidation` performs the
+tenant check. -/
+public def beforeHeaderTenantPerm {S : Type} [Authenticator S] [TenantPermissionChecker S]
+    (perm : AppFrame.UserService.Permission)
+    (headerName : String := "x-tenant-id") :
+    S → AppFrame.HTTP.Request → IO (Option AppFrame.HTTP.Response) :=
+  fun state req => do
+    match ← Authenticator.authenticate state req with
+    | none => return some unauthorizedResponse
+    | some principal =>
+      match req.header headerName with
+      | none => return none
+      | some raw =>
+        let trimmed := raw.trimAscii.toString
+        if trimmed.isEmpty then
+          return none
+        match AppFrame.Primitives.Uuid.parse trimmed with
+        | .errors _ =>
+          return some (AppFrame.HTTP.JsonErrorResponse.mk "invalid_header"
+            s!"Invalid '{headerName}' header: expected UUID"
+            |> AppFrame.HTTP.Response.json (status := 400))
+        | .ok uuid =>
+          let tenantId : AppFrame.UserService.TenantId := { value := uuid }
+          let allowed ← checkTenantPermission state principal tenantId perm
+          if allowed then
+            return none
+          else
+            return some forbiddenResponse
+
 /-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant extracted by `extractTenants`. -/
 public def afterTenantPermWith {S I : Type} [Authenticator S] [TenantPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractTenants : I → OwnerTenantSet) :
