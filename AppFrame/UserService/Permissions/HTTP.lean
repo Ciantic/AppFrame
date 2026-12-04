@@ -43,199 +43,137 @@ public def forbiddenResponse (message : String := "Insufficient permissions") : 
   AppFrame.HTTP.JsonErrorResponse.mk "forbidden" message
     |> AppFrame.HTTP.Response.json (status := 403)
 
-/-- `RouteExt.beforeValidation` guard requiring an authenticated caller (`401` if unauthenticated). -/
-public def beforeAuth {S : Type} [Authenticator S] :
-    S → AppFrame.HTTP.Request → IO (Option AppFrame.HTTP.Response) :=
-  fun state req => do
-    match ← Authenticator.authenticate state req with
-    | some _ => return none
-    | none => return some unauthorizedResponse
-
-/-- `RouteExt.beforeValidation` guard requiring global permission `perm` (`401` or `403`). -/
-public def beforeGlobalPerm {S : Type} [Authenticator S] (perm : AppFrame.UserService.Permission) :
-    S → AppFrame.HTTP.Request → IO (Option AppFrame.HTTP.Response) :=
-  fun state req => do
-    match ← Authenticator.authenticate state req with
-    | none => return some unauthorizedResponse
-    | some principal =>
-      if principal.hasPermission perm then
-        return none
-      else
-        return some forbiddenResponse
-
--- Unused for now: routes may accept multi-tenant payloads (e.g., inserting/updating
--- rows across multiple tenants in one request), where a single `X-Tenant-Id` header
--- would confuse the implementation layer. Kept as a reference if single-tenant
--- pre-validation short-circuiting is ever needed.
-private def unused_beforeHeaderTenantPerm {S : Type} [Authenticator S] [TenantPermissionChecker S]
-    (perm : AppFrame.UserService.Permission)
-    (headerName : String := "x-tenant-id") :
-    S → AppFrame.HTTP.Request → IO (Option AppFrame.HTTP.Response) :=
-  fun state req => do
-    match ← Authenticator.authenticate state req with
-    | none => return some unauthorizedResponse
-    | some principal =>
-      match req.header headerName with
-      | none => return none
-      | some raw =>
-        let trimmed := raw.trimAscii.toString
-        if trimmed.isEmpty then
-          return none
-        match AppFrame.Primitives.Uuid.parse trimmed with
-        | .errors _ =>
-          return some (AppFrame.HTTP.JsonErrorResponse.mk "invalid_header"
-            s!"Invalid '{headerName}' header: expected UUID"
-            |> AppFrame.HTTP.Response.json (status := 400))
-        | .ok uuid =>
-          let tenantId : AppFrame.UserService.TenantId := { value := uuid }
-          let allowed ← checkTenantPermission state principal tenantId perm
-          if allowed then
-            return none
-          else
-            return some forbiddenResponse
-
-/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant extracted by `extractTenants`. -/
-public def afterTenantPermWith {S I : Type} [Authenticator S] [TenantPermissionChecker S]
-    (perm : AppFrame.UserService.Permission) (extractTenants : I → OwnerTenantSet) :
-    S → AppFrame.HTTP.Request → I → IO (Option AppFrame.HTTP.Response) :=
-  fun state req input => do
-    match ← Authenticator.authenticate state req with
-    | none => return some unauthorizedResponse
-    | some principal =>
-      let allowed ← checkTenantPermissions state principal (extractTenants input) [perm]
-      if allowed then
-        return none
-      else
-        return some forbiddenResponse
-
-/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant of `I`. -/
-public def afterTenantPerm {S I : Type} [Authenticator S] [TenantPermissionChecker S] [OwnerTenantIds I]
-    (perm : AppFrame.UserService.Permission) : S → AppFrame.HTTP.Request → I → IO (Option AppFrame.HTTP.Response) :=
-  afterTenantPermWith perm OwnerTenantIds.ownerTenantIds
-
-/-- Require an authenticated `Principal`, short-circuiting with `401` if unauthenticated. -/
-public instance {S : Type} [Authenticator S] : AppFrame.HTTP.FromRequest S Principal where
-  withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | some principal => k principal
-    | none => pure unauthorizedResponse
-
-/-- Extractor for optionally authenticated endpoints; never short-circuits with `401`. -/
+/-- Wrapper for optionally authenticated callers, attached to state via `authenticateOptional`. -/
 public structure OptionalPrincipal where
   principal? : Option Principal
   deriving Repr, BEq, Inhabited
 
-public instance {S : Type} [Authenticator S] : AppFrame.HTTP.FromRequest S OptionalPrincipal where
-  withExtracted state req k := do
-    let principal? ← Authenticator.authenticate state req
-    k { principal? }
+/-- State-enriching `Middleware` that authenticates the caller (`401` if unauthenticated)
+and attaches `Principal` to state as `WithCtx Principal S`. -/
+public def authenticate {S : Type} [Authenticator S] :
+    AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx Principal S) :=
+  fun next state req => do
+    match ← Authenticator.authenticate state req with
+    | some principal => next { ctx := principal, inner := state } req
+    | none => return unauthorizedResponse
 
-/-- Extractor requiring global permission `perm` on the authenticated `Principal`. -/
+/-- State-enriching `Middleware` for optionally authenticated routes; never short-circuits with `401`.
+Attaches `OptionalPrincipal` to state as `WithCtx OptionalPrincipal S`. -/
+public def authenticateOptional {S : Type} [Authenticator S] :
+    AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx OptionalPrincipal S) :=
+  fun next state req => do
+    let principal? ← Authenticator.authenticate state req
+    next { ctx := { principal? }, inner := state } req
+
+/-- `Middleware` requiring global permission `perm` (`403` if absent).
+Requires `Principal` in state `S` (provided by `authenticate`). -/
+public def requirePerm {S : Type} [AppFrame.State.FromState S Principal]
+    (perm : AppFrame.UserService.Permission) : AppFrame.HTTP.Middleware S S :=
+  fun next state req => do
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    if principal.hasPermission perm then
+      next state req
+    else
+      return forbiddenResponse
+
+/-- `Middleware` requiring all global permissions in `perms` (`403` if any are absent).
+Requires `Principal` in state `S` (provided by `authenticate`). -/
+public def requirePerms {S : Type} [AppFrame.State.FromState S Principal]
+    (perms : List AppFrame.UserService.Permission) : AppFrame.HTTP.Middleware S S :=
+  fun next state req => do
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    if principal.hasAllPermissions perms then
+      next state req
+    else
+      return forbiddenResponse
+
+/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant extracted by `extractTenants`.
+Reads `Principal` from state `S` without re-authenticating. -/
+public def afterTenantPermWith {S I : Type}
+    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    (perm : AppFrame.UserService.Permission) (extractTenants : I → OwnerTenantSet) :
+    S → AppFrame.HTTP.Request → I → IO (Option AppFrame.HTTP.Response) :=
+  fun state _ input => do
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    let allowed ← checkTenantPermissions state principal (extractTenants input) [perm]
+    if allowed then
+      return none
+    else
+      return some forbiddenResponse
+
+/-- `RouteExt.afterValidation` guard checking `perm` globally or in every owner tenant of `I`.
+Reads `Principal` from state `S` without re-authenticating. -/
+public def afterTenantPerm {S I : Type}
+    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] [OwnerTenantIds I]
+    (perm : AppFrame.UserService.Permission) : S → AppFrame.HTTP.Request → I → IO (Option AppFrame.HTTP.Response) :=
+  afterTenantPermWith perm OwnerTenantIds.ownerTenantIds
+
+/-- Extractor requiring global permission `perm` on the `Principal` in state `S`. -/
 public structure Require (perm : AppFrame.UserService.Permission) where
   principal : Principal
   deriving Repr, BEq
 
-public instance {S : Type} {perm : AppFrame.UserService.Permission} [Authenticator S] :
+public instance {S : Type} {perm : AppFrame.UserService.Permission} [AppFrame.State.FromState S Principal] :
     AppFrame.HTTP.FromRequest S (Require perm) where
-  withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | none => pure unauthorizedResponse
-    | some principal =>
-      if principal.hasPermission perm then
-        k { principal }
-      else
-        pure forbiddenResponse
+  withExtracted state _ k := do
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    if principal.hasPermission perm then
+      k { principal }
+    else
+      pure forbiddenResponse
 
-/-- Extractor requiring all global permissions in `perms` on the authenticated `Principal`. -/
+/-- Extractor requiring all global permissions in `perms` on the `Principal` in state `S`. -/
 public structure RequireAll (perms : List AppFrame.UserService.Permission) where
   principal : Principal
   deriving Repr, BEq
 
-public instance {S : Type} {perms : List AppFrame.UserService.Permission} [Authenticator S] :
+public instance {S : Type} {perms : List AppFrame.UserService.Permission} [AppFrame.State.FromState S Principal] :
     AppFrame.HTTP.FromRequest S (RequireAll perms) where
-  withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | none => pure unauthorizedResponse
-    | some principal =>
-      if principal.hasAllPermissions perms then
-        k { principal }
-      else
-        pure forbiddenResponse
+  withExtracted state _ k := do
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    if principal.hasAllPermissions perms then
+      k { principal }
+    else
+      pure forbiddenResponse
 
-/-- Extractor for a JSON request body `I` authorized against `perm` globally or in every owner tenant of `I`. -/
+/-- Extractor for a JSON request body `I` authorized against `perm` globally or in every owner tenant of `I`.
+Reads `Principal` from state `S` (provided by `authenticate`). -/
 public structure TenantAuthorized (perm : AppFrame.UserService.Permission) (I : Type) where
   principal : Principal
   value : I
   deriving Repr, BEq
 
 public instance {S I : Type} {perm : AppFrame.UserService.Permission}
-    [Authenticator S] [OwnerTenantIds I] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
     [Lean.FromJson I] [AppFrame.Validation.Validatable I] :
     AppFrame.HTTP.FromRequestBody S (TenantAuthorized perm I) where
   withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | none => pure unauthorizedResponse
-    | some principal =>
-      AppFrame.HTTP.withValidatedJsonBody req fun (val : I) => do
-        let allowed ← checkTenantPermissions state principal (OwnerTenantIds.ownerTenantIds val) [perm]
-        if allowed then
-          k { principal, value := val }
-        else
-          pure forbiddenResponse
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    AppFrame.HTTP.withValidatedJsonBody req fun (val : I) => do
+      let allowed ← checkTenantPermissions state principal (OwnerTenantIds.ownerTenantIds val) [perm]
+      if allowed then
+        k { principal, value := val }
+      else
+        pure forbiddenResponse
 
-/-- Extractor for a JSON request body `I` authorized against all `perms` globally or in every owner tenant of `I`. -/
+/-- Extractor for a JSON request body `I` authorized against all `perms` globally or in every owner tenant of `I`.
+Reads `Principal` from state `S` (provided by `authenticate`). -/
 public structure TenantAuthorizedAll (perms : List AppFrame.UserService.Permission) (I : Type) where
   principal : Principal
   value : I
   deriving Repr, BEq
 
 public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
-    [Authenticator S] [OwnerTenantIds I] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
     [Lean.FromJson I] [AppFrame.Validation.Validatable I] :
     AppFrame.HTTP.FromRequestBody S (TenantAuthorizedAll perms I) where
   withExtracted state req k := do
-    match ← Authenticator.authenticate state req with
-    | none => pure unauthorizedResponse
-    | some principal =>
-      AppFrame.HTTP.withValidatedJsonBody req fun (val : I) => do
-        let allowed ← checkTenantPermissions state principal (OwnerTenantIds.ownerTenantIds val) perms
-        if allowed then
-          k { principal, value := val }
-        else
-          pure forbiddenResponse
-
-/-- Wrap a `Route S` to require an authenticated caller (`401` if unauthenticated). -/
-public def requireAuthRoute {S : Type} [Authenticator S] (route : AppFrame.HTTP.Route S) : AppFrame.HTTP.Route S :=
-  { route with
-    handler := fun state req => do
-      match ← Authenticator.authenticate state req with
-      | some _ => route.handler state req
-      | none => pure unauthorizedResponse }
-
-/-- Wrap a `Route S` to require global permission `perm` (`401` or `403`). -/
-public def requirePermRoute {S : Type} [Authenticator S] (perm : AppFrame.UserService.Permission) (route : AppFrame.HTTP.Route S) :
-    AppFrame.HTTP.Route S :=
-  { route with
-    handler := fun state req => do
-      match ← Authenticator.authenticate state req with
-      | none => pure unauthorizedResponse
-      | some principal =>
-        if principal.hasPermission perm then
-          route.handler state req
-        else
-          pure forbiddenResponse }
-
-/-- Wrap a `Route S` to require all global permissions in `perms` (`401` or `403`). -/
-public def requirePermsRoute {S : Type} [Authenticator S] (perms : List AppFrame.UserService.Permission) (route : AppFrame.HTTP.Route S) :
-    AppFrame.HTTP.Route S :=
-  { route with
-    handler := fun state req => do
-      match ← Authenticator.authenticate state req with
-      | none => pure unauthorizedResponse
-      | some principal =>
-        if principal.hasAllPermissions perms then
-          route.handler state req
-        else
-          pure forbiddenResponse }
+    let principal : Principal := AppFrame.State.FromState.fromState state
+    AppFrame.HTTP.withValidatedJsonBody req fun (val : I) => do
+      let allowed ← checkTenantPermissions state principal (OwnerTenantIds.ownerTenantIds val) perms
+      if allowed then
+        k { principal, value := val }
+      else
+        pure forbiddenResponse
 
 end AppFrame.UserService.Permissions

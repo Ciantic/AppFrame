@@ -92,17 +92,58 @@ public def Response.withHeader (res : Response) (name value : String) : Response
 public def Response.withStatus (res : Response) (status : UInt16) : Response :=
   { res with status }
 
+/-- Lift a short-circuiting pre-handler guard into a `Middleware S S`. -/
+public def Middleware.guard {S : Type} (g : S → Request → IO (Option Response)) : Middleware S S :=
+  fun next state req => do
+    if let some res ← g state req then
+      return res
+    next state req
+
+/-- Register a pre-built `Route` on a `Router`. -/
+public def Router.addRoute {S : Type} (router : Router S) (route : Route S) : Router S :=
+  { router with routes := router.routes.push route }
+
+/-- Register a pre-built `RouteExt` on a `Router` by erasing it to a `Route`. -/
+public def Router.addRouteExt {SOut SIn I : Type} (router : Router SOut) (route : RouteExt SOut SIn I) : Router SOut :=
+  router.addRoute route.toRoute
+
+/-- Register an array of pre-built `Route`s on a `Router`. -/
+public def Router.addRoutes {S : Type} (router : Router S) (routes : Array (Route S)) : Router S :=
+  { router with routes := router.routes ++ routes }
+
+/-- Apply an outer homogeneous `Middleware S S` to all currently registered routes on `router`. -/
+public def Router.use {S : Type} (router : Router S) (mw : Middleware S S) : Router S :=
+  { router with routes := router.routes.map (·.withMiddleware mw) }
+
+/-- Mount a child `Router SIn` onto `router` wrapped with a state-transforming `Middleware SOut SIn`. -/
+public def Router.scope {SOut SIn : Type} (router : Router SOut)
+    (mw : Middleware SOut SIn) (inner : Router SIn) : Router SOut :=
+  router.addRoutes (inner.routes.map (·.withMiddleware mw))
+
 /-- Register a pre-built `Route`. -/
 public def Server.addRoute {S : Type} (server : Server S) (route : Route S) : Server S :=
   { server with routes := server.routes.push route }
 
 /-- Register a pre-built `RouteExt` by erasing it to a `Route`. -/
-public def Server.addRouteExt {S I : Type} (server : Server S) (route : RouteExt S I) : Server S :=
+public def Server.addRouteExt {SOut SIn I : Type} (server : Server SOut) (route : RouteExt SOut SIn I) : Server SOut :=
   server.addRoute route.toRoute
 
 /-- Register an array of pre-built `Route`s. -/
 public def Server.addRoutes {S : Type} (server : Server S) (routes : Array (Route S)) : Server S :=
   { server with routes := server.routes ++ routes }
+
+/-- Mount a `Router S` onto `server`. -/
+public def Server.addRouter {S : Type} (server : Server S) (router : Router S) : Server S :=
+  server.addRoutes router.routes
+
+/-- Mount a `Router SIn` onto `server` wrapped with a state-transforming `Middleware SOut SIn`. -/
+public def Server.scope {SOut SIn : Type} (server : Server SOut)
+    (mw : Middleware SOut SIn) (router : Router SIn) : Server SOut :=
+  server.addRoutes (router.routes.map (·.withMiddleware mw))
+
+/-- Apply an outer homogeneous `Middleware S S` to all currently registered routes on `server`. -/
+public def Server.use {S : Type} (server : Server S) (mw : Middleware S S) : Server S :=
+  { server with routes := server.routes.map (·.withMiddleware mw) }
 
 /-- Register a GET endpoint handled by a `Handler S` action. -/
 public def Server.get {S : Type} (server : Server S) (path : String) (handler : Handler S) : Server S :=

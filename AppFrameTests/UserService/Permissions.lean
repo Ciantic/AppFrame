@@ -89,8 +89,9 @@ private def attrGlobalQuoted : String :=
   "attr-global-quoted-ok"
 
 @[http_route patch "/perm-attr-tenant", tenant_permission invoice:patch]
-private def attrTenant (items : Array InvoicePatchInput) (label : String) : AuthResponse :=
-  { userId := "attr", detail := s!"{label}:{items.size}" }
+private def attrTenant (items : Array InvoicePatchInput) (label : String)
+    (principal : AppFrame.UserService.Permissions.Principal) : AuthResponse :=
+  { userId := principal.userId.value.value, detail := s!"{label}:{items.size}" }
 
 private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
@@ -130,10 +131,16 @@ private def lookupUser (name : String) : IO (Option AppFrame.UserService.Permiss
   | "admin" => pure (some globalUser)
   | _ => pure none
 
-private def mkMockState : IO (PermTestState × IO.Ref Nat) := do
+private def mkMockState : IO (PermTestState × IO.Ref Nat × IO.Ref Nat) := do
+  let authCalls ← IO.mkRef (0 : Nat)
   let checkerCalls ← IO.mkRef (0 : Nat)
+  let baseAuth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
   let state : PermTestState := {
-    auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
+    auth := {
+      authenticate := fun req => do
+        authCalls.modify (· + 1)
+        baseAuth.authenticate req
+    }
     checker := {
       hasPermission := fun principal tid perm => do
         checkerCalls.modify (· + 1)
@@ -143,7 +150,7 @@ private def mkMockState : IO (PermTestState × IO.Ref Nat) := do
     }
     label := "perm-test"
   }
-  pure (state, checkerCalls)
+  pure (state, authCalls, checkerCalls)
 
 private def testPermissionAndPrincipal : IO Unit := do
   assertEq "Permission.of" pPatch.value "invoice:patch"
@@ -201,26 +208,33 @@ private def testExtractorsAndCombinators : IO Unit := do
   assertEq "public route status" publicRes.status 200
   assertEq "public route body" publicRes.body "ok"
 
-  let (state, checkerCalls) ← mkMockState
+  let (state, authCalls, checkerCalls) ← mkMockState
+  let withAuth {S : Type} [AppFrame.UserService.Permissions.Authenticator S]
+      (r : AppFrame.HTTP.Route (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal S)) :
+      AppFrame.HTTP.Route S :=
+    r |>.withMiddleware AppFrame.UserService.Permissions.authenticate
 
-  let whoRoute : AppFrame.HTTP.Route PermTestState := whoAmI.route
+  let whoRoute : AppFrame.HTTP.Route PermTestState := withAuth whoAmI.route
   assertEq "Principal 401" (← whoRoute.handler state { method := "GET", path := "/perm-who-am-i" }).status 401
+  authCalls.set 0
   assertEq "Principal 200" (← whoRoute.handler state { method := "GET", path := "/perm-who-am-i", headers := #[("X-User", "bob")] }).status 200
+  assertEq "Principal authenticates once" (← authCalls.get) 1
 
-  let optRoute : AppFrame.HTTP.Route PermTestState := optionalWho.route
+  let optRoute : AppFrame.HTTP.Route PermTestState :=
+    optionalWho.route |>.withMiddleware AppFrame.UserService.Permissions.authenticateOptional
   assertEq "OptionalPrincipal anon status" (← optRoute.handler state { method := "GET", path := "/perm-optional-who" }).status 200
   assertEq "OptionalPrincipal auth status" (← optRoute.handler state { method := "GET", path := "/perm-optional-who", headers := #[("x-user", "alice")] }).status 200
 
-  let reqRoute : AppFrame.HTTP.Route PermTestState := globalPatch.route
+  let reqRoute : AppFrame.HTTP.Route PermTestState := withAuth globalPatch.route
   assertEq "Require 401" (← reqRoute.handler state { method := "GET", path := "/perm-global-patch" }).status 401
   assertEq "Require 403" (← reqRoute.handler state { method := "GET", path := "/perm-global-patch", headers := #[("x-user", "bob")] }).status 403
   assertEq "Require 200" (← reqRoute.handler state { method := "GET", path := "/perm-global-patch", headers := #[("x-user", "alice")] }).status 200
 
-  let reqAllRoute : AppFrame.HTTP.Route PermTestState := globalAll.route
+  let reqAllRoute : AppFrame.HTTP.Route PermTestState := withAuth globalAll.route
   assertEq "RequireAll 403 partial" (← reqAllRoute.handler state { method := "GET", path := "/perm-global-all", headers := #[("x-user", "admin")] }).status 403
   assertEq "RequireAll 200" (← reqAllRoute.handler state { method := "GET", path := "/perm-global-all", headers := #[("x-user", "alice")] }).status 200
 
-  let patchRoute : AppFrame.HTTP.Route PermTestState := patchInvoices.route
+  let patchRoute : AppFrame.HTTP.Route PermTestState := withAuth patchInvoices.route
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
@@ -264,7 +278,7 @@ private def testExtractorsAndCombinators : IO Unit := do
   assertEq "TenantAuthorized empty array global 200"
     (← patchRoute.handler state { method := "PATCH", path := "/perm-invoices", headers := #[("x-user", "admin")], body := "[]" }).status 200
 
-  let multiRoute : AppFrame.HTTP.Route PermTestState := postInvoicesMulti.route
+  let multiRoute : AppFrame.HTTP.Route PermTestState := withAuth postInvoicesMulti.route
   checkerCalls.set 0
   let multiOk ← multiRoute.handler state {
     method := "POST", path := "/perm-invoices-multi",
@@ -274,39 +288,65 @@ private def testExtractorsAndCombinators : IO Unit := do
   assertEq "TenantAuthorizedAll 200" multiOk.status 200
   assertEq "TenantAuthorizedAll only checks missing perm" (← checkerCalls.get) 1
 
-  let wrappedAuth := AppFrame.UserService.Permissions.requireAuthRoute (S := PermTestState) publicHealth.route
-  assertEq "requireAuthRoute 401" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health" }).status 401
-  assertEq "requireAuthRoute 200" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 200
+  let wrappedAuth : AppFrame.HTTP.Route PermTestState :=
+    publicHealth.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate
+  assertEq "authenticate 401" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health" }).status 401
+  assertEq "authenticate 200" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 200
 
-  let wrappedPerm := AppFrame.UserService.Permissions.requirePermRoute (S := PermTestState) pPatch publicHealth.route
-  assertEq "requirePermRoute 403" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 403
-  assertEq "requirePermRoute 200" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
+  let authAndPerm :=
+    AppFrame.UserService.Permissions.authenticate (S := PermTestState)
+      |>.andThen (AppFrame.UserService.Permissions.requirePerm pPatch)
+  let wrappedPerm := publicHealth.route |>.withMiddleware authAndPerm
+  assertEq "requirePerm 401" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health" }).status 401
+  assertEq "requirePerm 403" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 403
+  authCalls.set 0
+  assertEq "requirePerm 200" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
+  assertEq "authenticate + requirePerm authenticates once" (← authCalls.get) 1
 
-  let wrappedPerms := AppFrame.UserService.Permissions.requirePermsRoute (S := PermTestState) [pPatch, pQuery] publicHealth.route
-  assertEq "requirePermsRoute 403" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "admin")] }).status 403
-  assertEq "requirePermsRoute 200" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
+  let authAndPerms :=
+    AppFrame.UserService.Permissions.authenticate (S := PermTestState)
+      |>.andThen (AppFrame.UserService.Permissions.requirePerms [pPatch, pQuery])
+  let wrappedPerms := publicHealth.route |>.withMiddleware authAndPerms
+  assertEq "requirePerms 403" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "admin")] }).status 403
+  assertEq "requirePerms 200" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
 
 private def testPermissionAttributes : IO Unit := do
-  let (state, checkerCalls) ← mkMockState
+  let (state, authCalls, checkerCalls) ← mkMockState
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
-  let attrGlobalExt : AppFrame.HTTP.RouteExt PermTestState Unit := attrGlobal.routeExt
-  assertEq "attrGlobal beforeValidation count" attrGlobalExt.beforeValidation.size 1
+  let authedRouter := AppFrame.HTTP.Router.empty
+    |>.addRoute attrGlobal.route
+    |>.addRoute attrGlobalQuoted.route
+    |>.addRoute attrTenant.route
+  let server := AppFrame.HTTP.Server.withState state
+    |>.scope AppFrame.UserService.Permissions.authenticate authedRouter
+  let some attrGlobalRoute := server.routes[0]?
+    | throw <| IO.userError "FAIL [Permissions]: expected attrGlobalRoute"
+  let some attrGlobalQuotedRoute := server.routes[1]?
+    | throw <| IO.userError "FAIL [Permissions]: expected attrGlobalQuotedRoute"
+  let some attrTenantRoute := server.routes[2]?
+    | throw <| IO.userError "FAIL [Permissions]: expected attrTenantRoute"
+
+  let attrGlobalExt : AppFrame.HTTP.RouteExt
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
+      Unit := attrGlobal.routeExt
   assertEq "attrGlobal afterValidation count" attrGlobalExt.afterValidation.size 0
-  let attrGlobalRoute : AppFrame.HTTP.Route PermTestState := attrGlobal.route
   assertEq "attr global 401" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global" }).status 401
   assertEq "attr global 403" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "bob")] }).status 403
+  authCalls.set 0
   assertEq "attr global 200" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "alice")] }).status 200
+  assertEq "attr global authenticates once" (← authCalls.get) 1
 
-  let attrGlobalQuotedRoute : AppFrame.HTTP.Route PermTestState := attrGlobalQuoted.route
   assertEq "attr global quoted 200" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "bob")] }).status 200
   assertEq "attr global quoted 403" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "admin")] }).status 403
 
-  let attrTenantExt : AppFrame.HTTP.RouteExt PermTestState (Array InvoicePatchInput × String) := attrTenant.routeExt
-  assertEq "attrTenant beforeValidation count" attrTenantExt.beforeValidation.size 1
+  let attrTenantExt : AppFrame.HTTP.RouteExt
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
+      (Array InvoicePatchInput × String × AppFrame.UserService.Permissions.Principal) := attrTenant.routeExt
   assertEq "attrTenant afterValidation count" attrTenantExt.afterValidation.size 1
-  let attrTenantRoute : AppFrame.HTTP.Route PermTestState := attrTenant.route
   assertEq "attr tenant 401 before body" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", body := "{bad" }).status 401
   assertEq "attr tenant 400 bad json" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "{bad" }).status 400
   assertEq "attr tenant 422 validation" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"  \"}]" }).status 422
@@ -315,8 +355,10 @@ private def testPermissionAttributes : IO Unit := do
   assertEq "attr tenant global 200" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "admin")], body := mixedBody }).status 200
   assertEq "attr tenant global skips checker" (← checkerCalls.get) 0
 
+  authCalls.set 0
   checkerCalls.set 0
   assertEq "attr tenant scoped 200" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := t1Body }).status 200
+  assertEq "attr tenant authenticates once (middleware + afterValidation + Principal param)" (← authCalls.get) 1
   assertEq "attr tenant deduplicates" (← checkerCalls.get) 1
   assertEq "attr tenant mixed 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := mixedBody }).status 403
   assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403

@@ -81,7 +81,8 @@ private def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit :=
     pool
   }
 
-  let dbRoute : AppFrame.HTTP.Route DbPermTestState := patchDbInvoices.route
+  let dbRoute : AppFrame.HTTP.Route DbPermTestState :=
+    patchDbInvoices.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate
   let dbOk ← dbRoute.handler dbState {
     method := "PATCH", path := "/db-perm-invoices",
     headers := #[("x-user", "bob")],
@@ -103,7 +104,8 @@ private def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit :=
   }
   assertEq "DB membership 401 unknown user" dbDeniedUnknownUser.status 401
 
-  let attrDbRoute : AppFrame.HTTP.Route DbPermTestState := attrTenantQuoted.route
+  let attrDbRoute : AppFrame.HTTP.Route DbPermTestState :=
+    attrTenantQuoted.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate
   assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 

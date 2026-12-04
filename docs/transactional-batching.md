@@ -2,7 +2,7 @@
 
 `AppFrame.Batching` adds a `POST` batch endpoint at a path you choose such as `/api/batch` that lets a client combine independent API calls and atomic multi-step database workflows in a single HTTP request.
 
-Instead of re-implementing Axum's URL path router in Lean, batch entries dispatch in-process by `operationId`. Each sub-request still runs through the route's full compiled `Handler S` — including `beforeValidation` guards, JSON/query parsing, `Validatable` checks, and `afterValidation` permission checks — so endpoints behave the same way whether called directly or inside a batch.
+Instead of re-implementing Axum's URL path router in Lean, batch entries dispatch in-process by `operationId`. Each sub-request still runs through the route's full compiled `Handler S` — including `middleware`, JSON/query parsing, `Validatable` checks, and `afterValidation` permission checks — so endpoints behave the same way whether called directly or inside a batch.
 
 ## How `TxNestable` and `State.WithTxState` Work Together
 
@@ -81,7 +81,7 @@ Before running any operations, `BatchExecutor` validates the whole payload (reje
 
 Two current limitations to keep in mind:
 
-- `Server.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. If you want unauthenticated callers rejected at `/api/batch` before sub-request dispatch, wrap the batch route with `UserService.Permissions.requireAuthRoute`.
+- `Server.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. To authenticate `/api/batch` once and share the `Principal` with every sub-request, build an authenticated `HTTP.Router`, call `router.withBatching "/api/batch"`, and mount it with `server.scope UserService.Permissions.authenticate router`.
 - `membershipTenantChecker` in [Membership.lean](../AppFrame/UserService/Permissions/Membership.lean) currently queries `SQLx.Pool` rather than `SQLx.TxNestable`, so `@[tenant_permission]` checks in later steps of a batch transaction will not see uncommitted membership rows inserted earlier in the same transaction.
 
 ## Runnable Example

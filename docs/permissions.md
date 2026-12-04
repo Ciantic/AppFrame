@@ -1,15 +1,17 @@
 # Permissions
 
-`AppFrame.UserService.Permissions` ([AppFrame/UserService/Permissions.lean](../AppFrame/UserService/Permissions.lean)) adds opt-in authentication and authorization to `AppFrame.HTTP` routes. Endpoints without permission attributes or parameters incur zero auth overhead and do not require auth state in `AppState`, while protected routes fail at compile time during `Server.addRoute` if `AppState` lacks `Authenticator S` or `TenantPermissionChecker S`.
+`AppFrame.UserService.Permissions` ([AppFrame/UserService/Permissions.lean](../AppFrame/UserService/Permissions.lean)) adds opt-in, compile-time-checked authentication and authorization to `AppFrame.HTTP` routes.
+
+Instead of every middleware, guard, and parameter extractor re-running authentication, `authenticate` runs **once** as a state-enriching middleware (`Middleware S (State.WithCtx Principal S)`). Downstream permission middlewares, attributes, and handlers require `[State.FromState S Principal]`, so forgetting to mount a protected route inside `authenticate` fails at compile time.
 
 Import `AppFrame.UserService.Permissions` in services or executables that wire HTTP endpoints; pure model modules only need `AppFrame.UserService`.
 
-## How Global and Tenant Permissions Fit the Route Lifecycle
+## How Authentication and Permissions Fit Together
 
-Permissions hook into `RouteExt` via `HTTP.registerRouteGuard` ([Permissions/Attributes.lean](../AppFrame/UserService/Permissions/Attributes.lean)):
-
-- **`@[global_permission scope:action]`** attaches `beforeGlobalPerm` to `beforeValidation`. It authenticates the caller (`401` `{"error": "unauthorized", ...}` if missing/invalid) and checks `Principal.permissions` (`403` `{"error": "forbidden", ...}` if absent) **before** JSON parsing or validation runs.
-- **`@[tenant_permission scope:action]`** splits the check across two stages: `beforeAuth` runs in `beforeValidation` (`401` before parsing), and `afterTenantPermWith` runs in `afterValidation` **after** JSON decoding (`400`) and `Validatable` validation (`422`). Deferring the tenant check until `afterValidation` lets `OwnerTenantIds` inspect validated request data; it succeeds if the caller holds the permission globally or in every extracted owner tenant.
+- **`authenticate`** (`Middleware S (State.WithCtx Principal S)`) runs `Authenticator.authenticate` once before body parsing (`401` `{"error": "unauthorized", ...}` on failure) and attaches `Principal` to the inner state.
+- **`authenticateOptional`** (`Middleware S (State.WithCtx OptionalPrincipal S)`) attaches `OptionalPrincipal` without short-circuiting with `401`.
+- **`@[global_permission scope:action]`** attaches `requirePerm` (`Middleware S S`) to `RouteExt`. It reads `Principal` from `State.FromState S Principal` and checks `Principal.permissions` (`403` `{"error": "forbidden", ...}` if absent) **before** JSON parsing or validation runs.
+- **`@[tenant_permission scope:action]`** attaches `afterTenantPermWith` in `afterValidation` **after** JSON decoding (`400`) and `Validatable` validation (`422`). It reads `Principal` from `State.FromState S Principal` (no second auth call) and succeeds if the caller holds the permission globally or in every tenant extracted by `OwnerTenantIds`.
 
 ```lean
 private structure AppState where
@@ -29,16 +31,24 @@ private def fooGlobal : FooResponse := ...
 
 @[http_route post "/foo-tenant", tenant_permission foo:bar]
 private def fooTenant (input : FooInput) : FooResponse := ...
+
+let authed := HTTP.Router.empty
+  |>.addRoute fooGlobal.route
+  |>.addRoute fooTenant.route
+
+let server := HTTP.Server.withState state
+  |>.addRoute health.route
+  |>.scope UserService.Permissions.authenticate authed
 ```
 
-Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.FromState` satisfies `Authenticator S` and `TenantPermissionChecker S`. For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker pool` queries `memberships.permissions` in PostgreSQL.
+Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.FromState` satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker pool` queries `memberships.permissions` in PostgreSQL.
 
-## `Permission`, `OwnerTenantIds`, Extractors, and Combinators
+## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 
 - **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.DbColumn` transparent wrapper around a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).
 - **`OwnerTenantIds α`** extracts a deduplicated `OwnerTenantSet` of owner tenants from a payload. Built-in instances handle `TenantId`, `Array α`, `List α`, and `Option α`, and `deriving OwnerTenantIds` generates an instance from a structure's `tenantId` or `ownerTenantId` field (matching the same convention as `AppFrame.Postgres.Table`).
-- **Parameter extractors** (`Principal`, `OptionalPrincipal`, `Require`, `RequireAll`, `TenantAuthorized`, `TenantAuthorizedAll`) let handlers receive the authenticated `Principal` or enforce permissions directly via parameter types when attributes aren't used.
-- **Route combinators** (`requireAuthRoute`, `requirePermRoute`, `requirePermsRoute`) wrap an already-built `HTTP.Route S` at registration time—useful when attaching auth to framework-provided routes such as `/api/batch` from `Server.withBatching`.
+- **Parameter extractors** (`Principal`, `OptionalPrincipal`, `Require`, `RequireAll`, `TenantAuthorized`, `TenantAuthorizedAll`) read `Principal` (or `OptionalPrincipal`) from state without re-authenticating—letting handlers receive the authenticated `Principal` or enforce permissions via parameter types when attributes aren't used.
+- **Middleware combinators** (`authenticate`, `authenticateOptional`, `requirePerm`, `requirePerms`) compose left-to-right via `Middleware.andThen` and attach to routes or groups via `route.withMiddleware`, `router.scope`, or `server.scope`.
 
 ## Practical Caveats
 
@@ -47,7 +57,7 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 
 ## Runnable Example
 
-[ExampleUserService/Main.lean](../ExampleUserService/Main.lean) demonstrates unprotected routes, `Principal` injection, `@[global_permission]`, `@[tenant_permission]`, and `requirePermRoute` backed by PostgreSQL memberships:
+[ExampleUserService/Main.lean](../ExampleUserService/Main.lean) demonstrates unprotected routes, `Server.scope UserService.Permissions.authenticate`, `Principal` injection, `@[global_permission]`, `@[tenant_permission]`, and `requirePerm` middleware backed by PostgreSQL memberships:
 
 ```bash
 lake exe example-user-service

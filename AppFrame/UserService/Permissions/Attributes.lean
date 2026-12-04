@@ -53,22 +53,22 @@ private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM S
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `global_permission
-  descr := "Attach a `beforeValidation` global permission guard (`scope:action`) to a `@[http_route ...]` typed route"
+  descr := "Attach a `requirePerm` middleware (`scope:action`) to a `@[http_route ...]` typed route (requires `FromState S Principal`)"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let permStr ← parsePermSpec "global_permission" stx
     let permExpr := Lean.mkApp (Lean.mkConst ``AppFrame.UserService.Permission.mk) (Lean.mkStrLit permStr)
     AppFrame.HTTP.registerRouteGuard decl fun _declName sFVar _inputTy _inputFVar _projExprs _argTys k => do
-      let authTy := Lean.mkApp (Lean.mkConst ``Authenticator) sFVar
-      Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth => do
-        let guardExpr ← Lean.Meta.mkAppOptM ``beforeGlobalPerm
-          #[some sFVar, some instAuth, some permExpr]
-        k #[instAuth] #[guardExpr] #[]
+      let fromPrincipalTy := Lean.mkApp2 (Lean.mkConst ``AppFrame.State.FromState) sFVar (Lean.mkConst ``Principal)
+      Lean.Meta.withLocalDecl `instPrincipal .instImplicit fromPrincipalTy fun instPrincipal => do
+        let mwExpr ← Lean.Meta.mkAppOptM ``requirePerm
+          #[some sFVar, some instPrincipal, some permExpr]
+        k #[instPrincipal] #[mwExpr] #[]
 }
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `tenant_permission
-  descr := "Attach `beforeValidation` authentication and `afterValidation` tenant permission guards (`scope:action`) to a `@[http_route ...]` typed route"
+  descr := "Attach an `afterValidation` tenant permission guard (`scope:action`) to a `@[http_route ...]` typed route (requires `FromState S Principal`)"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let permStr ← parsePermSpec "tenant_permission" stx
@@ -88,15 +88,14 @@ meta initialize Lean.registerBuiltinAttribute {
       for idx in [1:tenantSets.size] do
         combinedTenants ← Lean.Meta.mkAppM ``OwnerTenantSet.union #[combinedTenants, tenantSets[idx]!]
       let extractFn ← Lean.Meta.mkLambdaFVars #[inputFVar] combinedTenants
-      let authTy := Lean.mkApp (Lean.mkConst ``Authenticator) sFVar
+      let fromPrincipalTy := Lean.mkApp2 (Lean.mkConst ``AppFrame.State.FromState) sFVar (Lean.mkConst ``Principal)
       let checkerTy := Lean.mkApp (Lean.mkConst ``TenantPermissionChecker) sFVar
-      Lean.Meta.withLocalDecl `instAuth .instImplicit authTy fun instAuth =>
+      Lean.Meta.withLocalDecl `instPrincipal .instImplicit fromPrincipalTy fun instPrincipal =>
         Lean.Meta.withLocalDecl `instChecker .instImplicit checkerTy fun instChecker => do
-          let beforeGuard ← Lean.Meta.mkAppOptM ``beforeAuth #[some sFVar, some instAuth]
           let afterGuard ← Lean.Meta.mkAppOptM ``afterTenantPermWith
-            #[some sFVar, some inputTy, some instAuth, some instChecker,
+            #[some sFVar, some inputTy, some instPrincipal, some instChecker,
               some permExpr, some extractFn]
-          k #[instAuth, instChecker] #[beforeGuard] #[afterGuard]
+          k #[instPrincipal, instChecker] #[] #[afterGuard]
 }
 
 end

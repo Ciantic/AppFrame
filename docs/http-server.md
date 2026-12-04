@@ -52,14 +52,27 @@ def search (query : SearchQuery) : String :=
 
 If you prefer not to use attributes, `RouteExt.json` and `RouteExt.text` ([HTTP/RouteExt.lean](../AppFrame/HTTP/RouteExt.lean)) provide the same typed extraction in plain Lean using `HTTP.Query α` and `HTTP.Body α` parameter wrappers.
 
-## Route Lifecycle and Decoupled Guards (`RouteExt`)
+## Route Lifecycle, Typed Middlewares, and Decoupled Guards (`RouteExt`)
 
-Under the hood, every typed route compiles to a four-stage `RouteExt S I` pipeline:
+Under the hood, every typed route compiles to a four-stage `RouteExt SOut SIn I` pipeline:
 
-1. `beforeValidation` — runs before body/query parsing (e.g. `@[global_permission]`).
-2. `validate` — extracts and validates `I` in CPS.
-3. `afterValidation` — runs with the validated `I` (e.g. `@[tenant_permission]`).
-4. `handle` — executes the handler and produces the `Response`.
+1. `middleware` — an outer `Middleware SOut SIn := Handler SIn → Handler SOut` wrapper adapting outer state `SOut` into inner state `SIn` before `validate` and wrapping the resulting `Response`.
+2. `validate` — extracts and validates `I` in CPS using `SIn`.
+3. `afterValidation` — runs with `SIn` and the validated `I` (e.g. `@[tenant_permission]`).
+4. `handle` — executes the handler with `SIn` and `I`, producing the `Response`.
+
+Because `Middleware SOut SIn` can change the state type, middlewares can enrich `S` with per-request values via `AppFrame.State.WithCtx E S` ([State/Core.lean](../AppFrame/State/Core.lean)) without recomputing them downstream. `WithCtx E S` provides `FromState (WithCtx E S) E` at high priority while delegating all other `FromState`, `WithState`, and `WithTxState` dependencies to `S`.
+
+Compose middlewares left-to-right with `Middleware.andThen`, and mount route groups with `Router` and `Server.scope`:
+
+```lean
+let stack := withRequestId |>.andThen UserService.Permissions.authenticate
+let server := HTTP.Server.withState appState
+  |>.addRoute health.route
+  |>.scope stack (HTTP.Router.empty |>.addRoute me.route)
+```
+
+Non-enriching middlewares (logging, response headers, guards via `Middleware.guard`) use `Middleware S S` and can also be applied across a `Server` or `Router` with `.use`.
 
 External modules like `AppFrame.UserService.Permissions` or `AppFrame.Batching` extend `@[http_route]` via `HTTP.registerRouteGuard` and `HTTP.registerTransactionalCheck` without `HTTP` depending on auth or SQLx.
 

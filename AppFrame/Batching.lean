@@ -312,6 +312,17 @@ public def BatchExecutor.toRoute {S : Type} [AppFrame.State.WithTxState S]
       | .ok results =>
         return AppFrame.HTTP.Response.json results }
 
+/-- Register a `POST <path>` batch endpoint on `router` for all currently registered routes.
+Throws if any registered routes have duplicate `operationId`s. -/
+public def _root_.AppFrame.HTTP.Router.withBatching {S : Type}
+    [AppFrame.State.WithTxState S]
+    (router : AppFrame.HTTP.Router S)
+    (path : String)
+    (options : BatchOptions := {}) : IO (AppFrame.HTTP.Router S) := do
+  match BatchExecutor.build router.routes options with
+  | .error err => throw <| IO.userError err
+  | .ok exec => return router.addRoute (exec.toRoute path)
+
 /-- Register a `POST <path>` batch endpoint on `server` for all currently registered routes.
 Throws if any registered routes have duplicate `operationId`s. -/
 public def _root_.AppFrame.HTTP.Server.withBatching {S : Type}

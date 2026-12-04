@@ -60,10 +60,10 @@ private def fooGlobal  : FooResponse  :=
 private def fooTenant (input : FooInput) : FooResponse :=
   { foo := s!"You have foo:bar permission in tenant {input.tenantId}. Message: {input.message}" }
 
--- 5. Plain handler wrapped at registration time with `UserService.Permissions.requirePermRoute "foo:bar"`.
+-- 5. Plain handler wrapped at registration time with `UserService.Permissions.requirePerm "foo:bar"` middleware.
 @[http_route text get "/foo-wrapped"]
 private def fooWrapped : String :=
-  "authorized via requirePermRoute foo:bar"
+  "authorized via requirePerm foo:bar"
 
 public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
@@ -132,10 +132,13 @@ public def main : IO Unit := do
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1}\",\"message\":\"hello\"}' http://{addr}/foo-tenant"
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant2}\",\"message\":\"denied\"}' http://{addr}/foo-tenant"
 
-    let server := HTTP.Server.withState state
-      |>.addRoute health.route
+    let authed := HTTP.Router.empty
       |>.addRoute me.route
       |>.addRoute fooGlobal.route
       |>.addRoute fooTenant.route
-      |>.addRoute (UserService.Permissions.requirePermRoute fooBar fooWrapped.route)
+      |>.addRoute (fooWrapped.route |>.withMiddleware (UserService.Permissions.requirePerm fooBar))
+
+    let server := HTTP.Server.withState state
+      |>.addRoute health.route
+      |>.scope UserService.Permissions.authenticate authed
     server.serve addr

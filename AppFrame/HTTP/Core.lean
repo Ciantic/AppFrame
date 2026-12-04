@@ -51,6 +51,19 @@ public instance (priority := default) {S I : Type} [FromRequest S I] : FromReque
 /-- A route handler producing an HTTP `Response` in `IO`. -/
 public abbrev Handler (S : Type) := S → Request → IO Response
 
+/-- A composable middleware adapting a `Handler SIn` into a `Handler SOut`.
+Non-enriching middlewares use `Middleware S S`. -/
+public abbrev Middleware (SOut : Type) (SIn : Type) := Handler SIn → Handler SOut
+
+/-- Identity middleware that passes state and requests through unchanged. -/
+public def Middleware.id {S : Type} : Middleware S S :=
+  fun next => next
+
+/-- Compose two middlewares left-to-right: `mw1` runs first (outer), then `mw2` (inner). -/
+public def Middleware.andThen {S1 S2 S3 : Type}
+    (mw1 : Middleware S1 S2) (mw2 : Middleware S2 S3) : Middleware S1 S3 :=
+  fun next => mw1 (mw2 next)
+
 /-- A registered HTTP route. -/
 public structure Route (S : Type) where
   method : String
@@ -71,6 +84,21 @@ public def Route.withBatchable {S : Type} (route : Route S) (batchable : Bool) :
 /-- Set whether a `Route` can be invoked inside a batch transaction block. -/
 public def Route.withTransactional {S : Type} (route : Route S) (transactional : Bool) : Route S :=
   { route with transactional }
+
+/-- Wrap a `Route SIn` with an outer `Middleware SOut SIn`, producing a `Route SOut`. -/
+public def Route.withMiddleware {SOut SIn : Type} (route : Route SIn) (mw : Middleware SOut SIn) : Route SOut :=
+  { route with handler := mw route.handler }
+
+/-- Wrap a `Route S` with an array of homogeneous middlewares applied outer-to-inner (`mws[0]` runs first). -/
+public def Route.withMiddlewares {S : Type} (route : Route S) (mws : Array (Middleware S S)) : Route S :=
+  { route with handler := mws.foldr (fun mw next => mw next) route.handler }
+
+/-- A composable group of routes sharing state type `S`. -/
+public structure Router (S : Type) where
+  routes : Array (Route S) := #[]
+
+/-- An empty `Router S`. -/
+public def Router.empty {S : Type} : Router S := {}
 
 /-- An HTTP server configuration holding state and registered routes. -/
 public structure Server (S : Type) where
