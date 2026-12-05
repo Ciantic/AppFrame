@@ -2,6 +2,7 @@ module
 
 import AppFrame.State
 import AppFrame.HTTP
+import AppFrame.Payload
 import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
 
@@ -17,7 +18,7 @@ structure DbInfo where
   schema : String
   method : String
   path : String
-  deriving Lean.ToJson
+  deriving Payload
 
 @[http_route text get "/health"]
 def health : String :=

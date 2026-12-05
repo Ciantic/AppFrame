@@ -4,6 +4,7 @@ import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
+import AppFrame.Payload
 import AppFrame.SQLx
 import AppFrame.Batching
 import AppFrame.FFI.PgtestServer
@@ -17,7 +18,7 @@ private structure AppState where
 private structure CreateOrderInput where
   id : String
   customer : String
-  deriving Lean.FromJson
+  deriving Payload
 
 private instance : Validation.Validatable CreateOrderInput where
   validate x :=
@@ -30,7 +31,7 @@ private structure AddOrderItemInput where
   orderId : String
   description : String
   amount : Int
-  deriving Lean.FromJson
+  deriving Payload
 
 private instance : Validation.Validatable AddOrderItemInput where
   validate x :=
@@ -42,7 +43,7 @@ private instance : Validation.Validatable AddOrderItemInput where
 
 private structure FinalizeOrderInput where
   orderId : String
-  deriving Lean.FromJson
+  deriving Payload
 
 private instance : Validation.Validatable FinalizeOrderInput where
   validate x :=
@@ -52,14 +53,14 @@ private instance : Validation.Validatable FinalizeOrderInput where
 private structure OrderResponse where
   id : String
   status : String
-  deriving Lean.ToJson
+  deriving Payload
 
 private structure OrderItemResponse where
   id : String
   orderId : String
   description : String
   amount : Int
-  deriving Lean.ToJson
+  deriving Payload
 
 @[http_route text get "/health", http_not_batchable]
 private def health : String :=

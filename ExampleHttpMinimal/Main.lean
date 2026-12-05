@@ -10,17 +10,17 @@ structure HelloInfo where
   method : String
   path : String
   userAgent : String
-  deriving Lean.ToJson
+  deriving Payload
 
 structure CreateInput where
   id : String
   content : String
-  deriving Lean.FromJson, Validation.ValidateFields
+  deriving Payload
 
 structure SomethingInput where
   something : String
   another : Option String := none
-  deriving Lean.FromJson, Validation.ValidateFields
+  deriving Payload
 
 @[http_route text get "/hello-world"]
 def helloWorld : String :=

@@ -4,6 +4,7 @@ import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
+import AppFrame.Payload
 import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
 import AppFrame.UserService
@@ -21,7 +22,7 @@ private structure AppState where
 private structure FooInput where
   tenantId : UserService.TenantId
   message : String
-  deriving Lean.FromJson, UserService.Permissions.OwnerTenantIds
+  deriving Payload, UserService.Permissions.OwnerTenantIds
 
 private instance : Validation.Validatable FooInput where
   validate x :=
@@ -32,11 +33,11 @@ private structure MeResponse where
   userId : String
   userName : Option String
   detail : String
-  deriving Lean.ToJson
+  deriving Payload
 
 private structure FooResponse where
   foo : String
-  deriving Lean.ToJson
+  deriving Payload
 
 -- 1. Unprotected endpoint: no permission parameter, no auth check.
 @[http_route text get "/health"]
