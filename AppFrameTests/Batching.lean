@@ -106,11 +106,13 @@ private def mkBatchedRouter (pool : AppFrame.SQLx.Pool) :
   let rFail400 : AppFrame.HTTP.Route TestBatchState TestBatchState :=
     { method := "POST"
       path := "/batch/fail400"
-      operationId := some "batchFail400"
-      batchable := true
-      transactional := true
       middleware := AppFrame.HTTP.Middleware.id
-      handle := fun _ _ => pure (AppFrame.HTTP.Response.text "bad-400" (status := 400)) }
+      handle := fun _ _ => pure (AppFrame.HTTP.Response.text "bad-400" (status := 400))
+      metadata := {
+        operationId := some "batchFail400"
+        batchable := true
+        transactional := true
+      } }
 
   let batchInitState : TestBatchState := { db := pool, tx := AppFrame.SQLx.TxNestable.fromPool pool }
   let batchedRouter ← (AppFrame.HTTP.Router.empty : AppFrame.HTTP.Router TestBatchState)
@@ -144,13 +146,13 @@ private def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Un
   let rNoTx := batchNotTransactional.route (S := TestBatchState)
   let rPoolAndTx := batchPoolAndTx.route (S := TestBatchState)
 
-  assertTrue "route meta static" (rStatic.operationId == some "batchStaticText" && rStatic.batchable && !rStatic.transactional)
-  assertTrue "route meta poolOnly" (!rPoolOnly.transactional)
-  assertTrue "route meta txOnly" (rTxOnly.transactional && rTxOnly.operationId == some "batchTxInsert")
-  assertTrue "route meta customOp" (rCustomOp.operationId == some "customInsert" && rCustomOp.transactional)
-  assertTrue "route meta noBatch" (!rNoBatch.batchable)
-  assertTrue "route meta noTx" (!rNoTx.transactional)
-  assertTrue "route meta poolAndTx" (!rPoolAndTx.transactional)
+  assertTrue "route meta static" (rStatic.metadata.operationId == some "batchStaticText" && rStatic.metadata.batchable && !rStatic.metadata.transactional)
+  assertTrue "route meta poolOnly" (!rPoolOnly.metadata.transactional)
+  assertTrue "route meta txOnly" (rTxOnly.metadata.transactional && rTxOnly.metadata.operationId == some "batchTxInsert")
+  assertTrue "route meta customOp" (rCustomOp.metadata.operationId == some "customInsert" && rCustomOp.metadata.transactional)
+  assertTrue "route meta noBatch" (!rNoBatch.metadata.batchable)
+  assertTrue "route meta noTx" (!rNoTx.metadata.transactional)
+  assertTrue "route meta poolAndTx" (!rPoolAndTx.metadata.transactional)
 
   let dupRouter := (AppFrame.HTTP.Router.empty : AppFrame.HTTP.Router TestBatchState)
     |>.addRoute rTxOnly
@@ -158,7 +160,7 @@ private def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Un
   assertThrows "batch dup operationId" (dupRouter.withBatching "/api/batch")
 
   let (_, batchRoute) ← mkBatchedRouter pool
-  assertTrue "/$batch metadata" (!batchRoute.batchable && !batchRoute.transactional && batchRoute.operationId == some "batch")
+  assertTrue "/$batch metadata" (!batchRoute.metadata.batchable && !batchRoute.metadata.transactional && batchRoute.metadata.operationId == some "batch")
 
 private def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let (batchInitState, batchRoute) ← mkBatchedRouter pool

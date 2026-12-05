@@ -365,13 +365,13 @@ private def testMiddlewareRouteMeta : IO Unit := do
   let r1 := base
     |>.withMiddleware makeBatchable
     |>.withAfterValidation makeTransactional
-  assertEq "middleware sets batchable := true" r1.batchable true
-  assertEq "afterValidation sets transactional := true" r1.transactional true
+  assertEq "middleware sets batchable := true" r1.metadata.batchable true
+  assertEq "afterValidation sets transactional := true" r1.metadata.transactional true
 
   -- Outer middleware in `andThen` overrides inner middleware
   let composed := makeNonBatchable |>.andThen makeBatchable
   let r2 := base |>.withMiddleware composed
-  assertEq "outer andThen overrides inner batchable" r2.batchable false
+  assertEq "outer andThen overrides inner batchable" r2.metadata.batchable false
 
   -- Router.use and Router.scope propagate RouteMeta
   let scopedRouter := AppFrame.HTTP.Router.empty
@@ -379,8 +379,8 @@ private def testMiddlewareRouteMeta : IO Unit := do
     |>.use makeBatchable
   let some scopedRoute := scopedRouter.routes[0]?
     | throw <| IO.userError "FAIL [middlewareRouteMeta]: expected 1 route"
-  assertEq "Router.scope sets operationId" scopedRoute.operationId (some "scopedOp")
-  assertEq "Router.use sets batchable := true" scopedRoute.batchable true
+  assertEq "Router.scope sets operationId" scopedRoute.metadata.operationId (some "scopedOp")
+  assertEq "Router.use sets batchable := true" scopedRoute.metadata.batchable true
 
   -- ZodExpr schema metadata fields propagate across Route, RouteMeta, Middleware, and Router
   let qSchema := AppFrame.Zod.ZodExpr.object #[("q", .string, false)] none
@@ -394,20 +394,17 @@ private def testMiddlewareRouteMeta : IO Unit := do
   let rSchemas := base
     |>.withOutputSchema oSchema
     |>.withMiddleware setSchemas
-  assertEq "route querySchema set by middleware" rSchemas.querySchema (some qSchema)
-  assertEq "route bodySchema set by middleware" rSchemas.bodySchema (some bSchema)
-  assertEq "route outputSchema set by withOutputSchema" rSchemas.outputSchema (some oSchema)
-  assertEq "Route.meta preserves querySchema" rSchemas.meta.querySchema (some qSchema)
-  assertEq "Route.meta preserves bodySchema" rSchemas.meta.bodySchema (some bSchema)
-  assertEq "Route.meta preserves outputSchema" rSchemas.meta.outputSchema (some oSchema)
+  assertEq "route querySchema set by middleware" rSchemas.metadata.querySchema (some qSchema)
+  assertEq "route bodySchema set by middleware" rSchemas.metadata.bodySchema (some bSchema)
+  assertEq "route outputSchema set by withOutputSchema" rSchemas.metadata.outputSchema (some oSchema)
 
   let rDirect := base
     |>.withQuerySchema qSchema
     |>.withBodySchema bSchema
     |>.withOutputSchema oSchema
-  assertEq "Route.withQuerySchema" rDirect.querySchema (some qSchema)
-  assertEq "Route.withBodySchema" rDirect.bodySchema (some bSchema)
-  assertEq "Route.withOutputSchema" rDirect.outputSchema (some oSchema)
+  assertEq "Route.withQuerySchema" rDirect.metadata.querySchema (some qSchema)
+  assertEq "Route.withBodySchema" rDirect.metadata.bodySchema (some bSchema)
+  assertEq "Route.withOutputSchema" rDirect.metadata.outputSchema (some oSchema)
 
 private structure ZodQueryInput where
   search : String
@@ -429,23 +426,23 @@ private def testZodSchemasRoute (query : ZodQueryInput) (body : ZodBodyInput)
 private def testRouteSchemaDerivation : IO Unit := do
   -- TextMode 0-arg route populates outputSchema := some .string
   let staticR : AppFrame.HTTP.Route HttpTestState _ := testStaticText.route
-  assertEq "static text querySchema" staticR.querySchema none
-  assertEq "static text bodySchema" staticR.bodySchema none
-  assertEq "static text outputSchema" staticR.outputSchema (some .string)
+  assertEq "static text querySchema" staticR.metadata.querySchema none
+  assertEq "static text bodySchema" staticR.metadata.bodySchema none
+  assertEq "static text outputSchema" staticR.metadata.outputSchema (some .string)
 
   -- State params (label : String) must NOT populate bodySchema even though String has ZodSchema
   let noZodR : AppFrame.HTTP.Route HttpTestState _ := testJsonInput.route
-  assertEq "non-Zod body querySchema" noZodR.querySchema none
-  assertEq "non-Zod body with String state bodySchema" noZodR.bodySchema none
-  assertEq "non-Zod output outputSchema" noZodR.outputSchema none
+  assertEq "non-Zod body querySchema" noZodR.metadata.querySchema none
+  assertEq "non-Zod body with String state bodySchema" noZodR.metadata.bodySchema none
+  assertEq "non-Zod output outputSchema" noZodR.metadata.outputSchema none
 
   -- ZodSchema-equipped query, body, and IO output populate RouteMeta automatically
   let zodR : AppFrame.HTTP.Route HttpTestState _ := testZodSchemasRoute.route
-  assertEq "derived querySchema" zodR.querySchema
+  assertEq "derived querySchema" zodR.metadata.querySchema
     (some (AppFrame.Zod.ZodSchema.schema ZodQueryInput))
-  assertEq "derived bodySchema" zodR.bodySchema
+  assertEq "derived bodySchema" zodR.metadata.bodySchema
     (some (AppFrame.Zod.ZodSchema.schema ZodBodyInput))
-  assertEq "derived outputSchema" zodR.outputSchema
+  assertEq "derived outputSchema" zodR.metadata.outputSchema
     (some (AppFrame.Zod.ZodSchema.schema ZodOutput))
 
 public def suite : TestSuite := {

@@ -141,7 +141,7 @@ public def BatchExecutor.build {S : Type} (routes : Array (AppFrame.HTTP.Route S
     (options : BatchOptions := {}) : Except String (BatchExecutor S) := do
   let mut map : Std.HashMap String (AppFrame.HTTP.Route S S) := {}
   for route in routes do
-    if let some opId := route.operationId then
+    if let some opId := route.metadata.operationId then
       if map.contains opId then
         throw s!"Duplicate route operationId '{opId}'"
       map := map.insert opId route
@@ -168,9 +168,9 @@ private partial def validateEntries {S : Type} (exec : BatchExecutor S)
       cur := { cur with leafCount := nextCount }
       let some route := exec.routesByOpId.get? opId
         | throw s!"Unknown operationId '{opId}'."
-      if !route.batchable then
+      if !route.metadata.batchable then
         throw s!"Operation '{opId}' cannot be called inside a batch."
-      if depth > 0 && !route.transactional then
+      if depth > 0 && !route.metadata.transactional then
         throw s!"Operation '{opId}' is not transactional and cannot be called inside a transaction block."
     | .transaction id? _ ops =>
       if let some id := id? then
@@ -297,9 +297,6 @@ public def BatchExecutor.toRoute {S : Type} [AppFrame.State.WithTxState S]
     (exec : BatchExecutor S) (path : String) : AppFrame.HTTP.Route S S :=
   { method := "POST"
     path
-    operationId := some "batch"
-    batchable := false
-    transactional := false
     middleware := AppFrame.HTTP.Middleware.id
     handle := fun state req => do
       let entries ← match (req.json : Except String (Array BatchEntry)) with
@@ -311,7 +308,12 @@ public def BatchExecutor.toRoute {S : Type} [AppFrame.State.WithTxState S]
         return AppFrame.HTTP.JsonErrorResponse.mk "invalid_batch" err
           |> AppFrame.HTTP.Response.json (status := 400)
       | .ok results =>
-        return AppFrame.HTTP.Response.json results }
+        return AppFrame.HTTP.Response.json results
+    metadata := {
+      operationId := some "batch"
+      batchable := false
+      transactional := false
+    } }
 
 /-- Register a `POST <path>` batch endpoint on `router` for all currently registered routes.
 Throws if any registered routes have duplicate `operationId`s. -/

@@ -66,15 +66,7 @@ public structure Route (SOut : Type) (SIn : Type) where
   path : String
   middleware : Middleware SOut SIn
   handle : Handler SIn
-  operationId : Option String := none
-  batchable : Bool := true
-  transactional : Bool := false
-  permissions : List String := []
-  tenantPermissions : List String := []
-  requireAuth : Bool := false
-  querySchema : Option AppFrame.Zod.ZodExpr := none
-  bodySchema : Option AppFrame.Zod.ZodExpr := none
-  outputSchema : Option AppFrame.Zod.ZodExpr := none
+  metadata : RouteMeta := {}
 
 /-- Construct a `Route S S` from a plain `Handler S` with identity middleware. -/
 public def Route.ofHandler {S : Type} (method path : String) (handler : Handler S) : Route S S :=
@@ -99,37 +91,17 @@ public def Route.validateExcept {S I : Type} (f : S → Request → IO (Except R
     | .ok input => next { ctx := { val := input }, inner := state } req
     | .error res => pure res
 
-/-- Extract the `RouteMeta` fields from a `Route`. -/
-public def Route.meta {SOut SIn : Type} (route : Route SOut SIn) : RouteMeta :=
-  { operationId := route.operationId
-    batchable := route.batchable
-    transactional := route.transactional
-    permissions := route.permissions
-    tenantPermissions := route.tenantPermissions
-    requireAuth := route.requireAuth
-    querySchema := route.querySchema
-    bodySchema := route.bodySchema
-    outputSchema := route.outputSchema }
-
-/-- Replace the `RouteMeta` fields on a `Route`. -/
+/-- Replace the `RouteMeta` on a `Route`. -/
 public def Route.withMeta {SOut SIn : Type} (route : Route SOut SIn) (m : RouteMeta) : Route SOut SIn :=
-  { route with
-    operationId := m.operationId
-    batchable := m.batchable
-    transactional := m.transactional
-    permissions := m.permissions
-    tenantPermissions := m.tenantPermissions
-    requireAuth := m.requireAuth
-    querySchema := m.querySchema
-    bodySchema := m.bodySchema
-    outputSchema := m.outputSchema }
+  { route with metadata := m }
 
 /-- Wrap a `Route` with an outer `Middleware SNew SOut` running before `route.middleware`,
 applying `mw.updateMeta` to the route's metadata. -/
 public def Route.withMiddleware {SNew SOut SIn : Type} (route : Route SOut SIn)
     (mw : Middleware SNew SOut) : Route SNew SIn :=
-  { route.withMeta (mw.updateMeta route.meta) with
-    middleware := mw.andThen route.middleware }
+  { route with
+    middleware := mw.andThen route.middleware
+    metadata := mw.updateMeta route.metadata }
 
 /-- Wrap a `Route` with an array of homogeneous outer middlewares applied outer-to-inner (`mws[0]` runs first). -/
 public def Route.withMiddlewares {SOut SIn : Type} (route : Route SOut SIn)
@@ -140,8 +112,9 @@ public def Route.withMiddlewares {SOut SIn : Type} (route : Route SOut SIn)
 applying `mw.updateMeta` to the route's metadata. -/
 public def Route.withAfterValidation {SOut SIn : Type} (route : Route SOut SIn)
     (mw : Middleware SIn SIn) : Route SOut SIn :=
-  { route.withMeta (mw.updateMeta route.meta) with
-    handle := mw.apply route.handle }
+  { route with
+    handle := mw.apply route.handle
+    metadata := mw.updateMeta route.metadata }
 
 /-- Convenience helper to wrap `route.handle` with a short-circuiting post-validation guard. -/
 public def Route.withAfterValidationGuard {SOut SIn I : Type}
@@ -155,30 +128,30 @@ public def Route.withAfterValidationGuard {SOut SIn I : Type}
 
 /-- Set the `operationId` on a `Route`. -/
 public def Route.withOperationId {SOut SIn : Type} (route : Route SOut SIn) (operationId : String) : Route SOut SIn :=
-  { route with operationId := some operationId }
+  { route with metadata := { route.metadata with operationId := some operationId } }
 
 /-- Set whether a `Route` can be invoked inside a batch request. -/
 public def Route.withBatchable {SOut SIn : Type} (route : Route SOut SIn) (batchable : Bool) : Route SOut SIn :=
-  { route with batchable }
+  { route with metadata := { route.metadata with batchable } }
 
 /-- Set whether a `Route` can be invoked inside a batch transaction block. -/
 public def Route.withTransactional {SOut SIn : Type} (route : Route SOut SIn) (transactional : Bool) : Route SOut SIn :=
-  { route with transactional }
+  { route with metadata := { route.metadata with transactional } }
 
 /-- Set the `querySchema` on a `Route`. -/
 public def Route.withQuerySchema {SOut SIn : Type} (route : Route SOut SIn)
     (querySchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
-  { route with querySchema := some querySchema }
+  { route with metadata := { route.metadata with querySchema := some querySchema } }
 
 /-- Set the `bodySchema` on a `Route`. -/
 public def Route.withBodySchema {SOut SIn : Type} (route : Route SOut SIn)
     (bodySchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
-  { route with bodySchema := some bodySchema }
+  { route with metadata := { route.metadata with bodySchema := some bodySchema } }
 
 /-- Set the `outputSchema` on a `Route`. -/
 public def Route.withOutputSchema {SOut SIn : Type} (route : Route SOut SIn)
     (outputSchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
-  { route with outputSchema := some outputSchema }
+  { route with metadata := { route.metadata with outputSchema := some outputSchema } }
 
 /-- Compile a `Route SOut SIn` into an erased `Handler SOut`. -/
 public def Route.toHandler {SOut SIn : Type} (route : Route SOut SIn) : Handler SOut :=
@@ -309,9 +282,11 @@ public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
     path
     middleware := Route.validateCps (ToRoute.validate (Mode := Mode) (F := F))
     handle := fun w req => ToRoute.handle (Mode := Mode) f w.inner req w.ctx.val
-    querySchema := ToRoute.querySchema? Mode S F
-    bodySchema := ToRoute.bodySchema? Mode S F
-    outputSchema := ToRoute.outputSchema? Mode S F }
+    metadata := {
+      querySchema := ToRoute.querySchema? Mode S F
+      bodySchema := ToRoute.bodySchema? Mode S F
+      outputSchema := ToRoute.outputSchema? Mode S F
+    } }
 
 /-- Build a plain-text `Route` from a function returning `String` or `IO String`. -/
 public def Route.text {S F I : Type} [ToRoute TextMode S F I]
