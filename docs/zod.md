@@ -106,6 +106,26 @@ let ts := combined.emitZodTs (opts := { emitWireTypes := true })
 
 Each registered `NamedZodDef` emits an optional JSDoc comment (from its `description`), `export const <Name>Schema = ...;`, `export type <Name> = z.infer<typeof <Name>Schema>;`, and—when `emitWireTypes := true` and the schema uses `z.codec`—`export type <Name>Wire = z.input<typeof <Name>Schema>;`. You can also register standalone types directly via `SchemaRegistry.registerType` or `RouterSchemas.registerType`.
 
+### How an SDK Client Uses the Emitted Schemas
+
+Generated client functions accept and return the decoded domain types (`z.infer`), using Zod v4's bidirectional `encode`/`decode` at the HTTP JSON boundary:
+
+```ts
+export async function createCustomer(body: CreateCustomerInput): Promise<CustomerDto> {
+  const wireBody = CreateCustomerInputSchema.encode(body); // e.g. bigint -> string, Date -> ISO string
+
+  // Real SDK will not use fetch like this, but this is an example:
+  const res = await fetch(`${baseUrl}/api/customers`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(wireBody),
+  });
+  return CustomerDtoSchema.decode(await res.json()); // e.g. string -> bigint, ISO string -> Date
+}
+```
+
+Client methods do not need `*Wire` types directly; `emitWireTypes := true` is opt-in for callers that work with raw wire JSON (such as typed HTTP mocks/test fixtures or JSON-only serialization boundaries like SSR loaders or `localStorage`).
+
 See [ExampleZodEmit/Main.lean](../ExampleZodEmit/Main.lean) for a runnable example (`lake exe example-zod-emit --routes --wire-types`).
 
 ## Practical Caveats
