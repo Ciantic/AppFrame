@@ -272,55 +272,6 @@ public def renderTopLevel : ZodExpr → String
 public def renderRef (e : ZodExpr) : String :=
   renderAux true 0 e
 
-private partial def renderTsTypeAux : ZodExpr → String
-  | .string | .email | .uuid | .isoDatetime _ | .isoDate | .isoTime => "string"
-  | .number | .int => "number"
-  | .bigint => "bigint"
-  | .boolean => "boolean"
-  | .date => "Date"
-  | .null => "null"
-  | .void => "void"
-  | .unknown => "unknown"
-  | .literal v => jsonStr v
-  | .enum vals =>
-    if vals.isEmpty then "never"
-    else vals.toList.map jsonStr |> String.intercalate " | "
-  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
-  | .brand inner _ | .lazy inner =>
-    renderTsTypeAux inner
-  | .nullable inner => s!"({renderTsTypeAux inner}) | null"
-  | .optional inner | .exactOptional inner => s!"({renderTsTypeAux inner}) | undefined"
-  | .array elem =>
-    match elem with
-    | .named name _ _ => s!"{name}[]"
-    | .string | .email | .uuid | .isoDatetime _ | .isoDate | .isoTime
-    | .number | .int | .bigint | .boolean | .date | .null | .void | .unknown =>
-      s!"{renderTsTypeAux elem}[]"
-    | _ => s!"Array<{renderTsTypeAux elem}>"
-  | .record k v => s!"Record<{renderTsTypeAux k}, {renderTsTypeAux v}>"
-  | .tuple elems =>
-    let items := elems.toList.map renderTsTypeAux |> String.intercalate ", "
-    s!"[{items}]"
-  | .object fields _ =>
-    if fields.isEmpty then
-      "Record<string, never>"
-    else
-      let items := fields.toList.map fun (k, expr, isOpt) =>
-        let optMark := if isOpt then "?" else ""
-        s!"{formatKey k}{optMark}: {renderTsTypeAux expr}"
-      let body := items |> String.intercalate "; "
-      s!"\{ {body} }"
-  | .union members | .discriminatedUnion _ members =>
-    if members.isEmpty then "never"
-    else members.toList.map renderTsTypeAux |> String.intercalate " | "
-  | .named name _ _ => name
-  | .codec _ target _ _ => renderTsTypeAux target
-  | .raw _ => "unknown"
-
-/-- Render the decoded TypeScript type corresponding to a `ZodExpr`, using `<Name>` for `.named` nodes. -/
-public def renderTsType (e : ZodExpr) : String :=
-  renderTsTypeAux e
-
 private partial def collectDirectRefsAux (e : ZodExpr) (acc : Array String) : Array String :=
   match e with
   | .named name _ _ =>

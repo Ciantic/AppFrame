@@ -854,16 +854,20 @@ private def testTsSdkEmission : IO Unit := do
   assertTrue "body route bodySchema" (ops.contains "    bodySchema: TestOrderRequestSchema,")
   assertTrue "body route errors array"
     (ops.contains "    errors: [InvalidJsonErrorSchema, ValidationFailedErrorSchema, TestOrderErrorSchema, TestRateLimitErrorSchema],")
-  -- Optional-only query route has optional query param and array response
+  -- Optional-only query route has optional query param and Zod-inferred array response
+  assertTrue "local array response schema"
+    (ops.contains "const sdkListItemsResponseSchema = z.array(TestOrderDtoSchema);")
   assertTrue "optional query route signature"
-    (ops.contains "export function sdkListItems(\n  query?: SdkOptQuery,\n  options?: OperationOptions,\n): HttpOperation<TestOrderDto[], InvalidQueryError | ValidationFailedError, true, false>")
+    (ops.contains "export function sdkListItems(\n  query?: SdkOptQuery,\n  options?: OperationOptions,\n): HttpOperation<z.infer<typeof sdkListItemsResponseSchema>, InvalidQueryError | ValidationFailedError, true, false>")
   assertTrue "optional query encoding"
     (ops.contains "    query: encodeQueryParams(query, SdkOptQuerySchema),")
-  assertTrue "array response schema"
-    (ops.contains "    responseSchema: z.array(TestOrderDtoSchema),")
-  -- Non-batchable route emits batchable: false, transactional: false
+  assertTrue "array response schema ref"
+    (ops.contains "    responseSchema: sdkListItemsResponseSchema,")
+  -- Non-batchable route emits batchable: false, transactional: false with Zod-inferred string response
+  assertTrue "local string response schema"
+    (ops.contains "const sdkHealthResponseSchema = z.string();")
   assertTrue "non-batchable route signature"
-    (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<string, never, false, false>")
+    (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<z.infer<typeof sdkHealthResponseSchema>, never, false, false>")
   assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
   -- Index re-exports types and operations
   assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")

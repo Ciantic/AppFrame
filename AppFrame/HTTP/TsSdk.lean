@@ -26,7 +26,11 @@ private def jsonStr (s : String) : String :=
 private def appendUnique (acc : Array String) (items : Array String) : Array String :=
   items.foldl (fun a x => if a.contains x then a else a.push x) acc
 
-private def collectRouteRefs (r : RouteSchemaSpec) : Array String := Id.run do
+private def rootNamed? : AppFrame.Zod.ZodExpr → Option String
+  | .named name _ _ => some name
+  | _ => none
+
+private def collectRouteValueRefs (r : RouteSchemaSpec) : Array String := Id.run do
   let mut refs : Array String := #[]
   if let some q := r.metadata.querySchema then
     refs := appendUnique refs q.collectDirectRefs
@@ -38,6 +42,20 @@ private def collectRouteRefs (r : RouteSchemaSpec) : Array String := Id.run do
     refs := appendUnique refs err.schema.collectDirectRefs
   return refs
 
+private def collectRouteTypeRefs (r : RouteSchemaSpec) : Array String := Id.run do
+  let mut refs : Array String := #[]
+  let pushOpt (acc : Array String) (e? : Option AppFrame.Zod.ZodExpr) : Array String :=
+    match e?.bind rootNamed? with
+    | some name => appendUnique acc #[name]
+    | none => acc
+  refs := pushOpt refs r.metadata.querySchema
+  refs := pushOpt refs r.metadata.bodySchema
+  refs := pushOpt refs r.metadata.outputSchema
+  for err in r.metadata.errors do
+    if let some name := rootNamed? err.schema then
+      refs := appendUnique refs #[name]
+  return refs
+
 private def routeUsesZod (r : RouteSchemaSpec) : Bool :=
   let queryUses := r.metadata.querySchema |>.map (·.refUsesZod) |>.getD false
   let bodyUses := r.metadata.bodySchema |>.map (·.refUsesZod) |>.getD false
@@ -45,38 +63,81 @@ private def routeUsesZod (r : RouteSchemaSpec) : Bool :=
   let errUses := r.metadata.errors.any (fun e => e.schema.refUsesZod)
   queryUses || bodyUses || outUses || errUses
 
+private structure ResolvedSchemaRef where
+  schemaRef : String
+  tsType : String
+  localDecl? : Option String := none
+
+private def resolveSchemaRef (localName : String) (e : AppFrame.Zod.ZodExpr) : ResolvedSchemaRef :=
+  match e with
+  | .named name _ _ =>
+    { schemaRef := s!"{name}Schema"
+      tsType := name }
+  | other =>
+    { schemaRef := localName
+      tsType := s!"z.infer<typeof {localName}>"
+      localDecl? := some s!"const {localName} = {other.renderRef};" }
+
 private def emitOperationFn (opId : String) (r : RouteSchemaSpec) : String := Id.run do
-  let resType := r.metadata.outputSchema |>.map (·.renderTsType) |>.getD "unknown"
-  let resSchema := r.metadata.outputSchema |>.map (·.renderRef) |>.getD "z.unknown()"
+  let mut localDecls : Array String := #[]
+  let pushLocal (decls : Array String) (res : ResolvedSchemaRef) : Array String :=
+    match res.localDecl? with
+    | some d => decls.push d
+    | none => decls
+
+  let queryRef? := r.metadata.querySchema.map (resolveSchemaRef s!"{opId}QuerySchema")
+  if let some q := queryRef? then
+    localDecls := pushLocal localDecls q
+
+  let bodyRef? := r.metadata.bodySchema.map (resolveSchemaRef s!"{opId}BodySchema")
+  if let some b := bodyRef? then
+    localDecls := pushLocal localDecls b
+
+  let outRef? := r.metadata.outputSchema.map (resolveSchemaRef s!"{opId}ResponseSchema")
+  if let some o := outRef? then
+    localDecls := pushLocal localDecls o
+  let (resSchema, resType) :=
+    match outRef? with
+    | some o => (o.schemaRef, o.tsType)
+    | none => ("z.unknown()", "unknown")
+
+  let mut errSchemaRefs : Array String := #[]
+  let mut errTypes : Array String := #[]
+  for i in [:r.metadata.errors.size] do
+    if let some err := r.metadata.errors[i]? then
+      let res := resolveSchemaRef s!"{opId}Error{i}Schema" err.schema
+      localDecls := pushLocal localDecls res
+      errSchemaRefs := errSchemaRefs.push res.schemaRef
+      errTypes := errTypes.push res.tsType
+
   let errType :=
-    if r.metadata.errors.isEmpty then
-      "never"
-    else
-      r.metadata.errors.toList.map (·.schema.renderTsType) |> String.intercalate " | "
-  let errSchemas :=
-    r.metadata.errors.toList.map (·.schema.renderRef) |> String.intercalate ", "
+    if errTypes.isEmpty then "never"
+    else errTypes.toList |> String.intercalate " | "
+  let errSchemas := errSchemaRefs.toList |> String.intercalate ", "
   let batchableStr := if r.metadata.batchable then "true" else "false"
   let transactionalStr := if r.metadata.transactional then "true" else "false"
 
   let (params, extraFields) :=
-    match r.metadata.querySchema, r.metadata.bodySchema with
-    | none, none =>
+    match r.metadata.querySchema, queryRef?, bodyRef? with
+    | none, _, none =>
       ( "options?: OperationOptions",
         #[] )
-    | none, some b =>
-      ( s!"body: {b.renderTsType},\n  options?: OperationOptions",
+    | none, _, some b =>
+      ( s!"body: {b.tsType},\n  options?: OperationOptions",
         #[ "body,",
-           s!"bodySchema: {b.renderRef}," ] )
-    | some q, none =>
-      let optMark := if q.isAllOptionalObject then "?" else ""
-      ( s!"query{optMark}: {q.renderTsType},\n  options?: OperationOptions",
-        #[ s!"query: encodeQueryParams(query, {q.renderRef})," ] )
-    | some q, some b =>
-      let qOptMark := if q.isAllOptionalObject then "?" else ""
-      ( s!"input: \{ readonly query{qOptMark}: {q.renderTsType}; readonly body: {b.renderTsType} },\n  options?: OperationOptions",
-        #[ s!"query: encodeQueryParams(input.query, {q.renderRef}),",
+           s!"bodySchema: {b.schemaRef}," ] )
+    | some qExpr, some q, none =>
+      let optMark := if qExpr.isAllOptionalObject then "?" else ""
+      ( s!"query{optMark}: {q.tsType},\n  options?: OperationOptions",
+        #[ s!"query: encodeQueryParams(query, {q.schemaRef})," ] )
+    | some qExpr, some q, some b =>
+      let qOptMark := if qExpr.isAllOptionalObject then "?" else ""
+      ( s!"input: \{ readonly query{qOptMark}: {q.tsType}; readonly body: {b.tsType} },\n  options?: OperationOptions",
+        #[ s!"query: encodeQueryParams(input.query, {q.schemaRef}),",
            "body: input.body,",
-           s!"bodySchema: {b.renderRef}," ] )
+           s!"bodySchema: {b.schemaRef}," ] )
+    | _, _, _ =>
+      ( "options?: OperationOptions", #[] )
 
   let mut bodyLines : Array String := #[
     s!"    kind: \"request\",",
@@ -99,7 +160,12 @@ private def emitOperationFn (opId : String) (r : RouteSchemaSpec) : String := Id
       s!"export function {opId}(\n  {params},\n): {returnType} \{"
     else
       s!"export function {opId}({params}): {returnType} \{"
-  return s!"{headerSig}\n  return \{\n{fieldsStr}\n  };\n}"
+  let fnStr := s!"{headerSig}\n  return \{\n{fieldsStr}\n  };\n}"
+  if localDecls.isEmpty then
+    return fnStr
+  else
+    let declsStr := localDecls.toList |> String.intercalate "\n"
+    return s!"{declsStr}\n{fnStr}"
 
 private def emitOperationsModule (schemas : RouterSchemas) (opts : TsSdkOptions) : String := Id.run do
   let routes : Array (String × RouteSchemaSpec) :=
@@ -129,14 +195,17 @@ private def emitOperationsModule (schemas : RouterSchemas) (opts : TsSdkOptions)
   let sdkSpecLines := sdkSpecifiers.toList.map (fun s => s!"  {s},") |> String.intercalate "\n"
   preamble := preamble.push s!"import \{\n{sdkSpecLines}\n} from {jsonStr opts.sdkImport};"
 
-  let mut refs : Array String := #[]
+  let mut valueRefs : Array String := #[]
+  let mut typeRefs : Array String := #[]
   for (_, r) in routes do
-    refs := appendUnique refs (collectRouteRefs r)
-  let sortedRefs := refs.qsort (· < ·)
+    valueRefs := appendUnique valueRefs (collectRouteValueRefs r)
+    typeRefs := appendUnique typeRefs (collectRouteTypeRefs r)
+  let sortedValues := valueRefs.qsort (· < ·)
+  let sortedTypes := typeRefs.qsort (· < ·)
 
-  if !sortedRefs.isEmpty then
-    let valueImports := sortedRefs.toList.map (fun n => s!"  {n}Schema,")
-    let typeImports := sortedRefs.toList.map (fun n => s!"  type {n},")
+  if !sortedValues.isEmpty || !sortedTypes.isEmpty then
+    let valueImports := sortedValues.toList.map (fun n => s!"  {n}Schema,")
+    let typeImports := sortedTypes.toList.map (fun n => s!"  type {n},")
     let allImports := (valueImports ++ typeImports) |> String.intercalate "\n"
     preamble := preamble.push s!"import \{\n{allImports}\n} from {jsonStr opts.typesImport};"
 
