@@ -3,6 +3,7 @@ module
 import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.Validation.Deriving
+import AppFrame.Zod.Deriving
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrameTests.Harness
@@ -381,6 +382,72 @@ private def testMiddlewareRouteMeta : IO Unit := do
   assertEq "Router.scope sets operationId" scopedRoute.operationId (some "scopedOp")
   assertEq "Router.use sets batchable := true" scopedRoute.batchable true
 
+  -- ZodExpr schema metadata fields propagate across Route, RouteMeta, Middleware, and Router
+  let qSchema := AppFrame.Zod.ZodExpr.object #[("q", .string, false)] none
+  let bSchema := AppFrame.Zod.ZodExpr.object #[("id", .uuid, false)] none
+  let oSchema := AppFrame.Zod.ZodExpr.object #[("ok", .boolean, false)] none
+  let setSchemas : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
+    AppFrame.HTTP.Middleware.id |>.withMeta fun m =>
+      { m with
+        querySchema := some qSchema
+        bodySchema := some bSchema }
+  let rSchemas := base
+    |>.withOutputSchema oSchema
+    |>.withMiddleware setSchemas
+  assertEq "route querySchema set by middleware" rSchemas.querySchema (some qSchema)
+  assertEq "route bodySchema set by middleware" rSchemas.bodySchema (some bSchema)
+  assertEq "route outputSchema set by withOutputSchema" rSchemas.outputSchema (some oSchema)
+  assertEq "Route.meta preserves querySchema" rSchemas.meta.querySchema (some qSchema)
+  assertEq "Route.meta preserves bodySchema" rSchemas.meta.bodySchema (some bSchema)
+  assertEq "Route.meta preserves outputSchema" rSchemas.meta.outputSchema (some oSchema)
+
+  let rDirect := base
+    |>.withQuerySchema qSchema
+    |>.withBodySchema bSchema
+    |>.withOutputSchema oSchema
+  assertEq "Route.withQuerySchema" rDirect.querySchema (some qSchema)
+  assertEq "Route.withBodySchema" rDirect.bodySchema (some bSchema)
+  assertEq "Route.withOutputSchema" rDirect.outputSchema (some oSchema)
+
+private structure ZodQueryInput where
+  search : String
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+
+private structure ZodBodyInput where
+  count : Nat
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+
+private structure ZodOutput where
+  ok : Bool
+  deriving Lean.ToJson, AppFrame.Zod.ZodSchema
+
+@[http_route post "/http-test-zod-schemas", http_query_param query, http_body_param body]
+private def testZodSchemasRoute (query : ZodQueryInput) (body : ZodBodyInput)
+    (label : String) : IO ZodOutput :=
+  pure { ok := !query.search.isEmpty && body.count > 0 && !label.isEmpty }
+
+private def testRouteSchemaDerivation : IO Unit := do
+  -- TextMode 0-arg route populates outputSchema := some .string
+  let staticR : AppFrame.HTTP.Route HttpTestState _ := testStaticText.route
+  assertEq "static text querySchema" staticR.querySchema none
+  assertEq "static text bodySchema" staticR.bodySchema none
+  assertEq "static text outputSchema" staticR.outputSchema (some .string)
+
+  -- State params (label : String) must NOT populate bodySchema even though String has ZodSchema
+  let noZodR : AppFrame.HTTP.Route HttpTestState _ := testJsonInput.route
+  assertEq "non-Zod body querySchema" noZodR.querySchema none
+  assertEq "non-Zod body with String state bodySchema" noZodR.bodySchema none
+  assertEq "non-Zod output outputSchema" noZodR.outputSchema none
+
+  -- ZodSchema-equipped query, body, and IO output populate RouteMeta automatically
+  let zodR : AppFrame.HTTP.Route HttpTestState _ := testZodSchemasRoute.route
+  assertEq "derived querySchema" zodR.querySchema
+    (some (AppFrame.Zod.ZodSchema.schema ZodQueryInput))
+  assertEq "derived bodySchema" zodR.bodySchema
+    (some (AppFrame.Zod.ZodSchema.schema ZodBodyInput))
+  assertEq "derived outputSchema" zodR.outputSchema
+    (some (AppFrame.Zod.ZodSchema.schema ZodOutput))
+
 public def suite : TestSuite := {
   name := "AppFrame.HTTP"
   cases := [
@@ -390,7 +457,8 @@ public def suite : TestSuite := {
     { name := "queryParamsAndAttributes", run := testQueryParamsAndAttributes },
     { name := "routeBuilders", run := testRouteBuilders },
     { name := "typedMiddlewareStack", run := testTypedMiddlewareStack },
-    { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta }
+    { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
+    { name := "routeSchemaDerivation", run := testRouteSchemaDerivation }
   ]
 }
 

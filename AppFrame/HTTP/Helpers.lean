@@ -74,15 +74,19 @@ public def Response.json [Lean.ToJson α] (payload : α) (status : UInt16 := 200
 
 public instance : IntoResponse TextMode String where
   intoResponse s := Response.text s |> pure
+  outputSchema? := some .string
 
 public instance : IntoResponse TextMode (IO String) where
   intoResponse act := do Response.text (← act) |> pure
+  outputSchema? := some .string
 
-public instance {α : Type} [Lean.ToJson α] : IntoResponse JsonMode (IO α) where
+public instance {α : Type} [Lean.ToJson α] [AppFrame.Zod.OptZodSchema α] : IntoResponse JsonMode (IO α) where
   intoResponse act := do Response.json (← act) |> pure
+  outputSchema? := AppFrame.Zod.OptZodSchema.schema? α
 
-public instance (priority := low) {α : Type} [Lean.ToJson α] : IntoResponse JsonMode α where
+public instance (priority := low) {α : Type} [Lean.ToJson α] [AppFrame.Zod.OptZodSchema α] : IntoResponse JsonMode α where
   intoResponse val := Response.json val |> pure
+  outputSchema? := AppFrame.Zod.OptZodSchema.schema? α
 
 /-- Append a header to a `Response`. -/
 public def Response.withHeader (res : Response) (name value : String) : Response :=

@@ -43,8 +43,10 @@ public def withValidatedJsonBody {α : Type} [Lean.FromJson α] [AppFrame.Valida
     | .errors errs => Response.validationError errs |> pure
     | .ok valid => k valid
 
-public instance (priority := low) {S I : Type} [Lean.FromJson I] [AppFrame.Validation.Validatable I] :
+public instance (priority := low) {S I : Type} [Lean.FromJson I] [AppFrame.Validation.Validatable I]
+    [AppFrame.Zod.OptZodSchema I] :
     FromRequestBody S I where
   withExtracted _ req k := withValidatedJsonBody req k
+  bodySchema? := AppFrame.Zod.OptZodSchema.schema? I
 
 end AppFrame.HTTP

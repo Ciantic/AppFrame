@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.HTTP.Core
+public import AppFrame.Zod.Core
 
 namespace AppFrame.HTTP
 
@@ -12,6 +13,9 @@ public structure RouteMeta where
   permissions : List String := []
   tenantPermissions : List String := []
   requireAuth : Bool := false
+  querySchema : Option AppFrame.Zod.ZodExpr := none
+  bodySchema : Option AppFrame.Zod.ZodExpr := none
+  outputSchema : Option AppFrame.Zod.ZodExpr := none
   deriving Repr, BEq
 
 /-- A composable middleware adapting a `Handler SIn` into a `Handler SOut`,
@@ -68,6 +72,9 @@ public structure Route (SOut : Type) (SIn : Type) where
   permissions : List String := []
   tenantPermissions : List String := []
   requireAuth : Bool := false
+  querySchema : Option AppFrame.Zod.ZodExpr := none
+  bodySchema : Option AppFrame.Zod.ZodExpr := none
+  outputSchema : Option AppFrame.Zod.ZodExpr := none
 
 /-- Construct a `Route S S` from a plain `Handler S` with identity middleware. -/
 public def Route.ofHandler {S : Type} (method path : String) (handler : Handler S) : Route S S :=
@@ -99,7 +106,10 @@ public def Route.meta {SOut SIn : Type} (route : Route SOut SIn) : RouteMeta :=
     transactional := route.transactional
     permissions := route.permissions
     tenantPermissions := route.tenantPermissions
-    requireAuth := route.requireAuth }
+    requireAuth := route.requireAuth
+    querySchema := route.querySchema
+    bodySchema := route.bodySchema
+    outputSchema := route.outputSchema }
 
 /-- Replace the `RouteMeta` fields on a `Route`. -/
 public def Route.withMeta {SOut SIn : Type} (route : Route SOut SIn) (m : RouteMeta) : Route SOut SIn :=
@@ -109,7 +119,10 @@ public def Route.withMeta {SOut SIn : Type} (route : Route SOut SIn) (m : RouteM
     transactional := m.transactional
     permissions := m.permissions
     tenantPermissions := m.tenantPermissions
-    requireAuth := m.requireAuth }
+    requireAuth := m.requireAuth
+    querySchema := m.querySchema
+    bodySchema := m.bodySchema
+    outputSchema := m.outputSchema }
 
 /-- Wrap a `Route` with an outer `Middleware SNew SOut` running before `route.middleware`,
 applying `mw.updateMeta` to the route's metadata. -/
@@ -152,6 +165,21 @@ public def Route.withBatchable {SOut SIn : Type} (route : Route SOut SIn) (batch
 public def Route.withTransactional {SOut SIn : Type} (route : Route SOut SIn) (transactional : Bool) : Route SOut SIn :=
   { route with transactional }
 
+/-- Set the `querySchema` on a `Route`. -/
+public def Route.withQuerySchema {SOut SIn : Type} (route : Route SOut SIn)
+    (querySchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
+  { route with querySchema := some querySchema }
+
+/-- Set the `bodySchema` on a `Route`. -/
+public def Route.withBodySchema {SOut SIn : Type} (route : Route SOut SIn)
+    (bodySchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
+  { route with bodySchema := some bodySchema }
+
+/-- Set the `outputSchema` on a `Route`. -/
+public def Route.withOutputSchema {SOut SIn : Type} (route : Route SOut SIn)
+    (outputSchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
+  { route with outputSchema := some outputSchema }
+
 /-- Compile a `Route SOut SIn` into an erased `Handler SOut`. -/
 public def Route.toHandler {SOut SIn : Type} (route : Route SOut SIn) : Handler SOut :=
   route.middleware.apply route.handle
@@ -187,32 +215,39 @@ public structure JsonMode
 /-- Typeclass converting a handler return value `R` into `IO Response` for a given route `Mode`. -/
 public class IntoResponse (Mode : Type) (R : Type) where
   intoResponse : R → IO Response
+  outputSchema? : Option AppFrame.Zod.ZodExpr := none
 
 /-- Typeclass extracting a single handler parameter of type `P` under `Mode`, exposing the
 unwrapped value type `V` in `Route S (WithCtx (Validated V) S)` and reconstructing `P` via `toParam`. -/
 public class ExtractParam (Mode : Type) (S : Type) (P : Type) (V : outParam Type) where
   withExtracted : S → Request → (V → IO Response) → IO Response
   toParam : V → P
+  querySchema? : Option AppFrame.Zod.ZodExpr := none
+  bodySchema? : Option AppFrame.Zod.ZodExpr := none
 
 public instance {S I : Type} [FromRequestQuery S I] :
     ExtractParam TextMode S (Query I) I where
   withExtracted := FromRequestQuery.withExtracted
   toParam := Query.mk
+  querySchema? := FromRequestQuery.querySchema? S I
 
 public instance {S I : Type} [FromRequestQuery S I] :
     ExtractParam JsonMode S (Query I) I where
   withExtracted := FromRequestQuery.withExtracted
   toParam := Query.mk
+  querySchema? := FromRequestQuery.querySchema? S I
 
 public instance {S I : Type} [FromRequestBody S I] :
     ExtractParam TextMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
+  bodySchema? := FromRequestBody.bodySchema? S I
 
 public instance {S I : Type} [FromRequestBody S I] :
     ExtractParam JsonMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
+  bodySchema? := FromRequestBody.bodySchema? S I
 
 public instance (priority := low) {S I : Type} [FromRequest S I] :
     ExtractParam TextMode S I I where
@@ -223,12 +258,16 @@ public instance (priority := low) {S I : Type} [FromRequestBody S I] :
     ExtractParam JsonMode S I I where
   withExtracted := FromRequestBody.withExtracted
   toParam := id
+  bodySchema? := FromRequestBody.bodySchema? S I
 
 /-- Recursive typeclass turning a plain Lean function `F` (with 0 or more non-dependent
 parameters) into the `validate` and `handle` stages of a `Route`. -/
 public class ToRoute (Mode : Type) (S : Type) (F : Type) (I : outParam Type) where
   validate : S → Request → (I → IO Response) → IO Response
   handle : F → S → Request → I → IO Response
+  querySchema? : Option AppFrame.Zod.ZodExpr := none
+  bodySchema? : Option AppFrame.Zod.ZodExpr := none
+  outputSchema? : Option AppFrame.Zod.ZodExpr := none
 
 public instance (priority := high) {Mode S A B Rest V I : Type}
     [ExtractParam Mode S A V] [ToRoute Mode S (B → Rest) I] :
@@ -239,6 +278,11 @@ public instance (priority := high) {Mode S A B Rest V I : Type}
         k (v, rest)
   handle f state req := fun (v, rest) =>
     ToRoute.handle (Mode := Mode) (f (ExtractParam.toParam (Mode := Mode) (S := S) v)) state req rest
+  querySchema? :=
+    ExtractParam.querySchema? Mode S A |>.orElse fun _ => ToRoute.querySchema? Mode S (B → Rest)
+  bodySchema? :=
+    ExtractParam.bodySchema? Mode S A |>.orElse fun _ => ToRoute.bodySchema? Mode S (B → Rest)
+  outputSchema? := ToRoute.outputSchema? Mode S (B → Rest)
 
 public instance {Mode S A R V : Type}
     [ExtractParam Mode S A V] [IntoResponse Mode R] :
@@ -247,12 +291,16 @@ public instance {Mode S A R V : Type}
     ExtractParam.withExtracted (Mode := Mode) (P := A) state req k
   handle f _ _ v :=
     IntoResponse.intoResponse (Mode := Mode) (f (ExtractParam.toParam (Mode := Mode) (S := S) v))
+  querySchema? := ExtractParam.querySchema? Mode S A
+  bodySchema? := ExtractParam.bodySchema? Mode S A
+  outputSchema? := IntoResponse.outputSchema? Mode R
 
 public instance (priority := low) {Mode S R : Type}
     [IntoResponse Mode R] :
     ToRoute Mode S R Unit where
   validate _ _ k := k ()
   handle r _ _ _ := IntoResponse.intoResponse (Mode := Mode) r
+  outputSchema? := IntoResponse.outputSchema? Mode R
 
 /-- Build a `Route S (WithCtx (Validated I) S)` from a plain Lean function `f : F` under `Mode`. -/
 public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
@@ -260,7 +308,10 @@ public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
   { method
     path
     middleware := Route.validateCps (ToRoute.validate (Mode := Mode) (F := F))
-    handle := fun w req => ToRoute.handle (Mode := Mode) f w.inner req w.ctx.val }
+    handle := fun w req => ToRoute.handle (Mode := Mode) f w.inner req w.ctx.val
+    querySchema := ToRoute.querySchema? Mode S F
+    bodySchema := ToRoute.bodySchema? Mode S F
+    outputSchema := ToRoute.outputSchema? Mode S F }
 
 /-- Build a plain-text `Route` from a function returning `String` or `IO String`. -/
 public def Route.text {S F I : Type} [ToRoute TextMode S F I]

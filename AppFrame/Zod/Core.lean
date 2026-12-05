@@ -327,6 +327,9 @@ end ZodExpr
 public instance : ToString ZodExpr where
   toString := ZodExpr.render
 
+public instance : Repr ZodExpr where
+  reprPrec e prec := Repr.addAppParen (f!"ZodExpr({repr e.render})") prec
+
 /-- Typeclass associating a Lean type with its Zod v4 schema AST. -/
 public class ZodSchema (α : Type) where
   schema : ZodExpr
@@ -334,6 +337,16 @@ public class ZodSchema (α : Type) where
 /-- Retrieve the `ZodExpr` for a type `α`. -/
 public def schemaOf (α : Type) [ZodSchema α] : ZodExpr :=
   ZodSchema.schema α
+
+/-- Optional `ZodSchema` lookup, returning `none` when `α` has no `ZodSchema` instance. -/
+public class OptZodSchema (α : Type) where
+  schema? : Option ZodExpr
+
+public instance (priority := high) {α : Type} [ZodSchema α] : OptZodSchema α where
+  schema? := some (ZodSchema.schema α)
+
+public instance (priority := low) {α : Type} : OptZodSchema α where
+  schema? := none
 
 /-- Render `α`'s Zod v4 schema as a self-contained inline string. -/
 public def toZodString (α : Type) [ZodSchema α] : String :=

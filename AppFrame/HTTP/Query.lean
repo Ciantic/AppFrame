@@ -37,8 +37,10 @@ public def withValidatedQueryInput {α : Type} [FromQuery α] [AppFrame.Validati
     | .errors errs => Response.validationError errs |> pure
     | .ok valid => k valid
 
-public instance (priority := low) {S I : Type} [FromQuery I] [AppFrame.Validation.Validatable I] :
+public instance (priority := low) {S I : Type} [FromQuery I] [AppFrame.Validation.Validatable I]
+    [AppFrame.Zod.OptZodSchema I] :
     FromRequestQuery S I where
   withExtracted _ req k := withValidatedQueryInput req k
+  querySchema? := AppFrame.Zod.OptZodSchema.schema? I
 
 end AppFrame.HTTP

@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.State.Core
+public import AppFrame.Zod.Core
 import AppFrame.FFI.HTTP
 
 namespace AppFrame.HTTP
@@ -37,6 +38,7 @@ public instance (priority := low) {S I : Type} [AppFrame.State.WithState S I] : 
 /-- Typeclass for scoped extraction of a request body handler parameter `I`. -/
 public class FromRequestBody (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
+  bodySchema? : Option AppFrame.Zod.ZodExpr := none
 
 public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestBody S I where
   withExtracted := FromRequest.withExtracted
@@ -44,6 +46,7 @@ public instance (priority := default) {S I : Type} [FromRequest S I] : FromReque
 /-- Typeclass for scoped extraction of a query-parameter handler parameter `I`. -/
 public class FromRequestQuery (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
+  querySchema? : Option AppFrame.Zod.ZodExpr := none
 
 public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestQuery S I where
   withExtracted := FromRequest.withExtracted
