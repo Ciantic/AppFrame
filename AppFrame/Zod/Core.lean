@@ -272,6 +272,95 @@ public def renderTopLevel : ZodExpr → String
 public def renderRef (e : ZodExpr) : String :=
   renderAux true 0 e
 
+private partial def renderTsTypeAux : ZodExpr → String
+  | .string | .email | .uuid | .isoDatetime _ | .isoDate | .isoTime => "string"
+  | .number | .int => "number"
+  | .bigint => "bigint"
+  | .boolean => "boolean"
+  | .date => "Date"
+  | .null => "null"
+  | .void => "void"
+  | .unknown => "unknown"
+  | .literal v => jsonStr v
+  | .enum vals =>
+    if vals.isEmpty then "never"
+    else vals.toList.map jsonStr |> String.intercalate " | "
+  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
+  | .brand inner _ | .lazy inner =>
+    renderTsTypeAux inner
+  | .nullable inner => s!"({renderTsTypeAux inner}) | null"
+  | .optional inner | .exactOptional inner => s!"({renderTsTypeAux inner}) | undefined"
+  | .array elem =>
+    match elem with
+    | .named name _ _ => s!"{name}[]"
+    | .string | .email | .uuid | .isoDatetime _ | .isoDate | .isoTime
+    | .number | .int | .bigint | .boolean | .date | .null | .void | .unknown =>
+      s!"{renderTsTypeAux elem}[]"
+    | _ => s!"Array<{renderTsTypeAux elem}>"
+  | .record k v => s!"Record<{renderTsTypeAux k}, {renderTsTypeAux v}>"
+  | .tuple elems =>
+    let items := elems.toList.map renderTsTypeAux |> String.intercalate ", "
+    s!"[{items}]"
+  | .object fields _ =>
+    if fields.isEmpty then
+      "Record<string, never>"
+    else
+      let items := fields.toList.map fun (k, expr, isOpt) =>
+        let optMark := if isOpt then "?" else ""
+        s!"{formatKey k}{optMark}: {renderTsTypeAux expr}"
+      let body := items |> String.intercalate "; "
+      s!"\{ {body} }"
+  | .union members | .discriminatedUnion _ members =>
+    if members.isEmpty then "never"
+    else members.toList.map renderTsTypeAux |> String.intercalate " | "
+  | .named name _ _ => name
+  | .codec _ target _ _ => renderTsTypeAux target
+  | .raw _ => "unknown"
+
+/-- Render the decoded TypeScript type corresponding to a `ZodExpr`, using `<Name>` for `.named` nodes. -/
+public def renderTsType (e : ZodExpr) : String :=
+  renderTsTypeAux e
+
+private partial def collectDirectRefsAux (e : ZodExpr) (acc : Array String) : Array String :=
+  match e with
+  | .named name _ _ =>
+    if acc.contains name then acc else acc.push name
+  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .brand inner _ | .lazy inner =>
+    collectDirectRefsAux inner acc
+  | .record k v | .codec k v _ _ =>
+    acc |> collectDirectRefsAux k |> collectDirectRefsAux v
+  | .tuple elems | .union elems | .discriminatedUnion _ elems =>
+    elems.foldl (fun a el => collectDirectRefsAux el a) acc
+  | .object fields catchall =>
+    let acc1 := fields.foldl (fun a (_, el, _) => collectDirectRefsAux el a) acc
+    match catchall with
+    | none => acc1
+    | some ca => collectDirectRefsAux ca acc1
+  | _ => acc
+
+/-- Collect `.named` schema names referenced directly at the surface of `e` (without descending into named definitions). -/
+public def collectDirectRefs (e : ZodExpr) : Array String :=
+  collectDirectRefsAux e #[]
+
+/-- Return `true` if `renderRef e` emits an inline `z.*` expression (rather than a bare `<Name>Schema` reference). -/
+public def refUsesZod : ZodExpr → Bool
+  | .named _ _ _ => false
+  | _ => true
+
+private def isFieldOptional : ZodExpr → Bool → Bool
+  | _, true => true
+  | .optional _, _ => true
+  | .exactOptional _, _ => true
+  | _, _ => false
+
+/-- Return `true` if `e` is an object schema (possibly `.named`) whose fields are all optional. -/
+public def isAllOptionalObject : ZodExpr → Bool
+  | .named _ defn _ => isAllOptionalObject defn
+  | .object fields _ => fields.all fun (_, expr, isOpt) => isFieldOptional expr isOpt
+  | _ => false
+
 private partial def collectNamedAux (e : ZodExpr) (acc : Array NamedZodDef) : Array NamedZodDef :=
   match e with
   | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _

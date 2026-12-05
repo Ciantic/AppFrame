@@ -78,6 +78,14 @@ private structure HealthStatus where
   service : String
   deriving Payload
 
+/-! ## Domain errors -/
+
+@[http_error duplicateEmail 409 "A customer with this email already exists"]
+private inductive CustomerError where
+  | duplicateEmail (email : Primitives.EmailAddress)
+  | creditLimitExceeded (requested : Cents)
+  deriving Repr, BEq, HTTP.HttpError
+
 /-! ## Routes across two routers with different state types -/
 
 private structure CustomerServiceState where
@@ -85,23 +93,24 @@ private structure CustomerServiceState where
   deriving State.FromState
 
 @[http_route post "/api/customers"]
-private def createCustomer (input : CreateCustomerInput) (_state : CustomerServiceState) : CustomerDto :=
-  { id := { value := { value := "00000000-0000-4000-8000-000000000001" } }
-    name := input.name
-    email := input.email
-    status := .active
-    preferredContact := input.preferredContact
-    balance := input.creditLimit
-    version := { value := 1 }
-    createdAt := { value := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0 }
-    tags := #["new"] }
+private def createCustomer (input : CreateCustomerInput) (_state : CustomerServiceState) :
+    Except CustomerError CustomerDto :=
+  .ok { id := { value := { value := "00000000-0000-4000-8000-000000000001" } }
+        name := input.name
+        email := input.email
+        status := .active
+        preferredContact := input.preferredContact
+        balance := input.creditLimit
+        version := { value := 1 }
+        createdAt := { value := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0 }
+        tags := #["new"] }
 
 @[http_route get "/api/customers", http_query_param query]
 private def listCustomers (query : ListCustomersQuery) : Array CustomerDto :=
   let _ := query
   #[]
 
-@[http_route get "/health"]
+@[http_route get "/health", http_not_batchable]
 private def healthCheck : HealthStatus :=
   { ok := true, service := "example-zod-emit" }
 
@@ -114,6 +123,11 @@ private def systemRouter : HTTP.Router Unit :=
   HTTP.Router.empty
     |>.addRoute healthCheck.route
 
+private def findArgValue (flag : String) : List String → Option String
+  | [] => none
+  | [_] => none
+  | a :: b :: rest => if a == flag then some b else findArgValue flag (b :: rest)
+
 public def main (args : List String) : IO Unit := do
   let emitWireTypes := args.contains "--wire-types"
   let schemasRes := do
@@ -125,6 +139,11 @@ public def main (args : List String) : IO Unit := do
     IO.eprintln s!"Failed to extract Zod schemas: {err}"
     IO.Process.exit 1
   | .ok schemas =>
+    if let some outDir := findArgValue "--emit-sdk" args then
+      schemas.writeTsSdk outDir (opts := { zod := { emitWireTypes } })
+      IO.println s!"Wrote TypeScript SDK files to {outDir}"
+      return
+
     IO.println (schemas.emitZodTs (opts := { emitWireTypes }))
     if args.contains "--routes" then
       IO.println "// --- Extracted route schema references ---"

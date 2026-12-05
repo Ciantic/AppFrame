@@ -804,6 +804,71 @@ private def testTypedHttpErrors : IO Unit := do
   | .error err => throw <| IO.userError s!"FAIL [dup error code]: wrong error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [dup error code]: expected duplicateErrorCode error"
 
+private structure SdkOptQuery where
+  search : Option String := none
+  deriving AppFrame.Payload
+
+@[http_route get "/sdk/items", http_query_param query]
+private def sdkListItems (query : SdkOptQuery) : Array TestOrderDto :=
+  let _ := query
+  #[]
+
+@[http_route get "/sdk/health", http_not_batchable]
+private def sdkHealth : String :=
+  "ok"
+
+private def testTsSdkEmission : IO Unit := do
+  let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
+    AppFrame.HTTP.Middleware.guardAppError fun _ _ => pure (none : Option TestRateLimitError)
+  let guardedOrderRoute := (findOrderRoute.route : AppFrame.HTTP.Route Unit _) |>.withMiddleware rateLimitMw
+  let fakeBatchRoute : AppFrame.HTTP.Route Unit Unit := {
+    method := "POST"
+    path := "/api/batch"
+    middleware := AppFrame.HTTP.Middleware.id
+    handle := fun _ _ => pure (AppFrame.HTTP.Response.text "ok")
+    metadata := { operationId := some "batch", batchable := false, transactional := false }
+  }
+  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+    |>.addRoute guardedOrderRoute
+    |>.addRoute sdkListItems.route
+    |>.addRoute sdkHealth.route
+    |>.addRoute fakeBatchRoute
+
+  let files ←
+    match router.emitTsSdk with
+    | .ok f => pure f
+    | .error err => throw <| IO.userError s!"FAIL [emitTsSdk]: {err}"
+
+  let ops := files.operationsTs
+  -- Built-in batch route is excluded by default
+  assertTrue "excludes batch operationId" (!(ops.contains "export function batch("))
+  -- Imports only directly referenced schemas/types (EmailAddress is transitive inside TestOrderError)
+  assertTrue "imports TestOrderErrorSchema" (ops.contains "  TestOrderErrorSchema,")
+  assertTrue "imports type TestOrderError" (ops.contains "  type TestOrderError,")
+  assertTrue "does not import transitive EmailAddress" (!(ops.contains "EmailAddress"))
+  assertTrue "imports encodeQueryParams" (ops.contains "  encodeQueryParams,")
+  assertTrue "imports z for array/string output" (ops.contains "import { z } from \"zod\";")
+  -- Body route with errors
+  assertTrue "body route signature"
+    (ops.contains "export function findOrderRoute(\n  body: TestOrderRequest,\n  options?: OperationOptions,\n): HttpOperation<TestOrderDto, InvalidJsonError | ValidationFailedError | TestOrderError | TestRateLimitError, true, false>")
+  assertTrue "body route bodySchema" (ops.contains "    bodySchema: TestOrderRequestSchema,")
+  assertTrue "body route errors array"
+    (ops.contains "    errors: [InvalidJsonErrorSchema, ValidationFailedErrorSchema, TestOrderErrorSchema, TestRateLimitErrorSchema],")
+  -- Optional-only query route has optional query param and array response
+  assertTrue "optional query route signature"
+    (ops.contains "export function sdkListItems(\n  query?: SdkOptQuery,\n  options?: OperationOptions,\n): HttpOperation<TestOrderDto[], InvalidQueryError | ValidationFailedError, true, false>")
+  assertTrue "optional query encoding"
+    (ops.contains "    query: encodeQueryParams(query, SdkOptQuerySchema),")
+  assertTrue "array response schema"
+    (ops.contains "    responseSchema: z.array(TestOrderDtoSchema),")
+  -- Non-batchable route emits batchable: false, transactional: false
+  assertTrue "non-batchable route signature"
+    (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<string, never, false, false>")
+  assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
+  -- Index re-exports types and operations
+  assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")
+  assertTrue "index exports operations" (files.indexTs.contains "export * from \"./operations.ts\";")
+
 public def suite : TestSuite := {
   name := "AppFrame.HTTP"
   cases := [
@@ -817,7 +882,8 @@ public def suite : TestSuite := {
     { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
     { name := "routeSchemaDerivation", run := testRouteSchemaDerivation },
     { name := "routerZodExtraction", run := testRouterZodExtraction },
-    { name := "typedHttpErrors", run := testTypedHttpErrors }
+    { name := "typedHttpErrors", run := testTypedHttpErrors },
+    { name := "tsSdkEmission", run := testTsSdkEmission }
   ]
 }
 
