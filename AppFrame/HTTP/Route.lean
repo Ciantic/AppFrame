@@ -53,6 +53,62 @@ public def Middleware.guard {S : Type} (g : S → Request → IO (Option Respons
       return res
     next state req
 
+/-- Typeclass lifting a function whose parameters are resolved via `FromRequest S`
+and returning `IO Unit` into a pre-handler `Handler S → Handler S` transformer. -/
+public class ToBefore (S : Type) (F : Type) where
+  apply : F → Handler S → Handler S
+
+public instance (priority := low) {S : Type} : ToBefore S (IO Unit) where
+  apply act next state req := do
+    act
+    next state req
+
+public instance (priority := high) {S A Rest : Type}
+    [FromRequest S A] [ToBefore S Rest] :
+    ToBefore S (A → Rest) where
+  apply f next state req :=
+    FromRequest.withExtracted state req fun a =>
+      ToBefore.apply (f a) next state req
+
+/-- Lift a pre-handler side effect into a `Middleware S S`. -/
+public def Middleware.before {S : Type} (f : S → Request → IO Unit) : Middleware S S :=
+  Middleware.ofFn fun next state req => do
+    f state req
+    next state req
+
+/-- Lift a dependency-injected `IO Unit` function (e.g. `(reqId : RequestId) → (req : Request) → IO Unit`)
+into a `Middleware S S`. -/
+public def Middleware.beforeFn {S F : Type} [ToBefore S F] (f : F) : Middleware S S :=
+  Middleware.ofFn (ToBefore.apply f)
+
+/-- Lift a pure `S → Request → α` extractor into a state-enriching `Middleware S (WithCtx α S)`. -/
+public def Middleware.provide {S α : Type} (f : S → Request → α) :
+    Middleware S (AppFrame.State.WithCtx α S) :=
+  Middleware.ofFn fun next state req =>
+    next { ctx := f state req, inner := state } req
+
+/-- Lift a pure `Request → α` extractor into a state-enriching `Middleware S (WithCtx α S)`. -/
+public def Middleware.provideRequest {S α : Type} (f : Request → α) :
+    Middleware S (AppFrame.State.WithCtx α S) :=
+  Middleware.provide fun _ req => f req
+
+/-- Lift an `IO`-based `S → Request → IO α` extractor into a state-enriching
+`Middleware S (WithCtx α S)`. -/
+public def Middleware.provideIO {S α : Type} (f : S → Request → IO α) :
+    Middleware S (AppFrame.State.WithCtx α S) :=
+  Middleware.ofFn fun next state req => do
+    let ctx ← f state req
+    next { ctx, inner := state } req
+
+/-- Lift a fallible `S → Request → IO (Except Response α)` extractor into a state-enriching
+`Middleware S (WithCtx α S)` that short-circuits with the `Response` on `.error`. -/
+public def Middleware.provideExcept {S α : Type} (f : S → Request → IO (Except Response α)) :
+    Middleware S (AppFrame.State.WithCtx α S) :=
+  Middleware.ofFn fun next state req => do
+    match ← f state req with
+    | .ok ctx => next { ctx, inner := state } req
+    | .error res => pure res
+
 /-- Wrapper around a validated route input `I` stored in `State.WithCtx (Validated I) S`
 so `I` never shadows same-typed fields in `S` via `FromState`. -/
 public structure Validated (I : Type) where

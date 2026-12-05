@@ -24,6 +24,11 @@ public def Router.addRoutes {S : Type} (router : Router S) (routes : Array (Rout
 public def Router.use {S : Type} (router : Router S) (mw : Middleware S S) : Router S :=
   { router with routes := router.routes.map (·.withMiddleware mw) }
 
+/-- Apply an outer state-transforming `Middleware SOut SIn` to all currently registered routes on `router`. -/
+public def Router.withMiddleware {SOut SIn : Type} (router : Router SIn)
+    (mw : Middleware SOut SIn) : Router SOut :=
+  { routes := router.routes.map (fun r => r.withMiddleware mw |>.seal) }
+
 /-- Mount a child `Router SIn` onto `router` wrapped with a state-transforming `Middleware SOut SIn`. -/
 public def Router.scope {SOut SIn : Type} (router : Router SOut)
     (mw : Middleware SOut SIn) (inner : Router SIn) : Router SOut :=

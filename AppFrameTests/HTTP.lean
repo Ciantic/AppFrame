@@ -445,6 +445,101 @@ private def testRouteSchemaDerivation : IO Unit := do
   assertEq "derived outputSchema" zodR.metadata.outputSchema
     (some (AppFrame.Zod.ZodSchema.schema ZodOutput))
 
+private def testMiddlewareHelpers : IO Unit := do
+  let seen ← IO.mkRef ("" : String)
+  let withRequestId : AppFrame.HTTP.Middleware HttpTestState (AppFrame.State.WithCtx RequestId HttpTestState) :=
+    AppFrame.HTTP.Middleware.provideRequest fun req =>
+      { val := req.header "x-request-id" |>.getD "gen-0" }
+  let withTraceTag {S : Type} [AppFrame.State.FromState S RequestId] :
+      AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx TraceTag S) :=
+    AppFrame.HTTP.Middleware.provide fun state _ =>
+      let rid : RequestId := AppFrame.State.FromState.fromState state
+      { val := s!"trace-{rid.val}" }
+  let recordBefore {S : Type} [AppFrame.State.FromState S RequestId] :
+      AppFrame.HTTP.Middleware S S :=
+    AppFrame.HTTP.Middleware.before fun state req => do
+      let rid : RequestId := AppFrame.State.FromState.fromState state
+      seen.set s!"{req.method}:{rid.val}"
+
+  let route := testCtxRoute.route
+    |>.withMiddleware recordBefore
+    |>.withMiddleware withTraceTag
+    |>.withMiddleware withRequestId
+    |>.toEndpoint
+  let res ← route.handler appState { method := "GET", path := "/http-test-ctx", headers := #[("x-request-id", "r-99")] }
+  assertEq "middleware helpers status" res.status 200
+  assertEq "middleware helpers body" res.body "http-unit:r-99:trace-r-99"
+  assertEq "middleware before side effect" (← seen.get) "GET:r-99"
+
+  -- provideIO and provideExcept
+  let withReqIdIO : AppFrame.HTTP.Middleware HttpTestState (AppFrame.State.WithCtx RequestId HttpTestState) :=
+    AppFrame.HTTP.Middleware.provideIO fun _ req =>
+      pure { val := req.header "x-request-id" |>.getD "io-0" }
+  let withTraceExcept {S : Type} :
+      AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx TraceTag S) :=
+    AppFrame.HTTP.Middleware.provideExcept fun _ req => do
+      match req.header "x-trace" with
+      | some t => pure (.ok { val := t })
+      | none => pure (.error (AppFrame.HTTP.Response.text "missing x-trace" (status := 400)))
+  let exceptRoute := testCtxRoute.route
+    |>.withMiddleware withTraceExcept
+    |>.withMiddleware withReqIdIO
+    |>.toEndpoint
+  let errRes ← exceptRoute.handler appState { method := "GET", path := "/http-test-ctx" }
+  assertEq "provideExcept error status" errRes.status 400
+  assertEq "provideExcept error body" errRes.body "missing x-trace"
+  let okRes ← exceptRoute.handler appState {
+    method := "GET"
+    path := "/http-test-ctx"
+    headers := #[("x-request-id", "r-7"), ("x-trace", "t-7")]
+  }
+  assertEq "provideExcept ok status" okRes.status 200
+  assertEq "provideExcept ok body" okRes.body "http-unit:r-7:t-7"
+
+  -- Dependency-injected Middleware.beforeFn on Route
+  let logDi (rid : RequestId) (tag : TraceTag) (req : AppFrame.HTTP.Request) : IO Unit :=
+    seen.set s!"di:{req.method}:{rid.val}:{tag.val}"
+  let diRoute := testCtxRoute.route
+    |>.withMiddleware (AppFrame.HTTP.Middleware.beforeFn logDi)
+    |>.withMiddleware (AppFrame.HTTP.Middleware.provide fun state _ =>
+      let rid : RequestId := AppFrame.State.FromState.fromState state
+      ({ val := s!"di-{rid.val}" } : TraceTag))
+    |>.withMiddleware (AppFrame.HTTP.Middleware.provideRequest fun req =>
+      ({ val := req.header "x-request-id" |>.getD "di-0" } : RequestId))
+    |>.toEndpoint
+  let diRes ← diRoute.handler appState {
+    method := "GET"
+    path := "/http-test-ctx"
+    headers := #[("x-request-id", "d-2")]
+  }
+  assertEq "Route Middleware.beforeFn status" diRes.status 200
+  assertEq "Route Middleware.beforeFn body" diRes.body "http-unit:d-2:di-d-2"
+  assertEq "Route Middleware.beforeFn side effect" (← seen.get) "di:GET:d-2:di-d-2"
+
+  -- Router.withMiddleware with Middleware.provideRequest / provide / beforeFn
+  let router : AppFrame.HTTP.Router HttpTestState := AppFrame.HTTP.Router.empty
+    |>.addRoute testCtxRoute.route
+    |>.addRoute testStaticText.route
+    |>.withMiddleware (AppFrame.HTTP.Middleware.beforeFn logDi)
+    |>.withMiddleware (AppFrame.HTTP.Middleware.provide fun state _ =>
+      let rid : RequestId := AppFrame.State.FromState.fromState state
+      ({ val := s!"router-{rid.val}" } : TraceTag))
+    |>.withMiddleware (AppFrame.HTTP.Middleware.provideRequest fun req =>
+      ({ val := req.header "x-request-id" |>.getD "r-0" } : RequestId))
+  let endpoints := router.toEndpoints
+  let some ep0 := endpoints[0]?
+    | throw <| IO.userError "FAIL [middlewareHelpers]: expected router endpoint 0"
+  let some ep1 := endpoints[1]?
+    | throw <| IO.userError "FAIL [middlewareHelpers]: expected router endpoint 1"
+  let rRes0 ← ep0.handler appState { method := "GET", path := "/http-test-ctx", headers := #[("x-request-id", "d-3")] }
+  assertEq "Router.withMiddleware ctx status" rRes0.status 200
+  assertEq "Router.withMiddleware ctx body" rRes0.body "http-unit:d-3:router-d-3"
+  assertEq "Router.withMiddleware beforeFn side effect" (← seen.get) "di:GET:d-3:router-d-3"
+  let rRes1 ← ep1.handler appState { method := "GET", path := "/http-test-static" }
+  assertEq "Router.withMiddleware static status" rRes1.status 200
+  assertEq "Router.withMiddleware static body" rRes1.body "static-ok"
+  assertEq "Router.withMiddleware static side effect" (← seen.get) "di:GET:r-0:router-r-0"
+
 public def suite : TestSuite := {
   name := "AppFrame.HTTP"
   cases := [
@@ -454,6 +549,7 @@ public def suite : TestSuite := {
     { name := "queryParamsAndAttributes", run := testQueryParamsAndAttributes },
     { name := "routeBuilders", run := testRouteBuilders },
     { name := "typedMiddlewareStack", run := testTypedMiddlewareStack },
+    { name := "middlewareHelpers", run := testMiddlewareHelpers },
     { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
     { name := "routeSchemaDerivation", run := testRouteSchemaDerivation }
   ]

@@ -13,32 +13,17 @@ private structure UserAgent where
 private structure RequestId where
   value : String
 
-/-- Middleware that extracts `UserAgent` from the `user-agent` header and
-attaches it to state via `State.WithCtx`. -/
-private def withUserAgent {S : Type} :
-    HTTP.Middleware S (State.WithCtx UserAgent S) :=
-  HTTP.Middleware.ofFn fun next state req =>
-    let ua : UserAgent := { value := req.header "user-agent" |>.getD "unknown" }
-    next { ctx := ua, inner := state } req
+/-- Extract `UserAgent` from the `user-agent` header. -/
+private def getUserAgent (req : HTTP.Request) : UserAgent :=
+  { value := req.header "user-agent" |>.getD "unknown" }
 
-/-- Middleware that extracts `RequestId` from the `x-request-id` header and
-attaches it to state via `State.WithCtx`. -/
-private def withRequestId {S : Type} :
-    HTTP.Middleware S (State.WithCtx RequestId S) :=
-  HTTP.Middleware.ofFn fun next state req =>
-    let reqId : RequestId := { value := req.header "x-request-id" |>.getD "missing" }
-    next { ctx := reqId, inner := state } req
+/-- Extract `RequestId` from the `x-request-id` header. -/
+private def getRequestId (req : HTTP.Request) : RequestId :=
+  { value := req.header "x-request-id" |>.getD "missing" }
 
-/-- Middleware that reads both `RequestId` and `UserAgent` from `S` via `FromState`. -/
-private def logContext {S : Type}
-    [State.FromState S RequestId]
-    [State.FromState S UserAgent] :
-    HTTP.Middleware S S :=
-  HTTP.Middleware.ofFn fun next state req => do
-    let reqId : RequestId := State.FromState.fromState state
-    let ua : UserAgent := State.FromState.fromState state
-    IO.println s!"[{reqId.value}] {req.method} {req.path} ({ua.value})"
-    next state req
+/-- Log `RequestId`, HTTP method/path, and `UserAgent` before the handler runs. -/
+private def logContext (reqId : RequestId) (ua : UserAgent) (req : HTTP.Request) : IO Unit :=
+  IO.println s!"[{reqId.value}] {req.method} {req.path} ({ua.value})"
 
 /-- Handler that receives the middleware-extracted `UserAgent` directly. -/
 @[http_route text get "/user-agent"]
@@ -63,13 +48,13 @@ public def main : IO Unit := do
   IO.println s!"  curl -H 'X-Request-Id: abc-123' http://{addr}/context"
 
   let router := HTTP.Router.empty
-    |>.addRoute (showUserAgent.route |>.withMiddleware withUserAgent)
-    |>.addRoute (showRequestId.route |>.withMiddleware withRequestId)
+    |>.addRoute (showUserAgent.route |>.withMiddleware (.provideRequest getUserAgent))
+    |>.addRoute (showRequestId.route |>.withMiddleware (.provideRequest getRequestId))
     |>.addRoute (
       showContext.route
-        |>.withMiddleware logContext
-        |>.withMiddleware withUserAgent
-        |>.withMiddleware withRequestId
+        |>.withMiddleware (.beforeFn logContext)
+        |>.withMiddleware (.provideRequest getUserAgent)
+        |>.withMiddleware (.provideRequest getRequestId)
     )
 
   let server := HTTP.Server.new
