@@ -68,6 +68,10 @@ lean_exe «example-transactional-batching» where
 lean_exe «example-user-service» where
   root := `ExampleUserService.Main
 
+@[default_target]
+lean_exe «example-zod-emit» where
+  root := `ExampleZodEmit.Main
+
 lean_lib AppFrameTests
 
 @[test_driver]

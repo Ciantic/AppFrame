@@ -16,7 +16,7 @@ public structure RouteMeta where
   querySchema : Option AppFrame.Zod.ZodExpr := none
   bodySchema : Option AppFrame.Zod.ZodExpr := none
   outputSchema : Option AppFrame.Zod.ZodExpr := none
-  deriving Repr, BEq
+  deriving Repr, BEq, Inhabited
 
 /-- A composable middleware adapting a `Handler SIn` into a `Handler SOut`,
 optionally updating route-level metadata (`RouteMeta`).

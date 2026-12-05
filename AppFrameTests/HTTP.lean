@@ -4,6 +4,7 @@ import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.Validation.Deriving
 import AppFrame.Zod.Deriving
+import AppFrame.Primitives.EmailAddress
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrameTests.Harness
@@ -445,6 +446,88 @@ private def testRouteSchemaDerivation : IO Unit := do
   assertEq "derived outputSchema" zodR.metadata.outputSchema
     (some (AppFrame.Zod.ZodSchema.schema ZodOutput))
 
+private structure CreateContactInput where
+  email : AppFrame.Primitives.EmailAddress
+  name : String
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+
+private structure ContactDto where
+  email : AppFrame.Primitives.EmailAddress
+  name : String
+  deriving Lean.ToJson, AppFrame.Zod.ZodSchema
+
+@[http_route post "/contacts"]
+private def createContactRoute (body : CreateContactInput) : ContactDto :=
+  { email := body.email, name := body.name }
+
+@[http_route get "/contacts"]
+private def listContactsRoute : Array ContactDto :=
+  #[]
+
+private def testRouterZodExtraction : IO Unit := do
+  -- Router with multiple routes sharing EmailAddress and a composite Array ContactDto output
+  let contactRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+    |>.addRoute createContactRoute.route
+    |>.addRoute listContactsRoute.route
+  let stateRouter : AppFrame.HTTP.Router HttpTestState := AppFrame.HTTP.Router.empty
+    |>.addRoute testZodSchemasRoute.route
+    |>.addRoute testStaticText.route
+
+  -- Single router extraction
+  let contactSchemas ←
+    match contactRouter.extractZodSchemas with
+    | .ok s => pure s
+    | .error err => throw <| IO.userError s!"FAIL [routerZod]: unexpected error: {err}"
+  assertEq "contactRouter schema names" contactSchemas.registry.names
+    #["EmailAddress", "CreateContactInput", "ContactDto"]
+  assertEq "contactRouter route count" contactSchemas.routes.size 2
+  assertEq "listContactsRoute output renderRef"
+    (contactSchemas.routes[1]!.metadata.outputSchema |>.map (·.renderRef))
+    (some "z.array(ContactDtoSchema)")
+
+  -- Heterogeneous multi-router composition (Router Unit + Router HttpTestState)
+  let combinedRes := do
+    let s ← AppFrame.HTTP.RouterSchemas.empty.addRouter contactRouter
+    s.addRouter stateRouter
+  let combined ←
+    match combinedRes with
+    | .ok s => pure s
+    | .error err => throw <| IO.userError s!"FAIL [multiRouterZod]: unexpected error: {err}"
+  assertEq "multi-router route count" combined.routes.size 4
+  assertEq "multi-router schema names" combined.registry.names
+    #["EmailAddress", "CreateContactInput", "ContactDto", "ZodQueryInput", "ZodBodyInput", "ZodOutput"]
+
+  let ts := combined.emitZodTs
+  assertTrue "emitted TS defines EmailAddressSchema" (ts.contains "export const EmailAddressSchema = z.email().brand<\"EmailAddress\">();")
+  assertTrue "emitted TS references EmailAddressSchema in CreateContactInputSchema"
+    (ts.contains "email: EmailAddressSchema,")
+  assertTrue "emitted TS defines ZodOutputSchema" (ts.contains "export const ZodOutputSchema = z.object({")
+
+  -- Duplicate operationId across routers is rejected
+  let dupRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "GET" "/dup"
+    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
+    |>.withOperationId "createContactRoute"
+  let dupRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute dupRoute
+  match AppFrame.HTTP.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
+  | .error (.duplicateOperationId opId m1 p1 m2 p2) =>
+    assertEq "dup opId" opId "createContactRoute"
+    assertEq "dup first" (m1, p1) ("POST", "/contacts")
+    assertEq "dup second" (m2, p2) ("GET", "/dup")
+  | .error err => throw <| IO.userError s!"FAIL [dup opId]: wrong error: {err}"
+  | .ok _ => throw <| IO.userError "FAIL [dup opId]: expected duplicateOperationId error"
+
+  -- Schema name conflict across routers is rejected
+  let conflictRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "POST" "/conflict"
+    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
+    |>.withOperationId "conflictOp"
+    |>.withBodySchema (AppFrame.Zod.ZodExpr.named "EmailAddress" .int)
+  let conflictRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute conflictRoute
+  match AppFrame.HTTP.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
+  | .error (.schemaConflict (.nameConflict name _ _)) =>
+    assertEq "router schema conflict name" name "EmailAddress"
+  | .error err => throw <| IO.userError s!"FAIL [router conflict]: wrong error: {err}"
+  | .ok _ => throw <| IO.userError "FAIL [router conflict]: expected schemaConflict error"
+
 private def testMiddlewareHelpers : IO Unit := do
   let seen ← IO.mkRef ("" : String)
   let withRequestId : AppFrame.HTTP.Middleware HttpTestState (AppFrame.State.WithCtx RequestId HttpTestState) :=
@@ -551,7 +634,8 @@ public def suite : TestSuite := {
     { name := "typedMiddlewareStack", run := testTypedMiddlewareStack },
     { name := "middlewareHelpers", run := testMiddlewareHelpers },
     { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
-    { name := "routeSchemaDerivation", run := testRouteSchemaDerivation }
+    { name := "routeSchemaDerivation", run := testRouteSchemaDerivation },
+    { name := "routerZodExtraction", run := testRouterZodExtraction }
   ]
 }
 

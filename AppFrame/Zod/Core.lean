@@ -55,6 +55,7 @@ public structure NamedZodDef where
   name : String
   definition : ZodExpr
   description : Option String := none
+  deriving Inhabited
 
 public partial def beqZodExpr (a b : ZodExpr) : Bool :=
   let beqArr (xs ys : Array ZodExpr) : Bool :=
@@ -267,6 +268,10 @@ public def renderTopLevel : ZodExpr → String
   | .named _ defn _ => renderAux true 0 defn
   | other => renderAux true 0 other
 
+/-- Render a `ZodExpr` as a reference expression, replacing `.named` nodes (including the root) with `<Name>Schema`. -/
+public def renderRef (e : ZodExpr) : String :=
+  renderAux true 0 e
+
 private partial def collectNamedAux (e : ZodExpr) (acc : Array NamedZodDef) : Array NamedZodDef :=
   match e with
   | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
@@ -329,6 +334,10 @@ public instance : ToString ZodExpr where
 
 public instance : Repr ZodExpr where
   reprPrec e prec := Repr.addAppParen (f!"ZodExpr({repr e.render})") prec
+
+public instance : Repr NamedZodDef where
+  reprPrec d prec :=
+    Repr.addAppParen (f!"NamedZodDef(name := {repr d.name}, definition := {repr d.definition}, description := {repr d.description})") prec
 
 /-- Typeclass associating a Lean type with its Zod v4 schema AST. -/
 public class ZodSchema (α : Type) where

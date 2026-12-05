@@ -6,8 +6,8 @@
 
 A `ZodSchema` instance returns a `ZodExpr` ([AppFrame/Zod/Core.lean](../AppFrame/Zod/Core.lean)) rather than an opaque `String`. Keeping the schema structured lets the same definition serve two purposes:
 
-- **Immediate string inspection** via `AppFrame.Zod.toZodString α` (a self-contained inline Zod expression) or `AppFrame.Zod.toZodRefString α` (a top-level definition that references nested `<Name>Schema` symbols).
-- **Future SDK emission** via `ZodExpr.collectNamed` (which gathers named schemas in dependency order), `ZodExpr.usesBrand` (which detects whether the TypeScript file needs a `Brand` helper import), and `ZodExpr.usesCodec`.
+- **Immediate string inspection** via `AppFrame.Zod.toZodString α` (a self-contained inline Zod expression), `AppFrame.Zod.toZodRefString α` (a top-level definition referencing nested `<Name>Schema` symbols), or `ZodExpr.renderRef` (a reference expression such as `UserSchema` or `z.array(UserSchema)`).
+- **Schema registry and TypeScript emission** via `SchemaRegistry` ([AppFrame/Zod/Registry.lean](../AppFrame/Zod/Registry.lean)), `emitModule` / `SchemaRegistry.emitTs` ([AppFrame/Zod/Emit.lean](../AppFrame/Zod/Emit.lean)), and `Router` extraction ([AppFrame/HTTP/Zod.lean](../AppFrame/HTTP/Zod.lean)).
 
 When you need a Zod feature that has no dedicated constructor yet (such as `.transform(...)` or `.refine(...)`), `ZodExpr.raw` provides an escape hatch.
 
@@ -76,8 +76,41 @@ Why `z.codec(...)` instead of `.transform(...)`?
 
 Nullary `inductive` types derive `z.enum([...])`, and non-recursive structural inductives (tagged unions with named fields) derive `z.discriminatedUnion("kind", [...])` matching `AppFrame.Deriving.ToJsonTagged`/`FromJsonTagged` (`{ kind: "<branchName>", ... }`). Both work directly via `deriving AppFrame.Payload` (or `AppFrame.DbColumn`) or `deriving AppFrame.Zod.ZodSchema` at `low` priority; for recursive unions or payloads without `ZodSchema`, `AppFrame.Payload` skips `ZodSchema` so you can provide a custom instance.
 
+## Registry and Route-Driven TypeScript Emission
+
+When building a TypeScript SDK, you want every shared primitive (such as `EmailAddress` or `UserId`) and every model/input type to be emitted **once**, in dependency order, with all enclosing schemas referencing `<Name>Schema`.
+
+Because `RouteMeta` stores `ZodExpr` ASTs rather than pre-rendered strings, every named primitive and model inside a route's query, body, and output schemas is preserved automatically. `SchemaRegistry` ([AppFrame/Zod/Registry.lean](../AppFrame/Zod/Registry.lean)) walks those ASTs in post-order, deduplicates identical definitions, and fails with `SchemaRegistryError.nameConflict` if two different types collide on the same short name.
+
+### Single Router
+
+```lean
+match appRouter.emitZodTs with
+| .ok ts => IO.println ts
+| .error err => IO.eprintln s!"Schema generation failed: {err}"
+```
+
+### Multiple Routers (Across Services)
+
+`RouterSchemas` ([AppFrame/HTTP/Zod.lean](../AppFrame/HTTP/Zod.lean)) is state-erased, so you can accumulate routes from multiple service routers—even when they have different state types `S`—while checking for both schema name conflicts and duplicate `operationId`s:
+
+```lean
+let combined ←
+  match AppFrame.HTTP.RouterSchemas.empty.addRouter userRouter
+      >>= (·.addRouter invoicingRouter) with
+  | .ok s => pure s
+  | .error err => throw <| IO.userError (toString err)
+
+let ts := combined.emitZodTs (opts := { emitWireTypes := true })
+```
+
+Each registered `NamedZodDef` emits an optional JSDoc comment (from its `description`), `export const <Name>Schema = ...;`, `export type <Name> = z.infer<typeof <Name>Schema>;`, and—when `emitWireTypes := true` and the schema uses `z.codec`—`export type <Name>Wire = z.input<typeof <Name>Schema>;`. You can also register standalone types directly via `SchemaRegistry.registerType` or `RouterSchemas.registerType`.
+
+See [ExampleZodEmit/Main.lean](../ExampleZodEmit/Main.lean) for a runnable example (`lake exe example-zod-emit --routes --wire-types`).
+
 ## Practical Caveats
 
 - **Cross-field rules are not translated automatically**: `ZodSchema` mirrors field types and primitive constraints. Model-level `Validatable` rules (such as date-range comparisons) still run on the server unless you attach a custom `ZodExpr.raw` schema.
-- **No `Present α` or route SDK emitter yet**: `AppFrame.Zod` provides the schema AST, deriving, and string rendering foundation; generating TypeScript files from `@[http_route]` endpoints is a separate iteration.
+- **Short-name collisions fail loudly**: Derived `ZodSchema` instances use the unqualified type name (e.g. `CreateInput`). If two services expose different types with the same short name, `SchemaRegistry` returns `.nameConflict`; give them distinct names (e.g. `CreateUserInput`) or a custom `ZodSchema` instance.
+- **TS SDK client generation is next**: `AppFrame.Zod` and `AppFrame.HTTP.Zod` now extract both the deduplicated `SchemaRegistry` and per-route `RouteSchemaSpec`s; generating typed HTTP client functions on top of them is the next step.
 - **FFI in `AppFrame.FFI.RegEx`**: `AppFrame.Validation.pattern` calls into `appframe_ffi` (`corvus-regex-ecma262`), so compiled binaries link it automatically, while interactive `#eval` in the Lean IDE cannot execute `@[extern]` regex calls without the shared library loaded.
