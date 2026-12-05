@@ -72,6 +72,10 @@ lean_exe «example-user-service» where
 lean_exe «example-zod-emit» where
   root := `ExampleZodEmit.Main
 
+@[default_target]
+lean_exe «example-http-error-handling» where
+  root := `ExampleHttpErrorHandling.Main
+
 lean_lib AppFrameTests
 
 @[test_driver]

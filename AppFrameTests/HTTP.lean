@@ -110,7 +110,7 @@ private def testJsonInputAndValidation : IO Unit := do
   match Lean.Json.parse jsonSyntaxErrRes.body with
   | .error err => throw <| IO.userError s!"FAIL [http json syntax 400]: invalid JSON '{jsonSyntaxErrRes.body}': {err}"
   | .ok j =>
-    expectField "http json syntax 400" j "error" (Lean.Json.str "invalid_json")
+    expectField "http json syntax 400" j "error" (Lean.Json.str "invalidJson")
     match j.getObjValAs? String "message" with
     | .ok _ => pure ()
     | .error err => throw <| IO.userError s!"FAIL [http json syntax 400]: missing message: {err}"
@@ -124,7 +124,7 @@ private def testJsonInputAndValidation : IO Unit := do
   match Lean.Json.parse jsonShapeErrRes.body with
   | .error err => throw <| IO.userError s!"FAIL [http json shape 400]: invalid JSON '{jsonShapeErrRes.body}': {err}"
   | .ok j =>
-    expectField "http json shape 400" j "error" (Lean.Json.str "invalid_json")
+    expectField "http json shape 400" j "error" (Lean.Json.str "invalidJson")
 
   let jsonValErrRes ← jsonInputRoute.handler appState {
     method := "POST"
@@ -135,7 +135,7 @@ private def testJsonInputAndValidation : IO Unit := do
   match Lean.Json.parse jsonValErrRes.body with
   | .error err => throw <| IO.userError s!"FAIL [http json validation 422]: invalid JSON '{jsonValErrRes.body}': {err}"
   | .ok j =>
-    expectField "http json validation 422" j "error" (Lean.Json.str "validation_failed")
+    expectField "http json validation 422" j "error" (Lean.Json.str "validationFailed")
     match j.getObjValAs? (Array AppFrame.Validation.ValidationError) "details" with
     | .error err => throw <| IO.userError s!"FAIL [http json validation 422]: invalid details: {err}"
     | .ok details =>
@@ -235,7 +235,7 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "http query missing 400" queryMissingRes.status 400
   match Lean.Json.parse queryMissingRes.body with
   | .error err => throw <| IO.userError s!"FAIL [http query missing 400]: invalid JSON '{queryMissingRes.body}': {err}"
-  | .ok j => expectField "http query missing 400" j "error" (Lean.Json.str "invalid_query")
+  | .ok j => expectField "http query missing 400" j "error" (Lean.Json.str "invalidQuery")
 
   let queryValErrRes ← queryRoute.handler appState {
     method := "GET"
@@ -245,7 +245,7 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "http query validation 422" queryValErrRes.status 422
   match Lean.Json.parse queryValErrRes.body with
   | .error err => throw <| IO.userError s!"FAIL [http query validation 422]: invalid JSON '{queryValErrRes.body}': {err}"
-  | .ok j => expectField "http query validation 422" j "error" (Lean.Json.str "validation_failed")
+  | .ok j => expectField "http query validation 422" j "error" (Lean.Json.str "validationFailed")
 
   let queryRevRoute : AppFrame.HTTP.Endpoint HttpTestState := testQueryReversed.route |>.toEndpoint
   let queryRevRes ← queryRevRoute.handler appState {
@@ -479,7 +479,7 @@ private def testRouterZodExtraction : IO Unit := do
     | .ok s => pure s
     | .error err => throw <| IO.userError s!"FAIL [routerZod]: unexpected error: {err}"
   assertEq "contactRouter schema names" contactSchemas.registry.names
-    #["EmailAddress", "CreateContactInput", "ContactDto"]
+    #["EmailAddress", "CreateContactInput", "ContactDto", "InvalidJsonError", "ValidationError", "ValidationFailedError"]
   assertEq "contactRouter route count" contactSchemas.routes.size 2
   assertEq "listContactsRoute output renderRef"
     (contactSchemas.routes[1]!.metadata.outputSchema |>.map (·.renderRef))
@@ -495,7 +495,7 @@ private def testRouterZodExtraction : IO Unit := do
     | .error err => throw <| IO.userError s!"FAIL [multiRouterZod]: unexpected error: {err}"
   assertEq "multi-router route count" combined.routes.size 4
   assertEq "multi-router schema names" combined.registry.names
-    #["EmailAddress", "CreateContactInput", "ContactDto", "ZodQueryInput", "ZodBodyInput", "ZodOutput"]
+    #["EmailAddress", "CreateContactInput", "ContactDto", "InvalidJsonError", "ValidationError", "ValidationFailedError", "ZodQueryInput", "ZodBodyInput", "ZodOutput", "InvalidQueryError"]
 
   let ts := combined.emitZodTs
   assertTrue "emitted TS defines EmailAddressSchema" (ts.contains "export const EmailAddressSchema = z.email().brand<\"EmailAddress\">();")
@@ -623,6 +623,187 @@ private def testMiddlewareHelpers : IO Unit := do
   assertEq "Router.withMiddleware static body" rRes1.body "static-ok"
   assertEq "Router.withMiddleware static side effect" (← seen.get) "di:GET:r-0:router-r-0"
 
+@[http_error notFound 404,
+  http_error alreadyExists 409 "An order with this ID already exists",
+  http_error unavailable 503]
+private inductive TestOrderError where
+  | invalidOrder
+  | notFound (orderId : String) (hint : Option String := none)
+  | alreadyExists (orderId : String) (contact : AppFrame.Primitives.EmailAddress)
+  | unavailable
+  deriving Repr, BEq, AppFrame.HTTP.HttpError
+
+@[http_error rateLimited 429]
+private inductive TestRateLimitError where
+  | rateLimited (retryAfterSeconds : Nat)
+  deriving Repr, BEq, AppFrame.HTTP.HttpError
+
+@[http_error notFound 404]
+private inductive TestCollidingError where
+  | notFound
+  deriving Repr, BEq, AppFrame.HTTP.HttpError
+
+private inductive TestOverrideError where
+  | custom (detail : String)
+  deriving Repr, BEq, AppFrame.HTTP.HttpError
+
+private instance : AppFrame.HTTP.HttpError TestOverrideError where
+  toResponse
+    | .custom detail =>
+      AppFrame.HTTP.HttpError.jsonResponse
+        (status := 418)
+        (code := "custom")
+        (message := some s!"override:{detail}")
+  errorSpecs := #[{
+    schema := .named "TestOverrideError" <| .object #[
+      ("error", .literal "custom", false),
+      ("message", .string, false)
+    ] none
+    variants := #[{ code := "custom", status := 418 }]
+  }]
+
+private structure TestOrderRequest where
+  orderId : String
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+
+private structure TestOrderDto where
+  orderId : String
+  deriving Lean.ToJson, AppFrame.Zod.ZodSchema
+
+@[http_route post "/orders/find"]
+private def findOrderRoute (req : TestOrderRequest) : IO (Except TestOrderError TestOrderDto) := do
+  match req.orderId with
+  | "bad" => return .error .invalidOrder
+  | "missing" => return .error (.notFound "missing")
+  | "missing-hint" => return .error (.notFound "missing-hint" (some "check archive"))
+  | "dup" => return .error (.alreadyExists "dup" { value := "ops@example.com" })
+  | "down" => return .error .unavailable
+  | id => return .ok { orderId := id }
+
+@[http_route post "/orders/sum"]
+private def sumErrorRoute (req : TestOrderRequest) :
+    Except (TestOrderError ⊕ TestRateLimitError) TestOrderDto :=
+  if req.orderId == "slow" then
+    .error (.inr (.rateLimited 30))
+  else if req.orderId == "missing" then
+    .error (.inl (.notFound "missing"))
+  else
+    .ok { orderId := req.orderId }
+
+@[http_route get "/orders/override"]
+private def overrideErrorRoute : Except TestOverrideError TestOrderDto :=
+  .error (.custom "teapot")
+
+private def testTypedHttpErrors : IO Unit := do
+  -- Derived HttpError: default 400, custom 404 with Option none/some, 409 static message + payload, 503 nullary, 200 ok
+  let route : AppFrame.HTTP.Route Unit _ := findOrderRoute.route
+  let ep := route.toEndpoint
+
+  let okRes ← ep.handler () { method := "POST", path := "/orders/find", body := "{\"orderId\":\"ord-1\"}" }
+  assertEq "typed error ok status" okRes.status 200
+  assertEq "typed error ok body" okRes.body "{\"orderId\":\"ord-1\"}"
+
+  let default400 ← ep.handler () { method := "POST", path := "/orders/find", body := "{\"orderId\":\"bad\"}" }
+  assertEq "typed error default 400 status" default400.status 400
+  assertEq "typed error default 400 body" default400.body "{\"error\":\"invalidOrder\"}"
+
+  let notFoundNone ← ep.handler () { method := "POST", path := "/orders/find", body := "{\"orderId\":\"missing\"}" }
+  assertEq "typed error 404 status" notFoundNone.status 404
+  match Lean.Json.parse notFoundNone.body with
+  | .error err => throw <| IO.userError s!"FAIL [404 none]: {err}"
+  | .ok j =>
+    expectField "404 none error" j "error" (Lean.Json.str "notFound")
+    expectField "404 none orderId" j "orderId" (Lean.Json.str "missing")
+    assertTrue "404 none omits hint" (!(j.getObjVal? "hint" |>.isOk))
+
+  let notFoundHint ← ep.handler () { method := "POST", path := "/orders/find", body := "{\"orderId\":\"missing-hint\"}" }
+  assertEq "typed error 404 hint status" notFoundHint.status 404
+  match Lean.Json.parse notFoundHint.body with
+  | .error err => throw <| IO.userError s!"FAIL [404 hint]: {err}"
+  | .ok j =>
+    expectField "404 hint error" j "error" (Lean.Json.str "notFound")
+    expectField "404 hint value" j "hint" (Lean.Json.str "check archive")
+
+  let conflictRes ← ep.handler () { method := "POST", path := "/orders/find", body := "{\"orderId\":\"dup\"}" }
+  assertEq "typed error 409 status" conflictRes.status 409
+  match Lean.Json.parse conflictRes.body with
+  | .error err => throw <| IO.userError s!"FAIL [409]: {err}"
+  | .ok j =>
+    expectField "409 error" j "error" (Lean.Json.str "alreadyExists")
+    expectField "409 orderId" j "orderId" (Lean.Json.str "dup")
+    expectField "409 contact" j "contact" (Lean.Json.str "ops@example.com")
+    expectField "409 message" j "message" (Lean.Json.str "An order with this ID already exists")
+
+  let unavailRes ← ep.handler () { method := "POST", path := "/orders/find", body := "{\"orderId\":\"down\"}" }
+  assertEq "typed error 503 status" unavailRes.status 503
+  assertEq "typed error 503 body" unavailRes.body "{\"error\":\"unavailable\"}"
+
+  -- Manual HttpError instance overrides low-priority derived instance
+  let overrideEp := overrideErrorRoute.route (S := Unit) |>.toEndpoint
+  let overrideRes ← overrideEp.handler () { method := "GET", path := "/orders/override" }
+  assertEq "override error status" overrideRes.status 418
+  match Lean.Json.parse overrideRes.body with
+  | .error err => throw <| IO.userError s!"FAIL [override]: {err}"
+  | .ok j =>
+    expectField "override error code" j "error" (Lean.Json.str "custom")
+    expectField "override message" j "message" (Lean.Json.str "override:teapot")
+
+  -- Sum composition HttpError (E1 ⊕ E2)
+  let sumRoute : AppFrame.HTTP.Route Unit _ := sumErrorRoute.route
+  let sumEp := sumRoute.toEndpoint
+  let sum429 ← sumEp.handler () { method := "POST", path := "/orders/sum", body := "{\"orderId\":\"slow\"}" }
+  assertEq "sum error 429 status" sum429.status 429
+  match Lean.Json.parse sum429.body with
+  | .error err => throw <| IO.userError s!"FAIL [sum 429]: {err}"
+  | .ok j =>
+    expectField "sum 429 code" j "error" (Lean.Json.str "rateLimited")
+    expectField "sum 429 retryAfterSeconds" j "retryAfterSeconds" (Lean.Json.num 30)
+
+  -- Middleware.guardAppError accumulates error specs into RouteMeta.errors
+  let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
+    AppFrame.HTTP.Middleware.guardAppError fun _ req => do
+      if req.header "x-limit" == some "1" then
+        return some (TestRateLimitError.rateLimited 15)
+      return none
+  let guardedRoute := route |>.withMiddleware rateLimitMw
+  let guarded429 ← guardedRoute.toHandler () {
+    method := "POST"
+    path := "/orders/find"
+    headers := #[("x-limit", "1")]
+    body := "{bad"
+  }
+  assertEq "guardAppError status" guarded429.status 429
+  let errCodes := guardedRoute.metadata.errors.flatMap (fun s => s.variants.map (·.code))
+  assertEq "RouteMeta accumulated error codes" errCodes
+    #["invalidJson", "validationFailed", "invalidOrder", "notFound", "alreadyExists", "unavailable", "rateLimited"]
+
+  -- RouterSchemas collects error schemas + nested dependencies (EmailAddress, ValidationError)
+  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+    |>.addRoute guardedRoute
+  let extracted ←
+    match router.extractZodSchemas with
+    | .ok s => pure s
+    | .error err => throw <| IO.userError s!"FAIL [error schemas]: {err}"
+  assertEq "error schema registry names" extracted.registry.names
+    #["TestOrderRequest", "TestOrderDto", "InvalidJsonError", "ValidationError", "ValidationFailedError", "EmailAddress", "TestOrderError", "TestRateLimitError"]
+  let ts := extracted.emitZodTs
+  assertTrue "emitted TS has TestOrderErrorSchema"
+    (ts.contains "export const TestOrderErrorSchema = z.discriminatedUnion(\"error\", [")
+  assertTrue "emitted TS has EmailAddressSchema ref in TestOrderErrorSchema"
+    (ts.contains "contact: EmailAddressSchema,")
+  assertTrue "emitted TS has ValidationFailedErrorSchema"
+    (ts.contains "export const ValidationFailedErrorSchema = z.object({")
+
+  -- Duplicate error code on the same route is rejected by RouterSchemas
+  let collidingRoute := route |>.withErrors TestCollidingError
+  let collidingRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute collidingRoute
+  match collidingRouter.extractZodSchemas with
+  | .error (.duplicateErrorCode code method path) =>
+    assertEq "dup error code" code "notFound"
+    assertEq "dup error route" (method, path) ("POST", "/orders/find")
+  | .error err => throw <| IO.userError s!"FAIL [dup error code]: wrong error: {err}"
+  | .ok _ => throw <| IO.userError "FAIL [dup error code]: expected duplicateErrorCode error"
+
 public def suite : TestSuite := {
   name := "AppFrame.HTTP"
   cases := [
@@ -635,7 +816,8 @@ public def suite : TestSuite := {
     { name := "middlewareHelpers", run := testMiddlewareHelpers },
     { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
     { name := "routeSchemaDerivation", run := testRouteSchemaDerivation },
-    { name := "routerZodExtraction", run := testRouterZodExtraction }
+    { name := "routerZodExtraction", run := testRouterZodExtraction },
+    { name := "typedHttpErrors", run := testTypedHttpErrors }
   ]
 }
 

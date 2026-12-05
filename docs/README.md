@@ -27,13 +27,13 @@ Documentation uses canonical declaration names; application code typically opens
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `FFI.PgtestServer`.
 - [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Route`/`Router`/`Endpoint` lifecycle, and custom parsers.
+- [Typed HTTP Error Handling](error-handling.md) — `HttpError`, `@[http_error]`, `deriving HttpError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `TxNestable` savepoints, and permissions behavior.
 - [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
 - [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `--unit` / `--db` / filter flags, and how to add new unit and DB suites.
 
 ### Future Design Notes
 
-- [Typed Application Error Handling](future/error-handling.md) — typed `Except` results, reusable HTTP mappings, constructor attributes, and optional messages.
 - [SQL Querying, Filtering & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and tenant-scoped SQL builders.
 - [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 

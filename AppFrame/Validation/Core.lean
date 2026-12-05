@@ -1,6 +1,7 @@
 module
 
 public import Lean.Data.Json
+public import AppFrame.Zod.Core
 
 namespace AppFrame.Validation
 
@@ -9,6 +10,13 @@ public structure ValidationError where
   code : String
   message : String
   deriving Repr, BEq, DecidableEq, Inhabited, Lean.ToJson, Lean.FromJson
+
+public instance : AppFrame.Zod.ZodSchema ValidationError where
+  schema := .named "ValidationError" <| .object #[
+    ("field", AppFrame.Zod.ZodSchema.schema (Option String), false),
+    ("code", .string, false),
+    ("message", .string, false)
+  ] none
 
 public inductive Validate (α : Type) where
   | ok (value : α)

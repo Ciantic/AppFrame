@@ -6,6 +6,8 @@ public import AppFrame.State.Core
 public import AppFrame.HTTP.Core
 public import AppFrame.HTTP.Route
 public import AppFrame.HTTP.Helpers
+public import AppFrame.HTTP.Error
+public import AppFrame.HTTP.ErrorDeriving
 public import AppFrame.HTTP.Json
 public import AppFrame.UserService.Permissions.Core
 
@@ -38,15 +40,25 @@ public def devHeaderAuthenticator (lookup : String → IO (Option Principal))
         if trimmed.isEmpty then pure none else lookup trimmed
       | none => pure none }
 
+/-- Typed HTTP error returned when a request is unauthenticated (`401 Unauthorized`). -/
+@[http_error unauthorized 401]
+public inductive UnauthorizedError where
+  | unauthorized (message : String)
+  deriving Repr, BEq, AppFrame.HTTP.HttpError
+
+/-- Typed HTTP error returned when a caller lacks required permissions (`403 Forbidden`). -/
+@[http_error forbidden 403]
+public inductive ForbiddenError where
+  | forbidden (message : String)
+  deriving Repr, BEq, AppFrame.HTTP.HttpError
+
 /-- Construct a `401 Unauthorized` JSON error response. -/
 public def unauthorizedResponse (message : String := "Authentication required") : AppFrame.HTTP.Response :=
-  AppFrame.HTTP.JsonErrorResponse.mk "unauthorized" message
-    |> AppFrame.HTTP.Response.json (status := 401)
+  UnauthorizedError.unauthorized message |> AppFrame.HTTP.HttpError.toResponse
 
 /-- Construct a `403 Forbidden` JSON error response. -/
 public def forbiddenResponse (message : String := "Insufficient permissions") : AppFrame.HTTP.Response :=
-  AppFrame.HTTP.JsonErrorResponse.mk "forbidden" message
-    |> AppFrame.HTTP.Response.json (status := 403)
+  ForbiddenError.forbidden message |> AppFrame.HTTP.HttpError.toResponse
 
 /-- Wrapper for optionally authenticated callers, attached to state via `authenticateOptional`. -/
 public structure OptionalPrincipal where
@@ -74,7 +86,8 @@ public def authenticate {S : Type} [Authenticator S] :
     match ← Authenticator.authenticate state req with
     | some principal => next { ctx := principal, inner := state } req
     | none => return unauthorizedResponse)
-    |>.withMeta fun m => { m with requireAuth := true }
+    |>.withMeta (fun m => { m with requireAuth := true })
+    |>.withErrors UnauthorizedError
 
 /-- State-enriching `Middleware` for optionally authenticated routes; never short-circuits with `401`.
 Attaches `OptionalPrincipal` to state as `WithCtx OptionalPrincipal S`. -/
@@ -95,6 +108,7 @@ public def requirePerm {S : Type} [AppFrame.State.FromState S Principal]
     else
       return forbiddenResponse)
     |>.withMeta (addPermissions [perm])
+    |>.withErrors ForbiddenError
 
 /-- `Middleware` requiring all global permissions in `perms` (`403` if any are absent).
 Requires `Principal` in state `S` (provided by `authenticate`). -/
@@ -107,6 +121,7 @@ public def requirePerms {S : Type} [AppFrame.State.FromState S Principal]
     else
       return forbiddenResponse)
     |>.withMeta (addPermissions perms)
+    |>.withErrors ForbiddenError
 
 /-- Post-validation `Middleware` checking `perm` globally or in every owner tenant extracted by `extractTenants`.
 Reads `Principal` and `HTTP.Validated I` from state `S` without re-authenticating. -/
@@ -125,6 +140,7 @@ public def afterTenantPermWith {S I : Type}
     else
       return forbiddenResponse)
     |>.withMeta (addTenantPermissions [perm])
+    |>.withErrors ForbiddenError
 
 /-- Post-validation `Middleware` checking `perm` globally or in every owner tenant of `I`.
 Reads `Principal` and `HTTP.Validated I` from state `S` without re-authenticating. -/
@@ -149,6 +165,7 @@ public instance {S : Type} {perm : AppFrame.UserService.Permission} [AppFrame.St
       k { principal }
     else
       pure forbiddenResponse
+  errors := AppFrame.HTTP.HttpError.errorSpecs ForbiddenError
 
 /-- Extractor requiring all global permissions in `perms` on the `Principal` in state `S`. -/
 public structure RequireAll (perms : List AppFrame.UserService.Permission) where
@@ -163,6 +180,7 @@ public instance {S : Type} {perms : List AppFrame.UserService.Permission} [AppFr
       k { principal }
     else
       pure forbiddenResponse
+  errors := AppFrame.HTTP.HttpError.errorSpecs ForbiddenError
 
 /-- Extractor for a JSON request body `I` authorized against `perm` globally or in every owner tenant of `I`.
 Reads `Principal` from state `S` (provided by `authenticate`). -/
@@ -173,7 +191,7 @@ public structure TenantAuthorized (perm : AppFrame.UserService.Permission) (I : 
 
 public instance {S I : Type} {perm : AppFrame.UserService.Permission}
     [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
-    [Lean.FromJson I] [AppFrame.Validation.Validatable I] :
+    [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Zod.OptZodSchema I] :
     AppFrame.HTTP.FromRequestBody S (TenantAuthorized perm I) where
   withExtracted state req k := do
     let principal : Principal := AppFrame.State.FromState.fromState state
@@ -183,6 +201,12 @@ public instance {S I : Type} {perm : AppFrame.UserService.Permission}
         k { principal, value := val }
       else
         pure forbiddenResponse
+  bodySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  errors := AppFrame.HTTP.appendUniqueErrors
+    (AppFrame.HTTP.appendUniqueErrors
+      (AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError)
+      (AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.ValidationFailedError))
+    (AppFrame.HTTP.HttpError.errorSpecs ForbiddenError)
 
 /-- Extractor for a JSON request body `I` authorized against all `perms` globally or in every owner tenant of `I`.
 Reads `Principal` from state `S` (provided by `authenticate`). -/
@@ -193,7 +217,7 @@ public structure TenantAuthorizedAll (perms : List AppFrame.UserService.Permissi
 
 public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
     [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
-    [Lean.FromJson I] [AppFrame.Validation.Validatable I] :
+    [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Zod.OptZodSchema I] :
     AppFrame.HTTP.FromRequestBody S (TenantAuthorizedAll perms I) where
   withExtracted state req k := do
     let principal : Principal := AppFrame.State.FromState.fromState state
@@ -203,5 +227,11 @@ public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
         k { principal, value := val }
       else
         pure forbiddenResponse
+  bodySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  errors := AppFrame.HTTP.appendUniqueErrors
+    (AppFrame.HTTP.appendUniqueErrors
+      (AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError)
+      (AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.ValidationFailedError))
+    (AppFrame.HTTP.HttpError.errorSpecs ForbiddenError)
 
 end AppFrame.UserService.Permissions

@@ -48,7 +48,7 @@ def search (query : SearchQuery) : String :=
 
 - **`json` (default)** returns `Response.json` for `α` or `IO α` (`[Lean.ToJson α]`) and resolves parameters via `FromRequestBody` unless marked with `@[http_query_param <param>]`.
 - **`text`** returns `Response.text` for `String` or `IO String` and resolves parameters via `FromRequest` unless marked with `@[http_query_param <param>]` or `@[http_body_param <param>]`.
-- Invalid JSON returns `400` (`{"error": "invalid_json", ...}`), invalid query parameters return `400` (`{"error": "invalid_query", ...}`), and failed `Validatable` checks return `422` (`{"error": "validation_failed", "details": [...]}`).
+- Invalid JSON returns `400` (`{"error": "invalidJson", ...}`), invalid query parameters return `400` (`{"error": "invalidQuery", ...}`), and failed `Validatable` checks return `422` (`{"error": "validationFailed", "details": [...]}`). See [error-handling.md](error-handling.md) for typed domain errors and `RouteMeta.errors` accumulation.
 
 If you prefer not to use attributes, `Route.json` and `Route.text` ([HTTP/Route.lean](../AppFrame/HTTP/Route.lean)) provide the same typed extraction in plain Lean using `HTTP.Query α` and `HTTP.Body α` parameter wrappers.
 

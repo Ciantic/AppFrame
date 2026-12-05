@@ -16,6 +16,10 @@ public inductive RouterSchemaError where
       (firstPath : String)
       (secondMethod : String)
       (secondPath : String)
+  | duplicateErrorCode
+      (code : String)
+      (method : String)
+      (path : String)
   deriving Repr, BEq
 
 public instance : ToString RouterSchemaError where
@@ -23,6 +27,8 @@ public instance : ToString RouterSchemaError where
     | .schemaConflict err => toString err
     | .duplicateOperationId opId m1 p1 m2 p2 =>
       s!"Duplicate operationId '{opId}' on routes '{m1} {p1}' and '{m2} {p2}'"
+    | .duplicateErrorCode code method path =>
+      s!"Duplicate error code '{code}' on route '{method} {path}'"
 
 /-- State-erased schema and metadata snapshot of a single HTTP route. -/
 public structure RouteSchemaSpec where
@@ -45,9 +51,10 @@ private def registerRouteMetaSchemas (reg : AppFrame.Zod.SchemaRegistry) (m : Ro
   let reg ← match m.bodySchema with
     | some e => reg.register e
     | none => pure reg
-  match m.outputSchema with
-  | some e => reg.register e
-  | none => pure reg
+  let reg ← match m.outputSchema with
+    | some e => reg.register e
+    | none => pure reg
+  m.errors.foldlM (fun acc err => acc.register err.schema) reg
 
 /-- Register all named Zod schemas referenced by a single `Route` into `reg`. -/
 public def _root_.AppFrame.Zod.SchemaRegistry.addRoute {SOut SIn : Type}
@@ -72,7 +79,7 @@ namespace RouterSchemas
 /-- An empty `RouterSchemas` accumulator. -/
 public def empty : RouterSchemas := {}
 
-/-- Add a single `RouteSchemaSpec`, checking for duplicate `operationId`s and schema name conflicts. -/
+/-- Add a single `RouteSchemaSpec`, checking for duplicate `operationId`s, duplicate error codes, and schema name conflicts. -/
 public def addRouteSpec (acc : RouterSchemas) (spec : RouteSchemaSpec) :
     Except RouterSchemaError RouterSchemas := do
   if let some opId := spec.metadata.operationId then
@@ -83,6 +90,12 @@ public def addRouteSpec (acc : RouterSchemas) (spec : RouteSchemaSpec) :
         (firstPath := existing.path)
         (secondMethod := spec.method)
         (secondPath := spec.path))
+  let mut seenCodes : Array String := #[]
+  for errSpec in spec.metadata.errors do
+    for v in errSpec.variants do
+      if seenCodes.contains v.code then
+        throw (.duplicateErrorCode (code := v.code) (method := spec.method) (path := spec.path))
+      seenCodes := seenCodes.push v.code
   let registry ←
     match registerRouteMetaSchemas acc.registry spec.metadata with
     | .ok r => pure r

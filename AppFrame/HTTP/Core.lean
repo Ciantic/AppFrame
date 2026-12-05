@@ -25,9 +25,27 @@ public structure Response where
   body : String := ""
   deriving Repr, Inhabited
 
+/-- A single error variant (wire `code` and HTTP `status`) exposed by a route. -/
+public structure RouteErrorVariant where
+  code : String
+  status : UInt16
+  deriving Repr, BEq, Inhabited
+
+/-- Schema and status metadata for a typed error (or error group) that a route may return. -/
+public structure RouteErrorSpec where
+  schema : AppFrame.Zod.ZodExpr
+  variants : Array RouteErrorVariant := #[]
+  deriving Repr, BEq, Inhabited
+
+/-- Append `extra` error specs to `existing`, skipping exact duplicates. -/
+public def appendUniqueErrors (existing extra : Array RouteErrorSpec) : Array RouteErrorSpec :=
+  extra.foldl (fun acc spec =>
+    if acc.contains spec then acc else acc.push spec) existing
+
 /-- Typeclass for scoped extraction of a handler parameter `I` from state `S` and `Request`. -/
 public class FromRequest (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
+  errors : Array RouteErrorSpec := #[]
 
 public instance {S : Type} : FromRequest S Request where
   withExtracted _ req k := k req
@@ -39,17 +57,21 @@ public instance (priority := low) {S I : Type} [AppFrame.State.WithState S I] : 
 public class FromRequestBody (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
   bodySchema? : Option AppFrame.Zod.ZodExpr := none
+  errors : Array RouteErrorSpec := #[]
 
 public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestBody S I where
   withExtracted := FromRequest.withExtracted
+  errors := FromRequest.errors S I
 
 /-- Typeclass for scoped extraction of a query-parameter handler parameter `I`. -/
 public class FromRequestQuery (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
   querySchema? : Option AppFrame.Zod.ZodExpr := none
+  errors : Array RouteErrorSpec := #[]
 
 public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestQuery S I where
   withExtracted := FromRequest.withExtracted
+  errors := FromRequest.errors S I
 
 /-- A request handler producing an HTTP `Response` in `IO`. -/
 public abbrev Handler (S : Type) := S → Request → IO Response

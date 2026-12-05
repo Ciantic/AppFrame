@@ -16,7 +16,12 @@ public structure RouteMeta where
   querySchema : Option AppFrame.Zod.ZodExpr := none
   bodySchema : Option AppFrame.Zod.ZodExpr := none
   outputSchema : Option AppFrame.Zod.ZodExpr := none
+  errors : Array RouteErrorSpec := #[]
   deriving Repr, BEq, Inhabited
+
+/-- Append error specs to `m.errors`, deduplicating exact matches. -/
+public def RouteMeta.addErrors (m : RouteMeta) (extra : Array RouteErrorSpec) : RouteMeta :=
+  { m with errors := appendUniqueErrors m.errors extra }
 
 /-- A composable middleware adapting a `Handler SIn` into a `Handler SOut`,
 optionally updating route-level metadata (`RouteMeta`).
@@ -209,6 +214,11 @@ public def Route.withOutputSchema {SOut SIn : Type} (route : Route SOut SIn)
     (outputSchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
   { route with metadata := { route.metadata with outputSchema := some outputSchema } }
 
+/-- Append error specs to a `Route`'s metadata, deduplicating exact matches. -/
+public def Route.withErrorSpecs {SOut SIn : Type} (route : Route SOut SIn)
+    (errors : Array RouteErrorSpec) : Route SOut SIn :=
+  { route with metadata := route.metadata.addErrors errors }
+
 /-- Compile a `Route SOut SIn` into an erased `Handler SOut`. -/
 public def Route.toHandler {SOut SIn : Type} (route : Route SOut SIn) : Handler SOut :=
   route.middleware.apply route.handle
@@ -245,6 +255,7 @@ public structure JsonMode
 public class IntoResponse (Mode : Type) (R : Type) where
   intoResponse : R → IO Response
   outputSchema? : Option AppFrame.Zod.ZodExpr := none
+  errors : Array RouteErrorSpec := #[]
 
 /-- Typeclass extracting a single handler parameter of type `P` under `Mode`, exposing the
 unwrapped value type `V` in `Route S (WithCtx (Validated V) S)` and reconstructing `P` via `toParam`. -/
@@ -253,41 +264,48 @@ public class ExtractParam (Mode : Type) (S : Type) (P : Type) (V : outParam Type
   toParam : V → P
   querySchema? : Option AppFrame.Zod.ZodExpr := none
   bodySchema? : Option AppFrame.Zod.ZodExpr := none
+  errors : Array RouteErrorSpec := #[]
 
 public instance {S I : Type} [FromRequestQuery S I] :
     ExtractParam TextMode S (Query I) I where
   withExtracted := FromRequestQuery.withExtracted
   toParam := Query.mk
   querySchema? := FromRequestQuery.querySchema? S I
+  errors := FromRequestQuery.errors S I
 
 public instance {S I : Type} [FromRequestQuery S I] :
     ExtractParam JsonMode S (Query I) I where
   withExtracted := FromRequestQuery.withExtracted
   toParam := Query.mk
   querySchema? := FromRequestQuery.querySchema? S I
+  errors := FromRequestQuery.errors S I
 
 public instance {S I : Type} [FromRequestBody S I] :
     ExtractParam TextMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
   bodySchema? := FromRequestBody.bodySchema? S I
+  errors := FromRequestBody.errors S I
 
 public instance {S I : Type} [FromRequestBody S I] :
     ExtractParam JsonMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
   bodySchema? := FromRequestBody.bodySchema? S I
+  errors := FromRequestBody.errors S I
 
 public instance (priority := low) {S I : Type} [FromRequest S I] :
     ExtractParam TextMode S I I where
   withExtracted := FromRequest.withExtracted
   toParam := id
+  errors := FromRequest.errors S I
 
 public instance (priority := low) {S I : Type} [FromRequestBody S I] :
     ExtractParam JsonMode S I I where
   withExtracted := FromRequestBody.withExtracted
   toParam := id
   bodySchema? := FromRequestBody.bodySchema? S I
+  errors := FromRequestBody.errors S I
 
 /-- Recursive typeclass turning a plain Lean function `F` (with 0 or more non-dependent
 parameters) into the `validate` and `handle` stages of a `Route`. -/
@@ -297,6 +315,7 @@ public class ToRoute (Mode : Type) (S : Type) (F : Type) (I : outParam Type) whe
   querySchema? : Option AppFrame.Zod.ZodExpr := none
   bodySchema? : Option AppFrame.Zod.ZodExpr := none
   outputSchema? : Option AppFrame.Zod.ZodExpr := none
+  errors : Array RouteErrorSpec := #[]
 
 public instance (priority := high) {Mode S A B Rest V I : Type}
     [ExtractParam Mode S A V] [ToRoute Mode S (B → Rest) I] :
@@ -312,6 +331,7 @@ public instance (priority := high) {Mode S A B Rest V I : Type}
   bodySchema? :=
     ExtractParam.bodySchema? Mode S A |>.orElse fun _ => ToRoute.bodySchema? Mode S (B → Rest)
   outputSchema? := ToRoute.outputSchema? Mode S (B → Rest)
+  errors := appendUniqueErrors (ExtractParam.errors Mode S A) (ToRoute.errors Mode S (B → Rest))
 
 public instance {Mode S A R V : Type}
     [ExtractParam Mode S A V] [IntoResponse Mode R] :
@@ -323,6 +343,7 @@ public instance {Mode S A R V : Type}
   querySchema? := ExtractParam.querySchema? Mode S A
   bodySchema? := ExtractParam.bodySchema? Mode S A
   outputSchema? := IntoResponse.outputSchema? Mode R
+  errors := appendUniqueErrors (ExtractParam.errors Mode S A) (IntoResponse.errors Mode R)
 
 public instance (priority := low) {Mode S R : Type}
     [IntoResponse Mode R] :
@@ -330,6 +351,7 @@ public instance (priority := low) {Mode S R : Type}
   validate _ _ k := k ()
   handle r _ _ _ := IntoResponse.intoResponse (Mode := Mode) r
   outputSchema? := IntoResponse.outputSchema? Mode R
+  errors := IntoResponse.errors Mode R
 
 /-- Build a `Route S (WithCtx (Validated I) S)` from a plain Lean function `f : F` under `Mode`. -/
 public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
@@ -342,6 +364,7 @@ public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
       querySchema := ToRoute.querySchema? Mode S F
       bodySchema := ToRoute.bodySchema? Mode S F
       outputSchema := ToRoute.outputSchema? Mode S F
+      errors := ToRoute.errors Mode S F
     } }
 
 /-- Build a plain-text `Route` from a function returning `String` or `IO String`. -/

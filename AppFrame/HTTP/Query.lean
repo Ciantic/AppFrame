@@ -4,6 +4,8 @@ public import Lean.Data.Json
 public import AppFrame.Validation.Core
 public import AppFrame.HTTP.Core
 public import AppFrame.HTTP.Helpers
+public import AppFrame.HTTP.Error
+public import AppFrame.HTTP.ErrorDeriving
 public import AppFrame.HTTP.Json
 
 namespace AppFrame.HTTP
@@ -17,9 +19,15 @@ public instance (priority := low) {α : Type} [Lean.FromJson α] : FromQuery α 
     let fields := params.toList.map fun (k, v) => (k, Lean.Json.str v)
     fields |> Lean.Json.mkObj |> Lean.fromJson?
 
+/-- Typed HTTP error returned when URL query parameters fail to decode. -/
+@[http_error invalidQuery 400]
+public inductive InvalidQueryError where
+  | invalidQuery (message : String)
+  deriving Repr, BEq, HttpError
+
 /-- Construct a `400 Bad Request` JSON error response for invalid query parameters. -/
 public def Response.badRequestQuery (message : String) : Response :=
-  JsonErrorResponse.mk "invalid_query" message |> Response.json (status := 400)
+  InvalidQueryError.invalidQuery message |> HttpError.toResponse
 
 /-- Parse `req.queryParams` into `α`, short-circuiting with `400` on failure. -/
 public def withQueryInput {α : Type} [FromQuery α] (req : Request) (k : α → IO Response) : IO Response :=
@@ -42,5 +50,6 @@ public instance (priority := low) {S I : Type} [FromQuery I] [AppFrame.Validatio
     FromRequestQuery S I where
   withExtracted _ req k := withValidatedQueryInput req k
   querySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  errors := appendUniqueErrors (HttpError.errorSpecs InvalidQueryError) (HttpError.errorSpecs ValidationFailedError)
 
 end AppFrame.HTTP

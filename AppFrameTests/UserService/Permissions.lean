@@ -291,6 +291,8 @@ private def testExtractorsAndCombinators : IO Unit := do
   let authRoute := publicHealth.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate
   assertEq "authenticate sets requireAuth" authRoute.metadata.requireAuth true
   assertEq "authenticate leaves permissions empty" authRoute.metadata.permissions []
+  assertEq "authenticate records unauthorized error"
+    (authRoute.metadata.errors.flatMap (fun s => s.variants.map (·.code))) #["unauthorized"]
   let wrappedAuth : AppFrame.HTTP.Endpoint PermTestState := authRoute.toEndpoint
   assertEq "authenticate 401" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health" }).status 401
   assertEq "authenticate 200" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 200
@@ -301,6 +303,8 @@ private def testExtractorsAndCombinators : IO Unit := do
   let permRoute := publicHealth.route |>.withMiddleware authAndPerm
   assertEq "requirePerm sets requireAuth" permRoute.metadata.requireAuth true
   assertEq "requirePerm sets permissions" permRoute.metadata.permissions [pPatch.value]
+  assertEq "authenticate + requirePerm records forbidden and unauthorized errors"
+    (permRoute.metadata.errors.flatMap (fun s => s.variants.map (·.code))) #["forbidden", "unauthorized"]
   let wrappedPerm := permRoute.toEndpoint
   assertEq "requirePerm 401" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health" }).status 401
   assertEq "requirePerm 403" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 403

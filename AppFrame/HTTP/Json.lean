@@ -4,28 +4,36 @@ public import Lean.Data.Json
 public import AppFrame.Validation.Core
 public import AppFrame.HTTP.Core
 public import AppFrame.HTTP.Helpers
+public import AppFrame.HTTP.Error
+public import AppFrame.HTTP.ErrorDeriving
 
 namespace AppFrame.HTTP
 
-/-- Error payload returned when a JSON request body fails to parse or decode. -/
+/-- Generic JSON error payload used by low-level transport helpers (e.g. batching). -/
 public structure JsonErrorResponse where
   error : String
   message : String
   deriving Lean.ToJson
 
-/-- Error payload returned when a decoded JSON request body fails validation. -/
-public structure ValidationErrorResponse where
-  error : String
-  details : Array AppFrame.Validation.ValidationError
-  deriving Lean.ToJson
+/-- Typed HTTP error returned when a JSON request body fails to parse or decode. -/
+@[http_error invalidJson 400]
+public inductive InvalidJsonError where
+  | invalidJson (message : String)
+  deriving Repr, BEq, HttpError
+
+/-- Typed HTTP error returned when a decoded request body or query fails `Validatable`. -/
+@[http_error validationFailed 422]
+public inductive ValidationFailedError where
+  | validationFailed (details : Array AppFrame.Validation.ValidationError)
+  deriving Repr, BEq, HttpError
 
 /-- Construct a `400 Bad Request` JSON error response. -/
 public def Response.badRequestJson (message : String) : Response :=
-  JsonErrorResponse.mk "invalid_json" message |> Response.json (status := 400)
+  InvalidJsonError.invalidJson message |> HttpError.toResponse
 
 /-- Construct a `422 Unprocessable Entity` JSON validation error response. -/
 public def Response.validationError (errs : Array AppFrame.Validation.ValidationError) : Response :=
-  ValidationErrorResponse.mk "validation_failed" errs |> Response.json (status := 422)
+  ValidationFailedError.validationFailed errs |> HttpError.toResponse
 
 /-- Parse `req.body` as JSON into `α`, short-circuiting with `400` on failure. -/
 public def withJsonBody {α : Type} [Lean.FromJson α] (req : Request) (k : α → IO Response) : IO Response :=
@@ -48,5 +56,6 @@ public instance (priority := low) {S I : Type} [Lean.FromJson I] [AppFrame.Valid
     FromRequestBody S I where
   withExtracted _ req k := withValidatedJsonBody req k
   bodySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  errors := appendUniqueErrors (HttpError.errorSpecs InvalidJsonError) (HttpError.errorSpecs ValidationFailedError)
 
 end AppFrame.HTTP
