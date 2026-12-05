@@ -7,7 +7,7 @@ Application handlers frequently need to return expected business failures—such
 1. **Runtime conversion (`toResponse`)** — turns a value of `ε` into an HTTP `Response` (`{"error": "<arm>", ...fields, ("message": "...")?}`).
 2. **Static route metadata (`errorSpecs`)** — exposes the named Zod v4 schema (`ZodExpr`) and `(code, status)` variants of `ε` at route-construction time, without needing a runtime value.
 
-Because every error source—handler return types, parameter extractors, and middlewares—contributes its `RouteErrorSpec`s into `RouteMeta.errors`, `RouterSchemas` ([AppFrame/HTTP/Zod.lean](../AppFrame/HTTP/Zod.lean)) automatically collects and deduplicates every error schema (and its nested dependencies) across an application's routers.
+Because every error source—handler return types, parameter extractors, and middlewares—contributes its `RouteErrorSpec`s into `RouteMeta.errors`, `RouterSchemas` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) automatically collects and deduplicates every error schema (and its nested dependencies) across an application's routers.
 
 ## Defining Domain Errors
 
@@ -76,7 +76,7 @@ Expected failures do not come only from handler bodies—request decoding, valid
 
 ## Zod Registry & Route Validation
 
-When you call `router.extractZodSchemas` or `RouterSchemas.addRouter`:
+When you call `SDK.extractZodSchemas router` or `RouterSchemas.addRouter`:
 
 1. Every `err.schema` in `RouteMeta.errors` is registered into `SchemaRegistry` in post-order—so nested types inside error payloads (such as `ValidationError` or domain primitives like `EmailAddress`) are automatically emitted before the error schema that references them.
 2. `RouterSchemas.addRouteSpec` checks that no two distinct error specs on the same route share an error `code`; if they do, it fails with `RouterSchemaError.duplicateErrorCode` so a generated TypeScript client can safely form a discriminated union on `"error"` per route.

@@ -85,18 +85,18 @@ Because `RouteMeta` stores `ZodExpr` ASTs rather than pre-rendered strings, ever
 ### Single Router
 
 ```lean
-match appRouter.emitZodTs with
+match SDK.emitZodTs appRouter with
 | .ok ts => IO.println ts
 | .error err => IO.eprintln s!"Schema generation failed: {err}"
 ```
 
 ### Multiple Routers (Across Services)
 
-`RouterSchemas` ([AppFrame/HTTP/Zod.lean](../AppFrame/HTTP/Zod.lean)) is state-erased, so you can accumulate routes from multiple service routers—even when they have different state types `S`—while checking for both schema name conflicts and duplicate `operationId`s:
+`RouterSchemas` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) is state-erased, so you can accumulate routes from multiple service routers—even when they have different state types `S`—while checking for both schema name conflicts and duplicate `operationId`s:
 
 ```lean
 let combined ←
-  match AppFrame.HTTP.RouterSchemas.empty.addRouter userRouter
+  match AppFrame.SDK.RouterSchemas.empty.addRouter userRouter
       >>= (·.addRouter invoicingRouter) with
   | .ok s => pure s
   | .error err => throw <| IO.userError (toString err)
@@ -132,5 +132,5 @@ See [ExampleZodEmit/Main.lean](../ExampleZodEmit/Main.lean) for a runnable examp
 
 - **Cross-field rules are not translated automatically**: `ZodSchema` mirrors field types and primitive constraints. Model-level `Validatable` rules (such as date-range comparisons) still run on the server unless you attach a custom `ZodExpr.raw` schema.
 - **Short-name collisions fail loudly**: Derived `ZodSchema` instances use the unqualified type name (e.g. `CreateInput`). If two services expose different types with the same short name, `SchemaRegistry` returns `.nameConflict`; give them distinct names (e.g. `CreateUserInput`) or a custom `ZodSchema` instance.
-- **TS SDK client generation is next**: `AppFrame.Zod` and `AppFrame.HTTP.Zod` now extract both the deduplicated `SchemaRegistry` and per-route `RouteSchemaSpec`s; generating typed HTTP client functions on top of them is the next step.
+- **TS SDK client generation**: `AppFrame.Zod` and `AppFrame.SDK` extract the deduplicated `SchemaRegistry` and per-route `RouteSchemaSpec`s and emit typed TypeScript operations (`SDK.emitTsSdk` / `SDK.writeTsSdk`).
 - **FFI in `AppFrame.FFI.RegEx`**: `AppFrame.Validation.pattern` calls into `appframe_ffi` (`corvus-regex-ecma262`), so compiled binaries link it automatically, while interactive `#eval` in the Lean IDE cannot execute `@[extern]` regex calls without the shared library loaded.

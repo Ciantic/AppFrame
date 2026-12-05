@@ -7,6 +7,7 @@ import AppFrame.Zod.Deriving
 import AppFrame.Primitives.EmailAddress
 import AppFrame.State
 import AppFrame.HTTP
+import AppFrame.SDK
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -475,7 +476,7 @@ private def testRouterZodExtraction : IO Unit := do
 
   -- Single router extraction
   let contactSchemas ←
-    match contactRouter.extractZodSchemas with
+    match AppFrame.SDK.extractZodSchemas contactRouter with
     | .ok s => pure s
     | .error err => throw <| IO.userError s!"FAIL [routerZod]: unexpected error: {err}"
   assertEq "contactRouter schema names" contactSchemas.registry.names
@@ -487,7 +488,7 @@ private def testRouterZodExtraction : IO Unit := do
 
   -- Heterogeneous multi-router composition (Router Unit + Router HttpTestState)
   let combinedRes := do
-    let s ← AppFrame.HTTP.RouterSchemas.empty.addRouter contactRouter
+    let s ← AppFrame.SDK.RouterSchemas.empty.addRouter contactRouter
     s.addRouter stateRouter
   let combined ←
     match combinedRes with
@@ -508,7 +509,7 @@ private def testRouterZodExtraction : IO Unit := do
     (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
     |>.withOperationId "createContactRoute"
   let dupRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute dupRoute
-  match AppFrame.HTTP.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
+  match AppFrame.SDK.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
   | .error (.duplicateOperationId opId m1 p1 m2 p2) =>
     assertEq "dup opId" opId "createContactRoute"
     assertEq "dup first" (m1, p1) ("POST", "/contacts")
@@ -522,7 +523,7 @@ private def testRouterZodExtraction : IO Unit := do
     |>.withOperationId "conflictOp"
     |>.withBodySchema (AppFrame.Zod.ZodExpr.named "EmailAddress" .int)
   let conflictRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute conflictRoute
-  match AppFrame.HTTP.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
+  match AppFrame.SDK.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
   | .error (.schemaConflict (.nameConflict name _ _)) =>
     assertEq "router schema conflict name" name "EmailAddress"
   | .error err => throw <| IO.userError s!"FAIL [router conflict]: wrong error: {err}"
@@ -781,7 +782,7 @@ private def testTypedHttpErrors : IO Unit := do
   let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
     |>.addRoute guardedRoute
   let extracted ←
-    match router.extractZodSchemas with
+    match AppFrame.SDK.extractZodSchemas router with
     | .ok s => pure s
     | .error err => throw <| IO.userError s!"FAIL [error schemas]: {err}"
   assertEq "error schema registry names" extracted.registry.names
@@ -797,7 +798,7 @@ private def testTypedHttpErrors : IO Unit := do
   -- Duplicate error code on the same route is rejected by RouterSchemas
   let collidingRoute := route |>.withErrors TestCollidingError
   let collidingRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute collidingRoute
-  match collidingRouter.extractZodSchemas with
+  match AppFrame.SDK.extractZodSchemas collidingRouter with
   | .error (.duplicateErrorCode code method path) =>
     assertEq "dup error code" code "notFound"
     assertEq "dup error route" (method, path) ("POST", "/orders/find")
@@ -835,7 +836,7 @@ private def testTsSdkEmission : IO Unit := do
     |>.addRoute fakeBatchRoute
 
   let files ←
-    match router.emitTsSdk with
+    match AppFrame.SDK.emitTsSdk router with
     | .ok f => pure f
     | .error err => throw <| IO.userError s!"FAIL [emitTsSdk]: {err}"
 

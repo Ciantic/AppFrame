@@ -32,6 +32,9 @@ lean_lib AppFrame.State
 lean_lib AppFrame.HTTP
 
 @[default_target]
+lean_lib AppFrame.SDK
+
+@[default_target]
 lean_lib AppFrame.SQLx
 
 @[default_target]

@@ -2,6 +2,7 @@ module
 
 import AppFrame
 import AppFrame.HTTP
+import AppFrame.SDK
 import AppFrame.Payload
 
 open AppFrame
@@ -64,7 +65,7 @@ private def appRouter : HTTP.Router Unit :=
 
 public def main (args : List String) : IO Unit := do
   if args.contains "--emit-zod" then
-    match appRouter.extractZodSchemas with
+    match SDK.extractZodSchemas appRouter with
     | .error err =>
       IO.eprintln s!"Schema extraction failed: {err}"
       IO.Process.exit 1

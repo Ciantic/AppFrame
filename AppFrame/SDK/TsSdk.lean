@@ -1,9 +1,11 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.HTTP.Zod
+public import AppFrame.SDK.Zod
 
-namespace AppFrame.HTTP
+namespace AppFrame.SDK
+
+open AppFrame.HTTP (Router)
 
 /-- Configuration options for emitting TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`). -/
 public structure TsSdkOptions where
@@ -245,15 +247,15 @@ public def writeTsSdk (schemas : RouterSchemas) (outDir : System.FilePath)
 end RouterSchemas
 
 /-- Extract schemas from `router` and emit all TypeScript SDK files. -/
-public def Router.emitTsSdk {S : Type} (router : Router S)
+public def emitTsSdk {S : Type} (router : Router S)
     (opts : TsSdkOptions := {}) : Except RouterSchemaError TsSdkFiles :=
-  router.extractZodSchemas |>.map (·.emitTsSdk (opts := opts))
+  extractZodSchemas router |>.map (·.emitTsSdk (opts := opts))
 
 /-- Extract schemas from `router` and write generated TypeScript SDK files into `outDir`. -/
-public def Router.writeTsSdk {S : Type} (router : Router S) (outDir : System.FilePath)
+public def writeTsSdk {S : Type} (router : Router S) (outDir : System.FilePath)
     (opts : TsSdkOptions := {}) : IO Unit := do
-  match router.extractZodSchemas with
+  match extractZodSchemas router with
   | .error err => throw <| IO.userError (toString err)
   | .ok schemas => schemas.writeTsSdk outDir (opts := opts)
 
-end AppFrame.HTTP
+end AppFrame.SDK

@@ -2,6 +2,7 @@ module
 
 import AppFrame
 import AppFrame.HTTP
+import AppFrame.SDK
 import AppFrame.Payload
 import AppFrame.Transparent
 import AppFrame.State
@@ -131,7 +132,7 @@ private def findArgValue (flag : String) : List String → Option String
 public def main (args : List String) : IO Unit := do
   let emitWireTypes := args.contains "--wire-types"
   let schemasRes := do
-    let s ← HTTP.RouterSchemas.empty.addRouter customerRouter
+    let s ← SDK.RouterSchemas.empty.addRouter customerRouter
     s.addRouter systemRouter
 
   match schemasRes with

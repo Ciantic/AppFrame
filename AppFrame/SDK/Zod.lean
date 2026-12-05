@@ -5,7 +5,9 @@ public import AppFrame.HTTP.Router
 public import AppFrame.Zod.Registry
 public import AppFrame.Zod.Emit
 
-namespace AppFrame.HTTP
+namespace AppFrame.SDK
+
+open AppFrame.HTTP (Route RouteMeta Router)
 
 /-- Errors raised when extracting Zod schemas from routes and routers. -/
 public inductive RouterSchemaError where
@@ -133,18 +135,18 @@ public def emitZodTs (acc : RouterSchemas) (opts : AppFrame.Zod.EmitOptions := {
 end RouterSchemas
 
 /-- Collect all named Zod schemas from `router` into a deduplicated, dependency-ordered `SchemaRegistry`. -/
-public def Router.collectZodRegistry {S : Type} (router : Router S) :
+public def collectZodRegistry {S : Type} (router : Router S) :
     Except AppFrame.Zod.SchemaRegistryError AppFrame.Zod.SchemaRegistry :=
   AppFrame.Zod.SchemaRegistry.empty.addRouter router
 
 /-- Extract both the `SchemaRegistry` and per-route `RouteSchemaSpec`s from `router`. -/
-public def Router.extractZodSchemas {S : Type} (router : Router S) :
+public def extractZodSchemas {S : Type} (router : Router S) :
     Except RouterSchemaError RouterSchemas :=
   RouterSchemas.empty.addRouter router
 
 /-- Extract schemas from `router` and emit them as a TypeScript Zod v4 module string. -/
-public def Router.emitZodTs {S : Type} (router : Router S)
+public def emitZodTs {S : Type} (router : Router S)
     (opts : AppFrame.Zod.EmitOptions := {}) : Except RouterSchemaError String :=
-  router.extractZodSchemas |>.map (·.emitZodTs (opts := opts))
+  extractZodSchemas router |>.map (·.emitZodTs (opts := opts))
 
-end AppFrame.HTTP
+end AppFrame.SDK
