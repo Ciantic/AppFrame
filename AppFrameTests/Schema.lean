@@ -6,7 +6,7 @@ public import AppFrameTests.Harness
 namespace AppFrameTests.Schema
 
 open AppFrameTests.Harness
-open AppFrame.Schema (JsonSchema Schema SchemaExpr SchemaRegistry schemaOf)
+open AppFrame.Schema (Schema SchemaExpr SchemaRegistry schemaOf)
 
 private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
@@ -77,41 +77,11 @@ private def testSchemaRegistry : IO Unit := do
     assertEq "conflict incoming" incoming .int
   | .ok _ => throw <| IO.userError "FAIL [registry conflict]: expected nameConflict error"
 
-private def testJsonSchemaAst : IO Unit := do
-  let emailJs := JsonSchema.string (format := some "email") (title := some "EmailAddress")
-  assertEq "JsonSchema string toJson"
-    (Lean.toJson emailJs).compress
-    "{\"format\":\"email\",\"title\":\"EmailAddress\",\"type\":\"string\"}"
-
-  let objJs := JsonSchema.object
-    (properties := #[
-      ("email", JsonSchema.defRef "EmailAddress"),
-      ("age", JsonSchema.integer (minimum := some 0))
-    ])
-    (required := #["email"])
-    (additionalProperties := none)
-  let docJs := JsonSchema.document (root := objJs) (defs := #[("EmailAddress", emailJs)])
-  let docStr := (Lean.toJson docJs).compress
-  assertTrue "JsonSchema document has $schema"
-    (docStr.contains "\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"")
-  assertTrue "JsonSchema document has $defs"
-    (docStr.contains "\"$defs\":{\"EmailAddress\":")
-  assertTrue "JsonSchema document has $ref"
-    (docStr.contains "\"$ref\":\"#/$defs/EmailAddress\"")
-  assertTrue "JsonSchema document has required"
-    (docStr.contains "\"required\":[\"email\"]")
-
-  let rawWithJs := SchemaExpr.raw (zod := "z.string()") (jsonSchema := some emailJs)
-  assertEq "SchemaExpr.raw with JsonSchema BEq"
-    rawWithJs
-    (SchemaExpr.raw (zod := "z.string()") (jsonSchema := some emailJs))
-
 public def suite : TestSuite := {
   name := "AppFrame.Schema"
   cases := [
     { name := "schemaQueries", run := testSchemaQueries },
-    { name := "schemaRegistry", run := testSchemaRegistry },
-    { name := "jsonSchemaAst", run := testJsonSchemaAst }
+    { name := "schemaRegistry", run := testSchemaRegistry }
   ]
 }
 

@@ -124,7 +124,6 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (inden
   | .named name defn _ =>
     if useRefs then s!"{name}Schema" else renderAux target useRefs indent defn
   | .lazy inner => s!"z.lazy(() => {renderAux target useRefs indent inner})"
-  | .raw zod _ => zod
 
 /-- Render a `SchemaExpr` as a self-contained inline Zod v4 expression string. -/
 public def render (e : SchemaExpr) (timestampTarget : TimestampTarget := .date) : String :=

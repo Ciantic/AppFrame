@@ -5,7 +5,7 @@ AppFrame separates **target-neutral schema definitions** from **client emitters*
 - **`AppFrame.Schema`** ([AppFrame/Schema.lean](../AppFrame/Schema.lean)) defines a target-neutral `SchemaExpr` AST ([AppFrame/Schema/Core.lean](../AppFrame/Schema/Core.lean)), the `Schema` / `OptSchema` typeclasses, automatic deriving ([AppFrame/Schema/Deriving.lean](../AppFrame/Schema/Deriving.lean)), and the deduplicated `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)). Core models, primitives, and `AppFrame.HTTP` depend only on `AppFrame.Schema`—never on any target emitter—so additional targets like JSON Schema or OpenAPI can be added alongside Zod without touching domain types or HTTP routes.
 - **`AppFrame.SDK`** ([AppFrame/SDK.lean](../AppFrame/SDK.lean)) contains the target emitters and HTTP route extraction:
   - **`AppFrame.SDK.Zod`** ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) renders `SchemaExpr` and `SchemaRegistry` to **Zod v4** TypeScript schemas.
-  - **`AppFrame.SDK.JsonSchema`** ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)) compiles `SchemaExpr`, `SchemaRegistry`, and `ApiSpec` to Draft 2020-12 **JSON Schema** (`AppFrame.Schema.JsonSchema` / `Lean.Json`).
+  - **`AppFrame.SDK.JsonSchema`** ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)) compiles `SchemaExpr`, `SchemaRegistry`, and `ApiSpec` directly to Draft 2020-12 **JSON Schema** (`Lean.Json`).
   - **`AppFrame.SDK.Spec`** ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)) extracts a state-erased `ApiSpec` (`SchemaRegistry` + `RouteSpec`s) from one or more `HTTP.Router`s.
   - **`AppFrame.SDK.TypeScript`** ([AppFrame/SDK/TypeScript.lean](../AppFrame/SDK/TypeScript.lean)) emits typed TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`).
 
@@ -16,9 +16,7 @@ Lean-side validation lives in `AppFrame.Validation`, and JSON wire encoding/deco
 A `Schema` instance returns a `SchemaExpr` rather than an opaque `String`. Keeping the schema structured lets the same definition serve multiple purposes:
 
 - **Immediate Zod inspection** via `AppFrame.SDK.Zod.toZodString α` (a self-contained inline Zod expression), `AppFrame.SDK.Zod.toZodRefString α` (a top-level definition referencing nested `<Name>Schema` symbols), or `AppFrame.SDK.Zod.renderRef` (a reference expression such as `UserSchema` or `z.array(UserSchema)`).
-- **Schema registry and multi-target emission** via `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)), `SDK.Zod.emitModule` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)), and `ApiSpec` extraction ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)).
-
-When you need a Zod feature that has no dedicated constructor yet (such as `.transform(...)` or `.refine(...)`), `SchemaExpr.raw (zod := ...) (jsonSchema := ...)` provides an explicit escape hatch.
+- **Schema registry and multi-target emission** via `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)), `SDK.Zod.emitModule` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)), `SDK.JsonSchema` ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)), and `ApiSpec` extraction ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)).
 
 ## Primitives: Orthogonal Concerns
 
@@ -115,7 +113,7 @@ let spec ←
 
 let ts := spec.emitZodTs (opts := { emitWireTypes := true })
 -- Emit Draft 2020-12 JSON Schema ($defs + $ref):
-let jsonSchema ← spec.emitJsonSchema
+let jsonSchema := spec.emitJsonSchema
 -- Or emit the full TypeScript SDK (types.ts, operations.ts, index.ts):
 spec.writeTs "sdk-ts/src/generated" (opts := { zod := { emitWireTypes := true } })
 ```
@@ -146,7 +144,7 @@ See [ExampleZodEmit/Main.lean](../ExampleZodEmit/Main.lean) for a runnable examp
 
 ## Practical Caveats
 
-- **Cross-field rules are not translated automatically**: `Schema` mirrors field types and primitive constraints. Model-level `Validatable` rules (such as date-range comparisons) still run on the server unless you attach a custom `SchemaExpr.raw` schema.
+- **Cross-field rules are not translated automatically**: `Schema` mirrors field types and primitive constraints. Model-level `Validatable` rules (such as date-range comparisons) remain enforced on the server.
 - **Short-name collisions fail loudly**: Derived `Schema` instances use the unqualified type name (e.g. `CreateInput`). If two services expose different types with the same short name, `SchemaRegistry` returns `.nameConflict`; give them distinct names (e.g. `CreateUserInput`) or a custom `Schema` instance.
 - **TS SDK client generation**: `AppFrame.SDK.Spec` and `AppFrame.SDK.TypeScript` extract the deduplicated `SchemaRegistry` and per-route `RouteSpec`s and emit typed TypeScript operations (`SDK.emitTs` / `SDK.writeTs`).
 - **FFI in `AppFrame.FFI.RegEx`**: `AppFrame.Validation.pattern` calls into `appframe_ffi` (`corvus-regex-ecma262`), so compiled binaries link it automatically, while interactive `#eval` in the Lean IDE cannot execute `@[extern]` regex calls without the shared library loaded.

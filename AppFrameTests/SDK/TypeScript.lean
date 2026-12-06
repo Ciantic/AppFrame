@@ -94,10 +94,7 @@ private def testApiSpecExtraction : IO Unit := do
     (ts.contains "export const SearchOutputSchema = z.object({")
 
   -- JSON Schema emission from the same ApiSpec
-  let jsonSchemaStr ←
-    match combined.emitJsonSchema with
-    | .ok s => pure s
-    | .error err => throw <| IO.userError s!"FAIL [emitJsonSchema]: {err}"
+  let jsonSchemaStr := combined.emitJsonSchema
   assertTrue "emitted JSON Schema has $schema"
     (jsonSchemaStr.contains "\"https://json-schema.org/draft/2020-12/schema\"")
   assertTrue "emitted JSON Schema has EmailAddress def"

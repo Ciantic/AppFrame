@@ -53,7 +53,7 @@ private instance : AppFrame.Postgres.FromSqlValue CustomSqlTag where
     | v => AppFrame.Postgres.expectMismatch "text" v
 
 private instance : AppFrame.Schema.Schema CustomSqlTag where
-  schema := .raw "z.string()"
+  schema := .string
 
 private inductive CustomJsonOverridden where
   | one (x : String)

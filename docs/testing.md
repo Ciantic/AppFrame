@@ -38,7 +38,7 @@ AppFrameTests/
 ├── Primitives.lean            -- AppFrame.Primitives
 ├── Json.lean                  -- AppFrame.Json
 ├── Validation.lean            -- AppFrame.Validation
-├── Schema.lean                -- AppFrame.Schema (SchemaExpr, SchemaRegistry, JsonSchema AST)
+├── Schema.lean                -- AppFrame.Schema (SchemaExpr, SchemaRegistry)
 ├── SDK/
 │   ├── Zod.lean               -- AppFrame.SDK.Zod
 │   ├── JsonSchema.lean        -- AppFrame.SDK.JsonSchema

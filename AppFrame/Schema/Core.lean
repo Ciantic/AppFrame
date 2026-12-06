@@ -2,7 +2,6 @@ module
 
 public import Lean.Data.Json
 public import Std.Time
-public import AppFrame.Schema.JsonSchema
 
 namespace AppFrame.Schema
 
@@ -39,7 +38,6 @@ public inductive SchemaExpr where
   | brand (inner : SchemaExpr) (name : String)
   | named (name : String) (definition : SchemaExpr) (description : Option String := none)
   | lazy (inner : SchemaExpr)
-  | raw (zod : String) (jsonSchema : Option JsonSchema := none)
   deriving Inhabited
 
 /-- Convenience field descriptor for building `SchemaExpr.object`. -/
@@ -96,7 +94,6 @@ public partial def beqSchemaExpr (a b : SchemaExpr) : Bool :=
   | .brand i1 n1, .brand i2 n2 => n1 == n2 && beqSchemaExpr i1 i2
   | .named n1 d1 desc1, .named n2 d2 desc2 => n1 == n2 && desc1 == desc2 && beqSchemaExpr d1 d2
   | .lazy i1, .lazy i2 => beqSchemaExpr i1 i2
-  | .raw z1 j1, .raw z2 j2 => z1 == z2 && j1 == j2
   | _, _ => false
 
 public instance : BEq SchemaExpr where
@@ -186,7 +183,6 @@ public partial def describe : SchemaExpr → String
   | .brand inner name => s!"brand({describe inner}, {repr name})"
   | .named name _ _ => s!"named({repr name})"
   | .lazy inner => s!"lazy({describe inner})"
-  | .raw zod _ => s!"raw({repr zod})"
 
 private partial def collectDirectRefsAux (e : SchemaExpr) (acc : Array String) : Array String :=
   match e with

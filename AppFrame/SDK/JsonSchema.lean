@@ -2,86 +2,58 @@ module
 
 public import Lean.Data.Json
 public import AppFrame.Schema.Core
-public import AppFrame.Schema.JsonSchema
 public import AppFrame.Schema.Registry
 public import AppFrame.SDK.Spec
 
 namespace AppFrame.SDK.JsonSchema
 
 open AppFrame.HTTP (Router)
-open AppFrame.Schema (JsonSchema Schema SchemaExpr NamedSchemaDef SchemaRegistry jsonSchemaDraft202012)
+open AppFrame.Schema (Schema SchemaExpr NamedSchemaDef SchemaRegistry)
 
-/-- Policy when encountering a `SchemaExpr.raw` node without an explicit `JsonSchema` override. -/
-public inductive RawFallback where
-  | fail
-  | emitAny
-  deriving Repr, BEq
+/-- Draft 2020-12 JSON Schema dialect URI. -/
+public def draft202012 : String :=
+  "https://json-schema.org/draft/2020-12/schema"
 
-/-- Configuration options for compiling `SchemaExpr` / `SchemaRegistry` into Draft 2020-12 `JsonSchema`. -/
+/-- Configuration options for compiling `SchemaExpr` / `SchemaRegistry` into Draft 2020-12 JSON Schema (`Lean.Json`). -/
 public structure EmitOptions where
-  dialect : String := jsonSchemaDraft202012
+  dialect : String := draft202012
   emitBrandAsTitle : Bool := false
   emitDescriptions : Bool := true
-  rawFallback : RawFallback := .fail
   deriving Repr, BEq
 
-/-- Errors raised when emitting JSON Schema from `SchemaExpr`, `SchemaRegistry`, or `Router`. -/
-public inductive JsonSchemaError where
-  | unsupportedRaw (zod : String)
-  | apiSpec (err : AppFrame.SDK.ApiSpecError)
-  deriving Repr, BEq
+private def defRef (name : String) : Lean.Json :=
+  Lean.Json.mkObj [("$ref", Lean.Json.str s!"#/$defs/{name}")]
 
-public instance : ToString JsonSchemaError where
-  toString
-    | .unsupportedRaw zod =>
-      s!"Cannot emit JSON Schema for raw Zod expression without a jsonSchema override: '{zod}'"
-    | .apiSpec err => toString err
-
-private def withTitle (title : String) : JsonSchema → JsonSchema
-  | .string f p lo hi none d => .string f p lo hi (some title) d
-  | .number lo hi none d => .number lo hi (some title) d
-  | .integer lo hi none d => .integer lo hi (some title) d
-  | .boolean none d => .boolean (some title) d
-  | .null none d => .null (some title) d
-  | .array i lo hi none d => .array i lo hi (some title) d
-  | .tuple p a none d => .tuple p a (some title) d
-  | .object p r ap none d => .object p r ap (some title) d
-  | .anyOf s none d => .anyOf s (some title) d
-  | .oneOf s disc none d => .oneOf s disc (some title) d
+private def setField (key : String) (val : Lean.Json) (j : Lean.Json) : Lean.Json :=
+  match j with
+  | .obj _ => j.setObjVal! key val
   | other => other
 
-private def withDescription (desc : String) : JsonSchema → JsonSchema
-  | .const v none => .const v (some desc)
-  | .enum v none => .enum v (some desc)
-  | .string f p lo hi t none => .string f p lo hi t (some desc)
-  | .number lo hi t none => .number lo hi t (some desc)
-  | .integer lo hi t none => .integer lo hi t (some desc)
-  | .boolean t none => .boolean t (some desc)
-  | .null t none => .null t (some desc)
-  | .array i lo hi t none => .array i lo hi t (some desc)
-  | .tuple p a t none => .tuple p a t (some desc)
-  | .object p r ap t none => .object p r ap t (some desc)
-  | .anyOf s t none => .anyOf s t (some desc)
-  | .oneOf s disc t none => .oneOf s disc t (some desc)
+private def setAnnotationIfMissing (key : String) (val : String) (j : Lean.Json) : Lean.Json :=
+  match j with
+  | .obj _ =>
+    if (j.getObjVal? "$ref").isOk || (j.getObjVal? key).isOk then j
+    else j.setObjVal! key (Lean.Json.str val)
   | other => other
 
-private def applyPattern (pat : String) : JsonSchema → JsonSchema
-  | .string f _ lo hi t d => .string f (some pat) lo hi t d
-  | other => other
+private def applyPattern (pat : String) (j : Lean.Json) : Lean.Json :=
+  match j.getObjValAs? String "type" with
+  | .ok "string" => setField "pattern" (Lean.Json.str pat) j
+  | _ => j
 
-private def applyMin (n : Int) : JsonSchema → JsonSchema
-  | .string f p _ hi t d => .string f p (some n.toNat) hi t d
-  | .number _ hi t d => .number (some n) hi t d
-  | .integer _ hi t d => .integer (some n) hi t d
-  | .array i _ hi t d => .array i (some n.toNat) hi t d
-  | other => other
+private def applyMin (n : Int) (j : Lean.Json) : Lean.Json :=
+  match j.getObjValAs? String "type" with
+  | .ok "string" => setField "minLength" (Lean.toJson n.toNat) j
+  | .ok "number" | .ok "integer" => setField "minimum" (Lean.toJson n) j
+  | .ok "array" => setField "minItems" (Lean.toJson n.toNat) j
+  | _ => j
 
-private def applyMax (n : Int) : JsonSchema → JsonSchema
-  | .string f p lo _ t d => .string f p lo (some n.toNat) t d
-  | .number lo _ t d => .number lo (some n) t d
-  | .integer lo _ t d => .integer lo (some n) t d
-  | .array i lo _ t d => .array i lo (some n.toNat) t d
-  | other => other
+private def applyMax (n : Int) (j : Lean.Json) : Lean.Json :=
+  match j.getObjValAs? String "type" with
+  | .ok "string" => setField "maxLength" (Lean.toJson n.toNat) j
+  | .ok "number" | .ok "integer" => setField "maximum" (Lean.toJson n) j
+  | .ok "array" => setField "maxItems" (Lean.toJson n.toNat) j
+  | _ => j
 
 private def isOptionalExpr : SchemaExpr → Bool
   | .optional _ => true
@@ -90,153 +62,146 @@ private def isOptionalExpr : SchemaExpr → Bool
   | .brand inner _ => isOptionalExpr inner
   | _ => false
 
-private partial def compileAux (opts : EmitOptions) (useRefs : Bool) :
-    SchemaExpr → Except JsonSchemaError JsonSchema
-  | .string => pure (.string)
-  | .email => pure (.string (format := some "email"))
-  | .uuid => pure (.string (format := some "uuid"))
-  | .isoDatetime _ => pure (.string (format := some "date-time"))
-  | .isoDate => pure (.string (format := some "date"))
-  | .isoTime => pure (.string (format := some "time"))
-  | .number => pure (.number)
-  | .int => pure (.integer)
+private def mkDocument (root : Lean.Json) (defs : Array (String × Lean.Json)) (dialect : String) : Lean.Json :=
+  let defsField :=
+    if defs.isEmpty then []
+    else [("$defs", Lean.Json.mkObj defs.toList)]
+  let header := [("$schema", Lean.Json.str dialect)] ++ defsField
+  match root with
+  | .obj rootFields => Lean.Json.mkObj (header ++ rootFields.toList)
+  | other => Lean.Json.mkObj (header ++ [("allOf", Lean.Json.arr #[other])])
+
+private partial def compileAux (opts : EmitOptions) (useRefs : Bool) : SchemaExpr → Lean.Json
+  | .string => Lean.Json.mkObj [("type", Lean.Json.str "string")]
+  | .email => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "email")]
+  | .uuid => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "uuid")]
+  | .isoDatetime _ => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "date-time")]
+  | .isoDate => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "date")]
+  | .isoTime => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "time")]
+  | .number => Lean.Json.mkObj [("type", Lean.Json.str "number")]
+  | .int => Lean.Json.mkObj [("type", Lean.Json.str "integer")]
   | .bigIntString min? _ =>
     let pat := match min? with
       | some lo => if lo >= 0 then "^[0-9]+$" else "^-?[0-9]+$"
       | none => "^-?[0-9]+$"
-    pure (.string (pattern := some pat))
-  | .boolean => pure (.boolean)
-  | .null => pure (.null)
-  | .unknown => pure (.any)
-  | .literal v => pure (.const (Lean.Json.str v))
-  | .enum vals => pure (.enum (vals.map Lean.Json.str))
-  | .regex inner pat _ => do
-    let compiled ← compileAux opts useRefs inner
-    pure (applyPattern pat compiled)
-  | .min inner n => do
-    let compiled ← compileAux opts useRefs inner
-    pure (applyMin n compiled)
-  | .max inner n => do
-    let compiled ← compileAux opts useRefs inner
-    pure (applyMax n compiled)
-  | .nullable inner => do
-    let compiled ← compileAux opts useRefs inner
-    pure (.anyOf #[compiled, .null])
+    Lean.Json.mkObj [("type", Lean.Json.str "string"), ("pattern", Lean.Json.str pat)]
+  | .boolean => Lean.Json.mkObj [("type", Lean.Json.str "boolean")]
+  | .null => Lean.Json.mkObj [("type", Lean.Json.str "null")]
+  | .unknown => Lean.Json.mkObj []
+  | .literal v => Lean.Json.mkObj [("const", Lean.Json.str v)]
+  | .enum vals => Lean.Json.mkObj [("enum", Lean.Json.arr (vals.map Lean.Json.str))]
+  | .regex inner pat _ =>
+    compileAux opts useRefs inner |> applyPattern pat
+  | .min inner n =>
+    compileAux opts useRefs inner |> applyMin n
+  | .max inner n =>
+    compileAux opts useRefs inner |> applyMax n
+  | .nullable inner =>
+    let compiled := compileAux opts useRefs inner
+    Lean.Json.mkObj [("anyOf", Lean.Json.arr #[compiled, Lean.Json.mkObj [("type", Lean.Json.str "null")]])]
   | .optional inner | .exactOptional inner =>
     compileAux opts useRefs inner
-  | .array elem => do
-    let compiled ← compileAux opts useRefs elem
-    pure (.array compiled)
-  | .record _ value => do
-    let compiled ← compileAux opts useRefs value
-    pure (.object (properties := #[]) (required := #[]) (additionalProperties := some compiled))
-  | .tuple elems => do
-    let compiled ← elems.mapM (compileAux opts useRefs)
-    pure (.tuple (prefixItems := compiled) (additionalItems := false))
-  | .object fields catchall => do
-    let mut props : Array (String × JsonSchema) := #[]
-    let mut req : Array String := #[]
-    for (k, expr, isOpt) in fields do
-      let propSchema ← compileAux opts useRefs expr
-      props := props.push (k, propSchema)
-      if !isOpt && !isOptionalExpr expr then
-        req := req.push k
-    let addProps ← match catchall with
-      | none => pure none
-      | some ca => some <$> compileAux opts useRefs ca
-    pure (.object (properties := props) (required := req) (additionalProperties := addProps))
-  | .union members => do
-    let compiled ← members.mapM (compileAux opts useRefs)
-    pure (.anyOf compiled)
-  | .discriminatedUnion disc members => do
-    let compiled ← members.mapM (compileAux opts useRefs)
-    pure (.oneOf (schemas := compiled) (discriminator := some disc))
-  | .brand inner name => do
-    let compiled ← compileAux opts useRefs inner
-    if opts.emitBrandAsTitle then
-      pure (withTitle name compiled)
-    else
-      pure compiled
-  | .named name defn desc => do
+  | .array elem =>
+    Lean.Json.mkObj [("type", Lean.Json.str "array"), ("items", compileAux opts useRefs elem)]
+  | .record _ value =>
+    Lean.Json.mkObj [
+      ("type", Lean.Json.str "object"),
+      ("properties", Lean.Json.mkObj []),
+      ("additionalProperties", compileAux opts useRefs value)
+    ]
+  | .tuple elems =>
+    Lean.Json.mkObj [
+      ("type", Lean.Json.str "array"),
+      ("prefixItems", Lean.Json.arr (elems.map (compileAux opts useRefs))),
+      ("items", Lean.Json.bool false)
+    ]
+  | .object fields catchall =>
+    let propList := fields.toList.map fun (k, expr, _) => (k, compileAux opts useRefs expr)
+    let req := fields.filterMap fun (k, expr, isOpt) =>
+      if !isOpt && !isOptionalExpr expr then some (Lean.Json.str k) else none
+    let reqField := if req.isEmpty then [] else [("required", Lean.Json.arr req)]
+    let addProps := match catchall with
+      | none => []
+      | some ca => [("additionalProperties", compileAux opts useRefs ca)]
+    Lean.Json.mkObj <|
+      [("type", Lean.Json.str "object"), ("properties", Lean.Json.mkObj propList)] ++
+      reqField ++ addProps
+  | .union members =>
+    Lean.Json.mkObj [("anyOf", Lean.Json.arr (members.map (compileAux opts useRefs)))]
+  | .discriminatedUnion disc members =>
+    Lean.Json.mkObj [
+      ("oneOf", Lean.Json.arr (members.map (compileAux opts useRefs))),
+      ("discriminator", Lean.Json.mkObj [("propertyName", Lean.Json.str disc)])
+    ]
+  | .brand inner name =>
+    let compiled := compileAux opts useRefs inner
+    if opts.emitBrandAsTitle then setAnnotationIfMissing "title" name compiled else compiled
+  | .named name defn desc =>
     if useRefs then
-      pure (JsonSchema.defRef name)
+      defRef name
     else
-      let compiled ← compileAux opts useRefs defn
+      let compiled := compileAux opts useRefs defn
       match opts.emitDescriptions, desc with
-      | true, some d => pure (withDescription d compiled)
-      | _, _ => pure compiled
+      | true, some d => setAnnotationIfMissing "description" d compiled
+      | _, _ => compiled
   | .lazy inner =>
     compileAux opts useRefs inner
-  | .raw _ (some js) =>
-    pure js
-  | .raw zod none =>
-    match opts.rawFallback with
-    | .emitAny => pure .any
-    | .fail => throw (.unsupportedRaw zod)
 
-/-- Compile a `SchemaExpr` into a self-contained inline `JsonSchema`. -/
-public def ofExpr (e : SchemaExpr) (opts : EmitOptions := {}) :
-    Except JsonSchemaError JsonSchema :=
+/-- Compile a `SchemaExpr` into a self-contained inline JSON Schema (`Lean.Json`). -/
+public def ofExpr (e : SchemaExpr) (opts : EmitOptions := {}) : Lean.Json :=
   compileAux opts false e
 
 /-- Compile a `SchemaExpr` as a top-level `$defs` entry, referencing nested named schemas via `#/$defs/<Name>`. -/
-public def ofExprTopLevel (e : SchemaExpr) (opts : EmitOptions := {}) :
-    Except JsonSchemaError JsonSchema :=
+public def ofExprTopLevel (e : SchemaExpr) (opts : EmitOptions := {}) : Lean.Json :=
   match e with
-  | .named _ defn desc => do
-    let compiled ← compileAux opts true defn
+  | .named _ defn desc =>
+    let compiled := compileAux opts true defn
     match opts.emitDescriptions, desc with
-    | true, some d => pure (withDescription d compiled)
-    | _, _ => pure compiled
+    | true, some d => setAnnotationIfMissing "description" d compiled
+    | _, _ => compiled
   | other => compileAux opts true other
 
 /-- Compile a `SchemaExpr` as a reference expression, replacing `.named` nodes (including the root) with `#/$defs/<Name>`. -/
-public def ofExprRef (e : SchemaExpr) (opts : EmitOptions := {}) :
-    Except JsonSchemaError JsonSchema :=
+public def ofExprRef (e : SchemaExpr) (opts : EmitOptions := {}) : Lean.Json :=
   compileAux opts true e
 
-/-- Compile a `NamedSchemaDef` into a `(name, JsonSchema)` entry for `$defs`. -/
-public def compileDef (opts : EmitOptions := {}) (d : NamedSchemaDef) :
-    Except JsonSchemaError (String × JsonSchema) := do
-  let compiled ← compileAux opts true d.definition
+/-- Compile a `NamedSchemaDef` into a `(name, Lean.Json)` entry for `$defs`. -/
+public def compileDef (opts : EmitOptions := {}) (d : NamedSchemaDef) : String × Lean.Json :=
+  let compiled := compileAux opts true d.definition
   let withDesc := match opts.emitDescriptions, d.description with
-    | true, some desc => withDescription desc compiled
+    | true, some desc => setAnnotationIfMissing "description" desc compiled
     | _, _ => compiled
-  pure (d.name, withDesc)
+  (d.name, withDesc)
 
-/-- Compile `α`'s schema into a self-contained inline `JsonSchema`. -/
-public def ofType (α : Type) [Schema α] (opts : EmitOptions := {}) :
-    Except JsonSchemaError JsonSchema :=
+/-- Compile `α`'s schema into a self-contained inline JSON Schema (`Lean.Json`). -/
+public def ofType (α : Type) [Schema α] (opts : EmitOptions := {}) : Lean.Json :=
   ofExpr (Schema.schema α) (opts := opts)
 
-/-- Compile `α`'s schema into a Draft 2020-12 `JsonSchema.document` with `$schema` and `$defs`
+/-- Compile `α`'s schema into a Draft 2020-12 JSON Schema document with `$schema` and `$defs`
 for all nested named dependencies. -/
-public def documentOfType (α : Type) [Schema α] (opts : EmitOptions := {}) :
-    Except JsonSchemaError JsonSchema := do
+public def documentOfType (α : Type) [Schema α] (opts : EmitOptions := {}) : Lean.Json :=
   let expr := Schema.schema α
   let allNamed := expr.collectNamed
   match expr with
   | .named rootName _ _ =>
     let deps := allNamed.filter (·.name != rootName)
-    let defs ← deps.mapM (compileDef (opts := opts))
-    let root ← ofExprTopLevel expr (opts := opts)
-    pure (.document (root := root) (defs := defs) (dialect := opts.dialect))
+    let defs := deps.map (compileDef (opts := opts))
+    let root := ofExprTopLevel expr (opts := opts)
+    mkDocument (root := root) (defs := defs) (dialect := opts.dialect)
   | _ =>
-    let defs ← allNamed.mapM (compileDef (opts := opts))
-    let root ← ofExprRef expr (opts := opts)
-    pure (.document (root := root) (defs := defs) (dialect := opts.dialect))
+    let defs := allNamed.map (compileDef (opts := opts))
+    let root := ofExprRef expr (opts := opts)
+    mkDocument (root := root) (defs := defs) (dialect := opts.dialect)
 
-/-- Compile a `SchemaRegistry` into a Draft 2020-12 `JsonSchema.document` containing all registered
+/-- Compile a `SchemaRegistry` into a Draft 2020-12 JSON Schema document containing all registered
 definitions under `$defs` in dependency order. -/
-public def ofRegistry (reg : SchemaRegistry) (opts : EmitOptions := {}) :
-    Except JsonSchemaError JsonSchema := do
-  let defs ← reg.defs.mapM (compileDef (opts := opts))
-  pure (.document (root := .any) (defs := defs) (dialect := opts.dialect))
+public def ofRegistry (reg : SchemaRegistry) (opts : EmitOptions := {}) : Lean.Json :=
+  let defs := reg.defs.map (compileDef (opts := opts))
+  mkDocument (root := Lean.Json.mkObj []) (defs := defs) (dialect := opts.dialect)
 
 /-- Render `α`'s Draft 2020-12 JSON Schema document as a pretty-printed JSON string. -/
-public def toJsonString (α : Type) [Schema α] (opts : EmitOptions := {}) :
-    Except JsonSchemaError String :=
-  documentOfType α (opts := opts) |>.map (fun js => (Lean.toJson js).pretty)
+public def toJsonString (α : Type) [Schema α] (opts : EmitOptions := {}) : String :=
+  documentOfType α (opts := opts) |>.pretty
 
 end AppFrame.SDK.JsonSchema
 
@@ -246,31 +211,25 @@ open AppFrame.HTTP (Router)
 
 namespace ApiSpec
 
-/-- Compile all registered named schemas in `spec` into a Draft 2020-12 `JsonSchema.document`. -/
-public def toJsonSchema (spec : ApiSpec) (opts : JsonSchema.EmitOptions := {}) :
-    Except JsonSchema.JsonSchemaError AppFrame.Schema.JsonSchema :=
+/-- Compile all registered named schemas in `spec` into a Draft 2020-12 JSON Schema document (`Lean.Json`). -/
+public def toJsonSchema (spec : ApiSpec) (opts : JsonSchema.EmitOptions := {}) : Lean.Json :=
   JsonSchema.ofRegistry spec.registry (opts := opts)
 
 /-- Emit all registered named schemas in `spec` as a pretty-printed Draft 2020-12 JSON Schema string. -/
-public def emitJsonSchema (spec : ApiSpec) (opts : JsonSchema.EmitOptions := {}) :
-    Except JsonSchema.JsonSchemaError String :=
-  spec.toJsonSchema (opts := opts) |>.map (fun js => (Lean.toJson js).pretty)
+public def emitJsonSchema (spec : ApiSpec) (opts : JsonSchema.EmitOptions := {}) : String :=
+  spec.toJsonSchema (opts := opts) |>.pretty
 
 end ApiSpec
 
-/-- Extract an `ApiSpec` from `router` and compile its schemas into a Draft 2020-12 `JsonSchema.document`. -/
+/-- Extract an `ApiSpec` from `router` and compile its schemas into a Draft 2020-12 JSON Schema document (`Lean.Json`). -/
 public def toJsonSchema {S : Type} (router : Router S)
-    (opts : JsonSchema.EmitOptions := {}) :
-    Except JsonSchema.JsonSchemaError AppFrame.Schema.JsonSchema := do
-  let spec ← match ApiSpec.fromRouter router with
-    | .ok s => pure s
-    | .error err => throw (.apiSpec err)
-  spec.toJsonSchema (opts := opts)
+    (opts : JsonSchema.EmitOptions := {}) : Except ApiSpecError Lean.Json := do
+  let spec ← ApiSpec.fromRouter router
+  pure (spec.toJsonSchema (opts := opts))
 
 /-- Extract an `ApiSpec` from `router` and emit its schemas as a pretty-printed Draft 2020-12 JSON Schema string. -/
 public def emitJsonSchema {S : Type} (router : Router S)
-    (opts : JsonSchema.EmitOptions := {}) :
-    Except JsonSchema.JsonSchemaError String :=
-  toJsonSchema router (opts := opts) |>.map (fun js => (Lean.toJson js).pretty)
+    (opts : JsonSchema.EmitOptions := {}) : Except ApiSpecError String :=
+  toJsonSchema router (opts := opts) |>.map (·.pretty)
 
 end AppFrame.SDK
