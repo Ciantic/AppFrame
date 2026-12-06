@@ -198,7 +198,6 @@ public def loadProjectionManyListBatch {Src Dst ChildDto : Type} [Queryable Dst]
 namespace Attr
 syntax (name := db_relation) &"db_relation" : attr
 syntax (name := projection_of) &"projection_of" ident : attr
-syntax (name := derive_query_graph) "derive_query_graph " ident : command
 end Attr
 
 meta section
@@ -504,20 +503,19 @@ private def modelColNames (env : Lean.Environment) (decl : Lean.Name) : Option (
   else
     none
 
-@[command_elab Attr.derive_query_graph]
-public def elabDeriveQueryGraph : Lean.Elab.Command.CommandElab
-  | `(Attr.derive_query_graph| derive_query_graph $modelStx:ident) => do
-    let rootDecl ← Lean.Elab.Command.liftCoreM <| Lean.resolveGlobalConstNoOverload modelStx
-    let env ← Lean.getEnv
-    let allEntries := dbRelationExt.getState env
+private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+  if declNames.isEmpty then return false
+  let env ← Lean.getEnv
+  let allEntries := dbRelationExt.getState env
 
-    let ensureQueryable (tyName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
-      let ok ← Lean.Elab.Command.liftTermElabM do
-        let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Query.Queryable #[Lean.mkConst tyName])
-        pure inst.isSome
-      if !ok then
-        throwError "derive_query_graph: `{tyName}` does not have a `Queryable` instance"
+  let ensureQueryable (tyName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
+    let ok ← Lean.Elab.Command.liftTermElabM do
+      let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Query.Queryable #[Lean.mkConst tyName])
+      pure inst.isSome
+    if !ok then
+      throwError "HasQueryGraph: `{tyName}` does not have a `Queryable` instance"
 
+  for rootDecl in declNames do
     ensureQueryable rootDecl
 
     let mut queue : List Lean.Name := [rootDecl]
@@ -538,21 +536,21 @@ public def elabDeriveQueryGraph : Lean.Elab.Command.CommandElab
             let jc ← parseJoinColumnsExpr? jcExpr
             return (incBool, jc)
           let some includable := includable?
-            | throwError "derive_query_graph: `{entry.constName}.includable` must reduce to a boolean (add `@[expose]` if needed)"
+            | throwError "HasQueryGraph: `{entry.constName}.includable` must reduce to a boolean (add `@[expose]` if needed)"
           if includable then
             ensureQueryable entry.dstType
             let some joinCols := joinCols?
-              | throwError "derive_query_graph: `{entry.constName}.joinColumns` must reduce to a list of string pairs (add `@[expose]` if needed)"
+              | throwError "HasQueryGraph: `{entry.constName}.joinColumns` must reduce to a list of string pairs (add `@[expose]` if needed)"
             if joinCols.isEmpty then
-              throwError "derive_query_graph: `{entry.constName}` has empty `joinColumns`"
+              throwError "HasQueryGraph: `{entry.constName}` has empty `joinColumns`"
             if let some srcCols := modelColNames env entry.srcType then
               for (localCol, _) in joinCols do
                 if !srcCols.contains localCol then
-                  throwError "derive_query_graph: `{entry.constName}` references unknown local join column '{localCol}' on `{entry.srcType}`"
+                  throwError "HasQueryGraph: `{entry.constName}` references unknown local join column '{localCol}' on `{entry.srcType}`"
             if let some dstCols := modelColNames env entry.dstType then
               for (_, targetCol) in joinCols do
                 if !dstCols.contains targetCol then
-                  throwError "derive_query_graph: `{entry.constName}` references unknown target join column '{targetCol}' on `{entry.dstType}`"
+                  throwError "HasQueryGraph: `{entry.constName}` references unknown target join column '{targetCol}' on `{entry.dstType}`"
             edges := edges.push entry.constName
             if !visited.contains entry.dstType then
               visited := visited.push entry.dstType
@@ -572,7 +570,10 @@ public def elabDeriveQueryGraph : Lean.Elab.Command.CommandElab
       `(public instance : AppFrame.Query.HasQueryGraph $rootId where
           graph := $graphTerm)
     Lean.Elab.Command.elabCommand instCmd
-  | _ => Lean.Elab.throwUnsupportedSyntax
+  return true
+
+meta initialize
+  Lean.Elab.registerDerivingHandler ``AppFrame.Query.HasQueryGraph mkHasQueryGraph
 
 end
 

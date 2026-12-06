@@ -67,7 +67,7 @@ private def linesRel : Relations.Relation TestOrder TestOrderLine :=
   { name := "lines", cardinality := .many, includable := true,
     joinColumns := [("id", "orderId")] }
 
-derive_query_graph TestOrder
+deriving instance HasQueryGraph for TestOrder
 
 private def buildTestGraph : Except String QueryGraph := do
   let g := QueryGraph.empty

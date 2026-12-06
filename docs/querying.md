@@ -112,13 +112,13 @@ let graph ← do
   g.addRelation Invoice.rowsRel
 ```
 
-To use `Lean.fromJson?` (and generic JSON/HTTP extractors) on `Query M` with `include` clauses, `M` needs a `HasQueryGraph M` instance. Rather than building and registering the `QueryGraph` by hand, you can mark includable relations with `@[db_relation]` and run `derive_query_graph` at the service root where all models are imported:
+To use `Lean.fromJson?` (and generic JSON/HTTP extractors) on `Query M` with `include` clauses, `M` needs a `HasQueryGraph M` instance. Rather than building and registering the `QueryGraph` by hand, you can mark includable relations with `@[db_relation]` and derive `HasQueryGraph` at the service root where all models are imported:
 
 ```lean
-derive_query_graph Invoice
+deriving instance Query.HasQueryGraph for Invoice, Customer
 ```
 
-`derive_query_graph Invoice` walks all reachable `@[db_relation]` edges from `Invoice` at compile time, validates `includable` and `joinColumns`, and emits `HasQueryGraph Invoice`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
+`deriving instance Query.HasQueryGraph` walks all reachable `@[db_relation]` edges from each model at compile time, validates `includable` and `joinColumns`, and emits `HasQueryGraph`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
 
 When executing `queryProjections`, `AppFrame.Query.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
 - It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).

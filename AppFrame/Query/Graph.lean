@@ -58,7 +58,7 @@ public def addModel (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
   g.addTableIfMissing M
 
 /-- Register an includable `Relation Src Dst` in the graph without re-validating;
-for compile-time-validated callers such as `derive_query_graph`. -/
+for compile-time-validated callers such as `deriving instance HasQueryGraph`. -/
 public def addEdge (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
     (rel : AppFrame.Relations.Relation Src Dst) : QueryGraph :=
   let srcSchema := Queryable.table Src

@@ -17,7 +17,7 @@ public def postgresSchema : List Postgres.TableSchema := [
   Postgres.Table.schema InvoiceRowSent
 ]
 
-derive_query_graph Invoice
-derive_query_graph Customer
+-- Add each `DbQueryable` model whose `Query` is decoded via `Lean.fromJson?`.
+deriving instance Query.HasQueryGraph for Invoice, Customer, InvoiceRow
 
 end InvoicingService
