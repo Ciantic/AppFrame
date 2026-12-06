@@ -6,7 +6,10 @@ import AppFrameTests.Harness
 import AppFrameTests.Primitives
 import AppFrameTests.Json
 import AppFrameTests.Validation
-import AppFrameTests.Zod
+import AppFrameTests.Schema
+import AppFrameTests.SDK.Zod
+import AppFrameTests.SDK.JsonSchema
+import AppFrameTests.SDK.TypeScript
 import AppFrameTests.InductivePrimitives
 import AppFrameTests.Postgres
 import AppFrameTests.FFI.RegEx
@@ -22,7 +25,10 @@ private def unitSuites : List AppFrameTests.Harness.TestSuite := [
   AppFrameTests.Primitives.suite,
   AppFrameTests.Json.suite,
   AppFrameTests.Validation.suite,
-  AppFrameTests.Zod.suite,
+  AppFrameTests.Schema.suite,
+  AppFrameTests.SDK.Zod.suite,
+  AppFrameTests.SDK.JsonSchema.suite,
+  AppFrameTests.SDK.TypeScript.suite,
   AppFrameTests.InductivePrimitives.suite,
   AppFrameTests.Postgres.suite,
   AppFrameTests.FFI.RegEx.suite,

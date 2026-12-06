@@ -7,7 +7,6 @@ import AppFrame.Schema.Deriving
 import AppFrame.Primitives.EmailAddress
 import AppFrame.State
 import AppFrame.HTTP
-import AppFrame.SDK
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -447,88 +446,6 @@ private def testRouteSchemaDerivation : IO Unit := do
   assertEq "derived outputSchema" zodR.metadata.outputSchema
     (some (AppFrame.Schema.Schema.schema ZodOutput))
 
-private structure CreateContactInput where
-  email : AppFrame.Primitives.EmailAddress
-  name : String
-  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Schema.Schema
-
-private structure ContactDto where
-  email : AppFrame.Primitives.EmailAddress
-  name : String
-  deriving Lean.ToJson, AppFrame.Schema.Schema
-
-@[http_route post "/contacts"]
-private def createContactRoute (body : CreateContactInput) : ContactDto :=
-  { email := body.email, name := body.name }
-
-@[http_route get "/contacts"]
-private def listContactsRoute : Array ContactDto :=
-  #[]
-
-private def testRouterZodExtraction : IO Unit := do
-  -- Router with multiple routes sharing EmailAddress and a composite Array ContactDto output
-  let contactRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
-    |>.addRoute createContactRoute.route
-    |>.addRoute listContactsRoute.route
-  let stateRouter : AppFrame.HTTP.Router HttpTestState := AppFrame.HTTP.Router.empty
-    |>.addRoute testZodSchemasRoute.route
-    |>.addRoute testStaticText.route
-
-  -- Single router extraction
-  let contactSpec ←
-    match AppFrame.SDK.ApiSpec.fromRouter contactRouter with
-    | .ok s => pure s
-    | .error err => throw <| IO.userError s!"FAIL [routerZod]: unexpected error: {err}"
-  assertEq "contactRouter schema names" contactSpec.registry.names
-    #["EmailAddress", "CreateContactInput", "ContactDto", "InvalidJsonError", "ValidationError", "ValidationFailedError"]
-  assertEq "contactRouter route count" contactSpec.routes.size 2
-  assertEq "listContactsRoute output renderRef"
-    (contactSpec.routes[1]!.metadata.outputSchema |>.map AppFrame.SDK.Zod.renderRef)
-    (some "z.array(ContactDtoSchema)")
-
-  -- Heterogeneous multi-router composition (Router Unit + Router HttpTestState)
-  let combinedRes := do
-    let s ← AppFrame.SDK.ApiSpec.empty.addRouter contactRouter
-    s.addRouter stateRouter
-  let combined ←
-    match combinedRes with
-    | .ok s => pure s
-    | .error err => throw <| IO.userError s!"FAIL [multiRouterZod]: unexpected error: {err}"
-  assertEq "multi-router route count" combined.routes.size 4
-  assertEq "multi-router schema names" combined.registry.names
-    #["EmailAddress", "CreateContactInput", "ContactDto", "InvalidJsonError", "ValidationError", "ValidationFailedError", "ZodQueryInput", "ZodBodyInput", "ZodOutput", "InvalidQueryError"]
-
-  let ts := combined.emitZodTs
-  assertTrue "emitted TS defines EmailAddressSchema" (ts.contains "export const EmailAddressSchema = z.email().brand<\"EmailAddress\">();")
-  assertTrue "emitted TS references EmailAddressSchema in CreateContactInputSchema"
-    (ts.contains "email: EmailAddressSchema,")
-  assertTrue "emitted TS defines ZodOutputSchema" (ts.contains "export const ZodOutputSchema = z.object({")
-
-  -- Duplicate operationId across routers is rejected
-  let dupRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "GET" "/dup"
-    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
-    |>.withOperationId "createContactRoute"
-  let dupRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute dupRoute
-  match AppFrame.SDK.ApiSpec.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
-  | .error (.duplicateOperationId opId m1 p1 m2 p2) =>
-    assertEq "dup opId" opId "createContactRoute"
-    assertEq "dup first" (m1, p1) ("POST", "/contacts")
-    assertEq "dup second" (m2, p2) ("GET", "/dup")
-  | .error err => throw <| IO.userError s!"FAIL [dup opId]: wrong error: {err}"
-  | .ok _ => throw <| IO.userError "FAIL [dup opId]: expected duplicateOperationId error"
-
-  -- Schema name conflict across routers is rejected
-  let conflictRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "POST" "/conflict"
-    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
-    |>.withOperationId "conflictOp"
-    |>.withBodySchema (AppFrame.Schema.SchemaExpr.named "EmailAddress" .int)
-  let conflictRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute conflictRoute
-  match AppFrame.SDK.ApiSpec.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
-  | .error (.schemaConflict (.nameConflict name _ _)) =>
-    assertEq "router schema conflict name" name "EmailAddress"
-  | .error err => throw <| IO.userError s!"FAIL [router conflict]: wrong error: {err}"
-  | .ok _ => throw <| IO.userError "FAIL [router conflict]: expected schemaConflict error"
-
 private def testMiddlewareHelpers : IO Unit := do
   let seen ← IO.mkRef ("" : String)
   let withRequestId : AppFrame.HTTP.Middleware HttpTestState (AppFrame.State.WithCtx RequestId HttpTestState) :=
@@ -778,102 +695,6 @@ private def testTypedHttpErrors : IO Unit := do
   assertEq "RouteMeta accumulated error codes" errCodes
     #["invalidJson", "validationFailed", "invalidOrder", "notFound", "alreadyExists", "unavailable", "rateLimited"]
 
-  -- ApiSpec collects error schemas + nested dependencies (EmailAddress, ValidationError)
-  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
-    |>.addRoute guardedRoute
-  let extracted ←
-    match AppFrame.SDK.ApiSpec.fromRouter router with
-    | .ok s => pure s
-    | .error err => throw <| IO.userError s!"FAIL [error schemas]: {err}"
-  assertEq "error schema registry names" extracted.registry.names
-    #["TestOrderRequest", "TestOrderDto", "InvalidJsonError", "ValidationError", "ValidationFailedError", "EmailAddress", "TestOrderError", "TestRateLimitError"]
-  let ts := extracted.emitZodTs
-  assertTrue "emitted TS has TestOrderErrorSchema"
-    (ts.contains "export const TestOrderErrorSchema = z.discriminatedUnion(\"error\", [")
-  assertTrue "emitted TS has EmailAddressSchema ref in TestOrderErrorSchema"
-    (ts.contains "contact: EmailAddressSchema,")
-  assertTrue "emitted TS has ValidationFailedErrorSchema"
-    (ts.contains "export const ValidationFailedErrorSchema = z.object({")
-
-  -- Duplicate error code on the same route is rejected by ApiSpec
-  let collidingRoute := route |>.withErrors TestCollidingError
-  let collidingRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute collidingRoute
-  match AppFrame.SDK.ApiSpec.fromRouter collidingRouter with
-  | .error (.duplicateErrorCode code method path) =>
-    assertEq "dup error code" code "notFound"
-    assertEq "dup error route" (method, path) ("POST", "/orders/find")
-  | .error err => throw <| IO.userError s!"FAIL [dup error code]: wrong error: {err}"
-  | .ok _ => throw <| IO.userError "FAIL [dup error code]: expected duplicateErrorCode error"
-
-private structure SdkOptQuery where
-  search : Option String := none
-  deriving AppFrame.Payload
-
-@[http_route get "/sdk/items", http_query_param query]
-private def sdkListItems (query : SdkOptQuery) : Array TestOrderDto :=
-  let _ := query
-  #[]
-
-@[http_route get "/sdk/health", http_not_batchable]
-private def sdkHealth : String :=
-  "ok"
-
-private def testTsSdkEmission : IO Unit := do
-  let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
-    AppFrame.HTTP.Middleware.guardAppError fun _ _ => pure (none : Option TestRateLimitError)
-  let guardedOrderRoute := (findOrderRoute.route : AppFrame.HTTP.Route Unit _) |>.withMiddleware rateLimitMw
-  let fakeBatchRoute : AppFrame.HTTP.Route Unit Unit := {
-    method := "POST"
-    path := "/api/batch"
-    middleware := AppFrame.HTTP.Middleware.id
-    handle := fun _ _ => pure (AppFrame.HTTP.Response.text "ok")
-    metadata := { operationId := some "batch", batchable := false, transactional := false }
-  }
-  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
-    |>.addRoute guardedOrderRoute
-    |>.addRoute sdkListItems.route
-    |>.addRoute sdkHealth.route
-    |>.addRoute fakeBatchRoute
-
-  let files ←
-    match AppFrame.SDK.emitTs router with
-    | .ok f => pure f
-    | .error err => throw <| IO.userError s!"FAIL [emitTs]: {err}"
-
-  let ops := files.operationsTs
-  -- Built-in batch route is excluded by default
-  assertTrue "excludes batch operationId" (!(ops.contains "export function batch("))
-  -- Imports only directly referenced schemas/types (EmailAddress is transitive inside TestOrderError)
-  assertTrue "imports TestOrderErrorSchema" (ops.contains "  TestOrderErrorSchema,")
-  assertTrue "imports type TestOrderError" (ops.contains "  type TestOrderError,")
-  assertTrue "does not import transitive EmailAddress" (!(ops.contains "EmailAddress"))
-  assertTrue "imports encodeQueryParams" (ops.contains "  encodeQueryParams,")
-  assertTrue "imports z for array/string output" (ops.contains "import { z } from \"zod\";")
-  -- Body route with errors
-  assertTrue "body route signature"
-    (ops.contains "export function findOrderRoute(\n  body: TestOrderRequest,\n  options?: OperationOptions,\n): HttpOperation<TestOrderDto, InvalidJsonError | ValidationFailedError | TestOrderError | TestRateLimitError, true, false>")
-  assertTrue "body route bodySchema" (ops.contains "    bodySchema: TestOrderRequestSchema,")
-  assertTrue "body route errors array"
-    (ops.contains "    errors: [InvalidJsonErrorSchema, ValidationFailedErrorSchema, TestOrderErrorSchema, TestRateLimitErrorSchema],")
-  -- Optional-only query route has optional query param and Zod-inferred array response
-  assertTrue "local array response schema"
-    (ops.contains "const sdkListItemsResponseSchema = z.array(TestOrderDtoSchema);")
-  assertTrue "optional query route signature"
-    (ops.contains "export function sdkListItems(\n  query?: SdkOptQuery,\n  options?: OperationOptions,\n): HttpOperation<z.infer<typeof sdkListItemsResponseSchema>, InvalidQueryError | ValidationFailedError, true, false>")
-  assertTrue "optional query encoding"
-    (ops.contains "    query: encodeQueryParams(query, SdkOptQuerySchema),")
-  assertTrue "array response schema ref"
-    (ops.contains "    responseSchema: sdkListItemsResponseSchema,")
-  -- Non-batchable route emits batchable: false, transactional: false with Zod-inferred string response
-  assertTrue "local string response schema"
-    (ops.contains "const sdkHealthResponseSchema = z.string();")
-  assertTrue "non-batchable route signature"
-    (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<z.infer<typeof sdkHealthResponseSchema>, never, false, false>")
-  assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
-  -- Index re-exports types and operations
-  assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")
-  assertTrue "index exports operations" (files.indexTs.contains "export * from \"./operations.ts\";")
-
 public def suite : TestSuite := {
   name := "AppFrame.HTTP"
   cases := [
@@ -886,9 +707,7 @@ public def suite : TestSuite := {
     { name := "middlewareHelpers", run := testMiddlewareHelpers },
     { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
     { name := "routeSchemaDerivation", run := testRouteSchemaDerivation },
-    { name := "routerZodExtraction", run := testRouterZodExtraction },
-    { name := "typedHttpErrors", run := testTypedHttpErrors },
-    { name := "tsSdkEmission", run := testTsSdkEmission }
+    { name := "typedHttpErrors", run := testTypedHttpErrors }
   ]
 }
 

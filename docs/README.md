@@ -11,7 +11,7 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `WithState`, `WithTxState` dependency injection and transaction abstractions
 - `AppFrame.HTTP` — Axum-backed HTTP server, `@[http_route]`, and CPS request extraction
-- `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 schema emission (`AppFrame.SDK.Zod`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
+- `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 (`AppFrame.SDK.Zod`), Draft 2020-12 JSON Schema (`AppFrame.SDK.JsonSchema`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
 - `AppFrame.SQLx` — `sqlx`-backed PostgreSQL pool, `TxNestable`, and `WithTxState` deriving
 - `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `HTTP`, `SQLx`, and `State`
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)

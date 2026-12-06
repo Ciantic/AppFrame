@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import Std.Time
+public import AppFrame.Schema.JsonSchema
 
 namespace AppFrame.Schema
 
@@ -38,7 +39,7 @@ public inductive SchemaExpr where
   | brand (inner : SchemaExpr) (name : String)
   | named (name : String) (definition : SchemaExpr) (description : Option String := none)
   | lazy (inner : SchemaExpr)
-  | raw (zod : String) (jsonSchema : Option Lean.Json := none)
+  | raw (zod : String) (jsonSchema : Option JsonSchema := none)
   deriving Inhabited
 
 /-- Convenience field descriptor for building `SchemaExpr.object`. -/

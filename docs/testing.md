@@ -38,7 +38,11 @@ AppFrameTests/
 ├── Primitives.lean            -- AppFrame.Primitives
 ├── Json.lean                  -- AppFrame.Json
 ├── Validation.lean            -- AppFrame.Validation
-├── Zod.lean                   -- AppFrame.SDK.Zod
+├── Schema.lean                -- AppFrame.Schema (SchemaExpr, SchemaRegistry, JsonSchema AST)
+├── SDK/
+│   ├── Zod.lean               -- AppFrame.SDK.Zod
+│   ├── JsonSchema.lean        -- AppFrame.SDK.JsonSchema
+│   └── TypeScript.lean        -- AppFrame.SDK.Spec + AppFrame.SDK.TypeScript
 ├── InductivePrimitives.lean   -- Inductive deriving DbColumn / Payload (enum + tagged union)
 ├── Postgres.lean              -- Pure ToSqlValue / FromSqlValue / SqlRow (no DB)
 ├── FFI/

@@ -4,7 +4,7 @@ import AppFrame
 import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Zod
+namespace AppFrameTests.SDK.Zod
 
 open AppFrameTests.Harness
 open AppFrame.Schema (Schema SchemaExpr SchemaRegistry schemaOf)
@@ -25,22 +25,13 @@ private structure BigNat where
   value : Nat
   deriving Repr, BEq
 
-private instance : Lean.ToJson BigNat where
-  toJson b := AppFrame.Json.natAsStringToJson b.value
-
-private instance : Lean.FromJson BigNat where
-  fromJson? j := BigNat.mk <$> AppFrame.Json.natAsStringFromJson? j
-
-private instance : AppFrame.Validation.Validatable BigNat where
-  validate := pure
-
 private instance : Schema BigNat where
   schema := SchemaExpr.natAsString |>.branded "BigNat"
 
 private structure BigNatModel where
   label : String
   amount : BigNat
-  deriving AppFrame.Payload
+  deriving AppFrame.Schema.Schema
 
 private def testScalarsAndContainers : IO Unit := do
   assertTrue "Zod String" (Zod.toZodString String == "z.string()")
@@ -85,27 +76,20 @@ private def testPrimitivesAndModels : IO Unit := do
     "z.object({\n  name: z.string(),\n  primary: EmailAddressSchema,\n  secondary: z.exactOptional(EmailAddressSchema),\n  wrapped: ContactEmailWrapperSchema,\n})"
   assertTrue "Zod ContactModel ref" (contactRef == expectedContactRef)
 
-  let namedDefs := schemaOf ContactModel |>.collectNamed |>.map (·.name)
-  assertTrue "Zod ContactModel collectNamed" (namedDefs == #["EmailAddress", "ContactEmailWrapper", "ContactModel"])
-  assertTrue "Zod ContactModel usesBrand" (schemaOf ContactModel |>.usesBrand)
-  assertTrue "Zod Uuid usesBrand false" (!(schemaOf AppFrame.Primitives.Uuid |>.usesBrand))
-
 private def testCodecs : IO Unit := do
   let expectedBigNatZod :=
     "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(0n), { decode: (v) => BigInt(v), encode: (v) => v.toString() }).brand<\"BigNat\">()"
   assertTrue "BigNat Zod render" (Zod.toZodString BigNat == expectedBigNatZod)
   assertTrue "BigNat usesCodec" (Zod.usesCodec (schemaOf BigNat))
-  assertTrue "BigNat usesBrand" (schemaOf BigNat |>.usesBrand)
   assertTrue "BigNatModel usesCodec" (Zod.usesCodec (schemaOf BigNatModel))
   assertTrue "BigNatModel ref" ((Zod.toZodRefString BigNatModel).contains "amount: BigNatSchema,")
-  assertTrue "BigNatModel collectNamed" ((schemaOf BigNatModel |>.collectNamed |>.map (·.name)) == #["BigNat", "BigNatModel"])
 
   let boundedBigIntExpr := SchemaExpr.bigIntString (min := some 1) (max := some 100)
   let expectedBoundedNatZod :=
     "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(1n).max(100n), { decode: (v) => BigInt(v), encode: (v) => v.toString() })"
   assertEq "SchemaExpr.bigIntString bounded render" (Zod.render boundedBigIntExpr) expectedBoundedNatZod
 
-private def testRegistryAndEmit : IO Unit := do
+private def testRenderRefAndEmit : IO Unit := do
   -- renderRef replaces root and nested named schemas with `<Name>Schema`
   assertEq "renderRef named root"
     (Zod.renderRef (schemaOf ContactModel))
@@ -116,41 +100,6 @@ private def testRegistryAndEmit : IO Unit := do
   assertEq "renderRef scalar"
     (Zod.renderRef (schemaOf String))
     "z.string()"
-
-  -- Post-order registration & deduplication across multiple types sharing EmailAddress
-  let regRes := do
-    let r ← SchemaRegistry.empty.registerType ContactModel
-    let r ← r.registerType AppFrame.Primitives.EmailAddress
-    r.registerType BigNatModel
-  let reg ←
-    match regRes with
-    | .ok r => pure r
-    | .error err => throw <| IO.userError s!"FAIL [registry]: unexpected error: {err}"
-  assertEq "registry names order" reg.names
-    #["EmailAddress", "ContactEmailWrapper", "ContactModel", "BigNat", "BigNatModel"]
-  assertEq "registry size" reg.size 5
-  assertTrue "registry find? EmailAddress" (reg.find? "EmailAddress" |>.isSome)
-
-  -- Description upgrade when identical definition later provides a description
-  let noDesc := SchemaExpr.named "Tag" .string none
-  let withDesc := SchemaExpr.named "Tag" .string (some "A short tag.")
-  let descReg ←
-    match SchemaRegistry.empty.register noDesc >>= (·.register withDesc) with
-    | .ok r => pure r
-    | .error err => throw <| IO.userError s!"FAIL [registry desc]: unexpected error: {err}"
-  assertEq "registry description upgrade"
-    (descReg.find? "Tag" |>.bind (·.description))
-    (some "A short tag.")
-
-  -- Name conflict with different definitions fails with SchemaRegistryError.nameConflict
-  let conflictA := SchemaExpr.named "Dup" .string
-  let conflictB := SchemaExpr.named "Dup" .int
-  match SchemaRegistry.empty.register conflictA >>= (·.register conflictB) with
-  | .error (.nameConflict name existing incoming) =>
-    assertEq "conflict name" name "Dup"
-    assertEq "conflict existing" existing .string
-    assertEq "conflict incoming" incoming .int
-  | .ok _ => throw <| IO.userError "FAIL [registry conflict]: expected nameConflict error"
 
   -- Emit TypeScript module snapshot
   let contactReg ←
@@ -202,8 +151,8 @@ public def suite : TestSuite := {
     { name := "scalarsAndContainers", run := testScalarsAndContainers },
     { name := "primitivesAndModels", run := testPrimitivesAndModels },
     { name := "codecs", run := testCodecs },
-    { name := "registryAndEmit", run := testRegistryAndEmit }
+    { name := "renderRefAndEmit", run := testRenderRefAndEmit }
   ]
 }
 
-end AppFrameTests.Zod
+end AppFrameTests.SDK.Zod

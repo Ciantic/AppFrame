@@ -5,6 +5,7 @@ AppFrame separates **target-neutral schema definitions** from **client emitters*
 - **`AppFrame.Schema`** ([AppFrame/Schema.lean](../AppFrame/Schema.lean)) defines a target-neutral `SchemaExpr` AST ([AppFrame/Schema/Core.lean](../AppFrame/Schema/Core.lean)), the `Schema` / `OptSchema` typeclasses, automatic deriving ([AppFrame/Schema/Deriving.lean](../AppFrame/Schema/Deriving.lean)), and the deduplicated `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)). Core models, primitives, and `AppFrame.HTTP` depend only on `AppFrame.Schema`—never on any target emitter—so additional targets like JSON Schema or OpenAPI can be added alongside Zod without touching domain types or HTTP routes.
 - **`AppFrame.SDK`** ([AppFrame/SDK.lean](../AppFrame/SDK.lean)) contains the target emitters and HTTP route extraction:
   - **`AppFrame.SDK.Zod`** ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) renders `SchemaExpr` and `SchemaRegistry` to **Zod v4** TypeScript schemas.
+  - **`AppFrame.SDK.JsonSchema`** ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)) compiles `SchemaExpr`, `SchemaRegistry`, and `ApiSpec` to Draft 2020-12 **JSON Schema** (`AppFrame.Schema.JsonSchema` / `Lean.Json`).
   - **`AppFrame.SDK.Spec`** ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)) extracts a state-erased `ApiSpec` (`SchemaRegistry` + `RouteSpec`s) from one or more `HTTP.Router`s.
   - **`AppFrame.SDK.TypeScript`** ([AppFrame/SDK/TypeScript.lean](../AppFrame/SDK/TypeScript.lean)) emits typed TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`).
 
@@ -113,6 +114,8 @@ let spec ←
   | .error err => throw <| IO.userError (toString err)
 
 let ts := spec.emitZodTs (opts := { emitWireTypes := true })
+-- Emit Draft 2020-12 JSON Schema ($defs + $ref):
+let jsonSchema ← spec.emitJsonSchema
 -- Or emit the full TypeScript SDK (types.ts, operations.ts, index.ts):
 spec.writeTs "sdk-ts/src/generated" (opts := { zod := { emitWireTypes := true } })
 ```
