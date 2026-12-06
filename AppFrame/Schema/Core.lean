@@ -37,7 +37,9 @@ public inductive SchemaExpr where
   | discriminatedUnion (discriminator : String) (members : Array SchemaExpr)
   | brand (inner : SchemaExpr) (name : String)
   | named (name : String) (definition : SchemaExpr) (description : Option String := none)
-  | lazy (inner : SchemaExpr)
+  /-- Deferred symbolic reference used to break self- and mutually-recursive cycles.
+  Use `.named` (or `schemaOf T`) for normal acyclic dependencies. -/
+  | recursiveRef (name : String)
   deriving Inhabited
 
 /-- Convenience field descriptor for building `SchemaExpr.object`. -/
@@ -93,7 +95,7 @@ public partial def beqSchemaExpr (a b : SchemaExpr) : Bool :=
   | .discriminatedUnion d1 m1, .discriminatedUnion d2 m2 => d1 == d2 && beqArr m1 m2
   | .brand i1 n1, .brand i2 n2 => n1 == n2 && beqSchemaExpr i1 i2
   | .named n1 d1 desc1, .named n2 d2 desc2 => n1 == n2 && desc1 == desc2 && beqSchemaExpr d1 d2
-  | .lazy i1, .lazy i2 => beqSchemaExpr i1 i2
+  | .recursiveRef n1, .recursiveRef n2 => n1 == n2
   | _, _ => false
 
 public instance : BEq SchemaExpr where
@@ -182,15 +184,15 @@ public partial def describe : SchemaExpr → String
     s!"discriminatedUnion({repr disc}, {items})"
   | .brand inner name => s!"brand({describe inner}, {repr name})"
   | .named name _ _ => s!"named({repr name})"
-  | .lazy inner => s!"lazy({describe inner})"
+  | .recursiveRef name => s!"recursiveRef({repr name})"
 
 private partial def collectDirectRefsAux (e : SchemaExpr) (acc : Array String) : Array String :=
   match e with
-  | .named name _ _ =>
+  | .named name _ _ | .recursiveRef name =>
     if acc.contains name then acc else acc.push name
   | .regex inner _ _ | .min inner _ | .max inner _
   | .nullable inner | .optional inner | .exactOptional inner | .array inner
-  | .brand inner _ | .lazy inner =>
+  | .brand inner _ =>
     collectDirectRefsAux inner acc
   | .record k v =>
     acc |> collectDirectRefsAux k |> collectDirectRefsAux v
@@ -207,10 +209,49 @@ private partial def collectDirectRefsAux (e : SchemaExpr) (acc : Array String) :
 public def collectDirectRefs (e : SchemaExpr) : Array String :=
   collectDirectRefsAux e #[]
 
-/-- Return `true` if `e` is a bare `.named` reference (rather than an inline composite expression). -/
+/-- Return `true` if `e` is a bare `.named` or `.recursiveRef` reference (rather than an inline composite expression). -/
 public def isNamedRef : SchemaExpr → Bool
-  | .named _ _ _ => true
+  | .named _ _ _ | .recursiveRef _ => true
   | _ => false
+
+/-- Return `true` if `.recursiveRef` appears at the surface of `e` (without descending into `.named` definitions). -/
+public partial def containsDirectRecursiveRef : SchemaExpr → Bool
+  | .recursiveRef _ => true
+  | .named _ _ _ => false
+  | .regex inner _ _ | .min inner _ | .max inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .brand inner _ =>
+    containsDirectRecursiveRef inner
+  | .record k v => containsDirectRecursiveRef k || containsDirectRecursiveRef v
+  | .tuple elems | .union elems | .discriminatedUnion _ elems => elems.any containsDirectRecursiveRef
+  | .object fields catchall =>
+    fields.any (fun (_, el, _) => containsDirectRecursiveRef el) ||
+      (match catchall with | none => false | some ca => containsDirectRecursiveRef ca)
+  | _ => false
+
+private partial def collectRecursiveRefTargetsAux (e : SchemaExpr) (acc : Array String) : Array String :=
+  match e with
+  | .recursiveRef name =>
+    if acc.contains name then acc else acc.push name
+  | .named _ _ _ => acc
+  | .regex inner _ _ | .min inner _ | .max inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .brand inner _ =>
+    collectRecursiveRefTargetsAux inner acc
+  | .record k v =>
+    acc |> collectRecursiveRefTargetsAux k |> collectRecursiveRefTargetsAux v
+  | .tuple elems | .union elems | .discriminatedUnion _ elems =>
+    elems.foldl (fun a el => collectRecursiveRefTargetsAux el a) acc
+  | .object fields catchall =>
+    let acc1 := fields.foldl (fun a (_, el, _) => collectRecursiveRefTargetsAux el a) acc
+    match catchall with
+    | none => acc1
+    | some ca => collectRecursiveRefTargetsAux ca acc1
+  | _ => acc
+
+/-- Collect `.recursiveRef` target names appearing at the surface of `e` (without descending into `.named` definitions). -/
+public def collectRecursiveRefTargets (e : SchemaExpr) : Array String :=
+  collectRecursiveRefTargetsAux e #[]
 
 private def isFieldOptional : SchemaExpr → Bool → Bool
   | _, true => true
@@ -228,7 +269,7 @@ private partial def collectNamedAux (e : SchemaExpr) (acc : Array NamedSchemaDef
   match e with
   | .regex inner _ _ | .min inner _ | .max inner _
   | .nullable inner | .optional inner | .exactOptional inner | .array inner
-  | .brand inner _ | .lazy inner =>
+  | .brand inner _ =>
     collectNamedAux inner acc
   | .record k v =>
     acc |> collectNamedAux k |> collectNamedAux v
@@ -256,7 +297,7 @@ public partial def usesBrand : SchemaExpr → Bool
   | .brand _ _ => true
   | .regex inner _ _ | .min inner _ | .max inner _
   | .nullable inner | .optional inner | .exactOptional inner | .array inner
-  | .named _ inner _ | .lazy inner =>
+  | .named _ inner _ =>
     usesBrand inner
   | .record k v => usesBrand k || usesBrand v
   | .tuple elems | .union elems | .discriminatedUnion _ elems => elems.any usesBrand

@@ -144,8 +144,8 @@ private partial def compileAux (opts : EmitOptions) (useRefs : Bool) : SchemaExp
       match opts.emitDescriptions, desc with
       | true, some d => setAnnotationIfMissing "description" d compiled
       | _, _ => compiled
-  | .lazy inner =>
-    compileAux opts useRefs inner
+  | .recursiveRef name =>
+    defRef name
 
 /-- Compile a `SchemaExpr` into a self-contained inline JSON Schema (`Lean.Json`). -/
 public def ofExpr (e : SchemaExpr) (opts : EmitOptions := {}) : Lean.Json :=
@@ -183,11 +183,15 @@ public def documentOfType (α : Type) [Schema α] (opts : EmitOptions := {}) : L
   let expr := Schema.schema α
   let allNamed := expr.collectNamed
   match expr with
-  | .named rootName _ _ =>
-    let deps := allNamed.filter (·.name != rootName)
-    let defs := deps.map (compileDef (opts := opts))
-    let root := ofExprTopLevel expr (opts := opts)
-    mkDocument (root := root) (defs := defs) (dialect := opts.dialect)
+  | .named rootName defn _ =>
+    if defn.collectRecursiveRefTargets.contains rootName then
+      let defs := allNamed.map (compileDef (opts := opts))
+      mkDocument (root := defRef rootName) (defs := defs) (dialect := opts.dialect)
+    else
+      let deps := allNamed.filter (·.name != rootName)
+      let defs := deps.map (compileDef (opts := opts))
+      let root := ofExprTopLevel expr (opts := opts)
+      mkDocument (root := root) (defs := defs) (dialect := opts.dialect)
   | _ =>
     let defs := allNamed.map (compileDef (opts := opts))
     let root := ofExprRef expr (opts := opts)

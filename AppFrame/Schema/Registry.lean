@@ -4,15 +4,18 @@ public import AppFrame.Schema.Core
 
 namespace AppFrame.Schema
 
-/-- Errors raised when registering schemas into a `SchemaRegistry`. -/
+/-- Errors raised when registering or validating schemas in a `SchemaRegistry`. -/
 public inductive SchemaRegistryError where
   | nameConflict (name : String) (existing : SchemaExpr) (incoming : SchemaExpr)
+  | unresolvedRef (name : String) (referencedBy : String)
   deriving Repr, BEq
 
 public instance : ToString SchemaRegistryError where
   toString
     | .nameConflict name existing incoming =>
       s!"Schema name conflict for '{name}': existing '{existing.describe}' vs incoming '{incoming.describe}'"
+    | .unresolvedRef name referencedBy =>
+      s!"Unresolved schema ref '{name}' referenced by '{referencedBy}'"
 
 /-- Deduplicated, dependency-ordered registry of named schema definitions. -/
 public structure SchemaRegistry where
@@ -64,7 +67,7 @@ public partial def register (reg : SchemaRegistry) (expr : SchemaExpr) :
   match expr with
   | .regex inner _ _ | .min inner _ | .max inner _
   | .nullable inner | .optional inner | .exactOptional inner | .array inner
-  | .brand inner _ | .lazy inner =>
+  | .brand inner _ =>
     register reg inner
   | .record k v => do
     let reg ← register reg k
@@ -95,6 +98,14 @@ public def registerType (reg : SchemaRegistry) (α : Type) [Schema α] :
 /-- Merge two registries, preserving dependency order and failing on conflicting definitions. -/
 public def merge (a b : SchemaRegistry) : Except SchemaRegistryError SchemaRegistry :=
   b.defs.foldlM addNamedDef a
+
+/-- Verify that every `.recursiveRef` inside registered schema definitions resolves to a definition in `reg`. -/
+public def validateRefs (reg : SchemaRegistry) : Except SchemaRegistryError Unit := do
+  for d in reg.defs do
+    for refName in d.definition.collectRecursiveRefTargets do
+      if reg.find? refName |>.isNone then
+        throw (.unresolvedRef (name := refName) (referencedBy := d.name))
+  pure ()
 
 end SchemaRegistry
 

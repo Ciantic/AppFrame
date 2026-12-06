@@ -31,6 +31,12 @@ private structure BigNatModel where
   amount : BigNat
   deriving AppFrame.Schema.Schema
 
+private inductive FilterExpr where
+  | eq (field : String) (value : String)
+  | not (inner : FilterExpr)
+  | all (items : Array FilterExpr)
+  deriving AppFrame.Payload
+
 private def testSchemaQueries : IO Unit := do
   let namedDefs := schemaOf ContactModel |>.collectNamed |>.map (·.name)
   assertEq "ContactModel collectNamed" namedDefs #["EmailAddress", "ContactEmailWrapper", "ContactModel"]
@@ -40,6 +46,17 @@ private def testSchemaQueries : IO Unit := do
   assertEq "BigNatModel collectNamed"
     (schemaOf BigNatModel |>.collectNamed |>.map (·.name))
     #["BigNat", "BigNatModel"]
+
+  -- Recursive schema queries
+  let filterExpr := schemaOf FilterExpr
+  assertEq "FilterExpr collectNamed" (filterExpr.collectNamed.map (·.name)) #["FilterExpr"]
+  match filterExpr with
+  | .named "FilterExpr" defn _ =>
+    assertTrue "FilterExpr defn containsDirectRecursiveRef" defn.containsDirectRecursiveRef
+    assertEq "FilterExpr defn collectRecursiveRefTargets" defn.collectRecursiveRefTargets #["FilterExpr"]
+  | other => throw <| IO.userError s!"FAIL [FilterExpr]: unexpected schema {other.describe}"
+  assertTrue "recursiveRef isNamedRef" (SchemaExpr.recursiveRef "Foo" |>.isNamedRef)
+  assertEq "recursiveRef collectDirectRefs" (SchemaExpr.array (.recursiveRef "Foo") |>.collectDirectRefs) #["Foo"]
 
 private def testSchemaRegistry : IO Unit := do
   -- Post-order registration & deduplication across multiple types sharing EmailAddress
@@ -75,7 +92,44 @@ private def testSchemaRegistry : IO Unit := do
     assertEq "conflict name" name "Dup"
     assertEq "conflict existing" existing .string
     assertEq "conflict incoming" incoming .int
+  | .error err => throw <| IO.userError s!"FAIL [registry conflict]: unexpected error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [registry conflict]: expected nameConflict error"
+
+  -- Self-recursive schema validates cleanly
+  let recReg ←
+    match SchemaRegistry.empty.registerType FilterExpr with
+    | .ok r => pure r
+    | .error err => throw <| IO.userError s!"FAIL [registry recursive]: unexpected error: {err}"
+  assertTrue "self-recursive validateRefs ok" recReg.validateRefs.isOk
+
+  -- Mutually recursive schemas validate cleanly once both are registered
+  let authorSchema := SchemaExpr.named "Author" <|
+    SchemaExpr.obj #[
+      { name := "name", schema := .string },
+      { name := "posts", schema := .array (.recursiveRef "Post") }
+    ]
+  let postSchema := SchemaExpr.named "Post" <|
+    SchemaExpr.obj #[
+      { name := "title", schema := .string },
+      { name := "author", schema := .recursiveRef "Author" }
+    ]
+  let mutualReg ←
+    match SchemaRegistry.empty.register authorSchema >>= (·.register postSchema) with
+    | .ok r => pure r
+    | .error err => throw <| IO.userError s!"FAIL [registry mutual]: unexpected error: {err}"
+  assertTrue "mutually recursive validateRefs ok" mutualReg.validateRefs.isOk
+
+  -- Dangling ref fails validateRefs with unresolvedRef
+  let danglingReg ←
+    match SchemaRegistry.empty.register authorSchema with
+    | .ok r => pure r
+    | .error err => throw <| IO.userError s!"FAIL [registry dangling]: unexpected error: {err}"
+  match danglingReg.validateRefs with
+  | .error (.unresolvedRef name referencedBy) =>
+    assertEq "unresolvedRef name" name "Post"
+    assertEq "unresolvedRef referencedBy" referencedBy "Author"
+  | .error err => throw <| IO.userError s!"FAIL [registry dangling]: unexpected error: {err}"
+  | .ok _ => throw <| IO.userError "FAIL [registry dangling]: expected unresolvedRef error"
 
 public def suite : TestSuite := {
   name := "AppFrame.Schema"

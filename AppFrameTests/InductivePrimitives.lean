@@ -167,6 +167,8 @@ private def testOverridesAndRecursive : IO Unit := do
   assertJsonRoundtrip "RecursiveExpr" recExpr
   assertTrue "RecursiveExpr PgType" (AppFrame.Postgres.PgType.pgType RecursiveExpr == .jsonb)
   assertTrue "RecursiveExpr FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson recExpr)) |>.toOption) == some recExpr)
+  assertTrue "RecursiveExpr Zod getter"
+    ((AppFrame.SDK.Zod.toZodRefString RecursiveExpr).contains "get inner() { return RecursiveExprSchema; },")
 
 private def testModelAndValidationIntegration : IO Unit := do
   let orderCols := (AppFrame.Postgres.Table.schema (α := InductiveOrderModel)).columns

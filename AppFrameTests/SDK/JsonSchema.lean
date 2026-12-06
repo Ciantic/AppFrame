@@ -27,6 +27,11 @@ private structure BigNat where
 private instance : Schema BigNat where
   schema := SchemaExpr.natAsString |>.branded "BigNat"
 
+private inductive JsonTree where
+  | leaf (value : String)
+  | branch (children : Array JsonTree)
+  deriving AppFrame.Payload
+
 private def testTypesAndPrimitives : IO Unit := do
   assertEq "EmailAddress JsonSchema"
     (AppFrame.SDK.JsonSchema.ofType AppFrame.Primitives.EmailAddress |>.compress)
@@ -60,6 +65,12 @@ private def testDocumentEmission : IO Unit := do
     (docStr.contains "\"primary\":{\"$ref\":\"#/$defs/EmailAddress\"}")
   assertTrue "ContactModel doc required excludes secondary"
     (docStr.contains "\"required\":[\"name\",\"primary\",\"wrapped\"]")
+
+  let treeDocStr := AppFrame.SDK.JsonSchema.documentOfType JsonTree |>.compress
+  assertTrue "JsonTree doc has JsonTree def"
+    (treeDocStr.contains "\"JsonTree\":{")
+  assertTrue "JsonTree doc emits self $ref"
+    (treeDocStr.contains "\"items\":{\"$ref\":\"#/$defs/JsonTree\"}")
 
 public def suite : TestSuite := {
   name := "AppFrame.SDK.JsonSchema"

@@ -64,12 +64,16 @@ private def mkSchema (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
       let cmd ← if isPriv then
         `(
           instance (priority := low) : AppFrame.Schema.Schema $declId where
-            schema := AppFrame.Schema.SchemaExpr.named $typeNameLit (AppFrame.Schema.SchemaExpr.object #[$fieldEntries,*] none)
+            schema :=
+              let _ : AppFrame.Schema.Schema $declId := ⟨AppFrame.Schema.SchemaExpr.recursiveRef $typeNameLit⟩
+              AppFrame.Schema.SchemaExpr.named $typeNameLit (AppFrame.Schema.SchemaExpr.object #[$fieldEntries,*] none)
         )
       else
         `(
           public instance (priority := low) : AppFrame.Schema.Schema $declId where
-            schema := AppFrame.Schema.SchemaExpr.named $typeNameLit (AppFrame.Schema.SchemaExpr.object #[$fieldEntries,*] none)
+            schema :=
+              let _ : AppFrame.Schema.Schema $declId := ⟨AppFrame.Schema.SchemaExpr.recursiveRef $typeNameLit⟩
+              AppFrame.Schema.SchemaExpr.named $typeNameLit (AppFrame.Schema.SchemaExpr.object #[$fieldEntries,*] none)
         )
       Lean.Elab.Command.elabCommand cmd
       return true
@@ -109,22 +113,24 @@ private def mkSchema (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
           variantStxs := variantStxs.push (← `(AppFrame.Schema.SchemaExpr.object #[$kindEntry] none))
         else
           let fieldsOpt ← Lean.Elab.Command.liftTermElabM do
-            Lean.Meta.forallTelescopeReducing ctorInfo.type fun fvars _ => do
-              let mut acc : Array (Lean.Name × Lean.Term) := #[]
-              for fv in fvars do
-                let lDecl ← fv.fvarId!.getDecl
-                let fieldTy := lDecl.type
-                if fieldTy.hasFVar then
-                  return none
-                let isNamed := !lDecl.userName.isAnonymous && !lDecl.userName.hasMacroScopes && !lDecl.userName.isInternal
-                if !isNamed || shortTypeName lDecl.userName == "kind" then
-                  return none
-                let hasInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Schema.Schema #[fieldTy])
-                if hasInst.isNone then
-                  return none
-                let fieldTyStx ← Lean.PrettyPrinter.delab fieldTy
-                acc := acc.push (lDecl.userName, fieldTyStx)
-              return some acc
+            let selfInstTy ← Lean.Meta.mkAppM ``AppFrame.Schema.Schema #[Lean.mkConst declName]
+            Lean.Meta.withLocalDecl `selfSchemaInst .instImplicit selfInstTy fun _ =>
+              Lean.Meta.forallTelescopeReducing ctorInfo.type fun fvars _ => do
+                let mut acc : Array (Lean.Name × Lean.Term) := #[]
+                for fv in fvars do
+                  let lDecl ← fv.fvarId!.getDecl
+                  let fieldTy := lDecl.type
+                  if fieldTy.hasFVar then
+                    return none
+                  let isNamed := !lDecl.userName.isAnonymous && !lDecl.userName.hasMacroScopes && !lDecl.userName.isInternal
+                  if !isNamed || shortTypeName lDecl.userName == "kind" then
+                    return none
+                  let hasInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Schema.Schema #[fieldTy])
+                  if hasInst.isNone then
+                    return none
+                  let fieldTyStx ← Lean.PrettyPrinter.delab fieldTy
+                  acc := acc.push (lDecl.userName, fieldTyStx)
+                return some acc
           let some fields := fieldsOpt
             | return false
           let mut fieldEntries : Array Lean.Term := #[kindEntry]
@@ -142,12 +148,16 @@ private def mkSchema (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
       let cmd ← if isPriv then
         `(
           instance (priority := low) : AppFrame.Schema.Schema $declId where
-            schema := AppFrame.Schema.SchemaExpr.named $typeNameLit $bodyStx
+            schema :=
+              let _ : AppFrame.Schema.Schema $declId := ⟨AppFrame.Schema.SchemaExpr.recursiveRef $typeNameLit⟩
+              AppFrame.Schema.SchemaExpr.named $typeNameLit $bodyStx
         )
       else
         `(
           public instance (priority := low) : AppFrame.Schema.Schema $declId where
-            schema := AppFrame.Schema.SchemaExpr.named $typeNameLit $bodyStx
+            schema :=
+              let _ : AppFrame.Schema.Schema $declId := ⟨AppFrame.Schema.SchemaExpr.recursiveRef $typeNameLit⟩
+              AppFrame.Schema.SchemaExpr.named $typeNameLit $bodyStx
         )
       Lean.Elab.Command.elabCommand cmd
       return true

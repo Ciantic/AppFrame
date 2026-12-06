@@ -108,7 +108,10 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (inden
         let lines := fields.toList.map fun (k, expr, isOpt) =>
           let rendered := renderAux target useRefs childIndent expr
           let finalExpr := if isOpt then s!"z.exactOptional({rendered})" else rendered
-          s!"{prefixStr}{formatKey k}: {finalExpr},"
+          if expr.containsDirectRecursiveRef then
+            s!"{prefixStr}get {formatKey k}() \{ return {finalExpr}; },"
+          else
+            s!"{prefixStr}{formatKey k}: {finalExpr},"
         let body := String.intercalate "\n" lines
         s!"z.object(\{\n{body}\n{indentStr indent}})"
     match catchall with
@@ -123,7 +126,7 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (inden
   | .brand inner name => s!"{renderAux target useRefs indent inner}.brand<{jsonStr name}>()"
   | .named name defn _ =>
     if useRefs then s!"{name}Schema" else renderAux target useRefs indent defn
-  | .lazy inner => s!"z.lazy(() => {renderAux target useRefs indent inner})"
+  | .recursiveRef name => s!"{name}Schema"
 
 /-- Render a `SchemaExpr` as a self-contained inline Zod v4 expression string. -/
 public def render (e : SchemaExpr) (timestampTarget : TimestampTarget := .date) : String :=
@@ -150,7 +153,7 @@ public partial def usesCodec (e : SchemaExpr) (timestampTarget : TimestampTarget
   | .isoDatetime true => timestampTarget != .isoString
   | .regex inner _ _ | .min inner _ | .max inner _
   | .nullable inner | .optional inner | .exactOptional inner | .array inner
-  | .brand inner _ | .named _ inner _ | .lazy inner =>
+  | .brand inner _ | .named _ inner _ =>
     usesCodec inner timestampTarget
   | .record k v => usesCodec k timestampTarget || usesCodec v timestampTarget
   | .tuple elems | .union elems | .discriminatedUnion _ elems =>
@@ -177,8 +180,32 @@ private def formatJsDoc (desc : String) : String :=
     let body := lines.map (fun l => if l.isEmpty then " *" else s!" * {l}") |> String.intercalate "\n"
     s!"/**\n{body}\n */"
 
-/-- Emit a single `NamedSchemaDef` as TypeScript `export const <Name>Schema = ...;` and optional type exports. -/
-public def emitDef (opts : EmitOptions := {}) (d : NamedSchemaDef) : String := Id.run do
+private partial def usesCodecInRegistryAux (reg : SchemaRegistry) (target : TimestampTarget)
+    (visited : Array String) (e : SchemaExpr) : Bool :=
+  match e with
+  | .bigIntString _ _ => true
+  | .isoDatetime true => target != .isoString
+  | .regex inner _ _ | .min inner _ | .max inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .brand inner _ | .named _ inner _ =>
+    usesCodecInRegistryAux reg target visited inner
+  | .recursiveRef name =>
+    if visited.contains name then
+      false
+    else
+      match reg.find? name with
+      | some defn => usesCodecInRegistryAux reg target (visited.push name) defn.definition
+      | none => false
+  | .record k v =>
+    usesCodecInRegistryAux reg target visited k || usesCodecInRegistryAux reg target visited v
+  | .tuple elems | .union elems | .discriminatedUnion _ elems =>
+    elems.any (usesCodecInRegistryAux reg target visited)
+  | .object fields catchall =>
+    fields.any (fun (_, el, _) => usesCodecInRegistryAux reg target visited el) ||
+      (match catchall with | none => false | some ca => usesCodecInRegistryAux reg target visited ca)
+  | _ => false
+
+private def emitDefWithCodecFlag (opts : EmitOptions) (hasCodec : Bool) (d : NamedSchemaDef) : String := Id.run do
   let mut lines : Array String := #[]
   if opts.emitJsDoc then
     if let some desc := d.description then
@@ -186,9 +213,13 @@ public def emitDef (opts : EmitOptions := {}) (d : NamedSchemaDef) : String := I
   lines := lines.push s!"export const {d.name}Schema = {renderTopLevel d.definition (timestampTarget := opts.timestampTarget)};"
   if opts.emitTypes then
     lines := lines.push s!"export type {d.name} = z.infer<typeof {d.name}Schema>;"
-  if opts.emitWireTypes && usesCodec d.definition (timestampTarget := opts.timestampTarget) then
+  if opts.emitWireTypes && hasCodec then
     lines := lines.push s!"export type {d.name}Wire = z.input<typeof {d.name}Schema>;"
   lines.toList |> String.intercalate "\n"
+
+/-- Emit a single `NamedSchemaDef` as TypeScript `export const <Name>Schema = ...;` and optional type exports. -/
+public def emitDef (opts : EmitOptions := {}) (d : NamedSchemaDef) : String :=
+  emitDefWithCodecFlag opts (usesCodec d.definition (timestampTarget := opts.timestampTarget)) d
 
 /-- Emit a complete TypeScript module containing all named schemas in `reg` in dependency order. -/
 public def emitModule (opts : EmitOptions := {}) (reg : SchemaRegistry) : String := Id.run do
@@ -200,7 +231,9 @@ public def emitModule (opts : EmitOptions := {}) (reg : SchemaRegistry) : String
   let head := preamble.toList |> String.intercalate "\n"
   if reg.isEmpty then
     return s!"{head}\n"
-  let body := reg.defs.toList.map (emitDef (opts := opts)) |> String.intercalate "\n\n"
+  let body := reg.defs.toList.map (fun d =>
+    let hasCodec := usesCodecInRegistryAux reg opts.timestampTarget #[d.name] d.definition
+    emitDefWithCodecFlag opts hasCodec d) |> String.intercalate "\n\n"
   return s!"{head}\n\n{body}\n"
 
 end AppFrame.SDK.Zod
