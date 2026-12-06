@@ -112,7 +112,7 @@ let graph ← do
   g.addRelation Invoice.rowsRel
 ```
 
-When executing `queryProjections`, `AppFrame.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
+When executing `queryProjections`, `AppFrame.Query.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
 - It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).
 - For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
 - When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.

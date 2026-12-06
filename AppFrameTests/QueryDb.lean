@@ -2,7 +2,7 @@ module
 
 import AppFrame
 public import AppFrame.SQLx.Core
-import AppFrame.SQLx.Query
+import AppFrame.Query.SQLx
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.QueryDb
