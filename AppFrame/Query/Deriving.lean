@@ -1,0 +1,516 @@
+module
+
+public meta import Lean
+public import AppFrame.Postgres
+public import AppFrame.Query.Core
+public import AppFrame.Query.Attributes
+
+namespace AppFrame.Query
+
+/-- Marker type for `deriving DbQueryable`. -/
+public def DbQueryable : Unit := ()
+
+meta section
+
+private def unwrapOptionExpr (ty : Lean.Expr) : Lean.Expr × Bool :=
+  if ty.isAppOfArity ``Option 1 then
+    (ty.appArg!, true)
+  else
+    (ty, false)
+
+private def unwrapArrayElemExpr? (ty : Lean.Expr) : Option Lean.Expr :=
+  if ty.isAppOfArity ``List 1 then
+    some ty.appArg!
+  else if ty.isAppOfArity ``Array 1 then
+    some ty.appArg!
+  else
+    none
+
+private partial def parsePgTypeKindExpr? (e : Lean.Expr) : Option AppFrame.Postgres.PgTypeKind :=
+  match e.getAppFn.constName? with
+  | some ``AppFrame.Postgres.PgTypeKind.int2 => some .int2
+  | some ``AppFrame.Postgres.PgTypeKind.int4 => some .int4
+  | some ``AppFrame.Postgres.PgTypeKind.int8 => some .int8
+  | some ``AppFrame.Postgres.PgTypeKind.float4 => some .float4
+  | some ``AppFrame.Postgres.PgTypeKind.float8 => some .float8
+  | some ``AppFrame.Postgres.PgTypeKind.money => some .money
+  | some ``AppFrame.Postgres.PgTypeKind.numeric => some (.numeric none none)
+  | some ``AppFrame.Postgres.PgTypeKind.text => some .text
+  | some ``AppFrame.Postgres.PgTypeKind.bytea => some .bytea
+  | some ``AppFrame.Postgres.PgTypeKind.timestamp => some .timestamp
+  | some ``AppFrame.Postgres.PgTypeKind.timestamptz => some .timestamptz
+  | some ``AppFrame.Postgres.PgTypeKind.date => some .date
+  | some ``AppFrame.Postgres.PgTypeKind.time => some .time
+  | some ``AppFrame.Postgres.PgTypeKind.timetz => some .timetz
+  | some ``AppFrame.Postgres.PgTypeKind.interval => some .interval
+  | some ``AppFrame.Postgres.PgTypeKind.boolean => some .boolean
+  | some ``AppFrame.Postgres.PgTypeKind.uuid => some .uuid
+  | some ``AppFrame.Postgres.PgTypeKind.jsonb => some .jsonb
+  | some ``AppFrame.Postgres.PgTypeKind.json => some .json
+  | some ``AppFrame.Postgres.PgTypeKind.array =>
+    if e.getAppNumArgs == 1 then
+      (parsePgTypeKindExpr? e.appArg!).map .array
+    else
+      none
+  | _ => none
+
+private def validateOpForPgType (declName fieldName : Lean.Name) (op : QueryOp)
+    (pgType? : Option AppFrame.Postgres.PgTypeKind) (nullable : Bool) : Lean.Elab.Command.CommandElabM Unit := do
+  match op with
+  | .isNull =>
+    if !nullable then
+      throwError "DbQueryable: `isNull` on `{declName}.{fieldName}` requires a nullable column"
+  | .startsWith | .endsWith | .like | .iLike =>
+    match pgType? with
+    | some .text => pure ()
+    | some other =>
+      throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires a text column (got `{other}`)"
+    | none => pure ()
+  | .contains =>
+    match pgType? with
+    | some .text | some (.array _) => pure ()
+    | some other =>
+      throwError "DbQueryable: `contains` on `{declName}.{fieldName}` requires a text or array column (got `{other}`)"
+    | none => pure ()
+  | .overlaps | .containsAll =>
+    match pgType? with
+    | some (.array _) => pure ()
+    | some other =>
+      throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires an array column (got `{other}`)"
+    | none => pure ()
+  | .gt | .gte | .lt | .lte | .between =>
+    match pgType? with
+    | some pg =>
+      match pg with
+      | .boolean | .bytea | .json | .jsonb | .array _ =>
+        throwError "DbQueryable: `{op.toWireName}` is not supported on `{declName}.{fieldName}` (pgType `{pg}`)"
+      | _ => pure ()
+    | none => pure ()
+  | .eq | .neq | .any | .notAny => pure ()
+
+private def queryOpToStx (op : QueryOp) : Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) :=
+  match op with
+  | .eq => `(AppFrame.Query.QueryOp.eq)
+  | .neq => `(AppFrame.Query.QueryOp.neq)
+  | .any => `(AppFrame.Query.QueryOp.any)
+  | .notAny => `(AppFrame.Query.QueryOp.notAny)
+  | .gt => `(AppFrame.Query.QueryOp.gt)
+  | .gte => `(AppFrame.Query.QueryOp.gte)
+  | .lt => `(AppFrame.Query.QueryOp.lt)
+  | .lte => `(AppFrame.Query.QueryOp.lte)
+  | .between => `(AppFrame.Query.QueryOp.between)
+  | .contains => `(AppFrame.Query.QueryOp.contains)
+  | .startsWith => `(AppFrame.Query.QueryOp.startsWith)
+  | .endsWith => `(AppFrame.Query.QueryOp.endsWith)
+  | .like => `(AppFrame.Query.QueryOp.like)
+  | .iLike => `(AppFrame.Query.QueryOp.iLike)
+  | .isNull => `(AppFrame.Query.QueryOp.isNull)
+  | .overlaps => `(AppFrame.Query.QueryOp.overlaps)
+  | .containsAll => `(AppFrame.Query.QueryOp.containsAll)
+
+private structure FieldGenInfo where
+  rawName : Lean.Name
+  colName : String
+  fieldTyStx : Lean.TSyntax `term
+  scalarTyStx : Lean.TSyntax `term
+  elemTyStx? : Option (Lean.TSyntax `term)
+  ops : Array QueryOp
+  orderable : Bool
+  isId : Bool
+  isOwnerTenant : Bool
+  nullable : Bool
+  deriving Inhabited
+
+private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+  if declNames.size != 1 then return false
+  let declName := declNames[0]!
+  let env ← Lean.getEnv
+  if !Lean.isStructure env declName then
+    throwError "DbQueryable can only be derived for a `structure` (`{declName}`)"
+
+  let hasTable ← Lean.Elab.Command.liftTermElabM do
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
+    pure inst.isSome
+  if !hasTable then
+    throwError "DbQueryable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable` or `AppFrame.Postgres.Table`)"
+
+  let fields := Lean.getStructureFields env declName
+  let orderFields := getDbOrderFields env declName
+  let queryOpsMap := getDbQueryOps env declName
+  let naming : AppFrame.Postgres.SchemaNaming := {}
+  let isPriv := Lean.isPrivateName declName
+
+  let mut fieldInfos : Array FieldGenInfo := #[]
+  let mut hasId := false
+
+  for fieldName in fields do
+    let projName := declName ++ fieldName
+    let some cinfo := env.find? projName
+      | throwError "Could not find projection `{projName}`"
+    let (fieldTyStx, scalarTyStx, elemTyStx?, pgType?, nullable, isTenantKey) ←
+      Lean.Elab.Command.liftTermElabM do
+        Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
+          let fieldStx ← Lean.PrettyPrinter.delab body
+          let (innerTy, isOpt) := unwrapOptionExpr body
+          let scalarStx ← Lean.PrettyPrinter.delab innerTy
+          let elemStx? ← match unwrapArrayElemExpr? innerTy with
+            | some elemTy => pure (some (← Lean.PrettyPrinter.delab elemTy))
+            | none => pure none
+          let tenantInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
+          let pgTypeExpr ← Lean.Meta.mkAppM ``AppFrame.Postgres.PgType.pgType #[body]
+          let pgTypeVal ← Lean.Meta.whnf pgTypeExpr
+          let pgType? := parsePgTypeKindExpr? pgTypeVal
+          let nullableExpr ← Lean.Meta.mkAppM ``AppFrame.Postgres.PgType.nullable #[body]
+          let nullableVal ← Lean.Meta.whnf nullableExpr
+          let isDeletedAt := innerTy.getAppFn.constName?.map (·.getString!) == some "DeletedAt"
+          let nullable := isOpt || isDeletedAt || (nullableVal.constName? == some ``Bool.true)
+          return (fieldStx, scalarStx, elemStx?, pgType?, nullable, tenantInst.isSome)
+
+    let rawStr := fieldName.toString
+    let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
+    let isId := rawStr == "id"
+    if isId then hasId := true
+    let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
+    let ops := (queryOpsMap.find? (fun (f, _) => f == fieldName)).map (·.2) |>.getD #[]
+    for op in ops do
+      validateOpForPgType declName fieldName op pgType? nullable
+    let orderable := orderFields.contains fieldName
+    fieldInfos := fieldInfos.push {
+      rawName := fieldName
+      colName
+      fieldTyStx
+      scalarTyStx
+      elemTyStx?
+      ops
+      orderable
+      isId
+      isOwnerTenant
+      nullable
+    }
+
+  if !hasId && !(fieldInfos.any fun f => f.rawName.toString.endsWith "Id") then
+    -- Fallback check: `Table.schema.primaryKey` could still be non-empty, which is checked at runtime if needed,
+    -- but warn/require id or PK-like column.
+    pure ()
+
+  let declId := Lean.mkIdent declName
+  let currNs ← Lean.getCurrNamespace
+  let userDeclName := Lean.privateToUserName declName
+  let relDeclName :=
+    if currNs.isPrefixOf userDeclName then
+      userDeclName.replacePrefix currNs .anonymous
+    else
+      userDeclName
+  let fieldEnumName := relDeclName ++ `Field
+  let fieldEnumId := Lean.mkIdent fieldEnumName
+  let orderEnumName := relDeclName ++ `OrderField
+  let orderEnumId := Lean.mkIdent orderEnumName
+  let colsStructName := relDeclName ++ `Cols
+  let colsStructId := Lean.mkIdent colsStructName
+  let colsDefId := Lean.mkIdent (relDeclName ++ `cols)
+  let projStructName := relDeclName ++ `Projection
+  let projStructId := Lean.mkIdent projStructName
+  let queryDefId := Lean.mkIdent (relDeclName ++ `query)
+  let fromSqlRowId := Lean.mkIdent (relDeclName ++ `fromSqlRow)
+  let colMetasId := Lean.mkIdent (relDeclName ++ `colMetas)
+  let decodeProjId := Lean.mkIdent (relDeclName ++ `decodeProjection)
+
+  -- 1. Field enum
+  let mut fieldCtors : Array (Lean.TSyntax ``Lean.Parser.Command.ctor) := #[]
+  let mut fieldToNameAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  let mut fieldToJsonAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  let mut fieldFromJsonAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  for f in fieldInfos do
+    let ctorId := Lean.mkIdent f.rawName
+    let fullCtorId := Lean.mkIdent (fieldEnumName ++ f.rawName)
+    let nameLit := Lean.Syntax.mkStrLit f.colName
+    fieldCtors := fieldCtors.push (← `(Lean.Parser.Command.ctor| | $ctorId:ident))
+    fieldToNameAlts := fieldToNameAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $fullCtorId => $nameLit))
+    fieldToJsonAlts := fieldToJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $fullCtorId => Lean.Json.str $nameLit))
+    fieldFromJsonAlts := fieldFromJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | Lean.Json.str $nameLit => Except.ok $fullCtorId))
+  fieldFromJsonAlts := fieldFromJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | other => Except.error ("unknown field: " ++ other.compress)))
+
+  let fieldEnumCmd ← if isPriv then
+    `(
+      private inductive $fieldEnumId where
+        $fieldCtors:ctor*
+        deriving Repr, BEq, DecidableEq
+      private instance : Lean.ToJson $fieldEnumId where
+        toJson x := match x with $fieldToJsonAlts:matchAlt*
+      private instance : Lean.FromJson $fieldEnumId where
+        fromJson? j := match j with $fieldFromJsonAlts:matchAlt*
+    )
+  else
+    `(
+      public inductive $fieldEnumId where
+        $fieldCtors:ctor*
+        deriving Repr, BEq, DecidableEq
+      public instance : Lean.ToJson $fieldEnumId where
+        toJson x := match x with $fieldToJsonAlts:matchAlt*
+      public instance : Lean.FromJson $fieldEnumId where
+        fromJson? j := match j with $fieldFromJsonAlts:matchAlt*
+    )
+  Lean.Elab.Command.elabCommand fieldEnumCmd
+
+  -- 2. OrderField enum
+  let orderEnumCmd ← if orderFields.isEmpty then
+    if isPriv then
+      `(
+        private inductive $orderEnumId where
+          deriving Repr, BEq, DecidableEq
+        private instance : Lean.ToJson $orderEnumId where
+          toJson x := nomatch x
+        private instance : Lean.FromJson $orderEnumId where
+          fromJson? _ := Except.error "model has no orderable fields"
+      )
+    else
+      `(
+        public inductive $orderEnumId where
+          deriving Repr, BEq, DecidableEq
+        public instance : Lean.ToJson $orderEnumId where
+          toJson x := nomatch x
+        public instance : Lean.FromJson $orderEnumId where
+          fromJson? _ := Except.error "model has no orderable fields"
+      )
+  else
+    let mut orderCtors : Array (Lean.TSyntax ``Lean.Parser.Command.ctor) := #[]
+    let mut orderToJsonAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+    let mut orderFromJsonAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+    for fname in orderFields do
+      let f := (fieldInfos.find? fun info => info.rawName == fname).get!
+      let ctorId := Lean.mkIdent f.rawName
+      let fullCtorId := Lean.mkIdent (orderEnumName ++ f.rawName)
+      let nameLit := Lean.Syntax.mkStrLit f.colName
+      orderCtors := orderCtors.push (← `(Lean.Parser.Command.ctor| | $ctorId:ident))
+      orderToJsonAlts := orderToJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $fullCtorId => Lean.Json.str $nameLit))
+      orderFromJsonAlts := orderFromJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | Lean.Json.str $nameLit => Except.ok $fullCtorId))
+    orderFromJsonAlts := orderFromJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | other => Except.error ("unknown orderable field: " ++ other.compress)))
+    if isPriv then
+      `(
+        private inductive $orderEnumId where
+          $orderCtors:ctor*
+          deriving Repr, BEq, DecidableEq
+        private instance : Lean.ToJson $orderEnumId where
+          toJson x := match x with $orderToJsonAlts:matchAlt*
+        private instance : Lean.FromJson $orderEnumId where
+          fromJson? j := match j with $orderFromJsonAlts:matchAlt*
+      )
+    else
+      `(
+        public inductive $orderEnumId where
+          $orderCtors:ctor*
+          deriving Repr, BEq, DecidableEq
+        public instance : Lean.ToJson $orderEnumId where
+          toJson x := match x with $orderToJsonAlts:matchAlt*
+        public instance : Lean.FromJson $orderEnumId where
+          fromJson? j := match j with $orderFromJsonAlts:matchAlt*
+      )
+  Lean.Elab.Command.elabCommand orderEnumCmd
+
+  -- 3. Cols structure + cols value
+  let mut colFields : Array (Lean.TSyntax ``Lean.Parser.Command.structExplicitBinder) := #[]
+  for f in fieldInfos do
+    let fId := Lean.mkIdent f.rawName
+    let opStxs ← f.ops.mapM queryOpToStx
+    let ordIdent := Lean.mkIdent (if f.orderable then ``true else ``false)
+    let colNameLit := Lean.Syntax.mkStrLit f.colName
+    let scalarTy := f.scalarTyStx
+    let binder ← `(Lean.Parser.Command.structExplicitBinder|
+      ($fId : AppFrame.Query.ColRef $declId $scalarTy [$[$opStxs],*] $ordIdent := { fieldName := $colNameLit }))
+    colFields := colFields.push binder
+
+  let colsCmd ← if isPriv then
+    `(
+      private structure $colsStructId where
+        $colFields:structExplicitBinder*
+      private def $colsDefId : $colsStructId := {}
+    )
+  else
+    `(
+      public structure $colsStructId where
+        $colFields:structExplicitBinder*
+      public def $colsDefId : $colsStructId := {}
+    )
+  Lean.Elab.Command.elabCommand colsCmd
+
+  -- 4. Projection structure + ToJson
+  let mut projFields : Array (Lean.TSyntax ``Lean.Parser.Command.structExplicitBinder) := #[]
+  let mut projKvTerms : Array (Lean.TSyntax `term) := #[]
+  for f in fieldInfos do
+    let fId := Lean.mkIdent f.rawName
+    let fTy := f.fieldTyStx
+    let colLit := Lean.Syntax.mkStrLit f.colName
+    projFields := projFields.push (← `(Lean.Parser.Command.structExplicitBinder|
+      ($fId : AppFrame.Query.Present $fTy := .absent)))
+    projKvTerms := projKvTerms.push (← `(
+      match p.$fId with
+      | AppFrame.Query.Present.absent => none
+      | AppFrame.Query.Present.present v => some ($colLit, Lean.toJson v)))
+  projFields := projFields.push (← `(Lean.Parser.Command.structExplicitBinder|
+    (included : List (String × Lean.Json) := [])))
+
+  let projToJsonHelperId := Lean.mkIdent (`_root_ ++ userDeclName ++ `_projectionToJson)
+  let projCmd ← if isPriv then
+    `(
+      private structure $projStructId where
+        $projFields:structExplicitBinder*
+        deriving BEq
+      private instance : Lean.ToJson $projStructId where
+        toJson p :=
+          ((([$[$projKvTerms],*] : List (Option (String × Lean.Json))).filterMap id) ++ p.included)
+            |> Lean.Json.mkObj
+    )
+  else
+    `(
+      public structure $projStructId where
+        $projFields:structExplicitBinder*
+        deriving BEq
+      public def $projToJsonHelperId (p : $projStructId) : Lean.Json :=
+        ((([$[$projKvTerms],*] : List (Option (String × Lean.Json))).filterMap id) ++ p.included)
+          |> Lean.Json.mkObj
+      public instance : Lean.ToJson $projStructId where
+        toJson := $projToJsonHelperId
+    )
+  Lean.Elab.Command.elabCommand projCmd
+
+  -- 5. fromSqlRow, decodeProjection, colMetas, Queryable, query
+  let mut rowInitArgs : Array (Lean.TSyntax `term) := #[]
+  let mut projInitArgs : Array (Lean.TSyntax `term) := #[]
+  let mut colMetaStxs : Array (Lean.TSyntax `term) := #[]
+
+  for f in fieldInfos do
+    let fId := Lean.mkIdent f.rawName
+    let colLit := Lean.Syntax.mkStrLit f.colName
+    let fTy := f.fieldTyStx
+    let scalarTy := f.scalarTyStx
+    rowInitArgs := rowInitArgs.push fId
+    projInitArgs := projInitArgs.push fId
+
+    let opStxs ← f.ops.mapM queryOpToStx
+    let ordIdent := Lean.mkIdent (if f.orderable then ``true else ``false)
+    let pkIdent := Lean.mkIdent (if f.isId then ``true else ``false)
+    let tenantIdent := Lean.mkIdent (if f.isOwnerTenant then ``true else ``false)
+    let elemDecodeStx ← match f.elemTyStx? with
+      | some elemTy =>
+        `(some (fun j => (Lean.fromJson? j : Except String $elemTy) |>.map AppFrame.Postgres.toSqlValue))
+      | none => `(none)
+    let cmStx ← `(
+      { name := $colLit
+        pgType := AppFrame.Postgres.PgType.pgType $fTy
+        nullable := AppFrame.Postgres.PgType.nullable $fTy
+        primaryKey := $pkIdent
+        isOwnerTenant := $tenantIdent
+        orderable := $ordIdent
+        allowedOps := [$[$opStxs],*]
+        decodeJson := fun j => (Lean.fromJson? j : Except String $scalarTy) |>.map AppFrame.Postgres.toSqlValue
+        decodeJsonElem := $elemDecodeStx
+        decodeSqlToJson := fun sv => (AppFrame.Postgres.fromSqlValue sv : Except String $fTy) |>.map Lean.toJson }
+    )
+    colMetaStxs := colMetaStxs.push cmStx
+
+  let rowId := Lean.mkIdent `row
+  let selId := Lean.mkIdent `selected
+  let incId := Lean.mkIdent `inc
+  projInitArgs := projInitArgs.push incId
+
+  let mut rowBody : Lean.TSyntax `term ← `(Except.ok ⟨$[$rowInitArgs],*⟩)
+  for f in fieldInfos.reverse do
+    let fId := Lean.mkIdent f.rawName
+    let colLit := Lean.Syntax.mkStrLit f.colName
+    let fTy := f.fieldTyStx
+    rowBody ← `(Except.bind (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+
+  let mut projBody : Lean.TSyntax `term ← `(Except.ok ⟨$[$projInitArgs],*⟩)
+  for f in fieldInfos.reverse do
+    let fId := Lean.mkIdent f.rawName
+    let colLit := Lean.Syntax.mkStrLit f.colName
+    let fTy := f.fieldTyStx
+    projBody ← `(
+      Except.bind
+        (if List.contains $selId $colLit then
+          AppFrame.Query.Present.present <$> (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy)
+        else
+          Except.ok AppFrame.Query.Present.absent)
+        fun $fId => $projBody
+    )
+
+  let mut fieldToNameFullAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  for f in fieldInfos do
+    let fullCtorId := Lean.mkIdent (fieldEnumName ++ f.rawName)
+    let nameLit := Lean.Syntax.mkStrLit f.colName
+    fieldToNameFullAlts := fieldToNameFullAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $fullCtorId => $nameLit))
+
+  let mut orderToNameFullAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  for fname in orderFields do
+    let f := (fieldInfos.find? fun info => info.rawName == fname).get!
+    let fullCtorId := Lean.mkIdent (orderEnumName ++ f.rawName)
+    let nameLit := Lean.Syntax.mkStrLit f.colName
+    orderToNameFullAlts := orderToNameFullAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $fullCtorId => $nameLit))
+
+  let fieldToNameExpr ← `(fun x : $fieldEnumId => match x with $fieldToNameFullAlts:matchAlt*)
+  let orderToNameExpr ← if orderFields.isEmpty then
+    `(fun x : $orderEnumId => nomatch x)
+  else
+    `(fun x : $orderEnumId => match x with $orderToNameFullAlts:matchAlt*)
+
+  let qCmd ← if isPriv then
+    `(
+      private def $fromSqlRowId ($rowId : AppFrame.Postgres.SqlRow) : Except String $declId :=
+        $rowBody
+
+      private def $decodeProjId ($rowId : AppFrame.Postgres.SqlRow) ($selId : List String)
+          ($incId : List (String × Lean.Json)) : Except String $projStructId :=
+        $projBody
+
+      private def $colMetasId : List AppFrame.Query.ColMeta :=
+        [$[$colMetaStxs],*]
+
+      @[expose] private instance : AppFrame.Query.Queryable $declId where
+        Field := $fieldEnumId
+        OrderField := $orderEnumId
+        Projection := $projStructId
+        table := AppFrame.Postgres.Table.schema $declId
+        columns := $colMetasId
+        fieldToName := $fieldToNameExpr
+        orderFieldToName := $orderToNameExpr
+        decodeRow := $fromSqlRowId
+        decodeProjection := $decodeProjId
+        projectionToJson := Lean.toJson
+
+      private def $queryDefId : AppFrame.Query.Query $declId := {}
+    )
+  else
+    `(
+      public def $fromSqlRowId ($rowId : AppFrame.Postgres.SqlRow) : Except String $declId :=
+        $rowBody
+
+      public def $decodeProjId ($rowId : AppFrame.Postgres.SqlRow) ($selId : List String)
+          ($incId : List (String × Lean.Json)) : Except String $projStructId :=
+        $projBody
+
+      public def $colMetasId : List AppFrame.Query.ColMeta :=
+        [$[$colMetaStxs],*]
+
+      @[expose] public instance : AppFrame.Query.Queryable $declId where
+        Field := $fieldEnumId
+        OrderField := $orderEnumId
+        Projection := $projStructId
+        table := AppFrame.Postgres.Table.schema $declId
+        columns := $colMetasId
+        fieldToName := $fieldToNameExpr
+        orderFieldToName := $orderToNameExpr
+        decodeRow := $fromSqlRowId
+        decodeProjection := $decodeProjId
+        projectionToJson := Lean.toJson
+
+      public def $queryDefId : AppFrame.Query.Query $declId := {}
+    )
+  Lean.Elab.Command.elabCommand qCmd
+  return true
+
+meta initialize
+  Lean.Elab.registerDerivingHandler ``DbQueryable mkDbQueryable
+
+end
+
+end AppFrame.Query

@@ -32,6 +32,7 @@ public structure InvoiceRow where
 
 @[expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=
-  { name := "rows", cardinality := .many, includable := true }
+  { name := "rows", cardinality := .many, includable := true,
+    joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }
 
 end InvoicingService

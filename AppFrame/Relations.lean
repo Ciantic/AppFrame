@@ -18,6 +18,7 @@ public structure Relation (Src Dst : Type) where
   name : String
   cardinality : Cardinality
   includable : Bool := false
+  joinColumns : List (String × String) := []
   deriving Repr, BEq, DecidableEq
 
 public structure IncludeSpec (Src : Type) where

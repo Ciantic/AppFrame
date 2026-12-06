@@ -1,0 +1,251 @@
+module
+
+import AppFrame
+public import AppFrameTests.Harness
+
+namespace AppFrameTests.Query
+
+open AppFrame
+open AppFrame.Query
+open AppFrameTests.Harness
+
+private structure OrgId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+private structure OrderId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+private structure OrderLineId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+@[db_order (name),
+  db_query_ops id (eq, any),
+  db_query_ops name (eq, iLike)]
+private structure Org where
+  id : OrgId
+  name : String
+  deriving DbTable, DbQueryable, BEq, Repr
+
+@[db_order (total, number, createdAt),
+  db_query_ops id (eq, any),
+  db_query_ops orgId (eq, any),
+  db_query_ops number (eq, neq, startsWith, endsWith, contains, like, iLike, isNull),
+  db_query_ops total (eq, gt, gte, lt, lte, between),
+  db_query_ops tags (contains, overlaps, containsAll),
+  db_query_ops deletedAt (isNull)]
+private structure TestOrder where
+  id : OrderId
+  orgId : Option OrgId := none
+  number : Option String := none
+  total : Int64 := 0
+  tags : List String := []
+  createdAt : Primitives.CreatedAt
+  deletedAt : Primitives.DeletedAt := {}
+  deriving DbTable, DbQueryable, BEq, Repr
+
+@[db_order (amount),
+  db_query_ops id (eq, any),
+  db_query_ops orderId (eq, any),
+  db_query_ops amount (eq, gte, lte)]
+private structure TestOrderLine where
+  id : OrderLineId
+  orderId : OrderId
+  label : String
+  amount : Int64 := 0
+  deriving DbTable, DbQueryable, BEq, Repr
+
+private def orgRel : Relations.Relation TestOrder Org :=
+  { name := "org", cardinality := .optionalOne, includable := true,
+    joinColumns := [("orgId", "id")] }
+
+private def linesRel : Relations.Relation TestOrder TestOrderLine :=
+  { name := "lines", cardinality := .many, includable := true,
+    joinColumns := [("id", "orderId")] }
+
+private def buildTestGraph : Except String QueryGraph := do
+  let g := QueryGraph.empty
+  let g ← g.addRelation orgRel
+  g.addRelation linesRel
+
+private def testTypedBuilderAndWireRoundTrip : IO Unit := do
+  let graph ← match buildTestGraph with
+    | .ok g => pure g
+    | .error e => throw <| IO.userError s!"graph failed: {e}"
+  let c := TestOrder.cols
+  let childQuery :=
+    TestOrderLine.query
+      |>.select [TestOrderLine.Field.id, TestOrderLine.Field.label, TestOrderLine.Field.amount]
+      |>.filter (TestOrderLine.cols.amount.gte 100)
+      |>.orderBy [TestOrderLine.cols.amount.desc]
+      |>.limit 10
+      |>.offset 0
+  let q :=
+    TestOrder.query
+      |>.select [TestOrder.Field.id, TestOrder.Field.number, TestOrder.Field.total]
+      |>.filters [
+        c.number.startsWith "ORD-",
+        c.deletedAt.isNull,
+        Filter.or [
+          c.total.between 100 500,
+          Filter.and [c.tags.contains "vip", c.number.iLike "%2026%"]
+        ]
+      ]
+      |>.includeRef orgRel (select := some [Org.Field.id, Org.Field.name])
+      |>.includeMany linesRel childQuery
+      |>.orderBy [c.total.desc, c.number.asc]
+      |>.limit 20
+      |>.offset 40
+  let json := q.toJson
+  let parsed : Query TestOrder ← match Query.fromJson? json graph with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"fromJson? failed: {e}\njson: {json.pretty}"
+  assertTrue "wire round-trip JSON is idempotent" (parsed.toJson == json)
+  assertTrue "round-trip preserves select" (parsed.raw.select == q.raw.select)
+  assertTrue "round-trip preserves orderBy" (parsed.raw.orderBy == q.raw.orderBy)
+  assertTrue "round-trip preserves limit" (parsed.raw.limit == q.raw.limit)
+  assertTrue "round-trip preserves offset" (parsed.raw.offset == q.raw.offset)
+  assertTrue "round-trip preserves filter count" (parsed.raw.filters.length == q.raw.filters.length)
+  assertTrue "round-trip preserves include count" (parsed.raw.includes.length == q.raw.includes.length)
+
+private def testKeyCollisionFallbackRoundTrip : IO Unit := do
+  let c := TestOrder.cols
+  let q :=
+    TestOrder.query
+      |>.filters [
+        Filter.or [c.total.gt 10, c.total.lt 5],
+        Filter.or [c.number.eq "A", c.number.eq "B"]
+      ]
+  let json := q.toJson
+  let jsonStr := json.compress
+  assertTrue "collision falls back to explicit and" (jsonStr.contains "\"and\"")
+  let parsed : Query TestOrder ← match Query.fromJson? json with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"collision round-trip failed: {e}"
+  assertTrue "collision round-trip JSON is idempotent" (parsed.toJson == json)
+  match parsed.raw.filters with
+  | [.and [_, _]] => pure ()
+  | other => throw <| IO.userError s!"expected single top-level `and` with 2 `or` children, got {repr other}"
+
+private def testJsonValidationErrors : IO Unit := do
+  let graph ← match buildTestGraph with
+    | .ok g => pure g
+    | .error e => throw <| IO.userError e
+  let expectErr (label : String) (s : String) (limits : QueryLimits := {}) : IO Unit := do
+    match Lean.Json.parse s with
+    | .error e => throw <| IO.userError s!"bad test json {label}: {e}"
+    | .ok j =>
+      match (Query.fromJson? j graph limits : Except String (Query TestOrder)) with
+      | .ok q => throw <| IO.userError s!"FAIL [{label}]: expected error, got {repr q}"
+      | .error _ => pure ()
+
+  expectErr "unknown top-level key" "{\"filter\": {}}"
+  expectErr "empty select" "{\"select\": []}"
+  expectErr "unknown select field" "{\"select\": [\"nope\"]}"
+  expectErr "non-orderable field" "{\"orderBy\": [\"tags asc\"]}"
+  expectErr "invalid order direction" "{\"orderBy\": [\"total sideways\"]}"
+  expectErr "disallowed op on field" "{\"filters\": {\"total__iLike\": \"1%\"}}"
+  expectErr "unknown field in filter" "{\"filters\": {\"nope\": 1}}"
+  expectErr "empty any array" "{\"filters\": {\"id__any\": []}}"
+  expectErr "limit zero" "{\"limit\": 0}"
+  expectErr "limit over max" "{\"limit\": 201}"
+  expectErr "filter on ref include" "{\"include\": {\"org\": {\"filters\": {\"name\": \"Acme\"}}}}"
+  expectErr "include depth exceeded"
+    "{\"include\": {\"lines\": {\"select\": [\"id\"]}}}"
+    { maxIncludeDepth := 0 }
+  expectErr "filter depth exceeded"
+    "{\"filters\": {\"or\": [{\"and\": [{\"total\": 1}]}]}}"
+    { maxFilterDepth := 1 }
+  expectErr "filter nodes exceeded"
+    "{\"filters\": {\"total__gt\": 1, \"total__lt\": 10}}"
+    { maxFilterNodes := 1 }
+
+private def testWireParamDecoder : IO Unit := do
+  let jEmpty ← match decodeQueryWireParam "" with
+    | .ok j => pure j
+    | .error e => throw <| IO.userError e
+  assertTrue "empty q decodes to {}" (jEmpty == Lean.Json.mkObj [])
+
+  let jRaw ← match decodeQueryWireParam "{\"limit\":5}" with
+    | .ok j => pure j
+    | .error e => throw <| IO.userError e
+  assertTrue "raw json q" ((jRaw.getObjValAs? Nat "limit").toOption == some 5)
+
+  -- {"limit":10} in base64url: eyJsaW1pdCI6MTB9
+  let jB64Url ← match decodeQueryWireParam "eyJsaW1pdCI6MTB9" with
+    | .ok j => pure j
+    | .error e => throw <| IO.userError e
+  assertTrue "base64url q" ((jB64Url.getObjValAs? Nat "limit").toOption == some 10)
+
+private def testSqlRendering : IO Unit := do
+  let c := TestOrder.cols
+  let id1 : OrderId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
+  let q :=
+    TestOrder.query
+      |>.select [TestOrder.Field.id, TestOrder.Field.total]
+      |>.filters [
+        c.id.any [id1],
+        c.deletedAt.isNull,
+        c.number.startsWith "100%_\\",
+        c.tags.overlaps ["a", "b"],
+        c.tags.contains "vip",
+        Filter.or [c.total.between 10 20, c.total.gte 100]
+      ]
+      |>.orderBy [c.total.desc]
+      |>.limit 25
+      |>.offset 5
+  let rendered ← match q.renderSql with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"renderSql failed: {e}"
+  let expectedSql :=
+    "SELECT \"id\", \"total\" FROM \"test_orders\" WHERE \"id\" = ANY($1) AND \"deletedAt\" IS NULL AND \"number\" LIKE $2 ESCAPE '\\' AND \"tags\" && $3 AND $4 = ANY(\"tags\") AND (\"total\" BETWEEN $5 AND $6 OR \"total\" >= $7) ORDER BY \"total\" DESC, \"id\" ASC LIMIT $8 OFFSET $9"
+  assertTrue s!"rendered SQL mismatch:\nactual:   {rendered.sql}\nexpected: {expectedSql}"
+    (rendered.sql == expectedSql)
+  assertTrue "param count is 9" (rendered.params.size == 9)
+  assertTrue "startsWith escaped" (rendered.params[1]? == some (.text "100\\%\\_\\\\%"))
+  assertTrue "limit bound as int64" (rendered.params[7]? == some (.int64 25))
+  assertTrue "offset bound as int64" (rendered.params[8]? == some (.int64 5))
+
+  -- Child batch select with per-parent paging uses ROW_NUMBER()
+  let childRaw :=
+    (TestOrderLine.query
+      |>.select [TestOrderLine.Field.id, TestOrderLine.Field.amount]
+      |>.orderBy [TestOrderLine.cols.amount.desc]
+      |>.limit 3
+      |>.offset 1).raw
+  let batchRendered ← match renderChildBatchSelect
+      (table := Queryable.table TestOrderLine)
+      (cols := Queryable.columns TestOrderLine)
+      (joinColumns := [("id", "orderId")])
+      (keyBatches := #[#[.uuid "01950000-0000-7000-8000-000000000001"]])
+      (childQuery := childRaw)
+      (isMany := true) with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"renderChildBatchSelect failed: {e}"
+  assertTrue "child batch includes ROW_NUMBER" (batchRendered.sql.contains "ROW_NUMBER() OVER (PARTITION BY \"orderId\"")
+  assertTrue "child batch selects orderId internally" (batchRendered.sql.contains "\"orderId\"")
+
+private def testProjectionJsonOmitsAbsent : IO Unit := do
+  let p : TestOrder.Projection :=
+    { id := .present ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
+      number := .present none
+      total := .absent }
+  let j := Lean.toJson p
+  assertTrue "id is present" (j.getObjVal? "id" |>.toOption |>.isSome)
+  assertTrue "number is explicit null" ((j.getObjVal? "number").toOption == some Lean.Json.null)
+  assertTrue "total is omitted" (j.getObjVal? "total" |>.toOption |>.isNone)
+
+public def suite : TestSuite :=
+  { name := "Query"
+    cases := [
+      { name := "typedBuilderAndWireRoundTrip", run := testTypedBuilderAndWireRoundTrip },
+      { name := "keyCollisionFallbackRoundTrip", run := testKeyCollisionFallbackRoundTrip },
+      { name := "jsonValidationErrors", run := testJsonValidationErrors },
+      { name := "wireParamDecoder", run := testWireParamDecoder },
+      { name := "sqlRendering", run := testSqlRendering },
+      { name := "projectionJsonOmitsAbsent", run := testProjectionJsonOmitsAbsent }
+    ] }
+
+end AppFrameTests.Query

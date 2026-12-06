@@ -36,18 +36,21 @@ public structure Invoice where
 
 @[expose]
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=
-  { name := "tenant", cardinality := .one }
+  { name := "tenant", cardinality := .one, joinColumns := [("tenantId", "id")] }
 
 @[expose]
 public def Invoice.customerRel : Relations.Relation Invoice Customer :=
-  { name := "customer", cardinality := .optionalOne, includable := true }
+  { name := "customer", cardinality := .optionalOne, includable := true,
+    joinColumns := [("tenantId", "tenantId"), ("customerId", "id")] }
 
 @[expose]
 public def Customer.invoicesRel : Relations.Relation Customer Invoice :=
-  { name := "invoices", cardinality := .many, includable := true }
+  { name := "invoices", cardinality := .many, includable := true,
+    joinColumns := [("tenantId", "tenantId"), ("id", "customerId")] }
 
 @[expose]
 public def Invoice.sellerRel : Relations.Relation Invoice Seller :=
-  { name := "seller", cardinality := .optionalOne }
+  { name := "seller", cardinality := .optionalOne,
+    joinColumns := [("tenantId", "tenantId"), ("sellerId", "id")] }
 
 end InvoicingService

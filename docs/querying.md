@@ -1,0 +1,125 @@
+# Querying, Wire Format, and Split-Query Includes
+
+`AppFrame.Query` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), a parameterized PostgreSQL `SELECT` renderer, and batched split-query `include` execution on top of `AppFrame.Postgres.Table` and `AppFrame.SQLx`.
+
+## Why One Shared Query AST
+
+Without a shared query layer, every endpoint or repository method either hand-writes SQL strings or builds ad-hoc filter structs that drift from the wire format. `AppFrame.Query` converges both faces onto a single representation:
+
+1. **In Lean (`M.cols` + `Query M`)**: column handles carry their Lean value type, allowed operators, and sortability at the type level, so invalid filters or unsortable `orderBy` columns fail to compile via `by decide`.
+2. **Over JSON (`Query.fromJson?` / `Query.toJson`)**: external requests decode into the exact same `RawQuery` AST, checked against the model's `Queryable` metadata and `QueryLimits`, and serialize back losslessly.
+3. **In SQL (`renderSelect` / `renderChildBatchSelect`)**: all identifiers are double-quoted from `TableSchema` metadata and all values are bound as positional `$1, $2, ...` `SqlValue` parameters.
+
+## Making a `DbTable` Model Queryable
+
+Opt in per model with `@[db_order ...]`, `@[db_query_ops ...]`, and `deriving DbQueryable`:
+
+```lean
+@[db_order (number, totalAmount, createdAt),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq),
+  db_query_ops number (eq, startsWith, iLike, isNull),
+  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
+  db_query_ops deletedAt (isNull)]
+public structure Invoice where
+  id : InvoiceId
+  tenantId : UserService.TenantId
+  number : Option String := none
+  totalAmount : Money := { amount := 0 }
+  createdAt : Primitives.CreatedAt
+  deletedAt : Primitives.DeletedAt := {}
+  deriving DbTable, DbQueryable
+```
+
+`deriving DbQueryable` validates every operator against the column's PostgreSQL type and nullability at compile time (for example, `iLike` and `startsWith` require `.text`, `isNull` requires a nullable column, and `overlaps`/`containsAll` require an array column) and generates:
+
+- `Invoice.Field` and `Invoice.OrderField` enums
+- `Invoice.cols` (typed `ColRef` handles) and `Invoice.query`
+- `Invoice.Projection` (where every scalar field is wrapped in `Present α`, distinguishing `.absent` from `.present none`)
+- `Invoice.fromSqlRow`, `Invoice.decodeProjection`, and the `Queryable Invoice` instance
+
+## Building Queries in Lean
+
+Use `M.cols` to construct type-checked filters and `OrderTerm`s, then run `pool.queryModels` for full rows or `pool.queryProjections` for partial `select` and `include`:
+
+```lean
+let c := Invoice.cols
+let q :=
+  Invoice.query
+    |>.select [.id, .number, .totalAmount]
+    |>.filters [
+      c.deletedAt.isNull,
+      c.number.startsWith "INV-",
+      Filter.or [
+        c.totalAmount.between { amount := 100 } { amount := 500 },
+        c.number.iLike "%2026%"
+      ]
+    ]
+    |>.orderBy [c.totalAmount.desc]
+    |>.limit 20
+    |>.offset 0
+
+let projs ← pool.queryProjections q graph
+```
+
+Unselected columns stay `Present.absent` (omitted from `Lean.toJson`), while selected columns whose SQL value is `NULL` decode as `Present.present none` (serialized as explicit `null`).
+
+## JSON Wire Format (`Query ↔ JSON`)
+
+The wire format uses `camelCase` field and operator names:
+
+```json
+{
+  "select": ["id", "number", "totalAmount"],
+  "include": {
+    "customer": { "select": ["id", "name"] },
+    "rows": {
+      "select": ["id", "description", "totalAmount"],
+      "filters": { "totalAmount__gte": "100.00" },
+      "orderBy": ["totalAmount desc"],
+      "limit": 10,
+      "offset": 0
+    }
+  },
+  "filters": {
+    "deletedAt": null,
+    "number__startsWith": "INV-",
+    "or": [
+      { "totalAmount__between": ["100.00", "500.00"] },
+      { "number__iLike": "%2026%" }
+    ]
+  },
+  "orderBy": ["totalAmount desc", "number asc"],
+  "limit": 20,
+  "offset": 40
+}
+```
+
+Key rules:
+- Bare `"field": value` means `eq`; bare `"field": null` means `isNull: true`.
+- Other operators use `field__op` (`neq`, `any`, `notAny`, `gt`, `gte`, `lt`, `lte`, `between`, `contains`, `startsWith`, `endsWith`, `like`, `iLike`, `isNull`, `overlaps`, `containsAll`).
+- Keys in a filter object are implicitly `AND`-ed; `"and": [...]` and `"or": [...]` express nested boolean logic. When serializing an `And` group whose children would collide on a JSON key (such as two `or` branches), `Query.toJson` automatically falls back to `{"and": [...]}` so round-tripping is lossless.
+- `decodeQueryWireParam` decodes `?q=` strings: empty → `{}`, `{...}` → JSON, otherwise Base64Url/Base64 UTF-8 JSON.
+
+## Relations and Split-Query `include`s
+
+Because Lean forbids circular module imports, `Customer.lean` cannot import `Invoice.lean`. Instead, `Relation` definitions carry `joinColumns : List (String × String)` (pairing `(localCol, targetCol)`), and a service-level `QueryGraph` wires `Queryable` models and their includable `Relation`s together in one place:
+
+```lean
+let graph ← do
+  let g := QueryGraph.empty
+  let g ← g.addRelation Invoice.customerRel
+  g.addRelation Invoice.rowsRel
+```
+
+When executing `queryProjections`, `AppFrame.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
+- It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).
+- For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
+- When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.
+
+## Caveats and Current Scope
+
+- **Automatic primary key tie-breaker**: `renderSelect` appends `ORDER BY` primary key column(s) `ASC` when not already present so `limit`/`offset` pagination is deterministic.
+- **`queryModels` vs `queryProjections`**: `pool.queryModels` / `tx.queryModels` reject partial `select` and `include`; use `queryProjections` whenever projecting or including relations.
+- **Safety bounds (`QueryLimits`)**: defaults are `defaultLimit = 50`, `maxLimit = 200`, `maxFilterDepth = 16`, `maxFilterNodes = 128`, `maxIncludeDepth = 3`.
+- **HTTP route deriving**: HTTP `@[http_route]` query-endpoint deriving is not yet wired; `FromQuery` / route integration will build on `Query.fromJson?` and `decodeQueryWireParam`.

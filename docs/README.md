@@ -26,6 +26,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Schemas & Zod / TypeScript SDK](zod.md) — `AppFrame.Schema` neutral AST & registry, `AppFrame.SDK.Zod`, `ApiSpec`, and TypeScript SDK emission.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `ToSqlValue`/`FromSqlValue`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
+- [Querying, Wire Format, and Includes](querying.md) — `deriving DbQueryable`, `M.cols`, `Query ↔ JSON` wire format, `QueryGraph`, and batched split-query `include` execution.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `FFI.PgtestServer`.
 - [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Route`/`Router`/`Endpoint` lifecycle, and custom parsers.
 - [Typed HTTP Error Handling](error-handling.md) — `HttpError`, `@[http_error]`, `deriving HttpError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.

@@ -1,0 +1,313 @@
+module
+
+public import AppFrame.Postgres
+public import AppFrame.Query.Core
+
+namespace AppFrame.Query
+
+open AppFrame.Postgres (PgTypeKind SqlValue TableSchema)
+
+/-- Parameterized SQL query and its positional `$1, $2, ...` bind values. -/
+public structure RenderedSql where
+  sql : String
+  params : Array SqlValue
+  deriving Repr, BEq
+
+/-- Quote a PostgreSQL identifier with double quotes, escaping embedded quotes. -/
+public def quoteIdent (ident : String) : String :=
+  "\"" ++ ident.replace "\"" "\"\"" ++ "\""
+
+private def quoteTable (table : TableSchema) : String :=
+  if table.schemaName == "public" || table.schemaName.isEmpty then
+    quoteIdent table.name
+  else
+    s!"{quoteIdent table.schemaName}.{quoteIdent table.name}"
+
+/-- Escape `\`, `%`, and `_` for use in `LIKE ... ESCAPE '\'`. -/
+public def escapeLikePattern (s : String) : String := Id.run do
+  let mut out := ""
+  for c in s.toList do
+    if c == '\\' || c == '%' || c == '_' then
+      out := out.push '\\'
+    out := out.push c
+  return out
+
+private def findCol? (cols : List ColMeta) (name : String) : Option ColMeta :=
+  cols.find? fun c => c.name == name
+
+private def dedupStrings (xs : List String) : List String :=
+  xs.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
+
+private def pushParam (params : Array SqlValue) (v : SqlValue) : String × Array SqlValue :=
+  let next := params.push v
+  (s!"${next.size}", next)
+
+private def extractText? : SqlValue → Option String
+  | .text s => some s
+  | _ => none
+
+private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (params : Array SqlValue) :
+    Except String (String × Array SqlValue) := do
+  match f with
+  | .leaf field op val =>
+    let some col := findCol? cols field
+      | .error s!"unknown column '{field}' in filter"
+    if !(col.allowedOps.contains op) then
+      .error s!"operator '{op.toWireName}' is not allowed on column '{field}'"
+    let qCol := quoteIdent col.name
+    match op, val with
+    | .eq, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} = {ph}", p1)
+    | .neq, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} != {ph}", p1)
+    | .gt, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} > {ph}", p1)
+    | .gte, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} >= {ph}", p1)
+    | .lt, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} < {ph}", p1)
+    | .lte, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} <= {ph}", p1)
+    | .between, .range _ _ lo hi =>
+      let (ph1, p1) := pushParam params lo
+      let (ph2, p2) := pushParam p1 hi
+      return (s!"{qCol} BETWEEN {ph1} AND {ph2}", p2)
+    | .any, .list _ svs elemType =>
+      if svs.isEmpty then
+        .error s!"operator 'any' on column '{field}' requires a non-empty list"
+      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.pgType))
+      return (s!"{qCol} = ANY({ph})", p1)
+    | .notAny, .list _ svs elemType =>
+      if svs.isEmpty then
+        .error s!"operator 'notAny' on column '{field}' requires a non-empty list"
+      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.pgType))
+      return (s!"NOT ({qCol} = ANY({ph}))", p1)
+    | .isNull, .isNull true =>
+      return (s!"{qCol} IS NULL", params)
+    | .isNull, .isNull false =>
+      return (s!"{qCol} IS NOT NULL", params)
+    | .like, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} LIKE {ph}", p1)
+    | .iLike, .scalar _ sv =>
+      let (ph, p1) := pushParam params sv
+      return (s!"{qCol} ILIKE {ph}", p1)
+    | .startsWith, .scalar _ sv =>
+      let some s := extractText? sv
+        | .error s!"operator 'startsWith' on column '{field}' requires a text value"
+      let (ph, p1) := pushParam params (.text (escapeLikePattern s ++ "%"))
+      return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
+    | .endsWith, .scalar _ sv =>
+      let some s := extractText? sv
+        | .error s!"operator 'endsWith' on column '{field}' requires a text value"
+      let (ph, p1) := pushParam params (.text ("%" ++ escapeLikePattern s))
+      return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
+    | .contains, .scalar _ sv =>
+      match col.pgType with
+      | .array _ =>
+        let (ph, p1) := pushParam params sv
+        return (s!"{ph} = ANY({qCol})", p1)
+      | _ =>
+        let some s := extractText? sv
+          | .error s!"operator 'contains' on text column '{field}' requires a text value"
+        let (ph, p1) := pushParam params (.text ("%" ++ escapeLikePattern s ++ "%"))
+        return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
+    | .overlaps, .list _ svs elemType =>
+      if svs.isEmpty then
+        .error s!"operator 'overlaps' on column '{field}' requires a non-empty list"
+      let elem := match elemType, col.pgType with
+        | some e, _ => some e
+        | none, .array e => some e
+        | none, _ => none
+      let (ph, p1) := pushParam params (.array svs elem)
+      return (s!"{qCol} && {ph}", p1)
+    | .containsAll, .list _ svs elemType =>
+      if svs.isEmpty then
+        .error s!"operator 'containsAll' on column '{field}' requires a non-empty list"
+      let elem := match elemType, col.pgType with
+        | some e, _ => some e
+        | none, .array e => some e
+        | none, _ => none
+      let (ph, p1) := pushParam params (.array svs elem)
+      return (s!"{qCol} @> {ph}", p1)
+    | _, _ =>
+      .error s!"invalid value shape for operator '{op.toWireName}' on column '{field}'"
+  | .and children =>
+    if children.isEmpty then
+      .error "`and` filter group must not be empty"
+    let mut parts : List String := []
+    let mut curParams := params
+    for child in children do
+      let (sql, nextParams) ← renderFilterNode cols child curParams
+      parts := parts ++ [sql]
+      curParams := nextParams
+    return ("(" ++ String.intercalate " AND " parts ++ ")", curParams)
+  | .or children =>
+    if children.isEmpty then
+      .error "`or` filter group must not be empty"
+    let mut parts : List String := []
+    let mut curParams := params
+    for child in children do
+      let (sql, nextParams) ← renderFilterNode cols child curParams
+      parts := parts ++ [sql]
+      curParams := nextParams
+    return ("(" ++ String.intercalate " OR " parts ++ ")", curParams)
+
+private def renderTopFilters (cols : List ColMeta) (fs : List RawFilter) (params : Array SqlValue) :
+    Except String (Option String × Array SqlValue) := do
+  if fs.isEmpty then
+    return (none, params)
+  let mut parts : List String := []
+  let mut curParams := params
+  for f in fs do
+    let (sql, nextParams) ← renderFilterNode cols f curParams
+    parts := parts ++ [sql]
+    curParams := nextParams
+  return (some (String.intercalate " AND " parts), curParams)
+
+private def resolveSelectCols (table : TableSchema) (cols : List ColMeta)
+    (selectOpt : Option (List String)) (extraCols : List String) : Except String (List String) := do
+  let base ← match selectOpt with
+    | none => pure (table.columns.map (·.name))
+    | some sel =>
+      if sel.isEmpty then
+        .error "`select` cannot be an empty list"
+      for name in sel do
+        if (findCol? cols name).isNone then
+          .error s!"unknown column '{name}' in `select`"
+      pure sel
+  for extra in extraCols do
+    if (findCol? cols extra).isNone then
+      .error s!"unknown extra select column '{extra}'"
+  return dedupStrings (base ++ extraCols)
+
+private def renderOrderByClause (table : TableSchema) (cols : List ColMeta)
+    (terms : List RawOrderTerm) : Except String String := do
+  let mut resolved : List RawOrderTerm := []
+  for t in terms do
+    let some col := findCol? cols t.field
+      | .error s!"unknown column '{t.field}' in `orderBy`"
+    if !col.orderable then
+      .error s!"column '{t.field}' is not orderable"
+    resolved := resolved ++ [t]
+  for pk in table.primaryKey do
+    if !(resolved.any fun t => t.field == pk) then
+      resolved := resolved ++ [{ field := pk, dir := .asc }]
+  if resolved.isEmpty then
+    return ""
+  let parts := resolved.map fun t => s!"{quoteIdent t.field} {t.dir.toSql}"
+  return " ORDER BY " ++ String.intercalate ", " parts
+
+/-- Render a single-table `RawQuery` into a parameterized PostgreSQL `SELECT` statement. -/
+public def renderSelect (table : TableSchema) (cols : List ColMeta) (q : RawQuery)
+    (extraSelectCols : List String := []) (limits : QueryLimits := {})
+    (applyDefaultLimit : Bool := true) : Except String RenderedSql := do
+  let selectCols ← resolveSelectCols table cols q.select extraSelectCols
+  let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
+  let (whereOpt, p1) ← renderTopFilters cols q.filters #[]
+  let whereSql := match whereOpt with
+    | some w => s!" WHERE {w}"
+    | none => ""
+  let orderSql ← renderOrderByClause table cols q.orderBy
+  let mut params := p1
+  let mut limitSql := ""
+  let effectiveLimit := if applyDefaultLimit then some (q.limit.getD limits.defaultLimit) else q.limit
+  if let some lim := effectiveLimit then
+    if lim < 1 || lim > limits.maxLimit then
+      .error s!"`limit` must be between 1 and {limits.maxLimit} (got {lim})"
+    let (ph, pNext) := pushParam params (.int64 (Int64.ofNat lim))
+    params := pNext
+    limitSql := s!" LIMIT {ph}"
+  let mut offsetSql := ""
+  if let some off := q.offset then
+    let (ph, pNext) := pushParam params (.int64 (Int64.ofNat off))
+    params := pNext
+    offsetSql := s!" OFFSET {ph}"
+  let sql := s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}{orderSql}{limitSql}{offsetSql}"
+  return { sql, params }
+
+/-- Render a typed `Query M` into a parameterized PostgreSQL `SELECT` statement. -/
+public def Query.renderSql {M : Type} [Queryable M] (q : Query M)
+    (extraSelectCols : List String := []) (limits : QueryLimits := {})
+    (applyDefaultLimit : Bool := true) : Except String RenderedSql :=
+  renderSelect (Queryable.table M) (Queryable.columns M) q.raw extraSelectCols limits applyDefaultLimit
+
+private def renderParentKeyPredicate (cols : List ColMeta) (joinColumns : List (String × String))
+    (keyBatches : Array (Array SqlValue)) (params : Array SqlValue) :
+    Except String (String × Array SqlValue) := do
+  if joinColumns.isEmpty then
+    .error "include relation has no joinColumns"
+  if keyBatches.isEmpty then
+    .error "internal error: renderParentKeyPredicate called with empty keyBatches"
+  match joinColumns with
+  | [(_, targetCol)] =>
+    let some colMeta := findCol? cols targetCol
+      | .error s!"unknown target join column '{targetCol}'"
+    let keyVals := keyBatches.filterMap (·[0]?)
+    let (ph, p1) := pushParam params (.array keyVals (some colMeta.pgType))
+    return (s!"{quoteIdent targetCol} = ANY({ph})", p1)
+  | manyCols =>
+    let mut targetIdents : List String := []
+    let mut unnestExprs : List String := []
+    let mut curParams := params
+    for idx in [:manyCols.length] do
+      let (_, targetCol) := manyCols[idx]!
+      let some colMeta := findCol? cols targetCol
+        | .error s!"unknown target join column '{targetCol}'"
+      let keyVals := keyBatches.filterMap (·[idx]?)
+      let (ph, nextParams) := pushParam curParams (.array keyVals (some colMeta.pgType))
+      curParams := nextParams
+      targetIdents := targetIdents ++ [quoteIdent targetCol]
+      unnestExprs := unnestExprs ++ [s!"{ph}::{colMeta.pgType.toSql}[]"]
+    let lhs := "(" ++ String.intercalate ", " targetIdents ++ ")"
+    let rhs := "SELECT * FROM unnest(" ++ String.intercalate ", " unnestExprs ++ ")"
+    return (s!"{lhs} IN ({rhs})", curParams)
+
+/-- Render a batched split-query `SELECT` for an `include` branch (either reference or `.many`),
+using `ROW_NUMBER() OVER (PARTITION BY ...)` when per-parent paging is active on `.many` includes. -/
+public def renderChildBatchSelect (table : TableSchema) (cols : List ColMeta)
+    (joinColumns : List (String × String)) (keyBatches : Array (Array SqlValue))
+    (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
+    (limits : QueryLimits := {}) : Except String RenderedSql := do
+  let targetJoinCols := joinColumns.map (·.2)
+  let allExtra := dedupStrings (targetJoinCols ++ extraSelectCols)
+  let selectCols ← resolveSelectCols table cols childQuery.select allExtra
+  let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
+  let (parentPred, p1) ← renderParentKeyPredicate cols joinColumns keyBatches #[]
+  let (childWhereOpt, p2) ← renderTopFilters cols childQuery.filters p1
+  let whereSql := match childWhereOpt with
+    | some w => s!" WHERE {parentPred} AND {w}"
+    | none => s!" WHERE {parentPred}"
+  if !isMany then
+    let sql := s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}"
+    return { sql, params := p2 }
+  else
+    let orderSql ← renderOrderByClause table cols childQuery.orderBy
+    let hasPaging := childQuery.limit.isSome || childQuery.offset.isSome
+    if !hasPaging then
+      let sql := s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}{orderSql}"
+      return { sql, params := p2 }
+    else
+      let effLimit := childQuery.limit.getD limits.defaultLimit
+      if effLimit < 1 || effLimit > limits.maxLimit then
+        .error s!"nested include `limit` must be between 1 and {limits.maxLimit} (got {effLimit})"
+      let effOffset := childQuery.offset.getD 0
+      let partitionCols := targetJoinCols.map quoteIdent |> String.intercalate ", "
+      let overOrder := if orderSql.isEmpty then s!"ORDER BY {partitionCols}" else orderSql.trimAscii.toString
+      let (phOff, p3) := pushParam p2 (.int64 (Int64.ofNat effOffset))
+      let (phEnd, p4) := pushParam p3 (.int64 (Int64.ofNat (effOffset + effLimit)))
+      let rnCol := quoteIdent "__appframe_rn"
+      let subAlias := quoteIdent "__appframe_sub"
+      let innerSql :=
+        s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {quoteTable table}{whereSql}"
+      let outerSql :=
+        s!"SELECT {selectSql} FROM ({innerSql}) AS {subAlias} WHERE {rnCol} > {phOff} AND {rnCol} <= {phEnd} ORDER BY {rnCol}"
+      return { sql := outerSql, params := p4 }
+
+end AppFrame.Query

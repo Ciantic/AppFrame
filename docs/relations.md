@@ -31,4 +31,4 @@ Lean forbids circular module imports. Because `Invoice.lean` imports `Customer.l
 ## Current Limitations
 
 - `WithIncludes` currently models a flat list of immediate relations rather than nested include trees (e.g. `Customer → Invoices → Rows`).
-- `AppFrame.Relations` only defines the types right now; there is no SQL `JOIN` / lateral subquery builder wired to `Relation` yet. See [future/navigations-and-includes.md](future/navigations-and-includes.md) for planned extensions.
+- `Relation` now supports `joinColumns : List (String × String)` for batched split-query `include` execution via `QueryGraph` and `queryProjections` (see [querying.md](querying.md)). Typed `WithIncludes` SQL loading is still planned in [future/navigations-and-includes.md](future/navigations-and-includes.md).
