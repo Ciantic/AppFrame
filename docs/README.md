@@ -27,6 +27,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `ToSqlValue`/`FromSqlValue`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [Querying, Wire Format, and Includes](querying.md) — `deriving DbQueryable`, `M.cols`, `Query ↔ JSON` wire format, `QueryGraph`, and batched split-query `include` execution.
+- [Typed Query Projections](typed-query-projections.md) — `@[projection_of M]`, `@[db_relation]`, `QueryProjection`, and `pool.queryInto` for static scalar and nested DTO projections without `Present`.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `FFI.PgtestServer`.
 - [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Route`/`Router`/`Endpoint` lifecycle, and custom parsers.
 - [Typed HTTP Error Handling](error-handling.md) — `HttpError`, `@[http_error]`, `deriving HttpError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
@@ -37,7 +38,6 @@ Documentation uses canonical declaration names; application code typically opens
 ### Future Design Notes
 
 - [SQL Querying, Filtering & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and tenant-scoped SQL builders.
-- [Typed Query Projections](future/typed-query-projections.md) — Eliminating `Present` in static Lean queries while keeping `M.Projection` for runtime query endpoints.
 - [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 - [`SchemaExpr` Improvements](future/schema-expr.md) — Field-level metadata, docstring extraction, recursive schemas, and lower-priority enhancements.
 

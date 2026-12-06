@@ -120,6 +120,6 @@ When executing `queryProjections`, `AppFrame.Query.SQLx` uses **batched split qu
 ## Caveats and Current Scope
 
 - **Automatic primary key tie-breaker**: `renderSelect` appends `ORDER BY` primary key column(s) `ASC` when not already present so `limit`/`offset` pagination is deterministic.
-- **`queryModels` vs `queryProjections`**: `pool.queryModels` / `tx.queryModels` reject partial `select` and `include`; use `queryProjections` whenever projecting or including relations.
+- **`queryModels` vs `queryProjections` vs `queryInto`**: `pool.queryModels` / `tx.queryModels` reject partial `select` and `include`; use `queryProjections` for dynamic/HTTP queries (`M.Projection` with `Present α`), or `queryInto` with `@[projection_of M]` for static Lean DTOs (see [Typed Query Projections](typed-query-projections.md)).
 - **Safety bounds (`QueryLimits`)**: defaults are `defaultLimit = 50`, `maxLimit = 200`, `maxFilterDepth = 16`, `maxFilterNodes = 128`, `maxIncludeDepth = 3`.
 - **HTTP route deriving**: HTTP `@[http_route]` query-endpoint deriving is not yet wired; `FromQuery` / route integration will build on `Query.fromJson?` and `decodeQueryWireParam`.
