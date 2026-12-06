@@ -72,8 +72,8 @@ lean_exe «example-user-service» where
   root := `ExampleUserService.Main
 
 @[default_target]
-lean_exe «example-zod-emit» where
-  root := `ExampleZodEmit.Main
+lean_exe «example-typescript-gen» where
+  root := `ExampleTypeScriptGen.Main
 
 @[default_target]
 lean_exe «example-http-error-handling» where

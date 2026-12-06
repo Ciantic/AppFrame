@@ -140,7 +140,7 @@ export async function createCustomer(body: CreateCustomerInput): Promise<Custome
 
 Client methods do not need `*Wire` types directly; `emitWireTypes := true` is opt-in for callers that work with raw wire JSON (such as typed HTTP mocks/test fixtures or JSON-only serialization boundaries like SSR loaders or `localStorage`).
 
-See [ExampleZodEmit/Main.lean](../ExampleZodEmit/Main.lean) for a runnable example (`lake exe example-zod-emit --routes --wire-types`).
+See [ExampleTypeScriptGen/Main.lean](../ExampleTypeScriptGen/Main.lean) for a runnable example (`lake exe example-typescript-gen --wire-types`).
 
 ## Practical Caveats
 

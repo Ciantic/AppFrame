@@ -113,7 +113,7 @@ private def listCustomers (query : ListCustomersQuery) : Array CustomerDto :=
 
 @[http_route get "/health", http_not_batchable]
 private def healthCheck : HealthStatus :=
-  { ok := true, service := "example-zod-emit" }
+  { ok := true, service := "example-typescript-gen" }
 
 private def customerRouter : HTTP.Router CustomerServiceState :=
   HTTP.Router.empty
@@ -123,11 +123,6 @@ private def customerRouter : HTTP.Router CustomerServiceState :=
 private def systemRouter : HTTP.Router Unit :=
   HTTP.Router.empty
     |>.addRoute healthCheck.route
-
-private def findArgValue (flag : String) : List String → Option String
-  | [] => none
-  | [_] => none
-  | a :: b :: rest => if a == flag then some b else findArgValue flag (b :: rest)
 
 public def main (args : List String) : IO Unit := do
   let emitWireTypes := args.contains "--wire-types"
@@ -140,17 +135,6 @@ public def main (args : List String) : IO Unit := do
     IO.eprintln s!"Failed to extract API spec: {err}"
     IO.Process.exit 1
   | .ok spec =>
-    if let some outDir := findArgValue "--emit-sdk" args then
-      spec.writeTs outDir (opts := { zod := { emitWireTypes } })
-      IO.println s!"Wrote TypeScript SDK files to {outDir}"
-      return
-
-    IO.println (spec.emitZodTs (opts := { emitWireTypes }))
-    if args.contains "--routes" then
-      IO.println "// --- Extracted route schema references ---"
-      for r in spec.routes do
-        let op := r.metadata.operationId.getD "<anonymous>"
-        let q := r.metadata.querySchema |>.map SDK.Zod.renderRef |>.getD "none"
-        let b := r.metadata.bodySchema |>.map SDK.Zod.renderRef |>.getD "none"
-        let o := r.metadata.outputSchema |>.map SDK.Zod.renderRef |>.getD "none"
-        IO.println s!"// {r.method} {r.path} ({op}) | query={q} | body={b} | output={o}"
+    let outDir := "sdk-ts/src/generated"
+    spec.writeTs outDir (opts := { zod := { emitWireTypes } })
+    IO.println s!"Wrote TypeScript SDK files to {outDir}"
