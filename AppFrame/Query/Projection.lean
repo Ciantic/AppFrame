@@ -518,6 +518,12 @@ private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.Co
   for rootDecl in declNames do
     ensureQueryable rootDecl
 
+    let alreadyHasGraph ← Lean.Elab.Command.liftTermElabM do
+      let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Query.HasQueryGraph #[Lean.mkConst rootDecl])
+      pure inst.isSome
+    if alreadyHasGraph then
+      throwError "HasQueryGraph: `{rootDecl}` already has a `HasQueryGraph` instance"
+
     let mut queue : List Lean.Name := [rootDecl]
     let mut visited : Array Lean.Name := #[rootDecl]
     let mut edges : Array Lean.Name := #[]
@@ -555,6 +561,9 @@ private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.Co
             if !visited.contains entry.dstType then
               visited := visited.push entry.dstType
               queue := queue ++ [entry.dstType]
+
+    if (env.getModuleIdxFor? rootDecl).isNone && edges.isEmpty then
+      throwError "HasQueryGraph: `{rootDecl}` is defined in the current module and has no `@[db_relation]` edges yet; do not put `HasQueryGraph` in `structure ... deriving` — use `deriving instance AppFrame.Query.HasQueryGraph for {rootDecl}` in a downstream service module (or after declaring its `@[db_relation]`s)"
 
     let rootId := declIdent rootDecl
     let mut graphTerm : Lean.TSyntax `term ←
