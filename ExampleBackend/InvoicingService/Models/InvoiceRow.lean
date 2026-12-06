@@ -6,6 +6,7 @@ public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models.Invoice
 
 open AppFrame
+open AppFrame.Query
 
 namespace InvoicingService
 
@@ -13,6 +14,18 @@ public structure InvoiceRowId where
   value : Primitives.Uuid
   deriving DbColumn
 
+@[db_order (totalAmount, quantity, createdAt),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq),
+  db_query_ops invoiceId (eq, any),
+  db_query_ops description (iLike, contains, isNull),
+  db_query_ops quantity (eq, gt, gte, lt, lte, isNull),
+  db_query_ops unit (eq, isNull),
+  db_query_ops unitPrice (eq, gt, gte, lt, lte, isNull),
+  db_query_ops taxRate (eq, isNull),
+  db_query_ops netAmount (eq, gt, gte, lt, lte),
+  db_query_ops taxAmount (eq, gt, gte, lt, lte),
+  db_query_ops totalAmount (eq, gt, gte, lt, lte, between)]
 public structure InvoiceRow where
   id : InvoiceRowId
   tenantId : UserService.TenantId
@@ -28,7 +41,7 @@ public structure InvoiceRow where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable
+  deriving DbTable, DbQueryable
 
 @[expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=

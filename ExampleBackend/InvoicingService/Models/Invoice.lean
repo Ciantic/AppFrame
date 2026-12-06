@@ -8,6 +8,7 @@ public import ExampleBackend.InvoicingService.Models.Customer
 public import ExampleBackend.InvoicingService.Models.Seller
 
 open AppFrame
+open AppFrame.Query
 
 namespace InvoicingService
 
@@ -15,6 +16,22 @@ public structure InvoiceId where
   value : Primitives.Uuid
   deriving DbColumn
 
+@[db_order (number, issueDate, dueDate, totalAmount, createdAt, updatedAt),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq),
+  db_query_ops number (eq, startsWith, iLike, isNull),
+  db_query_ops customerId (eq, any, isNull),
+  db_query_ops sellerId (eq, isNull),
+  db_query_ops language (eq, isNull),
+  db_query_ops issueDate (eq, gte, lte, between, isNull),
+  db_query_ops dueDate (eq, gte, lte, between, isNull),
+  db_query_ops netAmount (eq, gt, gte, lt, lte, between),
+  db_query_ops taxAmount (eq, gt, gte, lt, lte, between),
+  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
+  db_query_ops notes (iLike, contains, isNull),
+  db_query_ops createdAt (gte, lte, between),
+  db_query_ops updatedAt (gte, lte),
+  db_query_ops deletedAt (isNull)]
 public structure Invoice where
   id : InvoiceId
   tenantId : UserService.TenantId
@@ -32,7 +49,7 @@ public structure Invoice where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable
+  deriving DbTable, DbQueryable
 
 @[expose]
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=
