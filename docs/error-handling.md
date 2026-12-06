@@ -5,9 +5,9 @@ Application handlers frequently need to return expected business failures—such
 `AppFrame.HTTP` solves this by pairing an `inductive` error type with two pieces of information in `HttpError` ([AppFrame/HTTP/Error.lean](../AppFrame/HTTP/Error.lean)):
 
 1. **Runtime conversion (`toResponse`)** — turns a value of `ε` into an HTTP `Response` (`{"error": "<arm>", ...fields, ("message": "...")?}`).
-2. **Static route metadata (`errorSpecs`)** — exposes the named Zod v4 schema (`ZodExpr`) and `(code, status)` variants of `ε` at route-construction time, without needing a runtime value.
+2. **Static route metadata (`errorSpecs`)** — exposes the named schema (`AppFrame.Schema.SchemaExpr`) and `(code, status)` variants of `ε` at route-construction time, without needing a runtime value.
 
-Because every error source—handler return types, parameter extractors, and middlewares—contributes its `RouteErrorSpec`s into `RouteMeta.errors`, `RouterSchemas` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) automatically collects and deduplicates every error schema (and its nested dependencies) across an application's routers.
+Because every error source—handler return types, parameter extractors, and middlewares—contributes its `RouteErrorSpec`s into `RouteMeta.errors`, `ApiSpec` ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)) automatically collects and deduplicates every error schema (and its nested dependencies) across an application's routers.
 
 ## Defining Domain Errors
 
@@ -74,12 +74,12 @@ Expected failures do not come only from handler bodies—request decoding, valid
   - `Middleware.provideAppError` lifts `S → Request → IO (Except ε α)` into a state-enriching middleware and records `ε`.
   - `Middleware.withErrors ε` and `Route.withErrors ε` attach `HttpError.errorSpecs ε` explicitly when wrapping custom logic.
 
-## Zod Registry & Route Validation
+## Schema Registry & Route Validation
 
-When you call `SDK.extractZodSchemas router` or `RouterSchemas.addRouter`:
+When you call `SDK.ApiSpec.fromRouter router` or `ApiSpec.addRouter`:
 
 1. Every `err.schema` in `RouteMeta.errors` is registered into `SchemaRegistry` in post-order—so nested types inside error payloads (such as `ValidationError` or domain primitives like `EmailAddress`) are automatically emitted before the error schema that references them.
-2. `RouterSchemas.addRouteSpec` checks that no two distinct error specs on the same route share an error `code`; if they do, it fails with `RouterSchemaError.duplicateErrorCode` so a generated TypeScript client can safely form a discriminated union on `"error"` per route.
+2. `ApiSpec.addRouteSpec` checks that no two distinct error specs on the same route share an error `code`; if they do, it fails with `ApiSpecError.duplicateErrorCode` so a generated TypeScript client can safely form a discriminated union on `"error"` per route.
 
 See [ExampleHttpErrorHandling/Main.lean](../ExampleHttpErrorHandling/Main.lean) (`lake exe example-http-error-handling --emit-zod`) for a runnable end-to-end example.
 

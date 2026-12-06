@@ -6,4 +6,4 @@ public import AppFrame.Validation
 public import AppFrame.Deriving
 public import AppFrame.Primitives
 public import AppFrame.Relations
-public import AppFrame.Zod
+public import AppFrame.Schema

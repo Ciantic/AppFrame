@@ -28,8 +28,8 @@ private instance : Lean.FromJson Cents where
 private instance : Validation.Validatable Cents where
   validate := pure
 
-private instance : Zod.ZodSchema Cents where
-  schema := Zod.ZodExpr.int64AsBigInt |>.branded "Cents" (some "Monetary amount in minor units (bigint in JS, decimal string on the wire).")
+private instance : Schema.Schema Cents where
+  schema := Schema.SchemaExpr.int64AsString |>.branded "Cents" (some "Monetary amount in minor units (bigint in JS, decimal string on the wire).")
 
 /-! ## Enums & discriminated unions -/
 
@@ -131,26 +131,26 @@ private def findArgValue (flag : String) : List String → Option String
 
 public def main (args : List String) : IO Unit := do
   let emitWireTypes := args.contains "--wire-types"
-  let schemasRes := do
-    let s ← SDK.RouterSchemas.empty.addRouter customerRouter
+  let specRes := do
+    let s ← SDK.ApiSpec.empty.addRouter customerRouter
     s.addRouter systemRouter
 
-  match schemasRes with
+  match specRes with
   | .error err =>
-    IO.eprintln s!"Failed to extract Zod schemas: {err}"
+    IO.eprintln s!"Failed to extract API spec: {err}"
     IO.Process.exit 1
-  | .ok schemas =>
+  | .ok spec =>
     if let some outDir := findArgValue "--emit-sdk" args then
-      schemas.writeTsSdk outDir (opts := { zod := { emitWireTypes } })
+      spec.writeTs outDir (opts := { zod := { emitWireTypes } })
       IO.println s!"Wrote TypeScript SDK files to {outDir}"
       return
 
-    IO.println (schemas.emitZodTs (opts := { emitWireTypes }))
+    IO.println (spec.emitZodTs (opts := { emitWireTypes }))
     if args.contains "--routes" then
       IO.println "// --- Extracted route schema references ---"
-      for r in schemas.routes do
+      for r in spec.routes do
         let op := r.metadata.operationId.getD "<anonymous>"
-        let q := r.metadata.querySchema |>.map (·.renderRef) |>.getD "none"
-        let b := r.metadata.bodySchema |>.map (·.renderRef) |>.getD "none"
-        let o := r.metadata.outputSchema |>.map (·.renderRef) |>.getD "none"
+        let q := r.metadata.querySchema |>.map SDK.Zod.renderRef |>.getD "none"
+        let b := r.metadata.bodySchema |>.map SDK.Zod.renderRef |>.getD "none"
+        let o := r.metadata.outputSchema |>.map SDK.Zod.renderRef |>.getD "none"
         IO.println s!"// {r.method} {r.path} ({op}) | query={q} | body={b} | output={o}"

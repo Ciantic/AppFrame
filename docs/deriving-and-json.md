@@ -27,12 +27,12 @@ Wrapping domain concepts in single-field structures prevents mixing up IDs or ra
 In addition, `AppFrame.Transparent` (which only accepts single-field structures) derives:
 
 - `Repr` and `BEq`
-- `AppFrame.Zod.ZodSchema` ([Zod/Deriving.lean](../AppFrame/Zod/Deriving.lean)), branding the inner field's Zod v4 schema at `low` priority
+- `AppFrame.Schema.Schema` ([Schema/Deriving.lean](../AppFrame/Schema/Deriving.lean)), branding the inner field's schema at `low` priority
 - `AppFrame.Validation.Validatable` ([AppFrame/Validation/Deriving.lean](../AppFrame/Validation/Deriving.lean)), forwarded only if the inner field already has a `Validatable` instance
 - `ToString`, forwarded at `low` priority only if the inner field has a `ToString` instance
 - `DecidableEq` and `Hashable`, when supported by the inner field
 
-`AppFrame.Payload` (which does not depend on `AppFrame.Postgres`) derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Validation.ValidateFields` (for structures), `AppFrame.Zod.ZodSchema` (as a named `z.object`), and (when supported) `DecidableEq` and `Hashable`.
+`AppFrame.Payload` (which does not depend on `AppFrame.Postgres`) derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Validation.ValidateFields` (for structures), `AppFrame.Schema.Schema` (as a named `.object`), and (when supported) `DecidableEq` and `Hashable`.
 
 ## Inductive Payloads (Enums and Tagged Unions)
 
@@ -52,10 +52,10 @@ inductive PaymentMethod where
   deriving AppFrame.DbColumn
 ```
 
-- **Nullary enums** (no constructor fields) derive `AppFrame.Deriving.ToJsonTagged`/`FromJsonTagged` ([AppFrame/Deriving/JsonTagged.lean](../AppFrame/Deriving/JsonTagged.lean)) at `low` priority (serializing as constructor name strings such as `"draft"`), `ZodSchema` as `z.enum([...])` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported. With `DbColumn` (or `Postgres.Column`), `PgType` / `ToSqlValue` / `FromSqlValue` map to PostgreSQL `text` at `low` priority.
-- **Structural inductives** (tagged unions where at least one constructor carries fields) require every branch to have either 0 fields or named fields (unnamed positional fields and fields named `kind` are rejected at compile time). They derive `ToJsonTagged`/`FromJsonTagged` at `low` priority serializing every branch as `{ "kind": "<branchName>", ... }`, `ZodSchema` as `z.discriminatedUnion("kind", [...])` at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `ZodSchema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the flat `{ "kind": "...", <field>: ... }` JSON layout). With `DbColumn` (or `Postgres.Column`), `PgType` / `ToSqlValue` / `FromSqlValue` map to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority.
+- **Nullary enums** (no constructor fields) derive `AppFrame.Deriving.ToJsonTagged`/`FromJsonTagged` ([AppFrame/Deriving/JsonTagged.lean](../AppFrame/Deriving/JsonTagged.lean)) at `low` priority (serializing as constructor name strings such as `"draft"`), `Schema` as `.enum [...]` at `low` priority, plus `Repr`, `BEq`, and `DecidableEq` / `Hashable` when supported. With `DbColumn` (or `Postgres.Column`), `PgType` / `ToSqlValue` / `FromSqlValue` map to PostgreSQL `text` at `low` priority.
+- **Structural inductives** (tagged unions where at least one constructor carries fields) require every branch to have either 0 fields or named fields (unnamed positional fields and fields named `kind` are rejected at compile time). They derive `ToJsonTagged`/`FromJsonTagged` at `low` priority serializing every branch as `{ "kind": "<branchName>", ... }`, `Schema` as `.discriminatedUnion "kind" [...]` at `low` priority (gracefully skipped via `tryDerive` for recursive unions or payloads without `Schema`), and `AppFrame.Validation.Validatable` at `low` priority whenever at least one constructor field is `Validatable` (reporting field paths matching the flat `{ "kind": "...", <field>: ... }` JSON layout). With `DbColumn` (or `Postgres.Column`), `PgType` / `ToSqlValue` / `FromSqlValue` map to PostgreSQL `jsonb` (via `Lean.toJson` / `Lean.fromJson?`) at `low` priority.
 
-Because the derived Postgres and Zod instances use `low` priority, you can override any of them with a regular custom instance when a type needs a specialized column type or Zod schema.
+Because the derived Postgres and Schema instances use `low` priority, you can override any of them with a regular custom instance when a type needs a specialized column type or schema.
 
 ## Customizing Serialization
 
@@ -88,4 +88,4 @@ Lean 4.36.0 does not ship built-in `Lean.ToJson` / `Lean.FromJson` instances for
 ## Current Simplifications
 
 - `AppFrame.Primitives.Uuid` wraps `String` rather than a 128-bit integer representation.
-- Numeric quantities in the `InvoicingService` example (`TaxRate`, `quantity`) currently use `Float` instead of fixed-point integers, which is why those types have `Repr` and `BEq` but not `DecidableEq` or `Hashable`. (`Money` uses `Int64` minor units with `AppFrame.Json.int64AsStringToJson`/`int64AsStringFromJson?` and `ZodExpr.int64AsBigInt`.)
+- Numeric quantities in the `InvoicingService` example (`TaxRate`, `quantity`) currently use `Float` instead of fixed-point integers, which is why those types have `Repr` and `BEq` but not `DecidableEq` or `Hashable`. (`Money` uses `Int64` minor units with `AppFrame.Json.int64AsStringToJson`/`int64AsStringFromJson?` and `SchemaExpr.int64AsString`.)

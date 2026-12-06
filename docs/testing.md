@@ -38,7 +38,7 @@ AppFrameTests/
 ├── Primitives.lean            -- AppFrame.Primitives
 ├── Json.lean                  -- AppFrame.Json
 ├── Validation.lean            -- AppFrame.Validation
-├── Zod.lean                   -- AppFrame.Zod
+├── Zod.lean                   -- AppFrame.SDK.Zod
 ├── InductivePrimitives.lean   -- Inductive deriving DbColumn / Payload (enum + tagged union)
 ├── Postgres.lean              -- Pure ToSqlValue / FromSqlValue / SqlRow (no DB)
 ├── FFI/

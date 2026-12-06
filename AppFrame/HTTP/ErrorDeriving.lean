@@ -163,15 +163,15 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
       | $pat => AppFrame.HTTP.HttpError.jsonResponse (status := $statusLit) (code := $codeLit) (fields := $fieldsExpr) (message := $msgExpr))
     matchAlts := matchAlts.push alt
 
-    -- Build Zod schema variant
-    let mut zodFields : Array Lean.Term := #[← `(("error", AppFrame.Zod.ZodExpr.literal $codeLit, false))]
+    -- Build schema variant
+    let mut schemaFields : Array Lean.Term := #[← `(("error", AppFrame.Schema.SchemaExpr.literal $codeLit, false))]
     for field in fields do
       let fieldLit := Lean.Syntax.mkStrLit (shortErrorName field.name)
       let fieldTyStx := field.typeStx
-      zodFields := zodFields.push (← `(($fieldLit, AppFrame.Zod.ZodSchema.schema $fieldTyStx, false)))
+      schemaFields := schemaFields.push (← `(($fieldLit, AppFrame.Schema.Schema.schema $fieldTyStx, false)))
     if attrInfo.message.isSome then
-      zodFields := zodFields.push (← `(("message", AppFrame.Zod.ZodExpr.string, false)))
-    zodVariants := zodVariants.push (← `(AppFrame.Zod.ZodExpr.object #[$zodFields,*] none))
+      schemaFields := schemaFields.push (← `(("message", AppFrame.Schema.SchemaExpr.string, false)))
+    zodVariants := zodVariants.push (← `(AppFrame.Schema.SchemaExpr.object #[$schemaFields,*] none))
 
     -- Build RouteErrorVariant entry
     routeVariants := routeVariants.push (← `({ code := $codeLit, status := $statusLit }))
@@ -180,14 +180,14 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
     if zodVariants.size == 1 then
       pure zodVariants[0]!
     else
-      `(AppFrame.Zod.ZodExpr.discriminatedUnion "error" #[$zodVariants,*])
+      `(AppFrame.Schema.SchemaExpr.discriminatedUnion "error" #[$zodVariants,*])
 
   let cmd ← if isPriv then
     `(
       instance (priority := low) : AppFrame.HTTP.HttpError $declId where
         toResponse x := (match x with $matchAlts:matchAlt*)
         errorSpecs := #[{
-          schema := AppFrame.Zod.ZodExpr.named $typeNameLit $bodySchemaStx
+          schema := AppFrame.Schema.SchemaExpr.named $typeNameLit $bodySchemaStx
           variants := #[$routeVariants,*]
         }]
     )
@@ -196,7 +196,7 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
       public instance (priority := low) : AppFrame.HTTP.HttpError $declId where
         toResponse x := (match x with $matchAlts:matchAlt*)
         errorSpecs := #[{
-          schema := AppFrame.Zod.ZodExpr.named $typeNameLit $bodySchemaStx
+          schema := AppFrame.Schema.SchemaExpr.named $typeNameLit $bodySchemaStx
           variants := #[$routeVariants,*]
         }]
     )

@@ -17,7 +17,7 @@ public instance : AppFrame.Validation.Validatable TaxRate where
       (AppFrame.Validation.minFloat 0 "invalid_tax_rate" "must be a non-negative number")
       t.value
 
-public instance : AppFrame.Zod.ZodSchema TaxRate where
-  schema := AppFrame.Zod.ZodExpr.min .number 0 |>.branded "TaxRate"
+public instance : AppFrame.Schema.Schema TaxRate where
+  schema := AppFrame.Schema.SchemaExpr.min .number 0 |>.branded "TaxRate"
 
 end InvoicingService

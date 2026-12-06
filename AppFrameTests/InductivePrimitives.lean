@@ -2,6 +2,7 @@ module
 
 import Std.Data.HashSet
 public import AppFrame
+import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.InductivePrimitives
@@ -51,7 +52,7 @@ private instance : AppFrame.Postgres.FromSqlValue CustomSqlTag where
       else .error s!"unexpected tag '{s}'"
     | v => AppFrame.Postgres.expectMismatch "text" v
 
-private instance : AppFrame.Zod.ZodSchema CustomSqlTag where
+private instance : AppFrame.Schema.Schema CustomSqlTag where
   schema := .raw "z.string()"
 
 private inductive CustomJsonOverridden where
@@ -99,7 +100,7 @@ private def testNullaryEnums : IO Unit := do
   assertJsonRoundtrip "InvoiceStatus.draft" InvoiceStatus.draft
   assertJsonRoundtrip "InvoiceStatus.sent" InvoiceStatus.sent
   assertJsonRoundtrip "InvoiceStatus.paid" InvoiceStatus.paid
-  assertTrue "InvoiceStatus Zod" (AppFrame.Zod.toZodString InvoiceStatus == "z.enum([\"draft\", \"sent\", \"paid\"])")
+  assertTrue "InvoiceStatus Zod" (AppFrame.SDK.Zod.toZodString InvoiceStatus == "z.enum([\"draft\", \"sent\", \"paid\"])")
   assertTrue "InvoiceStatus PgType" (AppFrame.Postgres.PgType.pgType InvoiceStatus == .text)
   assertTrue "InvoiceStatus PgType nullable" (!(AppFrame.Postgres.PgType.nullable InvoiceStatus))
   assertTrue "InvoiceStatus ToSqlValue" (AppFrame.Postgres.toSqlValue InvoiceStatus.paid == .text "paid")
@@ -112,7 +113,7 @@ private def testNullaryEnums : IO Unit := do
   assertTrue "PublicPriority PgType" (AppFrame.Postgres.PgType.pgType PublicPriority == .text)
   assertTrue "PublicPriority ToSqlValue" (AppFrame.Postgres.toSqlValue PublicPriority.high == .text "high")
   assertTrue "PublicPriority FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.text "low") |>.toOption) == some PublicPriority.low)
-  assertTrue "PublicPriority Zod" (AppFrame.Zod.toZodString PublicPriority == "z.enum([\"low\", \"high\"])")
+  assertTrue "PublicPriority Zod" (AppFrame.SDK.Zod.toZodString PublicPriority == "z.enum([\"low\", \"high\"])")
   assertJsonRoundtrip "PublicPriority" PublicPriority.high
 
 private def testTaggedUnions : IO Unit := do
@@ -136,14 +137,14 @@ private def testTaggedUnions : IO Unit := do
   assertTrue "PaymentMethod HashSet" (pmSet.size == 2 && pmSet.contains pmCard)
   let expectedPmZod :=
     "z.discriminatedUnion(\"kind\", [z.object({\n  kind: z.literal(\"cash\"),\n}), z.object({\n  kind: z.literal(\"bankTransfer\"),\n  iban: z.string(),\n}), z.object({\n  kind: z.literal(\"card\"),\n  last4: z.string(),\n  brand: z.string(),\n})])"
-  assertTrue "PaymentMethod Zod" (AppFrame.Zod.toZodString PaymentMethod == expectedPmZod)
+  assertTrue "PaymentMethod Zod" (AppFrame.SDK.Zod.toZodString PaymentMethod == expectedPmZod)
 
   let pubEvt : PublicEvent := .renamed "Acme"
   assertJsonRoundtrip "PublicEvent" pubEvt
   assertTrue "PublicEvent PgType" (AppFrame.Postgres.PgType.pgType PublicEvent == .jsonb)
   assertTrue "PublicEvent ToSqlValue" (AppFrame.Postgres.toSqlValue pubEvt == .jsonb (Lean.toJson pubEvt))
   assertTrue "PublicEvent FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson pubEvt)) |>.toOption) == some pubEvt)
-  assertTrue "PublicEvent Zod" (AppFrame.Zod.toZodString PublicEvent == "z.discriminatedUnion(\"kind\", [z.object({\n  kind: z.literal(\"created\"),\n}), z.object({\n  kind: z.literal(\"renamed\"),\n  newName: z.string(),\n})])")
+  assertTrue "PublicEvent Zod" (AppFrame.SDK.Zod.toZodString PublicEvent == "z.discriminatedUnion(\"kind\", [z.object({\n  kind: z.literal(\"created\"),\n}), z.object({\n  kind: z.literal(\"renamed\"),\n  newName: z.string(),\n})])")
 
   let omittedCcJson := Lean.Json.mkObj [("kind", Lean.Json.str "email"), ("addr", Lean.Json.str "a@b.com")]
   assertTrue "ContactChannel omitted Option" ((Lean.fromJson? (α := ContactChannel) omittedCcJson |>.toOption) == some (.email ⟨"a@b.com"⟩ none))
@@ -152,7 +153,7 @@ private def testOverridesAndRecursive : IO Unit := do
   assertTrue "CustomSqlTag PgType override" (AppFrame.Postgres.PgType.pgType CustomSqlTag == .text)
   assertTrue "CustomSqlTag ToSqlValue override" (AppFrame.Postgres.toSqlValue (CustomSqlTag.alpha "xyz") == .text "alpha:xyz")
   assertTrue "CustomSqlTag FromSqlValue override" ((AppFrame.Postgres.fromSqlValue (.text "alpha:xyz") |>.toOption) == some (CustomSqlTag.alpha "xyz"))
-  assertTrue "CustomSqlTag Zod override" (AppFrame.Zod.toZodString CustomSqlTag == "z.string()")
+  assertTrue "CustomSqlTag Zod override" (AppFrame.SDK.Zod.toZodString CustomSqlTag == "z.string()")
 
   let customJsonVal : CustomJsonOverridden := .one "abc"
   assertTrue "CustomJsonOverridden ToSqlValue picks up custom ToJson"
@@ -171,10 +172,10 @@ private def testModelAndValidationIntegration : IO Unit := do
   let orderCols := (AppFrame.Postgres.Table.schema (α := InductiveOrderModel)).columns
   assertTrue "InductiveOrderModel status col text" (orderCols.any fun c => c.name == "status" && c.pgType == .text)
   assertTrue "InductiveOrderModel payment col jsonb" (orderCols.any fun c => c.name == "payment" && c.pgType == .jsonb)
-  let orderRef := AppFrame.Zod.toZodRefString InductiveOrderModel
+  let orderRef := AppFrame.SDK.Zod.toZodRefString InductiveOrderModel
   assertTrue "InductiveOrderModel Zod ref status" (orderRef.contains "status: InvoiceStatusSchema,")
   assertTrue "InductiveOrderModel Zod ref payment" (orderRef.contains "payment: PaymentMethodSchema,")
-  let orderNamed := AppFrame.Zod.schemaOf InductiveOrderModel |>.collectNamed |>.map (·.name)
+  let orderNamed := AppFrame.Schema.schemaOf InductiveOrderModel |>.collectNamed |>.map (·.name)
   assertTrue "InductiveOrderModel collectNamed" (orderNamed == #["InvoiceStatus", "PaymentMethod", "InductiveOrderModel"])
 
   assertTrue "ContactChannel.none valid" ((AppFrame.Validation.validate ContactChannel.none).isOk)

@@ -6,11 +6,12 @@
 
 The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with core libraries and one removable example service:
 
-- `AppFrame` — primitives, `AppFrame.Payload` / `AppFrame.Transparent` / `AppFrame.DbTable` / `AppFrame.DbColumn` composite derivers, JSON serialization, validation, and relations
+- `AppFrame` — primitives, `AppFrame.Schema` (target-neutral schema AST & registry), `AppFrame.Payload` / `AppFrame.Transparent` / `AppFrame.DbTable` / `AppFrame.DbColumn` composite derivers, JSON serialization, validation, and relations
 - `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Postgres.Column`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `WithState`, `WithTxState` dependency injection and transaction abstractions
 - `AppFrame.HTTP` — Axum-backed HTTP server, `@[http_route]`, and CPS request extraction
+- `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 schema emission (`AppFrame.SDK.Zod`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
 - `AppFrame.SQLx` — `sqlx`-backed PostgreSQL pool, `TxNestable`, and `WithTxState` deriving
 - `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `HTTP`, `SQLx`, and `State`
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
@@ -22,7 +23,7 @@ Documentation uses canonical declaration names; application code typically opens
 
 - [Deriving and JSON](deriving-and-json.md) — `AppFrame.Payload`, `AppFrame.Transparent`, `AppFrame.DbTable` / `AppFrame.DbColumn`, transparent JSON, `tryDerive`, and scalar JSON instances.
 - [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
-- [Zod Schemas](zod.md) — `AppFrame.Zod`, `ZodExpr` AST, `ZodSchema` deriving, branded primitives, and string rendering.
+- [Schemas & Zod / TypeScript SDK](zod.md) — `AppFrame.Schema` neutral AST & registry, `AppFrame.SDK.Zod`, `ApiSpec`, and TypeScript SDK emission.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `PgType`, `ToSqlValue`/`FromSqlValue`, `PgTenantKey`, `deriving AppFrame.Postgres.Table`, tenant-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Pool`, `SQLx.TxNestable`, and `FFI.PgtestServer`.

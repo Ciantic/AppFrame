@@ -13,7 +13,7 @@ import {
   type OperationOptions,
 } from "../src/index.ts";
 
-// --- Sample Zod v4 schemas matching AppFrame.Zod emitter output ---
+// --- Sample Zod v4 schemas matching AppFrame.SDK.Zod emitter output ---
 
 const MoneySchema = z
   .codec(z.string().regex(/^-?\d+$/), z.bigint(), {

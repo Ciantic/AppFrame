@@ -1,7 +1,7 @@
 module
 
 public import AppFrame.State.Core
-public import AppFrame.Zod.Core
+public import AppFrame.Schema.Core
 import AppFrame.FFI.HTTP
 
 namespace AppFrame.HTTP
@@ -33,7 +33,7 @@ public structure RouteErrorVariant where
 
 /-- Schema and status metadata for a typed error (or error group) that a route may return. -/
 public structure RouteErrorSpec where
-  schema : AppFrame.Zod.ZodExpr
+  schema : AppFrame.Schema.SchemaExpr
   variants : Array RouteErrorVariant := #[]
   deriving Repr, BEq, Inhabited
 
@@ -56,7 +56,7 @@ public instance (priority := low) {S I : Type} [AppFrame.State.WithState S I] : 
 /-- Typeclass for scoped extraction of a request body handler parameter `I`. -/
 public class FromRequestBody (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
-  bodySchema? : Option AppFrame.Zod.ZodExpr := none
+  bodySchema? : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
 
 public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestBody S I where
@@ -66,7 +66,7 @@ public instance (priority := default) {S I : Type} [FromRequest S I] : FromReque
 /-- Typeclass for scoped extraction of a query-parameter handler parameter `I`. -/
 public class FromRequestQuery (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
-  querySchema? : Option AppFrame.Zod.ZodExpr := none
+  querySchema? : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
 
 public instance (priority := default) {S I : Type} [FromRequest S I] : FromRequestQuery S I where

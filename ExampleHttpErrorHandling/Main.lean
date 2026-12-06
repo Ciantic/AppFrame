@@ -65,16 +65,16 @@ private def appRouter : HTTP.Router Unit :=
 
 public def main (args : List String) : IO Unit := do
   if args.contains "--emit-zod" then
-    match SDK.extractZodSchemas appRouter with
+    match SDK.ApiSpec.fromRouter appRouter with
     | .error err =>
       IO.eprintln s!"Schema extraction failed: {err}"
       IO.Process.exit 1
-    | .ok schemas =>
-      IO.println schemas.emitZodTs
+    | .ok spec =>
+      IO.println spec.emitZodTs
       IO.println "// --- Route error metadata ---"
-      for r in schemas.routes do
+      for r in spec.routes do
         let op := r.metadata.operationId.getD "<anonymous>"
-        let errs := r.metadata.errors.toList.map (fun e => e.schema.renderRef) |> String.intercalate ", "
+        let errs := r.metadata.errors.toList.map (fun e => SDK.Zod.renderRef e.schema) |> String.intercalate ", "
         IO.println s!"// {r.method} {r.path} ({op}) | errors=[{errs}]"
     return
 

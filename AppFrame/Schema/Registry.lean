@@ -1,22 +1,22 @@
 module
 
-public import AppFrame.Zod.Core
+public import AppFrame.Schema.Core
 
-namespace AppFrame.Zod
+namespace AppFrame.Schema
 
-/-- Errors raised when registering Zod schemas into a `SchemaRegistry`. -/
+/-- Errors raised when registering schemas into a `SchemaRegistry`. -/
 public inductive SchemaRegistryError where
-  | nameConflict (name : String) (existing : ZodExpr) (incoming : ZodExpr)
+  | nameConflict (name : String) (existing : SchemaExpr) (incoming : SchemaExpr)
   deriving Repr, BEq
 
 public instance : ToString SchemaRegistryError where
   toString
     | .nameConflict name existing incoming =>
-      s!"Zod schema name conflict for '{name}': existing '{existing.renderTopLevel}' vs incoming '{incoming.renderTopLevel}'"
+      s!"Schema name conflict for '{name}': existing '{existing.describe}' vs incoming '{incoming.describe}'"
 
-/-- Deduplicated, dependency-ordered registry of named Zod v4 schema definitions. -/
+/-- Deduplicated, dependency-ordered registry of named schema definitions. -/
 public structure SchemaRegistry where
-  defs : Array NamedZodDef := #[]
+  defs : Array NamedSchemaDef := #[]
   deriving Repr, BEq
 
 namespace SchemaRegistry
@@ -33,14 +33,14 @@ public def isEmpty (reg : SchemaRegistry) : Bool :=
   reg.defs.isEmpty
 
 /-- Look up a registered definition by its schema name. -/
-public def find? (reg : SchemaRegistry) (name : String) : Option NamedZodDef :=
+public def find? (reg : SchemaRegistry) (name : String) : Option NamedSchemaDef :=
   reg.defs.find? (·.name == name)
 
 /-- Return all registered schema names in dependency order. -/
 public def names (reg : SchemaRegistry) : Array String :=
   reg.defs.map (·.name)
 
-private def addNamedDef (reg : SchemaRegistry) (defn : NamedZodDef) :
+private def addNamedDef (reg : SchemaRegistry) (defn : NamedSchemaDef) :
     Except SchemaRegistryError SchemaRegistry :=
   match reg.defs.findIdx? (·.name == defn.name) with
   | none =>
@@ -59,14 +59,14 @@ private def addNamedDef (reg : SchemaRegistry) (defn : NamedZodDef) :
 
 /-- Register all `.named` schemas reachable from `expr` in post-order (dependencies before dependents),
 failing if a name is registered with a different definition. -/
-public partial def register (reg : SchemaRegistry) (expr : ZodExpr) :
+public partial def register (reg : SchemaRegistry) (expr : SchemaExpr) :
     Except SchemaRegistryError SchemaRegistry :=
   match expr with
-  | .regex inner _ _ | .min inner _ | .max inner _ | .minBigInt inner _ | .maxBigInt inner _
+  | .regex inner _ _ | .min inner _ | .max inner _
   | .nullable inner | .optional inner | .exactOptional inner | .array inner
   | .brand inner _ | .lazy inner =>
     register reg inner
-  | .record k v | .codec k v _ _ => do
+  | .record k v => do
     let reg ← register reg k
     register reg v
   | .tuple elems | .union elems | .discriminatedUnion _ elems =>
@@ -82,15 +82,15 @@ public partial def register (reg : SchemaRegistry) (expr : ZodExpr) :
   | _ =>
     .ok reg
 
-/-- Register all `.named` schemas reachable from an array of `ZodExpr`s. -/
-public def registerAll (reg : SchemaRegistry) (exprs : Array ZodExpr) :
+/-- Register all `.named` schemas reachable from an array of `SchemaExpr`s. -/
+public def registerAll (reg : SchemaRegistry) (exprs : Array SchemaExpr) :
     Except SchemaRegistryError SchemaRegistry :=
   exprs.foldlM register reg
 
-/-- Register the `ZodSchema` of a Lean type `α` (and all its nested named dependencies). -/
-public def registerType (reg : SchemaRegistry) (α : Type) [ZodSchema α] :
+/-- Register the `Schema` of a Lean type `α` (and all its nested named dependencies). -/
+public def registerType (reg : SchemaRegistry) (α : Type) [Schema α] :
     Except SchemaRegistryError SchemaRegistry :=
-  reg.register (ZodSchema.schema α)
+  reg.register (Schema.schema α)
 
 /-- Merge two registries, preserving dependency order and failing on conflicting definitions. -/
 public def merge (a b : SchemaRegistry) : Except SchemaRegistryError SchemaRegistry :=
@@ -98,4 +98,4 @@ public def merge (a b : SchemaRegistry) : Except SchemaRegistryError SchemaRegis
 
 end SchemaRegistry
 
-end AppFrame.Zod
+end AppFrame.Schema

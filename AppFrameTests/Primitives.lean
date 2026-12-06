@@ -2,6 +2,7 @@ module
 
 import Std.Data.HashSet
 import AppFrame
+import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.Primitives
@@ -128,7 +129,7 @@ private def testDecimal : IO Unit := do
   assertTrue "Decimal too many frac digits" (!(AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "1.234").isOk)
   assertTrue "Decimal non-numeric" (!(AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "12.ab").isOk)
   assertTrue "Decimal badScale invalid" (!(AppFrame.Validation.validate (⟨"1"⟩ : AppFrame.Primitives.Decimal 2 3)).isOk)
-  assertTrue "Decimal ZodSchema" (((AppFrame.Zod.ZodSchema.schema (α := AppFrame.Primitives.Decimal 10 2)).render.splitOn "Decimal_10_2").length > 1)
+  assertTrue "Decimal Schema" (((AppFrame.SDK.Zod.render (AppFrame.Schema.Schema.schema (α := AppFrame.Primitives.Decimal 10 2))).splitOn "Decimal_10_2").length > 1)
 
 public def suite : TestSuite := {
   name := "AppFrame.Primitives"

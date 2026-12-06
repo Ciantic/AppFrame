@@ -191,7 +191,7 @@ public structure TenantAuthorized (perm : AppFrame.UserService.Permission) (I : 
 
 public instance {S I : Type} {perm : AppFrame.UserService.Permission}
     [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
-    [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Zod.OptZodSchema I] :
+    [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Schema.OptSchema I] :
     AppFrame.HTTP.FromRequestBody S (TenantAuthorized perm I) where
   withExtracted state req k := do
     let principal : Principal := AppFrame.State.FromState.fromState state
@@ -201,7 +201,7 @@ public instance {S I : Type} {perm : AppFrame.UserService.Permission}
         k { principal, value := val }
       else
         pure forbiddenResponse
-  bodySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  bodySchema? := AppFrame.Schema.OptSchema.schema? I
   errors := AppFrame.HTTP.appendUniqueErrors
     (AppFrame.HTTP.appendUniqueErrors
       (AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError)
@@ -217,7 +217,7 @@ public structure TenantAuthorizedAll (perms : List AppFrame.UserService.Permissi
 
 public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
     [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
-    [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Zod.OptZodSchema I] :
+    [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Schema.OptSchema I] :
     AppFrame.HTTP.FromRequestBody S (TenantAuthorizedAll perms I) where
   withExtracted state req k := do
     let principal : Principal := AppFrame.State.FromState.fromState state
@@ -227,7 +227,7 @@ public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
         k { principal, value := val }
       else
         pure forbiddenResponse
-  bodySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  bodySchema? := AppFrame.Schema.OptSchema.schema? I
   errors := AppFrame.HTTP.appendUniqueErrors
     (AppFrame.HTTP.appendUniqueErrors
       (AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError)

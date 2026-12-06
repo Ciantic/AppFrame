@@ -1,11 +1,11 @@
 module
 
 public import AppFrame.Json
-public import AppFrame.Zod
+public import AppFrame.Schema
 public meta import AppFrame.Deriving.Basic
 public import AppFrame.Deriving.JsonTransparent
 public meta import AppFrame.Validation.Deriving
-public meta import AppFrame.Zod.Deriving
+public meta import AppFrame.Schema.Deriving
 
 namespace AppFrame
 
@@ -15,7 +15,7 @@ public class IsTransparent (α : Type) : Prop
 
 /-- Marker for deriving transparent single-field wrapper instances:
 `IsTransparent`, `Repr`, `BEq`, `ToJsonTransparent`/`FromJsonTransparent` (`low` priority),
-branded `AppFrame.Zod.ZodSchema` (`low` priority), forwarded `AppFrame.Validation.Validatable`
+branded `AppFrame.Schema.Schema` (`low` priority), forwarded `AppFrame.Validation.Validatable`
 and `ToString` (when supported by the inner field), and `DecidableEq`/`Hashable` when supported. -/
 public def Transparent : Unit := ()
 
@@ -34,7 +34,7 @@ private meta def mkTransparent (declNames : Array Lean.Name) : Lean.Elab.Command
     else
       `(public instance : AppFrame.IsTransparent $declId where)
     Lean.Elab.Command.elabCommand transCmd
-    Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, AppFrame.Deriving.ToJsonTransparent, AppFrame.Deriving.FromJsonTransparent, AppFrame.Zod.ZodSchema for $declId))
+    Lean.Elab.Command.elabCommand (← `(deriving instance Repr, BEq, AppFrame.Deriving.ToJsonTransparent, AppFrame.Deriving.FromJsonTransparent, AppFrame.Schema.Schema for $declId))
     Validation.Deriving.tryDeriveForwardValidatable declName
     Deriving.tryDeriveForwardToString declName
     Deriving.tryDerive ``DecidableEq declId

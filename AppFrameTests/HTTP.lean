@@ -3,7 +3,7 @@ module
 import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.Validation.Deriving
-import AppFrame.Zod.Deriving
+import AppFrame.Schema.Deriving
 import AppFrame.Primitives.EmailAddress
 import AppFrame.State
 import AppFrame.HTTP
@@ -384,10 +384,10 @@ private def testMiddlewareRouteMeta : IO Unit := do
   assertEq "Router.scope sets operationId" scopedRoute.metadata.operationId (some "scopedOp")
   assertEq "Router.use sets batchable := true" scopedRoute.metadata.batchable true
 
-  -- ZodExpr schema metadata fields propagate across Route, RouteMeta, Middleware, and Router
-  let qSchema := AppFrame.Zod.ZodExpr.object #[("q", .string, false)] none
-  let bSchema := AppFrame.Zod.ZodExpr.object #[("id", .uuid, false)] none
-  let oSchema := AppFrame.Zod.ZodExpr.object #[("ok", .boolean, false)] none
+  -- SchemaExpr metadata fields propagate across Route, RouteMeta, Middleware, and Router
+  let qSchema := AppFrame.Schema.SchemaExpr.object #[("q", .string, false)] none
+  let bSchema := AppFrame.Schema.SchemaExpr.object #[("id", .uuid, false)] none
+  let oSchema := AppFrame.Schema.SchemaExpr.object #[("ok", .boolean, false)] none
   let setSchemas : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
     AppFrame.HTTP.Middleware.id |>.withMeta fun m =>
       { m with
@@ -410,15 +410,15 @@ private def testMiddlewareRouteMeta : IO Unit := do
 
 private structure ZodQueryInput where
   search : String
-  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Schema.Schema
 
 private structure ZodBodyInput where
   count : Nat
-  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Schema.Schema
 
 private structure ZodOutput where
   ok : Bool
-  deriving Lean.ToJson, AppFrame.Zod.ZodSchema
+  deriving Lean.ToJson, AppFrame.Schema.Schema
 
 @[http_route post "/http-test-zod-schemas", http_query_param query, http_body_param body]
 private def testZodSchemasRoute (query : ZodQueryInput) (body : ZodBodyInput)
@@ -438,24 +438,24 @@ private def testRouteSchemaDerivation : IO Unit := do
   assertEq "non-Zod body with String state bodySchema" noZodR.metadata.bodySchema none
   assertEq "non-Zod output outputSchema" noZodR.metadata.outputSchema none
 
-  -- ZodSchema-equipped query, body, and IO output populate RouteMeta automatically
+  -- Schema-equipped query, body, and IO output populate RouteMeta automatically
   let zodR : AppFrame.HTTP.Route HttpTestState _ := testZodSchemasRoute.route
   assertEq "derived querySchema" zodR.metadata.querySchema
-    (some (AppFrame.Zod.ZodSchema.schema ZodQueryInput))
+    (some (AppFrame.Schema.Schema.schema ZodQueryInput))
   assertEq "derived bodySchema" zodR.metadata.bodySchema
-    (some (AppFrame.Zod.ZodSchema.schema ZodBodyInput))
+    (some (AppFrame.Schema.Schema.schema ZodBodyInput))
   assertEq "derived outputSchema" zodR.metadata.outputSchema
-    (some (AppFrame.Zod.ZodSchema.schema ZodOutput))
+    (some (AppFrame.Schema.Schema.schema ZodOutput))
 
 private structure CreateContactInput where
   email : AppFrame.Primitives.EmailAddress
   name : String
-  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Schema.Schema
 
 private structure ContactDto where
   email : AppFrame.Primitives.EmailAddress
   name : String
-  deriving Lean.ToJson, AppFrame.Zod.ZodSchema
+  deriving Lean.ToJson, AppFrame.Schema.Schema
 
 @[http_route post "/contacts"]
 private def createContactRoute (body : CreateContactInput) : ContactDto :=
@@ -475,20 +475,20 @@ private def testRouterZodExtraction : IO Unit := do
     |>.addRoute testStaticText.route
 
   -- Single router extraction
-  let contactSchemas ←
-    match AppFrame.SDK.extractZodSchemas contactRouter with
+  let contactSpec ←
+    match AppFrame.SDK.ApiSpec.fromRouter contactRouter with
     | .ok s => pure s
     | .error err => throw <| IO.userError s!"FAIL [routerZod]: unexpected error: {err}"
-  assertEq "contactRouter schema names" contactSchemas.registry.names
+  assertEq "contactRouter schema names" contactSpec.registry.names
     #["EmailAddress", "CreateContactInput", "ContactDto", "InvalidJsonError", "ValidationError", "ValidationFailedError"]
-  assertEq "contactRouter route count" contactSchemas.routes.size 2
+  assertEq "contactRouter route count" contactSpec.routes.size 2
   assertEq "listContactsRoute output renderRef"
-    (contactSchemas.routes[1]!.metadata.outputSchema |>.map (·.renderRef))
+    (contactSpec.routes[1]!.metadata.outputSchema |>.map AppFrame.SDK.Zod.renderRef)
     (some "z.array(ContactDtoSchema)")
 
   -- Heterogeneous multi-router composition (Router Unit + Router HttpTestState)
   let combinedRes := do
-    let s ← AppFrame.SDK.RouterSchemas.empty.addRouter contactRouter
+    let s ← AppFrame.SDK.ApiSpec.empty.addRouter contactRouter
     s.addRouter stateRouter
   let combined ←
     match combinedRes with
@@ -509,7 +509,7 @@ private def testRouterZodExtraction : IO Unit := do
     (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
     |>.withOperationId "createContactRoute"
   let dupRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute dupRoute
-  match AppFrame.SDK.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
+  match AppFrame.SDK.ApiSpec.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
   | .error (.duplicateOperationId opId m1 p1 m2 p2) =>
     assertEq "dup opId" opId "createContactRoute"
     assertEq "dup first" (m1, p1) ("POST", "/contacts")
@@ -521,9 +521,9 @@ private def testRouterZodExtraction : IO Unit := do
   let conflictRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "POST" "/conflict"
     (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
     |>.withOperationId "conflictOp"
-    |>.withBodySchema (AppFrame.Zod.ZodExpr.named "EmailAddress" .int)
+    |>.withBodySchema (AppFrame.Schema.SchemaExpr.named "EmailAddress" .int)
   let conflictRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute conflictRoute
-  match AppFrame.SDK.RouterSchemas.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
+  match AppFrame.SDK.ApiSpec.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
   | .error (.schemaConflict (.nameConflict name _ _)) =>
     assertEq "router schema conflict name" name "EmailAddress"
   | .error err => throw <| IO.userError s!"FAIL [router conflict]: wrong error: {err}"
@@ -665,11 +665,11 @@ private instance : AppFrame.HTTP.HttpError TestOverrideError where
 
 private structure TestOrderRequest where
   orderId : String
-  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Zod.ZodSchema
+  deriving Lean.FromJson, AppFrame.Validation.ValidateFields, AppFrame.Schema.Schema
 
 private structure TestOrderDto where
   orderId : String
-  deriving Lean.ToJson, AppFrame.Zod.ZodSchema
+  deriving Lean.ToJson, AppFrame.Schema.Schema
 
 @[http_route post "/orders/find"]
 private def findOrderRoute (req : TestOrderRequest) : IO (Except TestOrderError TestOrderDto) := do
@@ -778,11 +778,11 @@ private def testTypedHttpErrors : IO Unit := do
   assertEq "RouteMeta accumulated error codes" errCodes
     #["invalidJson", "validationFailed", "invalidOrder", "notFound", "alreadyExists", "unavailable", "rateLimited"]
 
-  -- RouterSchemas collects error schemas + nested dependencies (EmailAddress, ValidationError)
+  -- ApiSpec collects error schemas + nested dependencies (EmailAddress, ValidationError)
   let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
     |>.addRoute guardedRoute
   let extracted ←
-    match AppFrame.SDK.extractZodSchemas router with
+    match AppFrame.SDK.ApiSpec.fromRouter router with
     | .ok s => pure s
     | .error err => throw <| IO.userError s!"FAIL [error schemas]: {err}"
   assertEq "error schema registry names" extracted.registry.names
@@ -795,10 +795,10 @@ private def testTypedHttpErrors : IO Unit := do
   assertTrue "emitted TS has ValidationFailedErrorSchema"
     (ts.contains "export const ValidationFailedErrorSchema = z.object({")
 
-  -- Duplicate error code on the same route is rejected by RouterSchemas
+  -- Duplicate error code on the same route is rejected by ApiSpec
   let collidingRoute := route |>.withErrors TestCollidingError
   let collidingRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute collidingRoute
-  match AppFrame.SDK.extractZodSchemas collidingRouter with
+  match AppFrame.SDK.ApiSpec.fromRouter collidingRouter with
   | .error (.duplicateErrorCode code method path) =>
     assertEq "dup error code" code "notFound"
     assertEq "dup error route" (method, path) ("POST", "/orders/find")
@@ -836,9 +836,9 @@ private def testTsSdkEmission : IO Unit := do
     |>.addRoute fakeBatchRoute
 
   let files ←
-    match AppFrame.SDK.emitTsSdk router with
+    match AppFrame.SDK.emitTs router with
     | .ok f => pure f
-    | .error err => throw <| IO.userError s!"FAIL [emitTsSdk]: {err}"
+    | .error err => throw <| IO.userError s!"FAIL [emitTs]: {err}"
 
   let ops := files.operationsTs
   -- Built-in batch route is excluded by default

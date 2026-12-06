@@ -23,7 +23,7 @@ public instance : AppFrame.Postgres.FromSqlValue Uuid where
 public instance : AppFrame.Validation.Validatable Uuid where
   validate u := (fun v => ⟨v⟩) <$> AppFrame.Validation.uuid "invalid_uuid" "must be a valid UUID" u.value
 
-public instance : AppFrame.Zod.ZodSchema Uuid where
+public instance : AppFrame.Schema.Schema Uuid where
   schema := .uuid
 
 namespace Uuid

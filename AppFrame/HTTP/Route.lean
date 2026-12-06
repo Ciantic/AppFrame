@@ -1,7 +1,7 @@
 module
 
 public import AppFrame.HTTP.Core
-public import AppFrame.Zod.Core
+public import AppFrame.Schema.Core
 
 namespace AppFrame.HTTP
 
@@ -13,9 +13,9 @@ public structure RouteMeta where
   permissions : List String := []
   tenantPermissions : List String := []
   requireAuth : Bool := false
-  querySchema : Option AppFrame.Zod.ZodExpr := none
-  bodySchema : Option AppFrame.Zod.ZodExpr := none
-  outputSchema : Option AppFrame.Zod.ZodExpr := none
+  querySchema : Option AppFrame.Schema.SchemaExpr := none
+  bodySchema : Option AppFrame.Schema.SchemaExpr := none
+  outputSchema : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
   deriving Repr, BEq, Inhabited
 
@@ -201,17 +201,17 @@ public def Route.withTransactional {SOut SIn : Type} (route : Route SOut SIn) (t
 
 /-- Set the `querySchema` on a `Route`. -/
 public def Route.withQuerySchema {SOut SIn : Type} (route : Route SOut SIn)
-    (querySchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
+    (querySchema : AppFrame.Schema.SchemaExpr) : Route SOut SIn :=
   { route with metadata := { route.metadata with querySchema := some querySchema } }
 
 /-- Set the `bodySchema` on a `Route`. -/
 public def Route.withBodySchema {SOut SIn : Type} (route : Route SOut SIn)
-    (bodySchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
+    (bodySchema : AppFrame.Schema.SchemaExpr) : Route SOut SIn :=
   { route with metadata := { route.metadata with bodySchema := some bodySchema } }
 
 /-- Set the `outputSchema` on a `Route`. -/
 public def Route.withOutputSchema {SOut SIn : Type} (route : Route SOut SIn)
-    (outputSchema : AppFrame.Zod.ZodExpr) : Route SOut SIn :=
+    (outputSchema : AppFrame.Schema.SchemaExpr) : Route SOut SIn :=
   { route with metadata := { route.metadata with outputSchema := some outputSchema } }
 
 /-- Append error specs to a `Route`'s metadata, deduplicating exact matches. -/
@@ -254,7 +254,7 @@ public structure JsonMode
 /-- Typeclass converting a handler return value `R` into `IO Response` for a given route `Mode`. -/
 public class IntoResponse (Mode : Type) (R : Type) where
   intoResponse : R → IO Response
-  outputSchema? : Option AppFrame.Zod.ZodExpr := none
+  outputSchema? : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
 
 /-- Typeclass extracting a single handler parameter of type `P` under `Mode`, exposing the
@@ -262,8 +262,8 @@ unwrapped value type `V` in `Route S (WithCtx (Validated V) S)` and reconstructi
 public class ExtractParam (Mode : Type) (S : Type) (P : Type) (V : outParam Type) where
   withExtracted : S → Request → (V → IO Response) → IO Response
   toParam : V → P
-  querySchema? : Option AppFrame.Zod.ZodExpr := none
-  bodySchema? : Option AppFrame.Zod.ZodExpr := none
+  querySchema? : Option AppFrame.Schema.SchemaExpr := none
+  bodySchema? : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
 
 public instance {S I : Type} [FromRequestQuery S I] :
@@ -312,9 +312,9 @@ parameters) into the `validate` and `handle` stages of a `Route`. -/
 public class ToRoute (Mode : Type) (S : Type) (F : Type) (I : outParam Type) where
   validate : S → Request → (I → IO Response) → IO Response
   handle : F → S → Request → I → IO Response
-  querySchema? : Option AppFrame.Zod.ZodExpr := none
-  bodySchema? : Option AppFrame.Zod.ZodExpr := none
-  outputSchema? : Option AppFrame.Zod.ZodExpr := none
+  querySchema? : Option AppFrame.Schema.SchemaExpr := none
+  bodySchema? : Option AppFrame.Schema.SchemaExpr := none
+  outputSchema? : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
 
 public instance (priority := high) {Mode S A B Rest V I : Type}

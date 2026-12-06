@@ -16,8 +16,8 @@ public def validate (email : EmailAddress) : AppFrame.Validation.Validate EmailA
 public instance : AppFrame.Validation.Validatable EmailAddress where
   validate := validate
 
-public instance : AppFrame.Zod.ZodSchema EmailAddress where
-  schema := AppFrame.Zod.ZodExpr.email |>.branded "EmailAddress" (some "E-mail address value object.")
+public instance : AppFrame.Schema.Schema EmailAddress where
+  schema := AppFrame.Schema.SchemaExpr.email |>.branded "EmailAddress" (some "E-mail address value object.")
 
 public def parse (s : String) : AppFrame.Validation.Validate EmailAddress :=
   validate ({ value := s } : EmailAddress)

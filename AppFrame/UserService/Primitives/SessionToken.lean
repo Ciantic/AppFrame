@@ -16,7 +16,7 @@ public structure SessionToken where
 public instance : AppFrame.Validation.Validatable SessionToken where
   validate t := (fun v => ⟨v⟩) <$> AppFrame.Validation.nonEmpty t.value
 
-public instance : AppFrame.Zod.ZodSchema SessionToken where
-  schema := AppFrame.Zod.ZodExpr.min .string 1 |>.branded "SessionToken"
+public instance : AppFrame.Schema.Schema SessionToken where
+  schema := AppFrame.Schema.SchemaExpr.min .string 1 |>.branded "SessionToken"
 
 end AppFrame.UserService

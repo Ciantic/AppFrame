@@ -46,10 +46,10 @@ public def withValidatedQueryInput {α : Type} [FromQuery α] [AppFrame.Validati
     | .ok valid => k valid
 
 public instance (priority := low) {S I : Type} [FromQuery I] [AppFrame.Validation.Validatable I]
-    [AppFrame.Zod.OptZodSchema I] :
+    [AppFrame.Schema.OptSchema I] :
     FromRequestQuery S I where
   withExtracted _ req k := withValidatedQueryInput req k
-  querySchema? := AppFrame.Zod.OptZodSchema.schema? I
+  querySchema? := AppFrame.Schema.OptSchema.schema? I
   errors := appendUniqueErrors (HttpError.errorSpecs InvalidQueryError) (HttpError.errorSpecs ValidationFailedError)
 
 end AppFrame.HTTP

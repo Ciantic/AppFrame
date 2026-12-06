@@ -8,7 +8,7 @@ public import AppFrame.HTTP.Helpers
 namespace AppFrame.HTTP
 
 /-- Typeclass mapping a typed application error `ε` to both an HTTP `Response`
-and static `RouteErrorSpec` metadata (Zod schema + `(code, status)` variants)
+and static `RouteErrorSpec` metadata (schema + `(code, status)` variants)
 for route accumulation and SDK generation. -/
 public class HttpError (ε : Type) where
   toResponse : ε → Response
@@ -41,22 +41,22 @@ public instance {E1 E2 : Type} [HttpError E1] [HttpError E2] : HttpError (E1 ⊕
   errorSpecs := appendUniqueErrors (HttpError.errorSpecs E1) (HttpError.errorSpecs E2)
 
 public instance (priority := high) {ε α : Type}
-    [HttpError ε] [Lean.ToJson α] [AppFrame.Zod.OptZodSchema α] :
+    [HttpError ε] [Lean.ToJson α] [AppFrame.Schema.OptSchema α] :
     IntoResponse JsonMode (IO (Except ε α)) where
   intoResponse act := do
     match ← act with
     | .ok val => Response.json val |> pure
     | .error err => HttpError.toResponse err |> pure
-  outputSchema? := AppFrame.Zod.OptZodSchema.schema? α
+  outputSchema? := AppFrame.Schema.OptSchema.schema? α
   errors := HttpError.errorSpecs ε
 
 public instance (priority := high) {ε α : Type}
-    [HttpError ε] [Lean.ToJson α] [AppFrame.Zod.OptZodSchema α] :
+    [HttpError ε] [Lean.ToJson α] [AppFrame.Schema.OptSchema α] :
     IntoResponse JsonMode (Except ε α) where
   intoResponse
     | .ok val => Response.json val |> pure
     | .error err => HttpError.toResponse err |> pure
-  outputSchema? := AppFrame.Zod.OptZodSchema.schema? α
+  outputSchema? := AppFrame.Schema.OptSchema.schema? α
   errors := HttpError.errorSpecs ε
 
 public instance (priority := high) {ε : Type} [HttpError ε] :

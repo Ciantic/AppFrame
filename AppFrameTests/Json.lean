@@ -20,8 +20,8 @@ private instance : Lean.FromJson BigNat where
 private instance : AppFrame.Validation.Validatable BigNat where
   validate := pure
 
-private instance : AppFrame.Zod.ZodSchema BigNat where
-  schema := AppFrame.Zod.ZodExpr.natAsBigInt |>.branded "BigNat"
+private instance : AppFrame.Schema.Schema BigNat where
+  schema := AppFrame.Schema.SchemaExpr.natAsString |>.branded "BigNat"
 
 private structure BigNatModel where
   label : String

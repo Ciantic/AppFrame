@@ -1,22 +1,24 @@
 module
 
 public import Lean.Data.Json
+public import AppFrame.SDK.Spec
 public import AppFrame.SDK.Zod
 
 namespace AppFrame.SDK
 
 open AppFrame.HTTP (Router)
+open AppFrame.Schema (SchemaExpr)
 
 /-- Configuration options for emitting TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`). -/
-public structure TsSdkOptions where
-  zod : AppFrame.Zod.EmitOptions := {}
+public structure TsOptions where
+  zod : Zod.EmitOptions := {}
   sdkImport : String := "../operations.ts"
   typesImport : String := "./types.ts"
   excludeOperationIds : Array String := #["batch"]
   deriving Repr, BEq
 
-/-- Generated TypeScript SDK file contents for a `Router` or `RouterSchemas`. -/
-public structure TsSdkFiles where
+/-- Generated TypeScript SDK file contents for a `Router` or `ApiSpec`. -/
+public structure TsFiles where
   typesTs : String
   operationsTs : String
   indexTs : String
@@ -28,11 +30,11 @@ private def jsonStr (s : String) : String :=
 private def appendUnique (acc : Array String) (items : Array String) : Array String :=
   items.foldl (fun a x => if a.contains x then a else a.push x) acc
 
-private def rootNamed? : AppFrame.Zod.ZodExpr → Option String
+private def rootNamed? : SchemaExpr → Option String
   | .named name _ _ => some name
   | _ => none
 
-private def collectRouteValueRefs (r : RouteSchemaSpec) : Array String := Id.run do
+private def collectRouteValueRefs (r : RouteSpec) : Array String := Id.run do
   let mut refs : Array String := #[]
   if let some q := r.metadata.querySchema then
     refs := appendUnique refs q.collectDirectRefs
@@ -44,9 +46,9 @@ private def collectRouteValueRefs (r : RouteSchemaSpec) : Array String := Id.run
     refs := appendUnique refs err.schema.collectDirectRefs
   return refs
 
-private def collectRouteTypeRefs (r : RouteSchemaSpec) : Array String := Id.run do
+private def collectRouteTypeRefs (r : RouteSpec) : Array String := Id.run do
   let mut refs : Array String := #[]
-  let pushOpt (acc : Array String) (e? : Option AppFrame.Zod.ZodExpr) : Array String :=
+  let pushOpt (acc : Array String) (e? : Option SchemaExpr) : Array String :=
     match e?.bind rootNamed? with
     | some name => appendUnique acc #[name]
     | none => acc
@@ -58,11 +60,11 @@ private def collectRouteTypeRefs (r : RouteSchemaSpec) : Array String := Id.run 
       refs := appendUnique refs #[name]
   return refs
 
-private def routeUsesZod (r : RouteSchemaSpec) : Bool :=
-  let queryUses := r.metadata.querySchema |>.map (·.refUsesZod) |>.getD false
-  let bodyUses := r.metadata.bodySchema |>.map (·.refUsesZod) |>.getD false
-  let outUses := r.metadata.outputSchema |>.map (·.refUsesZod) |>.getD true
-  let errUses := r.metadata.errors.any (fun e => e.schema.refUsesZod)
+private def routeUsesZod (r : RouteSpec) : Bool :=
+  let queryUses := r.metadata.querySchema |>.map Zod.refUsesZod |>.getD false
+  let bodyUses := r.metadata.bodySchema |>.map Zod.refUsesZod |>.getD false
+  let outUses := r.metadata.outputSchema |>.map Zod.refUsesZod |>.getD true
+  let errUses := r.metadata.errors.any (fun e => Zod.refUsesZod e.schema)
   queryUses || bodyUses || outUses || errUses
 
 private structure ResolvedSchemaRef where
@@ -70,7 +72,8 @@ private structure ResolvedSchemaRef where
   tsType : String
   localDecl? : Option String := none
 
-private def resolveSchemaRef (localName : String) (e : AppFrame.Zod.ZodExpr) : ResolvedSchemaRef :=
+private def resolveSchemaRef (timestampTarget : Zod.TimestampTarget) (localName : String)
+    (e : SchemaExpr) : ResolvedSchemaRef :=
   match e with
   | .named name _ _ =>
     { schemaRef := s!"{name}Schema"
@@ -78,24 +81,25 @@ private def resolveSchemaRef (localName : String) (e : AppFrame.Zod.ZodExpr) : R
   | other =>
     { schemaRef := localName
       tsType := s!"z.infer<typeof {localName}>"
-      localDecl? := some s!"const {localName} = {other.renderRef};" }
+      localDecl? := some s!"const {localName} = {Zod.renderRef other (timestampTarget := timestampTarget)};" }
 
-private def emitOperationFn (opId : String) (r : RouteSchemaSpec) : String := Id.run do
+private def emitOperationFn (timestampTarget : Zod.TimestampTarget) (opId : String)
+    (r : RouteSpec) : String := Id.run do
   let mut localDecls : Array String := #[]
   let pushLocal (decls : Array String) (res : ResolvedSchemaRef) : Array String :=
     match res.localDecl? with
     | some d => decls.push d
     | none => decls
 
-  let queryRef? := r.metadata.querySchema.map (resolveSchemaRef s!"{opId}QuerySchema")
+  let queryRef? := r.metadata.querySchema.map (resolveSchemaRef timestampTarget s!"{opId}QuerySchema")
   if let some q := queryRef? then
     localDecls := pushLocal localDecls q
 
-  let bodyRef? := r.metadata.bodySchema.map (resolveSchemaRef s!"{opId}BodySchema")
+  let bodyRef? := r.metadata.bodySchema.map (resolveSchemaRef timestampTarget s!"{opId}BodySchema")
   if let some b := bodyRef? then
     localDecls := pushLocal localDecls b
 
-  let outRef? := r.metadata.outputSchema.map (resolveSchemaRef s!"{opId}ResponseSchema")
+  let outRef? := r.metadata.outputSchema.map (resolveSchemaRef timestampTarget s!"{opId}ResponseSchema")
   if let some o := outRef? then
     localDecls := pushLocal localDecls o
   let (resSchema, resType) :=
@@ -107,7 +111,7 @@ private def emitOperationFn (opId : String) (r : RouteSchemaSpec) : String := Id
   let mut errTypes : Array String := #[]
   for i in [:r.metadata.errors.size] do
     if let some err := r.metadata.errors[i]? then
-      let res := resolveSchemaRef s!"{opId}Error{i}Schema" err.schema
+      let res := resolveSchemaRef timestampTarget s!"{opId}Error{i}Schema" err.schema
       localDecls := pushLocal localDecls res
       errSchemaRefs := errSchemaRefs.push res.schemaRef
       errTypes := errTypes.push res.tsType
@@ -169,9 +173,9 @@ private def emitOperationFn (opId : String) (r : RouteSchemaSpec) : String := Id
     let declsStr := localDecls.toList |> String.intercalate "\n"
     return s!"{declsStr}\n{fnStr}"
 
-private def emitOperationsModule (schemas : RouterSchemas) (opts : TsSdkOptions) : String := Id.run do
-  let routes : Array (String × RouteSchemaSpec) :=
-    schemas.routes.filterMap fun r =>
+private def emitOperationsModule (spec : ApiSpec) (opts : TsOptions) : String := Id.run do
+  let routes : Array (String × RouteSpec) :=
+    spec.routes.filterMap fun r =>
       match r.metadata.operationId with
       | some opId =>
         if opts.excludeOperationIds.contains opId then none else some (opId, r)
@@ -211,11 +215,11 @@ private def emitOperationsModule (schemas : RouterSchemas) (opts : TsSdkOptions)
     let allImports := (valueImports ++ typeImports) |> String.intercalate "\n"
     preamble := preamble.push s!"import \{\n{allImports}\n} from {jsonStr opts.typesImport};"
 
-  let fns := routes.toList.map (fun (opId, r) => emitOperationFn opId r) |> String.intercalate "\n\n"
+  let fns := routes.toList.map (fun (opId, r) => emitOperationFn opts.zod.timestampTarget opId r) |> String.intercalate "\n\n"
   let head := preamble.toList |> String.intercalate "\n"
   return s!"{head}\n\n{fns}\n"
 
-private def emitIndexModule (opts : TsSdkOptions) : String := Id.run do
+private def emitIndexModule (opts : TsOptions) : String := Id.run do
   let mut lines : Array String := #[]
   if let some h := opts.zod.header then
     lines := lines.push h
@@ -223,39 +227,39 @@ private def emitIndexModule (opts : TsSdkOptions) : String := Id.run do
   lines := lines.push "export * from \"./operations.ts\";"
   return (lines.toList |> String.intercalate "\n") ++ "\n"
 
-namespace RouterSchemas
+namespace ApiSpec
 
-/-- Emit the TypeScript `operations.ts` module for all named routes in `schemas`. -/
-public def emitTsOperations (schemas : RouterSchemas) (opts : TsSdkOptions := {}) : String :=
-  emitOperationsModule schemas opts
+/-- Emit the TypeScript `operations.ts` module for all named routes in `spec`. -/
+public def emitTsOperations (spec : ApiSpec) (opts : TsOptions := {}) : String :=
+  emitOperationsModule spec opts
 
-/-- Emit all TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`) for `schemas`. -/
-public def emitTsSdk (schemas : RouterSchemas) (opts : TsSdkOptions := {}) : TsSdkFiles :=
-  { typesTs := schemas.emitZodTs (opts := opts.zod)
-    operationsTs := emitOperationsModule schemas opts
+/-- Emit all TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`) for `spec`. -/
+public def emitTs (spec : ApiSpec) (opts : TsOptions := {}) : TsFiles :=
+  { typesTs := spec.emitZodTs (opts := opts.zod)
+    operationsTs := emitOperationsModule spec opts
     indexTs := emitIndexModule opts }
 
 /-- Write generated TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`) into `outDir`. -/
-public def writeTsSdk (schemas : RouterSchemas) (outDir : System.FilePath)
-    (opts : TsSdkOptions := {}) : IO Unit := do
-  let files := schemas.emitTsSdk (opts := opts)
+public def writeTs (spec : ApiSpec) (outDir : System.FilePath)
+    (opts : TsOptions := {}) : IO Unit := do
+  let files := spec.emitTs (opts := opts)
   IO.FS.createDirAll outDir
   IO.FS.writeFile (outDir / "types.ts") files.typesTs
   IO.FS.writeFile (outDir / "operations.ts") files.operationsTs
   IO.FS.writeFile (outDir / "index.ts") files.indexTs
 
-end RouterSchemas
+end ApiSpec
 
-/-- Extract schemas from `router` and emit all TypeScript SDK files. -/
-public def emitTsSdk {S : Type} (router : Router S)
-    (opts : TsSdkOptions := {}) : Except RouterSchemaError TsSdkFiles :=
-  extractZodSchemas router |>.map (·.emitTsSdk (opts := opts))
+/-- Extract an `ApiSpec` from `router` and emit all TypeScript SDK files. -/
+public def emitTs {S : Type} (router : Router S)
+    (opts : TsOptions := {}) : Except ApiSpecError TsFiles :=
+  ApiSpec.fromRouter router |>.map (·.emitTs (opts := opts))
 
-/-- Extract schemas from `router` and write generated TypeScript SDK files into `outDir`. -/
-public def writeTsSdk {S : Type} (router : Router S) (outDir : System.FilePath)
-    (opts : TsSdkOptions := {}) : IO Unit := do
-  match extractZodSchemas router with
+/-- Extract an `ApiSpec` from `router` and write generated TypeScript SDK files into `outDir`. -/
+public def writeTs {S : Type} (router : Router S) (outDir : System.FilePath)
+    (opts : TsOptions := {}) : IO Unit := do
+  match ApiSpec.fromRouter router with
   | .error err => throw <| IO.userError (toString err)
-  | .ok schemas => schemas.writeTsSdk outDir (opts := opts)
+  | .ok spec => spec.writeTs outDir (opts := opts)
 
 end AppFrame.SDK

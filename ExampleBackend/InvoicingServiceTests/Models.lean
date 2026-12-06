@@ -1,6 +1,7 @@
 module
 
 import ExampleBackend.InvoicingService
+import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
 namespace ExampleBackend.InvoicingServiceTests.Models
@@ -115,8 +116,8 @@ private def testModelsRelationsAndJson : IO Unit := do
   assertJsonRoundtrip "InvoicingService.InvoiceSent" sent
   assertJsonRoundtrip "InvoicingService.InvoiceRowSent" rowSent
 
-  assertTrue "Invoice usesCodec" (AppFrame.Zod.schemaOf InvoicingService.Invoice |>.usesCodec)
-  let invoiceRef := AppFrame.Zod.toZodRefString InvoicingService.Invoice
+  assertTrue "Invoice usesCodec" (AppFrame.SDK.Zod.usesCodec (AppFrame.Schema.schemaOf InvoicingService.Invoice))
+  let invoiceRef := AppFrame.SDK.Zod.toZodRefString InvoicingService.Invoice
   assertTrue "Invoice Zod ref"
     (invoiceRef.contains "id: InvoiceIdSchema," &&
      invoiceRef.contains "tenantId: TenantIdSchema," &&

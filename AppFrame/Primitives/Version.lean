@@ -13,8 +13,8 @@ namespace Version
 public instance : AppFrame.Validation.Validatable Version where
   validate v := (fun n => ⟨n⟩) <$> AppFrame.Validation.minInt64 0 "invalid_version" "version must be non-negative" v.value
 
-public instance : AppFrame.Zod.ZodSchema Version where
-  schema := AppFrame.Zod.ZodExpr.min .int 0 |>.branded "Version"
+public instance : AppFrame.Schema.Schema Version where
+  schema := AppFrame.Schema.SchemaExpr.min .int 0 |>.branded "Version"
 
 end Version
 

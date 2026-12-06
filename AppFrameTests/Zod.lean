@@ -1,11 +1,14 @@
 module
 
 import AppFrame
+import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.Zod
 
 open AppFrameTests.Harness
+open AppFrame.Schema (Schema SchemaExpr SchemaRegistry schemaOf)
+open AppFrame.SDK
 
 private structure ContactEmailWrapper where
   value : AppFrame.Primitives.EmailAddress
@@ -31,8 +34,8 @@ private instance : Lean.FromJson BigNat where
 private instance : AppFrame.Validation.Validatable BigNat where
   validate := pure
 
-private instance : AppFrame.Zod.ZodSchema BigNat where
-  schema := AppFrame.Zod.ZodExpr.natAsBigInt |>.branded "BigNat"
+private instance : Schema BigNat where
+  schema := SchemaExpr.natAsString |>.branded "BigNat"
 
 private structure BigNatModel where
   label : String
@@ -40,85 +43,83 @@ private structure BigNatModel where
   deriving AppFrame.Payload
 
 private def testScalarsAndContainers : IO Unit := do
-  assertTrue "Zod String" (AppFrame.Zod.toZodString String == "z.string()")
-  assertTrue "Zod Bool" (AppFrame.Zod.toZodString Bool == "z.boolean()")
-  assertTrue "Zod Int64" (AppFrame.Zod.toZodString Int64 == "z.number().int()")
-  assertTrue "Zod Nat" (AppFrame.Zod.toZodString Nat == "z.number().int().min(0)")
-  assertTrue "Zod Float" (AppFrame.Zod.toZodString Float == "z.number()")
+  assertTrue "Zod String" (Zod.toZodString String == "z.string()")
+  assertTrue "Zod Bool" (Zod.toZodString Bool == "z.boolean()")
+  assertTrue "Zod Int64" (Zod.toZodString Int64 == "z.number().int()")
+  assertTrue "Zod Nat" (Zod.toZodString Nat == "z.number().int().min(0)")
+  assertTrue "Zod Float" (Zod.toZodString Float == "z.number()")
   let expectedTimestampZod :=
     "z.codec(z.iso.datetime({ offset: true }), z.date(), { decode: (s) => new Date(s), encode: (d) => d.toISOString() })"
-  assertTrue "Zod Timestamp" (AppFrame.Zod.toZodString Std.Time.Timestamp == expectedTimestampZod)
-  assertTrue "Zod isoDatetimeAsTemporalInstant" (AppFrame.Zod.ZodExpr.isoDatetimeAsTemporalInstant.render ==
+  assertTrue "Zod Timestamp" (Zod.toZodString Std.Time.Timestamp == expectedTimestampZod)
+  assertTrue "Zod Timestamp Temporal.Instant" (Zod.toZodString Std.Time.Timestamp (timestampTarget := .temporalInstant) ==
     "z.codec(z.iso.datetime({ offset: true }), z.instanceof(Temporal.Instant), { decode: (s) => Temporal.Instant.from(s), encode: (t) => t.toString() })")
-  assertTrue "Zod PlainDate" (AppFrame.Zod.toZodString Std.Time.PlainDate == "z.iso.date()")
-  assertTrue "Zod Option String" (AppFrame.Zod.toZodString (Option String) == "z.exactOptional(z.string())")
-  assertTrue "Zod Array String" (AppFrame.Zod.toZodString (Array String) == "z.array(z.string())")
-  assertTrue "ZodExpr.regex flags render"
-    ((AppFrame.Zod.ZodExpr.regex .string "^[a-z]+$" "i").render == "z.string().regex(new RegExp(\"^[a-z]+$\", \"i\"))")
-  assertTrue "ZodExpr.regex slash render"
-    ((AppFrame.Zod.ZodExpr.regex .string "^a/b$").render == "z.string().regex(new RegExp(\"^a/b$\"))")
+  assertTrue "Zod Timestamp isoString" (Zod.toZodString Std.Time.Timestamp (timestampTarget := .isoString) ==
+    "z.iso.datetime({ offset: true })")
+  assertTrue "Zod PlainDate" (Zod.toZodString Std.Time.PlainDate == "z.iso.date()")
+  assertTrue "Zod Option String" (Zod.toZodString (Option String) == "z.exactOptional(z.string())")
+  assertTrue "Zod Array String" (Zod.toZodString (Array String) == "z.array(z.string())")
+  assertTrue "SchemaExpr.regex flags render"
+    (Zod.render (SchemaExpr.regex .string "^[a-z]+$" "i") == "z.string().regex(new RegExp(\"^[a-z]+$\", \"i\"))")
+  assertTrue "SchemaExpr.regex slash render"
+    (Zod.render (SchemaExpr.regex .string "^a/b$") == "z.string().regex(new RegExp(\"^a/b$\"))")
 
 private def testPrimitivesAndModels : IO Unit := do
   let expectedTimestampZod :=
     "z.codec(z.iso.datetime({ offset: true }), z.date(), { decode: (s) => new Date(s), encode: (d) => d.toISOString() })"
-  assertTrue "Zod Uuid" (AppFrame.Zod.toZodString AppFrame.Primitives.Uuid == "z.uuid()")
-  assertTrue "Zod EmailAddress" (AppFrame.Zod.toZodString AppFrame.Primitives.EmailAddress == "z.email().brand<\"EmailAddress\">()")
-  assertTrue "Zod LanguageCode" (AppFrame.Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(new RegExp(\"^[a-zA-Z]{2}$\")).brand<\"LanguageCode\">()")
-  assertTrue "Zod Version" (AppFrame.Zod.toZodString AppFrame.Primitives.Version == "z.number().int().min(0).brand<\"Version\">()")
-  assertTrue "Zod CreatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.CreatedAt == s!"{expectedTimestampZod}.brand<\"CreatedAt\">()")
-  assertTrue "Zod UpdatedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.UpdatedAt == s!"{expectedTimestampZod}.brand<\"UpdatedAt\">()")
-  assertTrue "Zod DeletedAt" (AppFrame.Zod.toZodString AppFrame.Primitives.DeletedAt == s!"z.exactOptional({expectedTimestampZod}.brand<\"DeletedAt\">())")
-  assertTrue "Zod ContactEmailWrapper" (AppFrame.Zod.toZodString ContactEmailWrapper == "z.email().brand<\"ContactEmailWrapper\">()")
+  assertTrue "Zod Uuid" (Zod.toZodString AppFrame.Primitives.Uuid == "z.uuid()")
+  assertTrue "Zod EmailAddress" (Zod.toZodString AppFrame.Primitives.EmailAddress == "z.email().brand<\"EmailAddress\">()")
+  assertTrue "Zod LanguageCode" (Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(new RegExp(\"^[a-zA-Z]{2}$\")).brand<\"LanguageCode\">()")
+  assertTrue "Zod Version" (Zod.toZodString AppFrame.Primitives.Version == "z.number().int().min(0).brand<\"Version\">()")
+  assertTrue "Zod CreatedAt" (Zod.toZodString AppFrame.Primitives.CreatedAt == s!"{expectedTimestampZod}.brand<\"CreatedAt\">()")
+  assertTrue "Zod UpdatedAt" (Zod.toZodString AppFrame.Primitives.UpdatedAt == s!"{expectedTimestampZod}.brand<\"UpdatedAt\">()")
+  assertTrue "Zod DeletedAt" (Zod.toZodString AppFrame.Primitives.DeletedAt == s!"z.exactOptional({expectedTimestampZod}.brand<\"DeletedAt\">())")
+  assertTrue "Zod ContactEmailWrapper" (Zod.toZodString ContactEmailWrapper == "z.email().brand<\"ContactEmailWrapper\">()")
 
-  let contactInline := AppFrame.Zod.toZodString ContactModel
+  let contactInline := Zod.toZodString ContactModel
   let expectedContactInline :=
     "z.object({\n  name: z.string(),\n  primary: z.email().brand<\"EmailAddress\">(),\n  secondary: z.exactOptional(z.email().brand<\"EmailAddress\">()),\n  wrapped: z.email().brand<\"ContactEmailWrapper\">(),\n})"
   assertTrue "Zod ContactModel inline" (contactInline == expectedContactInline)
 
-  let contactRef := AppFrame.Zod.toZodRefString ContactModel
+  let contactRef := Zod.toZodRefString ContactModel
   let expectedContactRef :=
     "z.object({\n  name: z.string(),\n  primary: EmailAddressSchema,\n  secondary: z.exactOptional(EmailAddressSchema),\n  wrapped: ContactEmailWrapperSchema,\n})"
   assertTrue "Zod ContactModel ref" (contactRef == expectedContactRef)
 
-  let namedDefs := AppFrame.Zod.schemaOf ContactModel |>.collectNamed |>.map (·.name)
+  let namedDefs := schemaOf ContactModel |>.collectNamed |>.map (·.name)
   assertTrue "Zod ContactModel collectNamed" (namedDefs == #["EmailAddress", "ContactEmailWrapper", "ContactModel"])
-  assertTrue "Zod ContactModel usesBrand" (AppFrame.Zod.schemaOf ContactModel |>.usesBrand)
-  assertTrue "Zod Uuid usesBrand false" (!(AppFrame.Zod.schemaOf AppFrame.Primitives.Uuid |>.usesBrand))
+  assertTrue "Zod ContactModel usesBrand" (schemaOf ContactModel |>.usesBrand)
+  assertTrue "Zod Uuid usesBrand false" (!(schemaOf AppFrame.Primitives.Uuid |>.usesBrand))
 
 private def testCodecs : IO Unit := do
   let expectedBigNatZod :=
     "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(0n), { decode: (v) => BigInt(v), encode: (v) => v.toString() }).brand<\"BigNat\">()"
-  assertTrue "BigNat Zod render" (AppFrame.Zod.toZodString BigNat == expectedBigNatZod)
-  assertTrue "BigNat usesCodec" (AppFrame.Zod.schemaOf BigNat |>.usesCodec)
-  assertTrue "BigNat usesBrand" (AppFrame.Zod.schemaOf BigNat |>.usesBrand)
-  assertTrue "BigNatModel usesCodec" (AppFrame.Zod.schemaOf BigNatModel |>.usesCodec)
-  assertTrue "BigNatModel ref" ((AppFrame.Zod.toZodRefString BigNatModel).contains "amount: BigNatSchema,")
-  assertTrue "BigNatModel collectNamed" ((AppFrame.Zod.schemaOf BigNatModel |>.collectNamed |>.map (·.name)) == #["BigNat", "BigNatModel"])
+  assertTrue "BigNat Zod render" (Zod.toZodString BigNat == expectedBigNatZod)
+  assertTrue "BigNat usesCodec" (Zod.usesCodec (schemaOf BigNat))
+  assertTrue "BigNat usesBrand" (schemaOf BigNat |>.usesBrand)
+  assertTrue "BigNatModel usesCodec" (Zod.usesCodec (schemaOf BigNatModel))
+  assertTrue "BigNatModel ref" ((Zod.toZodRefString BigNatModel).contains "amount: BigNatSchema,")
+  assertTrue "BigNatModel collectNamed" ((schemaOf BigNatModel |>.collectNamed |>.map (·.name)) == #["BigNat", "BigNatModel"])
 
-  let boundedBigIntExpr := AppFrame.Zod.ZodExpr.codec
-    (wire := .regex .string "^[0-9]+$")
-    (target := .maxBigInt (.minBigInt (.minBigInt .bigint 0) 1) 100)
-    (decode := "(v) => BigInt(v)")
-    (encode := "(v) => v.toString()")
+  let boundedBigIntExpr := SchemaExpr.bigIntString (min := some 1) (max := some 100)
   let expectedBoundedNatZod :=
-    "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(0n).min(1n).max(100n), { decode: (v) => BigInt(v), encode: (v) => v.toString() })"
-  assertTrue "ZodExpr.minBigInt/maxBigInt render" (boundedBigIntExpr.render == expectedBoundedNatZod)
+    "z.codec(z.string().regex(new RegExp(\"^[0-9]+$\")), z.bigint().min(1n).max(100n), { decode: (v) => BigInt(v), encode: (v) => v.toString() })"
+  assertEq "SchemaExpr.bigIntString bounded render" (Zod.render boundedBigIntExpr) expectedBoundedNatZod
 
 private def testRegistryAndEmit : IO Unit := do
   -- renderRef replaces root and nested named schemas with `<Name>Schema`
   assertEq "renderRef named root"
-    (AppFrame.Zod.schemaOf ContactModel |>.renderRef)
+    (Zod.renderRef (schemaOf ContactModel))
     "ContactModelSchema"
   assertEq "renderRef array of named"
-    (AppFrame.Zod.schemaOf (Array ContactModel) |>.renderRef)
+    (Zod.renderRef (schemaOf (Array ContactModel)))
     "z.array(ContactModelSchema)"
   assertEq "renderRef scalar"
-    (AppFrame.Zod.schemaOf String |>.renderRef)
+    (Zod.renderRef (schemaOf String))
     "z.string()"
 
   -- Post-order registration & deduplication across multiple types sharing EmailAddress
   let regRes := do
-    let r ← AppFrame.Zod.SchemaRegistry.empty.registerType ContactModel
+    let r ← SchemaRegistry.empty.registerType ContactModel
     let r ← r.registerType AppFrame.Primitives.EmailAddress
     r.registerType BigNatModel
   let reg ←
@@ -131,10 +132,10 @@ private def testRegistryAndEmit : IO Unit := do
   assertTrue "registry find? EmailAddress" (reg.find? "EmailAddress" |>.isSome)
 
   -- Description upgrade when identical definition later provides a description
-  let noDesc := AppFrame.Zod.ZodExpr.named "Tag" .string none
-  let withDesc := AppFrame.Zod.ZodExpr.named "Tag" .string (some "A short tag.")
+  let noDesc := SchemaExpr.named "Tag" .string none
+  let withDesc := SchemaExpr.named "Tag" .string (some "A short tag.")
   let descReg ←
-    match AppFrame.Zod.SchemaRegistry.empty.register noDesc >>= (·.register withDesc) with
+    match SchemaRegistry.empty.register noDesc >>= (·.register withDesc) with
     | .ok r => pure r
     | .error err => throw <| IO.userError s!"FAIL [registry desc]: unexpected error: {err}"
   assertEq "registry description upgrade"
@@ -142,9 +143,9 @@ private def testRegistryAndEmit : IO Unit := do
     (some "A short tag.")
 
   -- Name conflict with different definitions fails with SchemaRegistryError.nameConflict
-  let conflictA := AppFrame.Zod.ZodExpr.named "Dup" .string
-  let conflictB := AppFrame.Zod.ZodExpr.named "Dup" .int
-  match AppFrame.Zod.SchemaRegistry.empty.register conflictA >>= (·.register conflictB) with
+  let conflictA := SchemaExpr.named "Dup" .string
+  let conflictB := SchemaExpr.named "Dup" .int
+  match SchemaRegistry.empty.register conflictA >>= (·.register conflictB) with
   | .error (.nameConflict name existing incoming) =>
     assertEq "conflict name" name "Dup"
     assertEq "conflict existing" existing .string
@@ -153,7 +154,7 @@ private def testRegistryAndEmit : IO Unit := do
 
   -- Emit TypeScript module snapshot
   let contactReg ←
-    match AppFrame.Zod.SchemaRegistry.empty.registerType ContactModel with
+    match SchemaRegistry.empty.registerType ContactModel with
     | .ok r => pure r
     | .error err => throw <| IO.userError s!"FAIL [emit contact]: unexpected error: {err}"
   let expectedTs := String.intercalate "\n" [
@@ -176,27 +177,27 @@ private def testRegistryAndEmit : IO Unit := do
     "export type ContactModel = z.infer<typeof ContactModelSchema>;",
     ""
   ]
-  assertEq "emitTs snapshot" contactReg.emitTs expectedTs
+  assertEq "emitModule snapshot" (Zod.emitModule (reg := contactReg)) expectedTs
 
   -- Emit options: wire types for codecs, custom import, no header
   let bigReg ←
-    match AppFrame.Zod.SchemaRegistry.empty.registerType BigNat with
+    match SchemaRegistry.empty.registerType BigNat with
     | .ok r => pure r
     | .error err => throw <| IO.userError s!"FAIL [emit big]: unexpected error: {err}"
-  let bigTs := bigReg.emitTs (opts := {
+  let bigTs := Zod.emitModule (opts := {
     zodImport := "zod/v4"
     header := none
     emitWireTypes := true
-  })
-  assertTrue "emitTs custom import" (bigTs.startsWith "import { z } from \"zod/v4\";\n")
-  assertTrue "emitTs codec wire type" (bigTs.contains "export type BigNatWire = z.input<typeof BigNatSchema>;")
+  }) bigReg
+  assertTrue "emitModule custom import" (bigTs.startsWith "import { z } from \"zod/v4\";\n")
+  assertTrue "emitModule codec wire type" (bigTs.contains "export type BigNatWire = z.input<typeof BigNatSchema>;")
 
   -- Empty registry emits preamble only
-  assertEq "emitTs empty" AppFrame.Zod.SchemaRegistry.empty.emitTs
+  assertEq "emitModule empty" (Zod.emitModule (reg := SchemaRegistry.empty))
     "// Generated by AppFrame. Do not edit.\nimport { z } from \"zod\";\n"
 
 public def suite : TestSuite := {
-  name := "AppFrame.Zod"
+  name := "AppFrame.SDK.Zod"
   cases := [
     { name := "scalarsAndContainers", run := testScalarsAndContainers },
     { name := "primitivesAndModels", run := testPrimitivesAndModels },

@@ -1,6 +1,7 @@
 module
 
 import AppFrame
+import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.Postgres
@@ -93,7 +94,7 @@ private def testStructDbColumn : IO Unit := do
   assertTrue "SingleFieldNote ToJson is object" (Lean.toJson sfn == Lean.Json.mkObj [("note", Lean.Json.str "a@b.com")])
   assertTrue "SingleFieldNote ToSqlValue is jsonb" (AppFrame.Postgres.toSqlValue sfn == .jsonb (Lean.toJson sfn))
   assertTrue "SingleFieldNote FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson sfn)) |>.toOption) == some sfn)
-  assertTrue "SingleFieldNote Zod is object" (AppFrame.Zod.toZodString SingleFieldNote == "z.object({\n  note: z.email().brand<\"EmailAddress\">(),\n})")
+  assertTrue "SingleFieldNote Zod is object" (AppFrame.SDK.Zod.toZodString SingleFieldNote == "z.object({\n  note: z.email().brand<\"EmailAddress\">(),\n})")
   match AppFrame.Validation.validate ({ note := ⟨"bad"⟩ } : SingleFieldNote) with
   | .ok _ => throw <| IO.userError "FAIL [SingleFieldNote invalid]: expected error"
   | .errors errs =>

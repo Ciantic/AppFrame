@@ -20,7 +20,7 @@ public instance : Lean.FromJson Money where
 public instance : AppFrame.Validation.Validatable Money where
   validate := pure
 
-public instance : AppFrame.Zod.ZodSchema Money where
-  schema := AppFrame.Zod.ZodExpr.int64AsBigInt |>.branded "Money"
+public instance : AppFrame.Schema.Schema Money where
+  schema := AppFrame.Schema.SchemaExpr.int64AsString |>.branded "Money"
 
 end InvoicingService

@@ -3,7 +3,7 @@ module
 public import AppFrame.Validation
 public import AppFrame.Postgres
 public import AppFrame.Json
-public import AppFrame.Zod
+public import AppFrame.Schema
 
 namespace AppFrame.Primitives
 
@@ -67,7 +67,7 @@ public instance {p s : Nat} : AppFrame.Validation.Validatable (Decimal p s) wher
     else
       AppFrame.Validation.Validate.error "invalid_decimal" s!"expected decimal matching NUMERIC({p}, {s})"
 
-public instance {p s : Nat} : AppFrame.Zod.ZodSchema (Decimal p s) where
+public instance {p s : Nat} : AppFrame.Schema.Schema (Decimal p s) where
   schema :=
     let pattern :=
       if s == 0 then
@@ -78,7 +78,7 @@ public instance {p s : Nat} : AppFrame.Zod.ZodSchema (Decimal p s) where
           s!"^-?0(\\.\\d\{1,{s}})?$"
         else
           s!"^-?\\d\{1,{intDigits}}(\\.\\d\{1,{s}})?$"
-    AppFrame.Zod.ZodExpr.regex .string pattern |>.branded s!"Decimal_{p}_{s}"
+    AppFrame.Schema.SchemaExpr.regex .string pattern |>.branded s!"Decimal_{p}_{s}"
 
 namespace Decimal
 

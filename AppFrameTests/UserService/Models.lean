@@ -1,6 +1,7 @@
 module
 
 import AppFrame.UserService
+import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.UserService.Models
@@ -105,13 +106,13 @@ private def testUserSession : IO Unit := do
 private def testZodAndValidation : IO Unit := do
   let userId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩
   let sessionToken : AppFrame.UserService.SessionToken := { value := "sha256-session-token-hash" }
-  assertEq "TenantId Zod" (AppFrame.Zod.toZodString AppFrame.UserService.TenantId) "z.uuid().brand<\"TenantId\">()"
-  assertEq "UserId Zod" (AppFrame.Zod.toZodString AppFrame.UserService.UserId) "z.uuid().brand<\"UserId\">()"
-  assertEq "Permission Zod" (AppFrame.Zod.toZodString AppFrame.UserService.Permission)
+  assertEq "TenantId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.TenantId) "z.uuid().brand<\"TenantId\">()"
+  assertEq "UserId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.UserId) "z.uuid().brand<\"UserId\">()"
+  assertEq "Permission Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.Permission)
     "z.string().regex(new RegExp(\"^[^\\\\sA-Z:]+:[^\\\\sA-Z:]+$\")).brand<\"Permission\">()"
-  assertEq "SessionToken Zod" (AppFrame.Zod.toZodString AppFrame.UserService.SessionToken)
+  assertEq "SessionToken Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.SessionToken)
     "z.string().min(1).brand<\"SessionToken\">()"
-  let userRef := AppFrame.Zod.toZodRefString AppFrame.UserService.User
+  let userRef := AppFrame.SDK.Zod.toZodRefString AppFrame.UserService.User
   assertEq "User Zod ref" userRef
     "z.object({\n  id: UserIdSchema,\n  userName: z.string(),\n  email: z.exactOptional(EmailAddressSchema),\n  displayName: z.exactOptional(z.string()),\n})"
   assertTrue "UserId valid" ((AppFrame.Validation.validate userId).isOk)
