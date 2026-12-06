@@ -37,9 +37,7 @@ public def listActiveInvoices (pool : Pool) (tenantId : UserService.TenantId) :
     IO (Array Invoice) :=
   pool.queryModels (activeInvoicesQuery tenantId)
 
-/-- Typed projection + split-query `include` query:
-selects only `id`, `number`, and `totalAmount` on `Invoice`, filters with `Filter.or`,
-and includes the top 5 `InvoiceRow`s per invoice ordered by `totalAmount DESC`. -/
+/-- Typed projection + split-query `include` query (runtime / JSON-serializable `Invoice.Projection`). -/
 public def invoiceSummariesWithTopRowsQuery (tenantId : UserService.TenantId) : Query Invoice :=
   let c := Invoice.cols
   let rc := InvoiceRow.cols
@@ -62,6 +60,67 @@ public def invoiceSummariesWithTopRowsQuery (tenantId : UserService.TenantId) : 
     )
     |>.orderBy [c.totalAmount.desc]
     |>.limit 20
+
+/-- Scalar DTO projection (`@[projection_of Invoice]`) validated against `Invoice` at compile time. -/
+@[projection_of Invoice]
+public structure InvoiceBrief where
+  id : InvoiceId
+  number : Option String
+  totalAmount : Money
+  deriving Repr
+
+/-- Execute a scalar DTO projection directly into `Array InvoiceBrief`. -/
+public def listInvoiceBriefs (pool : Pool) (tenantId : UserService.TenantId) :
+    IO (Array InvoiceBrief) := do
+  let c := Invoice.cols
+  pool.queryInto InvoiceBrief (
+    Invoice.query
+      |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
+      |>.orderBy [c.totalAmount.desc]
+      |>.limit 20
+  )
+
+/-- Approach 2b: Nested DTO projections with `@[db_relation]` includes (`customer` and `rows`). -/
+@[projection_of Customer]
+public structure CustomerSummary where
+  id : CustomerId
+  name : String
+  deriving Repr
+
+@[projection_of InvoiceRow]
+public structure InvoiceRowSummary where
+  id : InvoiceRowId
+  description : Option String
+  totalAmount : Money
+  deriving Repr
+
+@[projection_of Invoice]
+public structure InvoiceSummary where
+  id : InvoiceId
+  number : Option String
+  totalAmount : Money
+  customer : Option CustomerSummary
+  rows : Array InvoiceRowSummary
+  deriving Repr
+
+/-- Execute a nested DTO projection with batched split-query `include`s.
+No `QueryGraph` wiring or `Present` / `Lean.Json` unwrapping is needed. -/
+public def listInvoiceSummariesDto (pool : Pool) (tenantId : UserService.TenantId) :
+    IO (Array InvoiceSummary) := do
+  let c := Invoice.cols
+  let rc := InvoiceRow.cols
+  pool.queryInto InvoiceSummary (
+    Invoice.query
+      |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
+      |>.includeMany Invoice.rowsRel (
+        InvoiceRow.query
+          |>.filter (rc.totalAmount.gt { amount := 0 })
+          |>.orderBy [rc.totalAmount.desc]
+          |>.limit 2
+      )
+      |>.orderBy [c.totalAmount.desc]
+      |>.limit 20
+  )
 
 /-- Execute `invoiceSummariesWithTopRowsQuery` using batched split-query includes,
 returning `Invoice.Projection` values ready for JSON serialization. -/
@@ -120,6 +179,21 @@ public def main : IO Unit := do
     IO.println s!"=== Live queryModels: activeInvoicesQuery ({active.size} rows) ==="
     for inv in active do
       IO.println s!"  - {inv.number.getD "<no-number>"} total={inv.totalAmount.amount} notes={inv.notes.getD ""}"
+    IO.println ""
+
+    let briefs ← ExampleBackend.ExampleQueries.listInvoiceBriefs pool seed.tenantId
+    IO.println s!"=== Live queryInto (scalar DTO): InvoiceBrief ({briefs.size} rows) ==="
+    for b in briefs do
+      IO.println s!"  - {b.id.value.value}: {b.number.getD "-"} total={b.totalAmount.amount}"
+    IO.println ""
+
+    let dtoSummaries ← ExampleBackend.ExampleQueries.listInvoiceSummariesDto pool seed.tenantId
+    IO.println s!"=== Live queryInto (nested DTO): InvoiceSummary ({dtoSummaries.size} rows) ==="
+    for s in dtoSummaries do
+      let custName := s.customer.map (·.name) |>.getD "<none>"
+      IO.println s!"  - {s.number.getD "-"} customer={custName} total={s.totalAmount.amount} ({s.rows.size} rows)"
+      for row in s.rows do
+        IO.println s!"      * {row.description.getD ""} ({row.totalAmount.amount})"
     IO.println ""
 
     let summaries ← ExampleBackend.ExampleQueries.listInvoiceSummariesWithTopRows pool seed.tenantId

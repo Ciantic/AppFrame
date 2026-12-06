@@ -59,13 +59,44 @@ private structure QOrderLine where
   amount : Int64 := 0
   deriving DbTable, DbQueryable, BEq, Repr
 
+@[db_relation]
 private def qOrderOrgRel : Relations.Relation QOrder QOrg :=
   { name := "org", cardinality := .optionalOne, includable := true,
     joinColumns := [("orgId", "id")] }
 
+@[db_relation]
 private def qOrderLinesRel : Relations.Relation QOrder QOrderLine :=
   { name := "lines", cardinality := .many, includable := true,
     joinColumns := [("id", "orderId")] }
+
+@[projection_of QOrg]
+private structure QOrgSummary where
+  id : QOrgId
+  name : String
+  deriving BEq, Repr
+
+@[projection_of QOrderLine]
+private structure QOrderLineSummary where
+  id : QOrderLineId
+  label : String
+  amount : Int64
+  deriving BEq, Repr
+
+@[projection_of QOrder]
+private structure QOrderBrief where
+  id : QOrderId
+  number : Option String
+  total : Int64
+  deriving BEq, Repr
+
+@[projection_of QOrder]
+private structure QOrderSummary where
+  id : QOrderId
+  number : Option String
+  total : Int64
+  org : Option QOrgSummary
+  lines : Array QOrderLineSummary
+  deriving BEq, Repr
 
 private def setupTables (pool : Pool) : IO Unit := do
   discard <| pool.execute "DROP TABLE IF EXISTS \"q_order_lines\" CASCADE"
@@ -200,12 +231,82 @@ private def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
   assertTrue "p1 has 1 line" (lines1.size == 1)
   assertTrue "p1 line is Line D" ((lines1[0]!.getObjValAs? String "label").toOption == some "Line D")
 
+private def testQueryIntoScalarDto (pool : Pool) : IO Unit := do
+  setupTables pool
+  let c := QOrder.cols
+  let briefs ← pool.queryInto QOrderBrief (
+    QOrder.query
+      |>.filter c.deletedAt.isNull
+      |>.orderBy [c.total.desc]
+  )
+  let [b0, b1] := briefs.toList
+    | throw <| IO.userError s!"expected 2 briefs, got {briefs.size}"
+  assertTrue "brief 0 number" (b0.number == some "ORD-100")
+  assertTrue "brief 0 total" (b0.total == 300)
+  assertTrue "brief 1 number is none" b1.number.isNone
+  assertTrue "brief 1 total" (b1.total == 150)
+
+private def expectThrows {α : Type} (label : String) (act : IO α) : IO Unit := do
+  let threw ← try
+    discard <| act
+    pure false
+  catch _ =>
+    pure true
+  assertTrue s!"expected error for {label}" threw
+
+private def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
+  setupTables pool
+  let c := QOrder.cols
+  let lc := QOrderLine.cols
+
+  -- Without explicit `.includeMany` / `.includeRef`, all relation fields on `QOrderSummary` still load
+  let allSummaries ← pool.queryInto QOrderSummary (
+    QOrder.query
+      |>.filter c.deletedAt.isNull
+      |>.orderBy [c.total.desc]
+  )
+  let [s0, s1] := allSummaries.toList
+    | throw <| IO.userError s!"expected 2 summaries, got {allSummaries.size}"
+  assertTrue "summary 0 org" ((s0.org.map (·.name)) == some "Acme")
+  assertTrue "summary 0 has 3 lines" (s0.lines.size == 3)
+  assertTrue "summary 1 org" ((s1.org.map (·.name)) == some "Beta")
+  assertTrue "summary 1 has 1 line" (s1.lines.size == 1)
+
+  -- With `.includeMany` filter/order/limit, child clauses apply orthogonally
+  let topSummaries ← pool.queryInto QOrderSummary (
+    QOrder.query
+      |>.filter c.deletedAt.isNull
+      |>.includeMany qOrderLinesRel (
+        QOrderLine.query
+          |>.filter (lc.amount.gte 100)
+          |>.orderBy [lc.amount.desc]
+          |>.limit 1
+      )
+      |>.orderBy [c.total.desc]
+  )
+  let [t0, t1] := topSummaries.toList
+    | throw <| IO.userError s!"expected 2 top summaries, got {topSummaries.size}"
+  let [t0Line] := t0.lines.toList
+    | throw <| IO.userError s!"expected 1 line on t0, got {t0.lines.size}"
+  let [t1Line] := t1.lines.toList
+    | throw <| IO.userError s!"expected 1 line on t1, got {t1.lines.size}"
+  assertTrue "top summary 0 line is Line B" (t0Line.label == "Line B")
+  assertTrue "top summary 1 line is Line D" (t1Line.label == "Line D")
+
+  -- Guardrails: reject manual `select` and unknown `include`
+  expectThrows "manual select on queryInto" <|
+    pool.queryInto QOrderBrief (QOrder.query |>.select [QOrder.Field.id])
+  expectThrows "unknown include on scalar DTO" <|
+    pool.queryInto QOrderBrief (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query)
+
 public def dbSuite (pool : Pool) : TestSuite :=
   { name := "QueryDb"
     isDb := true
     cases := [
       { name := "queryModelsAndOperators", run := testQueryModelsAndOperators pool },
-      { name := "splitQueryIncludesAndProjections", run := testSplitQueryIncludesAndProjections pool }
+      { name := "splitQueryIncludesAndProjections", run := testSplitQueryIncludesAndProjections pool },
+      { name := "queryIntoScalarDto", run := testQueryIntoScalarDto pool },
+      { name := "queryIntoNestedDto", run := testQueryIntoNestedDto pool }
     ] }
 
 end AppFrameTests.QueryDb

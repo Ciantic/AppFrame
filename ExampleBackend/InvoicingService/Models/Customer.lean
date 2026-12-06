@@ -4,6 +4,7 @@ public import AppFrame
 public import AppFrame.UserService
 
 open AppFrame
+open AppFrame.Query
 
 namespace InvoicingService
 
@@ -11,6 +12,10 @@ public structure CustomerId where
   value : Primitives.Uuid
   deriving DbColumn
 
+@[db_order (name),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq),
+  db_query_ops name (eq, iLike)]
 public structure Customer where
   id : CustomerId
   tenantId : UserService.TenantId
@@ -24,6 +29,6 @@ public structure Customer where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable
+  deriving DbTable, DbQueryable
 
 end InvoicingService

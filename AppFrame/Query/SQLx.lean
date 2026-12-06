@@ -23,21 +23,6 @@ private def collectJoinColsForIncludes (tableName : String) (graph : QueryGraph)
         cols := cols ++ [localCol]
   return cols
 
-private def extractRowJoinKey (row : SqlRow) (colNames : List String) : Option (Array SqlValue) := Id.run do
-  let mut vals : Array SqlValue := #[]
-  for col in colNames do
-    match row.getRaw? col with
-    | none | some .null => return none
-    | some v => vals := vals.push v
-  return some vals
-
-private def sqlTupleEq (a b : Array SqlValue) : Bool :=
-  a.size == b.size && (Array.zip a b |>.all fun (x, y) => x == y)
-
-private def dedupKeyTuples (tuples : Array (Array SqlValue)) : Array (Array SqlValue) :=
-  tuples.foldl (init := #[]) fun acc t =>
-    if acc.any (sqlTupleEq · t) then acc else acc.push t
-
 private partial def loadIncludesForRows (tx : TxNestable) (graph : QueryGraph)
     (limits : QueryLimits) (depth : Nat) (parentTable : TableSchema)
     (parentRows : Array SqlRow) (incs : List (String × RawInclude)) :
@@ -48,33 +33,41 @@ private partial def loadIncludesForRows (tx : TxNestable) (graph : QueryGraph)
   if depth >= limits.maxIncludeDepth then
     throw <| IO.userError s!"include nesting exceeds maxIncludeDepth ({limits.maxIncludeDepth})"
 
+  let fetcher : RowFetcher := fun sql params => tx.query sql params
+
   for (relName, incNode) in incs do
     let some rel := graph.findRelation? parentTable.name relName
       | throw <| IO.userError s!"unknown or non-includable relation '{relName}' on '{parentTable.name}'"
     let some dstTable := graph.findTable? rel.dstTable
       | throw <| IO.userError s!"target table '{rel.dstTable}' for relation '{relName}' is not registered in QueryGraph"
-    let localJoinCols := rel.joinColumns.map (·.1)
-    let targetJoinCols := rel.joinColumns.map (·.2)
-    let rowKeys := parentRows.map (extractRowJoinKey · localJoinCols)
-    let keyBatches := dedupKeyTuples (rowKeys.filterMap id)
+    let (childRawQuery, isMany) := match incNode with
+      | .ref sel nested => (RawQuery.mk sel nested [] [] none none, false)
+      | .many cq => (cq, true)
+    let childExtraCols ← liftExcept <| collectJoinColsForIncludes dstTable.table.name graph childRawQuery.includes
+    let (rowKeys, childRows) ← fetchChildBatch
+      (fetcher := fetcher)
+      (limits := limits)
+      (dstTable := dstTable.table)
+      (dstCols := dstTable.columns)
+      (joinColumns := rel.joinColumns)
+      (parentRows := parentRows)
+      (childQuery := childRawQuery)
+      (isMany := isMany)
+      (extraSelectCols := childExtraCols)
 
-    if keyBatches.isEmpty then
-      let emptyVal : Lean.Json := match rel.cardinality with
-        | .many => Lean.Json.arr #[]
-        | .one | .optionalOne => Lean.Json.null
+    if childRows.isEmpty then
+      let emptyVal : Lean.Json ← match rel.cardinality with
+        | .many => pure (Lean.Json.arr #[])
+        | .optionalOne => pure Lean.Json.null
+        | .one =>
+          if rowKeys.any Option.isSome then
+            throw <| IO.userError s!"missing required related row for relation '{relName}' on '{parentTable.name}'"
+          else
+            throw <| IO.userError s!"missing non-null join key for required relation '{relName}' on '{parentTable.name}'"
       for i in [:parentRows.size] do
         perRowIncludes := perRowIncludes.modify i (· ++ [(relName, emptyVal)])
     else
-      let (childRawQuery, isMany) := match incNode with
-        | .ref sel nested => (RawQuery.mk sel nested [] [] none none, false)
-        | .many cq => (cq, true)
-      let childExtraCols ← liftExcept <| collectJoinColsForIncludes dstTable.table.name graph childRawQuery.includes
-      let rendered ← liftExcept <| renderChildBatchSelect
-        (table := dstTable.table) (cols := dstTable.columns)
-        (joinColumns := rel.joinColumns) (keyBatches := keyBatches)
-        (childQuery := childRawQuery) (isMany := isMany)
-        (extraSelectCols := childExtraCols) (limits := limits)
-      let childRows ← tx.query rendered.sql rendered.params
+      let targetJoinCols := rel.joinColumns.map (·.2)
       let childNestedIncludes ← loadIncludesForRows tx graph limits (depth + 1)
         dstTable.table childRows childRawQuery.includes
       let childSelected := childRawQuery.select.getD (dstTable.table.columns.map (·.name))
@@ -147,5 +140,31 @@ public def Pool.queryProjections {M : Type} [Queryable M] (pool : Pool)
     (q : Query M) (graph : QueryGraph := {}) (limits : QueryLimits := {}) :
     IO (Array (Queryable.Projection M)) :=
   (TxNestable.fromPool pool).queryProjections q graph limits
+
+/-- Execute a `Query M` and project rows directly into a custom DTO `Dto` (`@[projection_of M]`),
+loading any nested relation fields in batched split-queries without `Present` or `Lean.Json` intermediaries. -/
+public def TxNestable.queryInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
+    (self : TxNestable) (q : Query M) (limits : QueryLimits := {}) : IO (Array Dto) := do
+  if q.raw.select.isSome then
+    throw <| IO.userError "queryInto does not support manual `select`; the DTO defines the projected columns"
+  let allowedRels := QueryProjection.relationNames M Dto
+  for (relName, _) in q.raw.includes do
+    if !(allowedRels.contains relName) then
+      throw <| IO.userError s!"queryInto: include '{relName}' is not a relation field on DTO"
+  let effRaw := q.raw.withSelect (some (QueryProjection.selectCols M Dto))
+  let rendered ← liftExcept <| renderSelect
+    (table := Queryable.table M)
+    (cols := Queryable.columns M)
+    (q := effRaw)
+    (extraSelectCols := QueryProjection.extraJoinCols M Dto)
+    (limits := limits)
+  let parentRows ← self.query rendered.sql rendered.params
+  QueryProjection.loadRows (M := M) (Dto := Dto)
+    (fun sql params => self.query sql params) limits 0 parentRows q.raw.includes
+
+/-- Execute a `Query M` on a `Pool` and project rows directly into a custom DTO `Dto`. -/
+public def Pool.queryInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
+    (pool : Pool) (q : Query M) (limits : QueryLimits := {}) : IO (Array Dto) :=
+  (TxNestable.fromPool pool).queryInto Dto q limits
 
 end AppFrame.SQLx

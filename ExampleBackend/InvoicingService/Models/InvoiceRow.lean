@@ -43,7 +43,7 @@ public structure InvoiceRow where
   version : Primitives.Version := {}
   deriving DbTable, DbQueryable
 
-@[expose]
+@[db_relation, expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=
   { name := "rows", cardinality := .many, includable := true,
     joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }

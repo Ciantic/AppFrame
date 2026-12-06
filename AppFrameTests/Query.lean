@@ -237,6 +237,21 @@ private def testProjectionJsonOmitsAbsent : IO Unit := do
   assertTrue "number is explicit null" ((j.getObjVal? "number").toOption == some Lean.Json.null)
   assertTrue "total is omitted" (j.getObjVal? "total" |>.toOption |>.isNone)
 
+@[projection_of TestOrder]
+private structure TestOrderBrief where
+  id : OrderId
+  number : Option String
+  total : Int64
+  deriving BEq, Repr
+
+private def testProjectionOfMetadata : IO Unit := do
+  assertTrue "selectCols match DTO fields"
+    (QueryProjection.selectCols TestOrder TestOrderBrief == ["id", "number", "total"])
+  assertTrue "extraJoinCols empty for scalar DTO"
+    (QueryProjection.extraJoinCols TestOrder TestOrderBrief == [])
+  assertTrue "relationNames empty for scalar DTO"
+    (QueryProjection.relationNames TestOrder TestOrderBrief == [])
+
 public def suite : TestSuite :=
   { name := "Query"
     cases := [
@@ -245,7 +260,8 @@ public def suite : TestSuite :=
       { name := "jsonValidationErrors", run := testJsonValidationErrors },
       { name := "wireParamDecoder", run := testWireParamDecoder },
       { name := "sqlRendering", run := testSqlRendering },
-      { name := "projectionJsonOmitsAbsent", run := testProjectionJsonOmitsAbsent }
+      { name := "projectionJsonOmitsAbsent", run := testProjectionJsonOmitsAbsent },
+      { name := "projectionOfMetadata", run := testProjectionOfMetadata }
     ] }
 
 end AppFrameTests.Query

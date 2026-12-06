@@ -55,12 +55,12 @@ public structure Invoice where
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=
   { name := "tenant", cardinality := .one, joinColumns := [("tenantId", "id")] }
 
-@[expose]
+@[db_relation, expose]
 public def Invoice.customerRel : Relations.Relation Invoice Customer :=
   { name := "customer", cardinality := .optionalOne, includable := true,
     joinColumns := [("tenantId", "tenantId"), ("customerId", "id")] }
 
-@[expose]
+@[db_relation, expose]
 public def Customer.invoicesRel : Relations.Relation Customer Invoice :=
   { name := "invoices", cardinality := .many, includable := true,
     joinColumns := [("tenantId", "tenantId"), ("id", "customerId")] }
