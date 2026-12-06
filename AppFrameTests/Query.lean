@@ -57,13 +57,17 @@ private structure TestOrderLine where
   amount : Int64 := 0
   deriving DbTable, DbQueryable, BEq, Repr
 
+@[db_relation]
 private def orgRel : Relations.Relation TestOrder Org :=
   { name := "org", cardinality := .optionalOne, includable := true,
     joinColumns := [("orgId", "id")] }
 
+@[db_relation]
 private def linesRel : Relations.Relation TestOrder TestOrderLine :=
   { name := "lines", cardinality := .many, includable := true,
     joinColumns := [("id", "orderId")] }
+
+derive_query_graph TestOrder
 
 private def buildTestGraph : Except String QueryGraph := do
   let g := QueryGraph.empty
@@ -252,6 +256,36 @@ private def testProjectionOfMetadata : IO Unit := do
   assertTrue "relationNames empty for scalar DTO"
     (QueryProjection.relationNames TestOrder TestOrderBrief == [])
 
+private def testFromJsonWithIncludes : IO Unit := do
+  let c := TestOrder.cols
+  let rc := TestOrderLine.cols
+  let orgId : OrgId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
+  let q :=
+    TestOrder.query
+      |>.select [TestOrder.Field.id, TestOrder.Field.number, TestOrder.Field.total]
+      |>.filters [
+        c.orgId.eq orgId,
+        c.deletedAt.isNull,
+        Filter.or [
+          c.total.between 100 500,
+          c.number.iLike "%VIP%"
+        ]
+      ]
+      |>.includeMany linesRel (
+        TestOrderLine.query
+          |>.select [TestOrderLine.Field.id, TestOrderLine.Field.label, TestOrderLine.Field.amount]
+          |>.filter (rc.amount.gte 0)
+          |>.orderBy [rc.amount.desc]
+          |>.limit 5
+      )
+      |>.orderBy [c.total.desc]
+      |>.limit 20
+  let json := Lean.toJson q
+  let parsed : Query TestOrder ← match Lean.fromJson? json with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
+  assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
+
 public def suite : TestSuite :=
   { name := "Query"
     cases := [
@@ -261,7 +295,8 @@ public def suite : TestSuite :=
       { name := "wireParamDecoder", run := testWireParamDecoder },
       { name := "sqlRendering", run := testSqlRendering },
       { name := "projectionJsonOmitsAbsent", run := testProjectionJsonOmitsAbsent },
-      { name := "projectionOfMetadata", run := testProjectionOfMetadata }
+      { name := "projectionOfMetadata", run := testProjectionOfMetadata },
+      { name := "fromJsonWithIncludes", run := testFromJsonWithIncludes }
     ] }
 
 end AppFrameTests.Query

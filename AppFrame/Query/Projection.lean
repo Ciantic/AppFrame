@@ -2,10 +2,12 @@ module
 
 public meta import Lean
 public import AppFrame.Postgres
+public meta import AppFrame.Postgres
 public import AppFrame.Relations
 public meta import AppFrame.Relations
 public import AppFrame.Query.Core
 public meta import AppFrame.Query.Core
+public import AppFrame.Query.Graph
 public import AppFrame.Query.Sql
 
 namespace AppFrame.Query
@@ -196,6 +198,7 @@ public def loadProjectionManyListBatch {Src Dst ChildDto : Type} [Queryable Dst]
 namespace Attr
 syntax (name := db_relation) &"db_relation" : attr
 syntax (name := projection_of) &"projection_of" ident : attr
+syntax (name := derive_query_graph) "derive_query_graph " ident : command
 end Attr
 
 meta section
@@ -463,6 +466,113 @@ meta initialize Lean.registerBuiltinAttribute {
     Lean.setReducibilityStatus instName .instanceReducible
     Lean.Meta.MetaM.run' <| Lean.Meta.addInstance instName .global 1000
 }
+
+private def parseBoolExpr? (e : Lean.Expr) : Option Bool :=
+  match e.getAppFn.constName? with
+  | some ``Bool.true => some true
+  | some ``Bool.false => some false
+  | _ => none
+
+private partial def parseJoinColumnsExpr? (e : Lean.Expr) :
+    Lean.Meta.MetaM (Option (List (String × String))) := do
+  let cur ← Lean.Meta.whnf e
+  if cur.isAppOfArity ``List.nil 1 then
+    return some []
+  if cur.isAppOfArity ``List.cons 3 then
+    let head ← Lean.Meta.whnf cur.appFn!.appArg!
+    let tail := cur.appArg!
+    if head.isAppOfArity ``Prod.mk 4 then
+      let localColExpr ← Lean.Meta.whnf head.appFn!.appArg!
+      let targetColExpr ← Lean.Meta.whnf head.appArg!
+      match parseStringLitExpr? localColExpr, parseStringLitExpr? targetColExpr with
+      | some localCol, some targetCol =>
+        let some rest ← parseJoinColumnsExpr? tail | return none
+        return some ((localCol, targetCol) :: rest)
+      | _, _ => return none
+    else
+      return none
+  return none
+
+private def declIdent (name : Lean.Name) : Lean.Ident :=
+  Lean.mkIdent (if Lean.isPrivateName name then Lean.privateToUserName name else name)
+
+private def modelColNames (env : Lean.Environment) (decl : Lean.Name) : Option (List String) :=
+  if Lean.isStructure env decl then
+    let naming : AppFrame.Postgres.SchemaNaming := {}
+    let fields := Lean.getStructureFields env decl
+    some (fields.toList.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString)
+  else
+    none
+
+@[command_elab Attr.derive_query_graph]
+public def elabDeriveQueryGraph : Lean.Elab.Command.CommandElab
+  | `(Attr.derive_query_graph| derive_query_graph $modelStx:ident) => do
+    let rootDecl ← Lean.Elab.Command.liftCoreM <| Lean.resolveGlobalConstNoOverload modelStx
+    let env ← Lean.getEnv
+    let allEntries := dbRelationExt.getState env
+
+    let ensureQueryable (tyName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
+      let ok ← Lean.Elab.Command.liftTermElabM do
+        let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Query.Queryable #[Lean.mkConst tyName])
+        pure inst.isSome
+      if !ok then
+        throwError "derive_query_graph: `{tyName}` does not have a `Queryable` instance"
+
+    ensureQueryable rootDecl
+
+    let mut queue : List Lean.Name := [rootDecl]
+    let mut visited : Array Lean.Name := #[rootDecl]
+    let mut edges : Array Lean.Name := #[]
+
+    while !queue.isEmpty do
+      let curr := queue.head!
+      queue := queue.tail!
+      for entry in allEntries do
+        if entry.srcType == curr then
+          let info ← Lean.getConstInfo entry.constName
+          let declExpr := Lean.mkConst entry.constName (info.levelParams.map Lean.Level.param)
+          let (includable?, joinCols?) ← Lean.Elab.Command.liftTermElabM do
+            let incExpr ← Lean.Meta.whnf (← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.includable #[declExpr])
+            let incBool := parseBoolExpr? incExpr
+            let jcExpr ← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.joinColumns #[declExpr]
+            let jc ← parseJoinColumnsExpr? jcExpr
+            return (incBool, jc)
+          let some includable := includable?
+            | throwError "derive_query_graph: `{entry.constName}.includable` must reduce to a boolean (add `@[expose]` if needed)"
+          if includable then
+            ensureQueryable entry.dstType
+            let some joinCols := joinCols?
+              | throwError "derive_query_graph: `{entry.constName}.joinColumns` must reduce to a list of string pairs (add `@[expose]` if needed)"
+            if joinCols.isEmpty then
+              throwError "derive_query_graph: `{entry.constName}` has empty `joinColumns`"
+            if let some srcCols := modelColNames env entry.srcType then
+              for (localCol, _) in joinCols do
+                if !srcCols.contains localCol then
+                  throwError "derive_query_graph: `{entry.constName}` references unknown local join column '{localCol}' on `{entry.srcType}`"
+            if let some dstCols := modelColNames env entry.dstType then
+              for (_, targetCol) in joinCols do
+                if !dstCols.contains targetCol then
+                  throwError "derive_query_graph: `{entry.constName}` references unknown target join column '{targetCol}' on `{entry.dstType}`"
+            edges := edges.push entry.constName
+            if !visited.contains entry.dstType then
+              visited := visited.push entry.dstType
+              queue := queue ++ [entry.dstType]
+
+    let rootId := declIdent rootDecl
+    let mut graphTerm : Lean.TSyntax `term ←
+      `(AppFrame.Query.QueryGraph.addModel AppFrame.Query.QueryGraph.empty $rootId)
+    for relConst in edges do
+      let relId := declIdent relConst
+      graphTerm ← `(AppFrame.Query.QueryGraph.addEdge $graphTerm $relId)
+
+    let instCmd ← if Lean.isPrivateName rootDecl then
+      `(private instance : AppFrame.Query.HasQueryGraph $rootId where
+          graph := $graphTerm)
+    else
+      `(public instance : AppFrame.Query.HasQueryGraph $rootId where
+          graph := $graphTerm)
+    Lean.Elab.Command.elabCommand instCmd
+  | _ => Lean.Elab.throwUnsupportedSyntax
 
 end
 

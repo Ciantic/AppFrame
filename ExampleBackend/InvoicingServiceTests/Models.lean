@@ -171,11 +171,51 @@ private def testInvoiceSentValidation : IO Unit := do
        errs[1]!.field != some "dueDate" || errs[1]!.code != "invalid_due_date" then
       throw <| IO.userError s!"FAIL [InvoiceSent invalid]: unexpected errors: {repr errs}"
 
+private def testInvoiceQueryJsonRoundTrip : IO Unit := do
+  let tenantId : UserService.TenantId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
+  let c := InvoicingService.Invoice.cols
+  let rc := InvoicingService.InvoiceRow.cols
+  let q :=
+    InvoicingService.Invoice.query
+      |>.select [
+        InvoicingService.Invoice.Field.id,
+        InvoicingService.Invoice.Field.number,
+        InvoicingService.Invoice.Field.totalAmount
+      ]
+      |>.filters [
+        c.tenantId.eq tenantId,
+        c.deletedAt.isNull,
+        AppFrame.Query.Filter.or [
+          c.totalAmount.between { amount := 100 } { amount := 500 },
+          c.number.iLike "%VIP%"
+        ]
+      ]
+      |>.includeMany InvoicingService.Invoice.rowsRel (
+        InvoicingService.InvoiceRow.query
+          |>.select [
+            InvoicingService.InvoiceRow.Field.id,
+            InvoicingService.InvoiceRow.Field.description,
+            InvoicingService.InvoiceRow.Field.quantity,
+            InvoicingService.InvoiceRow.Field.totalAmount
+          ]
+          |>.filter (rc.totalAmount.gt { amount := 0 })
+          |>.orderBy [rc.totalAmount.desc]
+          |>.limit 5
+      )
+      |>.orderBy [c.totalAmount.desc]
+      |>.limit 20
+  let json := Lean.toJson q
+  let parsed : AppFrame.Query.Query InvoicingService.Invoice ← match Lean.fromJson? json with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
+  assertTrue "Invoice query JSON round-trip is idempotent" (parsed.toJson == json)
+
 public def suite : TestSuite := {
   name := "InvoicingService.Models"
   cases := [
     { name := "modelsRelationsAndJson", run := testModelsRelationsAndJson },
-    { name := "invoiceSentValidation", run := testInvoiceSentValidation }
+    { name := "invoiceSentValidation", run := testInvoiceSentValidation },
+    { name := "invoiceQueryJsonRoundTrip", run := testInvoiceQueryJsonRoundTrip }
   ]
 }
 

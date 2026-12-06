@@ -17,4 +17,7 @@ public def postgresSchema : List Postgres.TableSchema := [
   Postgres.Table.schema InvoiceRowSent
 ]
 
+derive_query_graph Invoice
+derive_query_graph Customer
+
 end InvoicingService

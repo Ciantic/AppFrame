@@ -348,8 +348,8 @@ public def Query.fromJson? {M : Type} [Queryable M] (j : Lean.Json)
   let raw ← RawQuery.fromJson? (Queryable.table M) (Queryable.columns M) j graph limits
   return { raw }
 
-public instance {M : Type} [Queryable M] : Lean.FromJson (Query M) where
-  fromJson? j := Query.fromJson? j
+public instance {M : Type} [Queryable M] [HasQueryGraph M] : Lean.FromJson (Query M) where
+  fromJson? j := Query.fromJson? j (HasQueryGraph.graph M)
 
 private def base64CharValue? (c : Char) : Option UInt8 :=
   if 'A' ≤ c && c ≤ 'Z' then

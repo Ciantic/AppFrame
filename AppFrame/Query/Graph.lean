@@ -57,6 +57,21 @@ private def addTableIfMissing (g : QueryGraph) (M : Type) [Queryable M] : QueryG
 public def addModel (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
   g.addTableIfMissing M
 
+/-- Register an includable `Relation Src Dst` in the graph without re-validating;
+for compile-time-validated callers such as `derive_query_graph`. -/
+public def addEdge (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
+    (rel : AppFrame.Relations.Relation Src Dst) : QueryGraph :=
+  let srcSchema := Queryable.table Src
+  let dstSchema := Queryable.table Dst
+  let g1 := g.addTableIfMissing Src |>.addTableIfMissing Dst
+  let edge : GraphRelation :=
+    { srcTable := srcSchema.name
+      dstTable := dstSchema.name
+      name := rel.name
+      cardinality := rel.cardinality
+      joinColumns := rel.joinColumns }
+  { g1 with relations := g1.relations ++ [edge] }
+
 /-- Register an includable `Relation Src Dst` in the graph, validating that `rel.includable`
 is true, `rel.joinColumns` is non-empty, and all referenced join columns exist on both tables. -/
 public def addRelation (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
@@ -74,15 +89,13 @@ public def addRelation (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Querya
       .error s!"relation '{rel.name}': unknown target join column '{targetCol}' on '{dstSchema.name}'"
   if (g.findRelation? srcSchema.name rel.name).isSome then
     .error s!"duplicate relation '{rel.name}' on '{srcSchema.name}'"
-  let g1 := g.addTableIfMissing Src |>.addTableIfMissing Dst
-  let edge : GraphRelation :=
-    { srcTable := srcSchema.name
-      dstTable := dstSchema.name
-      name := rel.name
-      cardinality := rel.cardinality
-      joinColumns := rel.joinColumns }
-  .ok { g1 with relations := g1.relations ++ [edge] }
+  .ok (g.addEdge rel)
 
 end QueryGraph
+
+/-- Service-level default `QueryGraph` for a root `Queryable` model `M`,
+used by `Lean.FromJson (Query M)` to validate `include` clauses. -/
+public class HasQueryGraph (M : Type) where
+  graph : QueryGraph
 
 end AppFrame.Query
