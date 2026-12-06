@@ -37,6 +37,7 @@ Documentation uses canonical declaration names; application code typically opens
 ### Future Design Notes
 
 - [SQL Querying, Filtering & CRUD](future/sql-query-and-crud.md) — `Present α` for PATCH, type-safe filter AST, and tenant-scoped SQL builders.
+- [Typed Query Projections](future/typed-query-projections.md) — Eliminating `Present` in static Lean queries while keeping `M.Projection` for runtime query endpoints.
 - [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 - [`SchemaExpr` Improvements](future/schema-expr.md) — Field-level metadata, docstring extraction, recursive schemas, and lower-priority enhancements.
 
