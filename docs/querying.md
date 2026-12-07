@@ -64,6 +64,18 @@ let projs ← pool.queryProjections q graph
 
 Unselected columns stay `Present.absent` (omitted from `Lean.toJson`), while selected columns whose SQL value is `NULL` decode as `Present.present none` (serialized as explicit `null`).
 
+### Planning vs. Executing Queries
+
+When you want to inspect or print the rendered SQL and bound parameters before hitting PostgreSQL (or validate and inspect a query without executing it at all), plan the query first into a typed `QueryPlan α` and execute it later:
+
+```lean
+let plan ← IO.ofExcept <| (q.planProjections (graph := graph)).mapError IO.userError
+IO.println plan -- prints root SQL, params, and all planned split-query include SQLs
+let projs ← pool.executePlan plan
+```
+
+All three execution modes have matching pure planning functions (`q.planModels`, `q.planProjections`, `q.planInto Dto`) returning `Except String (QueryPlan α)`, which can be executed on either a `Pool` or `TxNestable` via `executePlan`. `QueryPlan` exposes `plan.sql`, `plan.params`, `plan.includes` (each carrying its rendered `sql` and `params : Array (Option SqlValue)`, with `none` for unbound parent join-key params and `some v` for known filter/limit/offset params), `plan.allSql`, and a `ToString` instance. The `queryModels`, `queryProjections`, and `queryInto` methods remain as one-step shorthands.
+
 ## JSON Wire Format (`Query ↔ JSON`)
 
 The wire format uses `camelCase` field and operator names:

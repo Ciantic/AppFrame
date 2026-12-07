@@ -238,36 +238,98 @@ public def Query.renderSql {M : Type} [Queryable M] (q : Query M)
     (applyDefaultLimit : Bool := true) : Except String RenderedSql :=
   renderSelect (Queryable.table M) (Queryable.columns M) q.raw extraSelectCols limits applyDefaultLimit
 
-private def renderParentKeyPredicate (cols : List ColMeta) (joinColumns : List (String × String))
-    (keyBatches : Array (Array SqlValue)) (params : Array SqlValue) :
-    Except String (String × Array SqlValue) := do
+/-- A planned child split-query `SELECT` whose SQL is rendered at plan time.
+`params` holds `none` for the leading unbound parent join-key parameters (`$1`, `$2`, ...)
+and `some v` for static filter/limit/offset parameters. -/
+public structure PlannedChildSql where
+  sql : String
+  params : Array (Option SqlValue)
+  joinColTypes : List PgTypeKind
+  deriving Repr, BEq
+
+/-- Fill the leading unbound parent join-key parameters from `keyBatches`. -/
+public def PlannedChildSql.bindParams (planned : PlannedChildSql)
+    (keyBatches : Array (Array SqlValue)) : Array SqlValue := Id.run do
+  let keyCount := planned.joinColTypes.length
+  let mut out : Array SqlValue := Array.mkEmpty planned.params.size
+  let mut idx := 0
+  for pgTy in planned.joinColTypes do
+    let keyVals := keyBatches.filterMap (·[idx]?)
+    out := out.push (.array keyVals (some pgTy))
+    idx := idx + 1
+  for p in planned.params.extract keyCount planned.params.size do
+    out := out.push (p.getD .null)
+  return out
+
+private def renderParentKeyPredicateTemplate (cols : List ColMeta) (joinColumns : List (String × String)) :
+    Except String (String × List PgTypeKind) := do
   if joinColumns.isEmpty then
     .error "include relation has no joinColumns"
-  if keyBatches.isEmpty then
-    .error "internal error: renderParentKeyPredicate called with empty keyBatches"
   match joinColumns with
   | [(_, targetCol)] =>
     let some colMeta := findCol? cols targetCol
       | .error s!"unknown target join column '{targetCol}'"
-    let keyVals := keyBatches.filterMap (·[0]?)
-    let (ph, p1) := pushParam params (.array keyVals (some colMeta.pgType))
-    return (s!"{quoteIdent targetCol} = ANY({ph})", p1)
+    return (s!"{quoteIdent targetCol} = ANY($1)", [colMeta.pgType])
   | manyCols =>
     let mut targetIdents : List String := []
     let mut unnestExprs : List String := []
-    let mut curParams := params
+    let mut colTypes : List PgTypeKind := []
     for idx in [:manyCols.length] do
       let (_, targetCol) := manyCols[idx]!
       let some colMeta := findCol? cols targetCol
         | .error s!"unknown target join column '{targetCol}'"
-      let keyVals := keyBatches.filterMap (·[idx]?)
-      let (ph, nextParams) := pushParam curParams (.array keyVals (some colMeta.pgType))
-      curParams := nextParams
+      let ph := s!"${idx + 1}"
       targetIdents := targetIdents ++ [quoteIdent targetCol]
       unnestExprs := unnestExprs ++ [s!"{ph}::{colMeta.pgType.toSql}[]"]
+      colTypes := colTypes ++ [colMeta.pgType]
     let lhs := "(" ++ String.intercalate ", " targetIdents ++ ")"
     let rhs := "SELECT * FROM unnest(" ++ String.intercalate ", " unnestExprs ++ ")"
-    return (s!"{lhs} IN ({rhs})", curParams)
+    return (s!"{lhs} IN ({rhs})", colTypes)
+
+/-- Render a child split-query `SELECT` at plan time, with `none` for the leading unbound parent
+join-key parameters and `some v` for known filter/limit/offset parameters. -/
+public def renderChildBatchPlan (table : TableSchema) (cols : List ColMeta)
+    (joinColumns : List (String × String))
+    (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
+    (limits : QueryLimits := {}) : Except String PlannedChildSql := do
+  let targetJoinCols := joinColumns.map (·.2)
+  let allExtra := dedupStrings (targetJoinCols ++ extraSelectCols)
+  let selectCols ← resolveSelectCols table cols childQuery.select allExtra
+  let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
+  let (parentPred, joinColTypes) ← renderParentKeyPredicateTemplate cols joinColumns
+  let keyCount := joinColTypes.length
+  let keyPlaceholders : Array SqlValue := Array.replicate keyCount .null
+  let (childWhereOpt, p2) ← renderTopFilters cols childQuery.filters keyPlaceholders
+  let whereSql := match childWhereOpt with
+    | some w => s!" WHERE {parentPred} AND {w}"
+    | none => s!" WHERE {parentPred}"
+  let (sql, allParams) ←
+    if !isMany then
+      pure (s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}", p2)
+    else
+      let orderSql ← renderOrderByClause table cols childQuery.orderBy
+      let hasPaging := childQuery.limit.isSome || childQuery.offset.isSome
+      if !hasPaging then
+        pure (s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}{orderSql}", p2)
+      else
+        let effLimit := childQuery.limit.getD limits.defaultLimit
+        if effLimit < 1 || effLimit > limits.maxLimit then
+          .error s!"nested include `limit` must be between 1 and {limits.maxLimit} (got {effLimit})"
+        let effOffset := childQuery.offset.getD 0
+        let partitionCols := targetJoinCols.map quoteIdent |> String.intercalate ", "
+        let overOrder := if orderSql.isEmpty then s!"ORDER BY {partitionCols}" else orderSql.trimAscii.toString
+        let (phOff, p3) := pushParam p2 (.int64 (Int64.ofNat effOffset))
+        let (phEnd, p4) := pushParam p3 (.int64 (Int64.ofNat (effOffset + effLimit)))
+        let rnCol := quoteIdent "__appframe_rn"
+        let subAlias := quoteIdent "__appframe_sub"
+        let innerSql :=
+          s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {quoteTable table}{whereSql}"
+        let outerSql :=
+          s!"SELECT {selectSql} FROM ({innerSql}) AS {subAlias} WHERE {rnCol} > {phOff} AND {rnCol} <= {phEnd} ORDER BY {rnCol}"
+        pure (outerSql, p4)
+  let staticParams := allParams.extract keyCount allParams.size |>.map some
+  let params := Array.replicate keyCount none ++ staticParams
+  return { sql, params, joinColTypes }
 
 /-- Render a batched split-query `SELECT` for an `include` branch (either reference or `.many`),
 using `ROW_NUMBER() OVER (PARTITION BY ...)` when per-parent paging is active on `.many` includes. -/
@@ -275,39 +337,9 @@ public def renderChildBatchSelect (table : TableSchema) (cols : List ColMeta)
     (joinColumns : List (String × String)) (keyBatches : Array (Array SqlValue))
     (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
     (limits : QueryLimits := {}) : Except String RenderedSql := do
-  let targetJoinCols := joinColumns.map (·.2)
-  let allExtra := dedupStrings (targetJoinCols ++ extraSelectCols)
-  let selectCols ← resolveSelectCols table cols childQuery.select allExtra
-  let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
-  let (parentPred, p1) ← renderParentKeyPredicate cols joinColumns keyBatches #[]
-  let (childWhereOpt, p2) ← renderTopFilters cols childQuery.filters p1
-  let whereSql := match childWhereOpt with
-    | some w => s!" WHERE {parentPred} AND {w}"
-    | none => s!" WHERE {parentPred}"
-  if !isMany then
-    let sql := s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}"
-    return { sql, params := p2 }
-  else
-    let orderSql ← renderOrderByClause table cols childQuery.orderBy
-    let hasPaging := childQuery.limit.isSome || childQuery.offset.isSome
-    if !hasPaging then
-      let sql := s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}{orderSql}"
-      return { sql, params := p2 }
-    else
-      let effLimit := childQuery.limit.getD limits.defaultLimit
-      if effLimit < 1 || effLimit > limits.maxLimit then
-        .error s!"nested include `limit` must be between 1 and {limits.maxLimit} (got {effLimit})"
-      let effOffset := childQuery.offset.getD 0
-      let partitionCols := targetJoinCols.map quoteIdent |> String.intercalate ", "
-      let overOrder := if orderSql.isEmpty then s!"ORDER BY {partitionCols}" else orderSql.trimAscii.toString
-      let (phOff, p3) := pushParam p2 (.int64 (Int64.ofNat effOffset))
-      let (phEnd, p4) := pushParam p3 (.int64 (Int64.ofNat (effOffset + effLimit)))
-      let rnCol := quoteIdent "__appframe_rn"
-      let subAlias := quoteIdent "__appframe_sub"
-      let innerSql :=
-        s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {quoteTable table}{whereSql}"
-      let outerSql :=
-        s!"SELECT {selectSql} FROM ({innerSql}) AS {subAlias} WHERE {rnCol} > {phOff} AND {rnCol} <= {phEnd} ORDER BY {rnCol}"
-      return { sql := outerSql, params := p4 }
+  if keyBatches.isEmpty then
+    .error "internal error: renderChildBatchSelect called with empty keyBatches"
+  let planned ← renderChildBatchPlan table cols joinColumns childQuery isMany extraSelectCols limits
+  return { sql := planned.sql, params := planned.bindParams keyBatches }
 
 end AppFrame.Query

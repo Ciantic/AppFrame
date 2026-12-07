@@ -103,24 +103,26 @@ public structure InvoiceSummary where
   rows : Array InvoiceRowSummary
   deriving Repr
 
+/-- Query definition for `InvoiceSummary` nested DTO projection with per-parent top-2 rows. -/
+public def invoiceSummariesDtoQuery (tenantId : UserService.TenantId) : Query Invoice :=
+  let c := Invoice.cols
+  let rc := InvoiceRow.cols
+  Invoice.query
+    |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
+    |>.includeMany Invoice.rowsRel (
+      InvoiceRow.query
+        |>.filter (rc.totalAmount.gt { amount := 0 })
+        |>.orderBy [rc.totalAmount.desc]
+        |>.limit 2
+    )
+    |>.orderBy [c.totalAmount.desc]
+    |>.limit 20
+
 /-- Execute a nested DTO projection with batched split-query `include`s.
 No `QueryGraph` wiring or `Present` / `Lean.Json` unwrapping is needed. -/
 public def listInvoiceSummariesDto (pool : Pool) (tenantId : UserService.TenantId) :
-    IO (Array InvoiceSummary) := do
-  let c := Invoice.cols
-  let rc := InvoiceRow.cols
-  pool.queryInto InvoiceSummary (
-    Invoice.query
-      |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
-      |>.includeMany Invoice.rowsRel (
-        InvoiceRow.query
-          |>.filter (rc.totalAmount.gt { amount := 0 })
-          |>.orderBy [rc.totalAmount.desc]
-          |>.limit 2
-      )
-      |>.orderBy [c.totalAmount.desc]
-      |>.limit 20
-  )
+    IO (Array InvoiceSummary) :=
+  pool.queryInto InvoiceSummary (invoiceSummariesDtoQuery tenantId)
 
 /-- Execute `invoiceSummariesWithTopRowsQuery` using batched split-query includes,
 returning `Invoice.Projection` values ready for JSON serialization. -/
@@ -143,14 +145,19 @@ public def previewInvoiceSql (q : Query Invoice) : Except String RenderedSql :=
 
 private def printQueryPreview (label : String) (q : Query Invoice) (graph : QueryGraph) : IO Unit := do
   IO.println s!"=== {label} ==="
-  let rendered ← IO.ofExcept (q.renderSql.mapError IO.userError)
-  IO.println s!"SQL:\n  {rendered.sql}"
-  IO.println s!"Params ({rendered.params.size}): {rendered.params.map reprStr |>.toList}"
+  let plan ← IO.ofExcept ((q.planProjections (graph := graph)).mapError IO.userError)
+  IO.println plan
   let wireJson := q.toJson
   IO.println s!"Wire JSON:\n{wireJson.pretty}"
   let roundTripped ← IO.ofExcept ((Query.fromJson? (M := Invoice) wireJson graph).mapError IO.userError)
-  let renderedRt ← IO.ofExcept (roundTripped.renderSql.mapError IO.userError)
-  IO.println s!"Round-trip SQL:\n  {renderedRt.sql}"
+  let rtPlan ← IO.ofExcept ((roundTripped.planProjections (graph := graph)).mapError IO.userError)
+  IO.println s!"Round-trip SQL:\n  {rtPlan.sql}"
+  IO.println ""
+
+/-- Print all SQL statements and bound parameters of a planned query without executing it. -/
+public def printPlanSql {α : Type} (label : String) (plan : QueryPlan α) : IO Unit := do
+  IO.println s!"=== Planned SQL: {label} ==="
+  IO.println plan
   IO.println ""
 
 end ExampleBackend.ExampleQueries
@@ -168,6 +175,15 @@ public def main : IO Unit := do
     (ExampleBackend.ExampleQueries.invoiceSummariesWithTopRowsQuery previewTenantId)
     graph
 
+  -- Inspect a DTO projection plan purely in memory without touching the database
+  let dtoPreviewPlan ← IO.ofExcept <|
+    ((ExampleBackend.ExampleQueries.invoiceSummariesDtoQuery previewTenantId)
+      |>.planInto ExampleBackend.ExampleQueries.InvoiceSummary)
+    |>.mapError IO.userError
+  ExampleBackend.ExampleQueries.printPlanSql
+    "InvoiceSummary DTO (planInto, not executed)"
+    dtoPreviewPlan
+
   let dbUrl ← match (← IO.getEnv "DATABASE_URL") with
     | some url => pure url
     | none => AppFrame.FFI.PgtestServer.start
@@ -175,20 +191,32 @@ public def main : IO Unit := do
   AppFrame.SQLx.withPool dbUrl (config := { maxConnections := 2, minConnections := 1 }) fun pool => do
     let seed ← ExampleBackend.Mockdata.setupDb pool
 
-    let active ← ExampleBackend.ExampleQueries.listActiveInvoices pool seed.tenantId
-    IO.println s!"=== Live queryModels: activeInvoicesQuery ({active.size} rows) ==="
+    -- Two-step flow: plan the query, log its SQL, then execute the plan
+    let activePlan ← IO.ofExcept <|
+      ((ExampleBackend.ExampleQueries.activeInvoicesQuery seed.tenantId) |>.planModels)
+      |>.mapError IO.userError
+    ExampleBackend.ExampleQueries.printPlanSql "activeInvoicesQuery (before executePlan)" activePlan
+    let active ← pool.executePlan activePlan
+    IO.println s!"=== Live executePlan (models): activeInvoicesQuery ({active.size} rows) ==="
     for inv in active do
       IO.println s!"  - {inv.number.getD "<no-number>"} total={inv.totalAmount.amount} notes={inv.notes.getD ""}"
     IO.println ""
 
+    -- Shorthand flow: execute without manually planning first
     let briefs ← ExampleBackend.ExampleQueries.listInvoiceBriefs pool seed.tenantId
     IO.println s!"=== Live queryInto (scalar DTO): InvoiceBrief ({briefs.size} rows) ==="
     for b in briefs do
       IO.println s!"  - {b.id.value.value}: {b.number.getD "-"} total={b.totalAmount.amount}"
     IO.println ""
 
-    let dtoSummaries ← ExampleBackend.ExampleQueries.listInvoiceSummariesDto pool seed.tenantId
-    IO.println s!"=== Live queryInto (nested DTO): InvoiceSummary ({dtoSummaries.size} rows) ==="
+    -- Two-step flow for a nested DTO projection: plan -> log SQL -> executePlan
+    let summaryPlan ← IO.ofExcept <|
+      ((ExampleBackend.ExampleQueries.invoiceSummariesDtoQuery seed.tenantId)
+        |>.planInto ExampleBackend.ExampleQueries.InvoiceSummary)
+      |>.mapError IO.userError
+    ExampleBackend.ExampleQueries.printPlanSql "InvoiceSummary DTO (before executePlan)" summaryPlan
+    let dtoSummaries ← pool.executePlan summaryPlan
+    IO.println s!"=== Live executePlan (nested DTO): InvoiceSummary ({dtoSummaries.size} rows) ==="
     for s in dtoSummaries do
       let custName := s.customer.map (·.name) |>.getD "<none>"
       IO.println s!"  - {s.number.getD "-"} customer={custName} total={s.totalAmount.amount} ({s.rows.size} rows)"

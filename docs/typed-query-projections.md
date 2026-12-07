@@ -111,6 +111,14 @@ let summaries : Array InvoiceSummary ←
 
 Under the hood, `QueryProjection` automatically adds any parent `joinColumns` (such as `"customerId"` and `"tenantId"`) to the root `SELECT` internally, fetches each relation in a single batched query using `fetchChildBatch`, recursively decodes child `SqlRow`s into `CustomerSummary` and `InvoiceRowSummary`, and attaches them to each parent struct.
 
+To inspect or print the exact root and nested split-query SQL (including DTO `select` columns and auto-added relation join columns) before running it, plan first with `q.planInto InvoiceSummary` and then execute with `pool.executePlan plan` or `tx.executePlan plan`:
+
+```lean
+let plan ← IO.ofExcept <| (q.planInto InvoiceSummary).mapError IO.userError
+IO.println plan
+let summaries ← pool.executePlan plan
+```
+
 ## Compile-Time Checks and Runtime Guardrails
 
 - **Unknown fields or type mismatches**: `@[projection_of M]` rejects any field that is neither a column on `M` (with matching type) nor a `@[db_relation]` on `M` (with matching cardinality and a `QueryProjection` instance on the child DTO).

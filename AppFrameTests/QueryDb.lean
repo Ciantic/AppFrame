@@ -299,6 +299,93 @@ private def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
   expectThrows "unknown include on scalar DTO" <|
     pool.queryInto QOrderBrief (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query)
 
+private def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
+  setupTables pool
+  let c := QOrder.cols
+  let lc := QOrderLine.cols
+
+  -- 1. Pure planning validation errors (no DB call required)
+  match (QOrder.query |>.select [QOrder.Field.id]) |>.planModels with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "expected planModels to reject partial select"
+
+  match (QOrder.query |>.select [QOrder.Field.id]) |>.planInto QOrderBrief with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "expected planInto to reject manual select"
+
+  match (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query) |>.planInto QOrderBrief with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "expected planInto to reject unknown include"
+
+  -- 2. Plan models, inspect SQL + params, then execute on Pool
+  let modelsPlan ← IO.ofExcept <|
+    ((QOrder.query
+      |>.filters [c.deletedAt.isNull, c.total.gte 200]
+      |>.orderBy [c.total.desc]) |>.planModels)
+    |>.mapError IO.userError
+  assertTrue "modelsPlan SQL selects from q_orders" (modelsPlan.sql.contains "FROM \"q_orders\"")
+  assertTrue "modelsPlan has bound params" (!modelsPlan.params.isEmpty)
+  let modelRows ← pool.executePlan modelsPlan
+  let [m0] := modelRows.toList
+    | throw <| IO.userError s!"expected 1 model row, got {modelRows.size}"
+  assertTrue "modelsPlan row is ORD-100" (m0.number == some "ORD-100")
+
+  -- 3. Plan nested DTO, inspect SQL includes join col `orgId`, then execute inside TxNestable
+  let dtoPlan ← IO.ofExcept <|
+    ((QOrder.query
+      |>.filter c.deletedAt.isNull
+      |>.includeMany qOrderLinesRel (
+        QOrderLine.query
+          |>.filter (lc.amount.gte 100)
+          |>.orderBy [lc.amount.desc]
+          |>.limit 1
+      )
+      |>.orderBy [c.total.desc]) |>.planInto QOrderSummary)
+    |>.mapError IO.userError
+  assertTrue "dtoPlan SQL selects orgId join column" (dtoPlan.sql.contains "\"orgId\"")
+  assertTrue "dtoPlan has 2 child split-query plans (org + lines)" (dtoPlan.includes.length == 2)
+  assertTrue "dtoPlan.allSql has 3 SQL statements" (dtoPlan.allSql.length == 3)
+  assertTrue "dtoPlan formatted output includes q_orgs and q_order_lines"
+    ((toString dtoPlan).contains "FROM \"q_orgs\"" && (toString dtoPlan).contains "FROM \"q_order_lines\"")
+  match dtoPlan.includes with
+  | [orgPlan, linesPlan] =>
+    assertTrue "orgPlan has 1 unbound parent-key param" (orgPlan.params == #[none])
+    assertTrue "linesPlan has 1 unbound parent-key param followed by static params"
+      (linesPlan.params.size == 4 && linesPlan.params[0]! == none && linesPlan.params[1]! == some (.int64 100))
+  | _ => throw <| IO.userError "expected 2 child plans on dtoPlan"
+  let dtoRows ← pool.withTx fun tx => tx.executePlan dtoPlan
+  let [d0, d1] := dtoRows.toList
+    | throw <| IO.userError s!"expected 2 DTO rows, got {dtoRows.size}"
+  assertTrue "dtoPlan d0 org is Acme" ((d0.org.map (·.name)) == some "Acme")
+  assertTrue "dtoPlan d0 has 1 line" (d0.lines.size == 1)
+  assertTrue "dtoPlan d1 org is Beta" ((d1.org.map (·.name)) == some "Beta")
+
+  -- 4. Plan projections with QueryGraph, inspect root + child split-query SQL, then execute
+  let graph ← IO.ofExcept <| (do
+    let g := QueryGraph.empty
+    let g ← g.addRelation qOrderOrgRel
+    g.addRelation qOrderLinesRel) |>.mapError IO.userError
+  let projPlan ← IO.ofExcept <|
+    ((QOrder.query
+      |>.select [QOrder.Field.number]
+      |>.filter c.deletedAt.isNull
+      |>.includeRef qOrderOrgRel (select := some [QOrg.Field.name])
+      |>.includeMany qOrderLinesRel (
+        QOrderLine.query
+          |>.select [QOrderLine.Field.label]
+          |>.limit 1
+      )
+      |>.orderBy [c.total.desc]) |>.planProjections (graph := graph))
+    |>.mapError IO.userError
+  assertTrue "projPlan SQL selects orgId for include" (projPlan.sql.contains "\"orgId\"")
+  assertTrue "projPlan has 2 child split-query plans" (projPlan.includes.length == 2)
+  assertTrue "projPlan child SQL uses ROW_NUMBER for paged lines"
+    ((toString projPlan).contains "ROW_NUMBER() OVER")
+  let projs ← pool.executePlan projPlan
+  let [p0, _] := projs.toList
+    | throw <| IO.userError s!"expected 2 projections, got {projs.size}"
+  assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent
+
 public def dbSuite (pool : Pool) : TestSuite :=
   { name := "QueryDb"
     isDb := true
@@ -306,7 +393,8 @@ public def dbSuite (pool : Pool) : TestSuite :=
       { name := "queryModelsAndOperators", run := testQueryModelsAndOperators pool },
       { name := "splitQueryIncludesAndProjections", run := testSplitQueryIncludesAndProjections pool },
       { name := "queryIntoScalarDto", run := testQueryIntoScalarDto pool },
-      { name := "queryIntoNestedDto", run := testQueryIntoNestedDto pool }
+      { name := "queryIntoNestedDto", run := testQueryIntoNestedDto pool },
+      { name := "planAndExecuteSeparately", run := testPlanAndExecuteSeparately pool }
     ] }
 
 end AppFrameTests.QueryDb
