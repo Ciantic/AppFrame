@@ -5,7 +5,7 @@ public import AppFrame.Query.HTTP
 public import AppFrame.Query.Permissions
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models
-public import ExampleBackend.InvoicingService.Operations.sendInvoices
+public import ExampleBackend.InvoicingService.Operations
 
 open AppFrame
 

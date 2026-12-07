@@ -7,6 +7,7 @@ public import AppFrame.SQLx
 public import AppFrame.Batching
 public import AppFrame.UserService
 public import AppFrame.UserService.Permissions
+public import ExampleBackend.InvoicingService.Operations
 public import ExampleBackend.InvoicingService
 
 open AppFrame
@@ -14,6 +15,7 @@ open AppFrame
 namespace ExampleBackend
 
 open InvoicingService
+open InvoicingService.Operations
 
 public structure AppState where
   tx : SQLx.TxNestable

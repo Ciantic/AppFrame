@@ -9,7 +9,7 @@ public import ExampleBackend.InvoicingService.Models.InvoiceSent
 
 open AppFrame
 
-namespace InvoicingService
+namespace InvoicingService.Operations
 
 /-- Dummy batch send-invoice operation.
 
@@ -31,4 +31,4 @@ public def sendInvoices (_tx : SQLx.TxNestable) (invoiceIds : Array InvoiceId) :
   invoiceIds.map fun _ =>
     { value := { value := "00000000-0000-0000-0000-000000000000" } }
 
-end InvoicingService
+end InvoicingService.Operations
