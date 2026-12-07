@@ -578,18 +578,18 @@ private def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
 public def suite : TestSuite := {
   name := "AppFrame.Repository.Queryable.HTTP"
   cases := [
-    { name := "route metadata & options", run := testRouteMetadata },
+    { name := "routeMetadataAndOptions", run := testRouteMetadata },
     { name := "extractTopLevelTenantIds", run := testExtractTopLevelTenantIds },
     { name := "collectRequiredQueryPermissions", run := testCollectRequiredPermissions },
-    { name := "decodeRequestQuery wire format & limits", run := testDecodeRequestQuery }
+    { name := "decodeRequestQueryWireFormatAndLimits", run := testDecodeRequestQuery }
   ]
 }
 
 public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
-  name := "AppFrame.Repository.Queryable.HTTPDb"
+  name := "AppFrame.Repository.Queryable.HTTP"
   isDb := true
   cases := [
-    { name := "derived query routes end-to-end (auth, tenant, includes, batching)", run := testQueryRoutesDb pool }
+    { name := "derivedQueryRoutesEndToEnd", run := testQueryRoutesDb pool }
   ]
 }
 
