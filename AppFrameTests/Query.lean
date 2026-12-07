@@ -287,7 +287,7 @@ private def testFromJsonWithIncludes : IO Unit := do
   assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
 
 public def suite : TestSuite :=
-  { name := "Query"
+  { name := "AppFrame.Repository.Queryable"
     cases := [
       { name := "typedBuilderAndWireRoundTrip", run := testTypedBuilderAndWireRoundTrip },
       { name := "keyCollisionFallbackRoundTrip", run := testKeyCollisionFallbackRoundTrip },

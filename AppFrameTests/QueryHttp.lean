@@ -576,7 +576,7 @@ private def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
   | other => throw <| IO.userError s!"expected batch array, got {other.compress}"
 
 public def suite : TestSuite := {
-  name := "QueryHttp"
+  name := "AppFrame.Repository.Queryable.HTTP"
   cases := [
     { name := "route metadata & options", run := testRouteMetadata },
     { name := "extractTopLevelTenantIds", run := testExtractTopLevelTenantIds },
@@ -586,7 +586,7 @@ public def suite : TestSuite := {
 }
 
 public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
-  name := "QueryHttpDb"
+  name := "AppFrame.Repository.Queryable.HTTPDb"
   isDb := true
   cases := [
     { name := "derived query routes end-to-end (auth, tenant, includes, batching)", run := testQueryRoutesDb pool }

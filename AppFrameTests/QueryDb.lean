@@ -387,7 +387,7 @@ private def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
   assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent
 
 public def dbSuite (pool : Pool) : TestSuite :=
-  { name := "QueryDb"
+  { name := "AppFrame.Repository.QueryableDb"
     isDb := true
     cases := [
       { name := "queryModelsAndOperators", run := testQueryModelsAndOperators pool },
