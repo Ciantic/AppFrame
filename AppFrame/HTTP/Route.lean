@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.HTTP.Core
+public import AppFrame.Query.Schema
 public import AppFrame.Schema.Core
 
 namespace AppFrame.HTTP
@@ -17,20 +18,9 @@ public structure RouteMeta where
   bodySchema : Option AppFrame.Schema.SchemaExpr := none
   outputSchema : Option AppFrame.Schema.SchemaExpr := none
   extraSchemas : Array AppFrame.Schema.SchemaExpr := #[]
-  extensions : Array (String × String) := #[]
+  queryRoute : Option AppFrame.Query.QueryRouteSpec := none
   errors : Array RouteErrorSpec := #[]
   deriving Repr, BEq, Inhabited
-
-/-- Attach or replace a JSON extension payload on `RouteMeta` under `key`. -/
-public def RouteMeta.setExtension (m : RouteMeta) (key : String) (value : Lean.Json) : RouteMeta :=
-  let raw := value.compress
-  let filtered := m.extensions.filter fun (k, _) => k != key
-  { m with extensions := filtered.push (key, raw) }
-
-/-- Look up and parse a JSON extension payload stored under `key` on `RouteMeta`. -/
-public def RouteMeta.getExtension? (m : RouteMeta) (key : String) : Option Lean.Json :=
-  m.extensions.findSome? fun (k, raw) =>
-    if k == key then (Lean.Json.parse raw).toOption else none
 
 /-- Append error specs to `m.errors`, deduplicating exact matches. -/
 public def RouteMeta.addErrors (m : RouteMeta) (extra : Array RouteErrorSpec) : RouteMeta :=

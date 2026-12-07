@@ -132,7 +132,7 @@ public def queryRoute (M : Type) [Queryable M] [OptQueryGraph M]
       querySchema := rootSpec?.map QueryEntitySpec.querySchemaExpr
       outputSchema := rootSpec?.map fun e => AppFrame.Schema.SchemaExpr.array e.projectionSchemaExpr
       extraSchemas := querySpec.allSchemaExprs
-      extensions := #[(AppFrame.Query.SDK.queryRouteExtensionKey, (AppFrame.Query.SDK.encodeQueryRouteExt querySpec).compress)]
+      queryRoute := some querySpec
       errors := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidQueryError
     } }
 

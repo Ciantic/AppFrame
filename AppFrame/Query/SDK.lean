@@ -7,83 +7,9 @@ public import AppFrame.SDK.Zod
 
 namespace AppFrame.Query.SDK
 
-open AppFrame.Query (QueryEntitySpec QueryRelationCardinality QueryRelationSpec QueryRouteSpec)
-open AppFrame.Schema (SchemaExpr SchemaRegistry)
+open AppFrame.Query (QueryEntitySpec QueryRouteSpec)
+open AppFrame.Schema (SchemaExpr)
 open AppFrame.SDK (ApiSpec RouteSpec TsExtension TsOptions TsRouteEmit TsTypesEmit)
-
-/-- Key used to store query-route metadata in `RouteMeta.extensions`. -/
-public def queryRouteExtensionKey : String := "queryRoute"
-
-private structure QueryEntityExt where
-  entityName : String
-  fields : Array String
-  relations : Array QueryRelationSpec
-  deriving BEq
-
-private structure QueryRouteExt where
-  rootEntity : String
-  entities : Array QueryEntityExt
-  deriving BEq
-
-private def cardinalityToStr : QueryRelationCardinality → String
-  | .one => "one"
-  | .optionalOne => "optionalOne"
-  | .many => "many"
-
-private def cardinalityFromStr? : String → Option QueryRelationCardinality
-  | "one" => some .one
-  | "optionalOne" => some .optionalOne
-  | "many" => some .many
-  | _ => none
-
-/-- Encode a `QueryRouteSpec` into the compact JSON payload stored in `RouteMeta.extensions`. -/
-public def encodeQueryRouteExt (spec : QueryRouteSpec) : Lean.Json :=
-  let entitiesJson := spec.entities.map fun e =>
-    let relsJson := e.relations.map fun r =>
-      Lean.Json.mkObj [
-        ("name", Lean.Json.str r.name),
-        ("targetEntity", Lean.Json.str r.targetEntity),
-        ("cardinality", Lean.Json.str (cardinalityToStr r.cardinality))
-      ]
-    Lean.Json.mkObj [
-      ("entityName", Lean.Json.str e.entityName),
-      ("fields", Lean.Json.arr (e.fields.map fun f => Lean.Json.str f.name)),
-      ("relations", Lean.Json.arr relsJson)
-    ]
-  Lean.Json.mkObj [
-    ("rootEntity", Lean.Json.str spec.rootEntity),
-    ("entities", Lean.Json.arr entitiesJson)
-  ]
-
-private def decodeRelationExt? (j : Lean.Json) : Option QueryRelationSpec := do
-  let name ← (j.getObjValAs? String "name").toOption
-  let targetEntity ← (j.getObjValAs? String "targetEntity").toOption
-  let cardStr ← (j.getObjValAs? String "cardinality").toOption
-  let cardinality ← cardinalityFromStr? cardStr
-  return { name, targetEntity, cardinality }
-
-private def decodeEntityExt? (j : Lean.Json) : Option QueryEntityExt := do
-  let entityName ← (j.getObjValAs? String "entityName").toOption
-  let fieldsArr ← match j.getObjVal? "fields" with
-    | .ok (.arr xs) => some xs
-    | _ => none
-  let fields ← fieldsArr.mapM fun f => (f.getStr?).toOption
-  let relsArr ← match j.getObjVal? "relations" with
-    | .ok (.arr xs) => some xs
-    | _ => none
-  let relations ← relsArr.mapM decodeRelationExt?
-  return { entityName, fields, relations }
-
-private def decodeQueryRouteExt? (j : Lean.Json) : Option QueryRouteExt := do
-  let rootEntity ← (j.getObjValAs? String "rootEntity").toOption
-  let entitiesArr ← match j.getObjVal? "entities" with
-    | .ok (.arr xs) => some xs
-    | _ => none
-  let entities ← entitiesArr.mapM decodeEntityExt?
-  return { rootEntity, entities }
-
-private def routeQueryExt? (r : RouteSpec) : Option QueryRouteExt :=
-  r.metadata.getExtension? queryRouteExtensionKey |>.bind decodeQueryRouteExt?
 
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
@@ -106,28 +32,16 @@ private def rootNamed? : SchemaExpr → Option String
   | .named name _ _ => some name
   | _ => none
 
-private def lookupProjectionFieldSchema (reg : SchemaRegistry) (entityName fieldName : String) :
-    SchemaExpr :=
-  match reg.find? s!"{entityName}Projection" with
-  | some defn =>
-    match defn.definition with
-    | .object fields _ =>
-      match fields.find? (fun (k, _, _) => k == fieldName) with
-      | some (_, expr, _) => expr
-      | none => .unknown
-    | _ => .unknown
-  | none => .unknown
-
-private def emitQueryEntityHelpers (reg : SchemaRegistry) (timestampTarget : AppFrame.SDK.Zod.TimestampTarget)
-    (allEntities : Array QueryEntityExt) (entity : QueryEntityExt) : String := Id.run do
+private def emitQueryEntityHelpers (timestampTarget : AppFrame.SDK.Zod.TimestampTarget)
+    (allEntities : Array QueryEntitySpec) (entity : QueryEntitySpec) : String := Id.run do
   let e := entity.entityName
   let hasRelations := !entity.relations.isEmpty
   let mut blocks : Array String := #[]
 
-  let fieldSchemaLines := entity.fields.toList.map fun fName =>
-    let fieldExpr := lookupProjectionFieldSchema reg e fName
+  let fieldSchemaLines := entity.fields.toList.map fun f =>
+    let fieldExpr := QueryEntitySpec.projectionFieldSchema f
     let schemaStr := AppFrame.SDK.Zod.renderRef fieldExpr (timestampTarget := timestampTarget)
-    s!"  {formatKey fName}: {schemaStr},"
+    s!"  {formatKey f.name}: {schemaStr},"
   let fieldSchemasBody := String.intercalate "\n" fieldSchemaLines
   blocks := blocks.push s!"export const {e}FieldSchemas = \{\n{fieldSchemasBody}\n} as const satisfies Readonly<Record<{e}Field, z.core.SomeType>>;"
   blocks := blocks.push s!"export type {e}Fields = \{\n  [K in keyof typeof {e}FieldSchemas]: z.infer<(typeof {e}FieldSchemas)[K]>;\n};"
@@ -170,10 +84,10 @@ private def emitQueryEntityHelpers (reg : SchemaRegistry) (timestampTarget : App
 
   return blocks.toList |> String.intercalate "\n\n"
 
-private def collectAllQueryEntities (spec : ApiSpec) : Array QueryEntityExt := Id.run do
-  let mut entities : Array QueryEntityExt := #[]
+private def collectAllQueryEntities (spec : ApiSpec) : Array QueryEntitySpec := Id.run do
+  let mut entities : Array QueryEntitySpec := #[]
   for r in spec.routes do
-    if let some qr := routeQueryExt? r then
+    if let some qr := r.metadata.queryRoute then
       for e in qr.entities do
         if !(entities.any (·.entityName == e.entityName)) then
           entities := entities.push e
@@ -187,13 +101,13 @@ private def emitQueryTypes (spec : ApiSpec) (opts : TsOptions) : TsTypesEmit := 
   let sdkImports : Array String :=
     (if needsBuildProj then #["buildProjectionSchema"] else #[]) ++
     #["type SelectedFields"]
-  let blocks := entities.map (emitQueryEntityHelpers spec.registry opts.zod.timestampTarget entities)
+  let blocks := entities.map (emitQueryEntityHelpers opts.zod.timestampTarget entities)
   return { sdkImports, blocks }
 
 private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
     (r : RouteSpec) : Option TsRouteEmit := do
-  let qr ← routeQueryExt? r
-  let root ← qr.entities.find? (·.entityName == qr.rootEntity)
+  let qr ← r.metadata.queryRoute
+  let root ← qr.findEntity? qr.rootEntity
   let e := root.entityName
   let hasRelations := !root.relations.isEmpty
   let mut localDecls : Array String := #[]
