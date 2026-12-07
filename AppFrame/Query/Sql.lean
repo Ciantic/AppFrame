@@ -242,6 +242,7 @@ public def Query.renderSql {M : Type} [Queryable M] (q : Query M)
 `params` holds `none` for the leading unbound parent join-key parameters (`$1`, `$2`, ...)
 and `some v` for static filter/limit/offset parameters. -/
 public structure PlannedChildSql where
+  private mk ::
   sql : String
   params : Array (Option SqlValue)
   joinColTypes : List PgTypeKind

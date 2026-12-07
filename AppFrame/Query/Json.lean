@@ -339,12 +339,12 @@ end
 
 /-- Parse a wire-format `Lean.Json` into a validated `RawQuery`. -/
 public def RawQuery.fromJson? (table : TableSchema) (cols : List ColMeta) (j : Lean.Json)
-    (graph : QueryGraph := {}) (limits : QueryLimits := {}) : Except String RawQuery :=
+    (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) : Except String RawQuery :=
   parseRawQueryAt table cols j graph limits 0
 
 /-- Parse a wire-format `Lean.Json` into a typed `Query M`. -/
 public def Query.fromJson? {M : Type} [Queryable M] (j : Lean.Json)
-    (graph : QueryGraph := {}) (limits : QueryLimits := {}) : Except String (Query M) := do
+    (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) : Except String (Query M) := do
   let raw ← RawQuery.fromJson? (Queryable.table M) (Queryable.columns M) j graph limits
   return { raw }
 

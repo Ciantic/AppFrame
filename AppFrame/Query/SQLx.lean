@@ -36,14 +36,14 @@ public def Pool.queryModels {M : Type} [Queryable M] (pool : Pool)
 /-- Execute a `Query M` (supporting partial `select` and batched split-query `include`s)
 and return `Queryable.Projection M` values. -/
 public def TxNestable.queryProjections {M : Type} [Queryable M] (self : TxNestable)
-    (q : Query M) (graph : QueryGraph := {}) (limits : QueryLimits := {}) :
+    (q : Query M) (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
     IO (Array (Queryable.Projection M)) := do
   let plan ← liftSqlxExcept <| q.planProjections (graph := graph) (limits := limits)
   self.executePlan plan
 
 /-- Execute a `Query M` on a `Pool` and return `Queryable.Projection M` values. -/
 public def Pool.queryProjections {M : Type} [Queryable M] (pool : Pool)
-    (q : Query M) (graph : QueryGraph := {}) (limits : QueryLimits := {}) :
+    (q : Query M) (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
     IO (Array (Queryable.Projection M)) :=
   (TxNestable.fromPool pool).queryProjections q graph limits
 

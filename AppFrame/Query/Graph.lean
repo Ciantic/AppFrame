@@ -11,12 +11,14 @@ open AppFrame.Postgres (SqlRow TableSchema)
 
 /-- Type-erased metadata for a `Queryable` model registered in a `QueryGraph`. -/
 public structure GraphTable where
+  private mk ::
   table : TableSchema
   columns : List ColMeta
   decodeProjectionJson : SqlRow → List String → List (String × Lean.Json) → Except String Lean.Json
 
 /-- Type-erased relation edge connecting two `GraphTable`s in a `QueryGraph`. -/
 public structure GraphRelation where
+  private mk ::
   srcTable : String
   dstTable : String
   name : String
@@ -27,12 +29,16 @@ public structure GraphRelation where
 /-- Service-level registry of `Queryable` models and their includable `Relation` edges.
 Keeps individual model modules acyclic while enabling nested `include` validation and execution. -/
 public structure QueryGraph where
+  private mk ::
   tables : List GraphTable := []
   relations : List GraphRelation := []
 
 namespace QueryGraph
 
 public def empty : QueryGraph := {}
+
+public instance : Inhabited QueryGraph where
+  default := empty
 
 public def findTable? (g : QueryGraph) (tableName : String) : Option GraphTable :=
   g.tables.find? fun t => t.table.name == tableName

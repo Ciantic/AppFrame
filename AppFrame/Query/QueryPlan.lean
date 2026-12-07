@@ -134,6 +134,7 @@ private partial def planIncludesForTable (graph : QueryGraph) (limits : QueryLim
 /-- A validated, SQL-rendered query plan that can be inspected or printed before execution
 (or inspected without executing against a database). -/
 public structure QueryPlan (α : Type) where
+  private mk ::
   /-- The rendered root PostgreSQL `SELECT` statement and bound `$1, $2, ...` parameters. -/
   rendered : RenderedSql
   /-- Planned child split-query `SELECT` statements for any `include` or nested DTO relations. -/
@@ -187,7 +188,7 @@ public def Query.planModels {M : Type} [Queryable M] (q : Query M)
 /-- Plan a `Query M` for dynamic `Queryable.Projection M` decoding (supporting partial `select` and
 batched split-query `include`s), validating includes and rendering the root and child SQLs without executing them. -/
 public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
-    (graph : QueryGraph := {}) (limits : QueryLimits := {}) :
+    (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
     Except String (QueryPlan (Queryable.Projection M)) := do
   let schema := Queryable.table M
   let extraCols ← collectJoinColsForIncludes schema.name graph q.raw.includes
