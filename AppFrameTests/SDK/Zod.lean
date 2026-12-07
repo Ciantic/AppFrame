@@ -183,10 +183,14 @@ private def testRecursiveSchemas : IO Unit := do
     | .ok r => pure r
     | .error err => throw <| IO.userError s!"FAIL [recursive mutual]: unexpected error: {err}"
   let mutualTs := Zod.emitModule (opts := { header := none, emitWireTypes := true }) mutualReg
-  assertTrue "Author has getter for posts"
-    (mutualTs.contains "get posts() { return z.array(PostSchema); },")
-  assertTrue "Post has getter for author"
-    (mutualTs.contains "get author() { return AuthorSchema; },")
+  assertTrue "Author emits explicit type for mutual cycle"
+    (mutualTs.contains "export type Author = {\n  name: string;\n  posts: Post[];\n};")
+  assertTrue "Author uses z.lazy for posts"
+    (mutualTs.contains "posts: z.array(z.lazy(() => PostSchema)),")
+  assertTrue "Post emits explicit type for mutual cycle"
+    (mutualTs.contains "export type Post = {\n  amount: BigNat;\n  author: Author;\n};")
+  assertTrue "Post uses z.lazy for author"
+    (mutualTs.contains "author: z.lazy(() => AuthorSchema),")
   assertTrue "Author emits Wire type via transitive codec"
     (mutualTs.contains "export type AuthorWire = z.input<typeof AuthorSchema>;")
   assertTrue "Post emits Wire type"

@@ -4,6 +4,8 @@ public meta import Lean
 public import AppFrame.State.Core
 public import AppFrame.Validation.Core
 public import AppFrame.Schema.Core
+public import AppFrame.Query.Schema
+public import AppFrame.Query.SDK
 public import AppFrame.Query
 public import AppFrame.Query.SQLx
 public import AppFrame.HTTP
@@ -50,6 +52,50 @@ public structure QueryRouteOptions where
   batchable : Bool := true
   transactional : Bool := true
 
+private def toQueryRelationCardinality : AppFrame.Relations.Cardinality → QueryRelationCardinality
+  | .one => .one
+  | .optionalOne => .optionalOne
+  | .many => .many
+
+private def graphTableToEntitySpec (graph : QueryGraph) (gt : GraphTable) : QueryEntitySpec :=
+  let fields := gt.columns.toArray.map fun c =>
+    { name := c.name
+      scalarSchema := c.scalarSchema
+      elemSchema := c.elemSchema
+      nullable := c.nullable
+      orderable := c.orderable
+      allowedOps := c.allowedOps.toArray.map QueryOp.toWireName }
+  let relations := (graph.relationsFrom gt.table.name).toArray.filterMap fun r =>
+    (graph.findTable? r.dstTable).map fun dst =>
+      { name := r.name
+        targetEntity := dst.entityName
+        cardinality := toQueryRelationCardinality r.cardinality }
+  { entityName := gt.entityName, fields, relations }
+
+/-- Build a target-neutral `QueryRouteSpec` for root model `M` and its reachable `include` graph. -/
+public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
+    QueryRouteSpec := Id.run do
+  let rootTableName := (Queryable.table M).name
+  let rootEntity := Queryable.entityName M
+  let effectiveGraph := graph.addModel M
+  let mut queue : List String := [rootTableName]
+  let mut visited : Array String := #[]
+  let mut entities : Array QueryEntitySpec := #[]
+  while !queue.isEmpty do
+    match queue with
+    | [] => break
+    | tbl :: rest =>
+      queue := rest
+      if visited.contains tbl then
+        continue
+      visited := visited.push tbl
+      if let some gt := effectiveGraph.findTable? tbl then
+        entities := entities.push (graphTableToEntitySpec effectiveGraph gt)
+        for rel in effectiveGraph.relationsFrom tbl do
+          if !visited.contains rel.dstTable then
+            queue := queue ++ [rel.dstTable]
+  return { rootEntity, entities }
+
 /-- Build a composable `GET` `HTTP.Route` for a `Queryable` model `M`.
 Stage 1 decodes `?q=` into `Validated (Query M)` (returning `400` on invalid queries);
 the open `afterValidation` splice point allows post-validation guards (such as tenant/include
@@ -61,6 +107,8 @@ public def queryRoute (M : Type) [Queryable M] [OptQueryGraph M]
     AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
   let effectiveGraph := opts.graph.getD (OptQueryGraph.graph M)
   let opId := opts.operationId.getD (defaultQueryOperationId M)
+  let querySpec := buildQueryRouteSpec M effectiveGraph
+  let rootSpec? := querySpec.findEntity? querySpec.rootEntity
   let validateMw :
       AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
     AppFrame.HTTP.Route.validateExcept fun _ req =>
@@ -81,8 +129,10 @@ public def queryRoute (M : Type) [Queryable M] [OptQueryGraph M]
       operationId := some opId
       batchable := opts.batchable
       transactional := opts.transactional
-      querySchema := AppFrame.Schema.OptSchema.schema? (Query M)
-      outputSchema := AppFrame.Schema.OptSchema.schema? (Array (Queryable.Projection M))
+      querySchema := rootSpec?.map QueryEntitySpec.querySchemaExpr
+      outputSchema := rootSpec?.map fun e => AppFrame.Schema.SchemaExpr.array e.projectionSchemaExpr
+      extraSchemas := querySpec.allSchemaExprs
+      extensions := #[(AppFrame.Query.SDK.queryRouteExtensionKey, (AppFrame.Query.SDK.encodeQueryRouteExt querySpec).compress)]
       errors := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidQueryError
     } }
 
@@ -112,7 +162,7 @@ public structure QueryRouteAuthHookOutput where
   extraBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder)
   wrappedRoute : Lean.TSyntax `term
 
-/-- Compile-time hook allowing `AppFrame.UserService.Permissions` to attach default query
+/-- Compile-time hook allowing `AppFrame.Query.Permissions` to attach default query
 authorization to `query_route` without coupling `AppFrame.Query.HTTP` to `UserService`. -/
 public abbrev QueryRouteAuthHook :=
   QueryRouteAuthHookInput → Lean.Elab.Command.CommandElabM QueryRouteAuthHookOutput
@@ -373,7 +423,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
         pure (out.extraBinders, out.wrappedRoute)
       | none =>
         throwError
-          "query_route: authentication and permissions are enabled by default; import `AppFrame.UserService.Permissions` or pass `(auth := none)` to opt out"
+          "query_route: authentication and permissions are enabled by default; import `AppFrame.Query.Permissions` or pass `(auth := none)` to opt out"
 
   let isPriv := explicitPrivate || Lean.isPrivateName modelName
   let currNs ← Lean.getCurrNamespace

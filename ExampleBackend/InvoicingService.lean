@@ -3,6 +3,7 @@ module
 public import AppFrame
 public import AppFrame.HTTP
 public import AppFrame.Query.HTTP
+public import AppFrame.Query.Permissions
 public import AppFrame.UserService.Permissions
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models

@@ -162,3 +162,108 @@ export function encodeQueryParams(
 
   return params.toString();
 }
+
+/**
+ * Encodes a structured `DbQueryable` query object into a `q=<url-encoded JSON>`
+ * query string without a leading `?`, matching `AppFrame.Query.HTTP.decodeRequestQuery`
+ * and `AppFrame.Batching.BatchEntry.query`.
+ *
+ * If `schema` is provided, runs `z.encode(schema, query)` first so Zod v4 codecs
+ * (such as `bigint` or `Date`) are converted to wire values before JSON serialization.
+ */
+export function encodeQueryJson(
+  query: unknown,
+  schema?: z.core.$ZodType<any, unknown>,
+): string {
+  if (query === undefined || query === null) {
+    return "";
+  }
+
+  const encoded = schema !== undefined ? z.encode(schema, query) : query;
+  return `q=${encodeURIComponent(JSON.stringify(encoded))}`;
+}
+
+/**
+ * Narrows an entity's full field map based on a literal `select` tuple.
+ * - Omitted, `null`, or `[]` returns all `TFields` (matching server behavior).
+ * - A wide `keyof TFields` array returns `Partial<TFields>`.
+ * - A literal tuple `["id", "number"]` returns `{ id: ...; number: ... }`.
+ */
+export type SelectedFields<
+  TFields,
+  TSelect extends readonly (keyof TFields)[] | null | undefined,
+> = [TSelect] extends [null | undefined]
+  ? TFields
+  : TSelect extends readonly (infer K extends keyof TFields)[]
+    ? [K] extends [never]
+      ? TFields
+      : keyof TFields extends K
+        ? Partial<TFields>
+        : { [P in K]: TFields[P] }
+    : TFields;
+
+/**
+ * Rebuilds the query literal shape from the `select`/`include` type arguments of a
+ * query operation, so `{Entity}Selected` can still narrow the response.
+ */
+export type QueryShape<TSelect, TInclude = undefined> =
+  ([TSelect] extends [undefined]
+    ? { readonly select?: never }
+    : [undefined] extends [TSelect]
+      ? { readonly select?: TSelect & ({} | null) }
+      : { readonly select: TSelect & ({} | null) }) &
+  ([TInclude] extends [undefined]
+    ? { readonly include?: never }
+    : [undefined] extends [TInclude]
+      ? { readonly include?: TInclude & ({} | null) }
+      : { readonly include: TInclude & ({} | null) });
+
+export type FieldSchemas<TFields> = {
+  readonly [K in keyof TFields]: z.core.$ZodType<TFields[K], unknown>;
+};
+
+export function buildProjectionSchema<TResult>(
+  fields: Readonly<Record<string, z.core.SomeType>>,
+  query?: {
+    readonly select?: readonly string[] | null | undefined;
+    readonly include?: Readonly<Record<string, unknown>> | null | undefined;
+  },
+  includes?: Readonly<Record<string, (subQuery: any) => z.core.SomeType>>,
+): z.ZodType<TResult, unknown>;
+export function buildProjectionSchema(
+  fields: Readonly<Record<string, z.core.SomeType>>,
+  query?: {
+    readonly select?: readonly string[] | null | undefined;
+    readonly include?: Readonly<Record<string, unknown>> | null | undefined;
+  },
+  includes?: Readonly<Record<string, (subQuery: any) => z.core.SomeType>>,
+): z.ZodType<unknown, unknown> {
+  const shape: Record<string, z.core.SomeType> = {};
+  const select = query?.select;
+
+  if (!select || select.length === 0) {
+    for (const [key, schema] of Object.entries(fields)) {
+      shape[key] = schema;
+    }
+  } else {
+    for (const key of select) {
+      const schema = fields[key];
+      if (schema !== undefined) {
+        shape[key] = schema;
+      }
+    }
+  }
+
+  if (query?.include && includes) {
+    for (const [key, subQuery] of Object.entries(query.include)) {
+      if (subQuery !== undefined && subQuery !== null) {
+        const buildInclude = includes[key];
+        if (buildInclude) {
+          shape[key] = buildInclude(subQuery);
+        }
+      }
+    }
+  }
+
+  return z.object(shape);
+}

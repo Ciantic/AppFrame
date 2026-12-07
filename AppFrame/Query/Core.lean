@@ -3,6 +3,7 @@ module
 public import Lean.Data.Json
 public import AppFrame.Postgres
 public import AppFrame.Relations
+public import AppFrame.Schema.Core
 public import AppFrame.Query.Present
 
 namespace AppFrame.Query
@@ -302,6 +303,8 @@ public structure ColMeta where
   isOwnerTenant : Bool
   orderable : Bool
   allowedOps : List QueryOp
+  scalarSchema : AppFrame.Schema.SchemaExpr := .unknown
+  elemSchema : Option AppFrame.Schema.SchemaExpr := none
   decodeJson : Lean.Json → Except String SqlValue
   decodeJsonElem : Option (Lean.Json → Except String SqlValue) := none
   decodeSqlToJson : SqlValue → Except String Lean.Json

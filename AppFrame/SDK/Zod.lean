@@ -68,7 +68,7 @@ private def renderIsoDatetime (target : TimestampTarget) (offset : Bool) : Strin
     | .temporalInstant =>
       "z.codec(z.iso.datetime({ offset: true }), z.instanceof(Temporal.Instant), { decode: (s) => Temporal.Instant.from(s), encode: (t) => t.toString() })"
 
-private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (indent : Nat) : SchemaExpr → String
+private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (useLazy : Bool) (indent : Nat) : SchemaExpr → String
   | .string => "z.string()"
   | .email => "z.email()"
   | .uuid => "z.uuid()"
@@ -87,16 +87,16 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (inden
     s!"z.enum([{items}])"
   | .regex inner pat flags =>
     let flagsArg := if flags.isEmpty then "" else s!", {jsonStr flags}"
-    s!"{renderAux target useRefs indent inner}.regex(new RegExp({jsonStr pat}{flagsArg}))"
-  | .min inner n => s!"{renderAux target useRefs indent inner}.min({n})"
-  | .max inner n => s!"{renderAux target useRefs indent inner}.max({n})"
-  | .nullable inner => s!"{renderAux target useRefs indent inner}.nullable()"
-  | .optional inner => s!"{renderAux target useRefs indent inner}.optional()"
-  | .exactOptional inner => s!"z.exactOptional({renderAux target useRefs indent inner})"
-  | .array elem => s!"z.array({renderAux target useRefs indent elem})"
-  | .record k v => s!"z.record({renderAux target useRefs indent k}, {renderAux target useRefs indent v})"
+    s!"{renderAux target useRefs useLazy indent inner}.regex(new RegExp({jsonStr pat}{flagsArg}))"
+  | .min inner n => s!"{renderAux target useRefs useLazy indent inner}.min({n})"
+  | .max inner n => s!"{renderAux target useRefs useLazy indent inner}.max({n})"
+  | .nullable inner => s!"{renderAux target useRefs useLazy indent inner}.nullable()"
+  | .optional inner => s!"{renderAux target useRefs useLazy indent inner}.optional()"
+  | .exactOptional inner => s!"z.exactOptional({renderAux target useRefs useLazy indent inner})"
+  | .array elem => s!"z.array({renderAux target useRefs useLazy indent elem})"
+  | .record k v => s!"z.record({renderAux target useRefs useLazy indent k}, {renderAux target useRefs useLazy indent v})"
   | .tuple elems =>
-    let items := elems.toList.map (renderAux target useRefs indent) |> String.intercalate ", "
+    let items := elems.toList.map (renderAux target useRefs useLazy indent) |> String.intercalate ", "
     s!"z.tuple([{items}])"
   | .object fields catchall =>
     let base :=
@@ -106,9 +106,9 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (inden
         let childIndent := indent + 1
         let prefixStr := indentStr childIndent
         let lines := fields.toList.map fun (k, expr, isOpt) =>
-          let rendered := renderAux target useRefs childIndent expr
+          let rendered := renderAux target useRefs useLazy childIndent expr
           let finalExpr := if isOpt then s!"z.exactOptional({rendered})" else rendered
-          if expr.containsDirectRecursiveRef then
+          if !useLazy && expr.containsDirectRecursiveRef then
             s!"{prefixStr}get {formatKey k}() \{ return {finalExpr}; },"
           else
             s!"{prefixStr}{formatKey k}: {finalExpr},"
@@ -116,31 +116,32 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (inden
         s!"z.object(\{\n{body}\n{indentStr indent}})"
     match catchall with
     | none => base
-    | some ca => s!"{base}.catchall({renderAux target useRefs indent ca})"
+    | some ca => s!"{base}.catchall({renderAux target useRefs useLazy indent ca})"
   | .union members =>
-    let items := members.toList.map (renderAux target useRefs indent) |> String.intercalate ", "
+    let items := members.toList.map (renderAux target useRefs useLazy indent) |> String.intercalate ", "
     s!"z.union([{items}])"
   | .discriminatedUnion disc members =>
-    let items := members.toList.map (renderAux target useRefs indent) |> String.intercalate ", "
+    let items := members.toList.map (renderAux target useRefs useLazy indent) |> String.intercalate ", "
     s!"z.discriminatedUnion({jsonStr disc}, [{items}])"
-  | .brand inner name => s!"{renderAux target useRefs indent inner}.brand<{jsonStr name}>()"
+  | .brand inner name => s!"{renderAux target useRefs useLazy indent inner}.brand<{jsonStr name}>()"
   | .named name defn _ =>
-    if useRefs then s!"{name}Schema" else renderAux target useRefs indent defn
-  | .recursiveRef name => s!"{name}Schema"
+    if useRefs then s!"{name}Schema" else renderAux target useRefs useLazy indent defn
+  | .recursiveRef name =>
+    if useLazy then s!"z.lazy(() => {name}Schema)" else s!"{name}Schema"
 
 /-- Render a `SchemaExpr` as a self-contained inline Zod v4 expression string. -/
 public def render (e : SchemaExpr) (timestampTarget : TimestampTarget := .date) : String :=
-  renderAux timestampTarget false 0 e
+  renderAux timestampTarget false false 0 e
 
 /-- Render a `SchemaExpr` as a top-level Zod v4 definition, referencing nested named schemas as `<Name>Schema`. -/
 public def renderTopLevel (e : SchemaExpr) (timestampTarget : TimestampTarget := .date) : String :=
   match e with
-  | .named _ defn _ => renderAux timestampTarget true 0 defn
-  | other => renderAux timestampTarget true 0 other
+  | .named _ defn _ => renderAux timestampTarget true false 0 defn
+  | other => renderAux timestampTarget true false 0 other
 
 /-- Render a `SchemaExpr` as a reference expression, replacing `.named` nodes (including the root) with `<Name>Schema`. -/
 public def renderRef (e : SchemaExpr) (timestampTarget : TimestampTarget := .date) : String :=
-  renderAux timestampTarget true 0 e
+  renderAux timestampTarget true false 0 e
 
 /-- Return `true` if `renderRef e` emits an inline `z.*` expression (rather than a bare `<Name>Schema` reference). -/
 public def refUsesZod (e : SchemaExpr) : Bool :=
@@ -205,21 +206,106 @@ private partial def usesCodecInRegistryAux (reg : SchemaRegistry) (target : Time
       (match catchall with | none => false | some ca => usesCodecInRegistryAux reg target visited ca)
   | _ => false
 
-private def emitDefWithCodecFlag (opts : EmitOptions) (hasCodec : Bool) (d : NamedSchemaDef) : String := Id.run do
+private partial def renderTsTypeAux (target : TimestampTarget) (indent : Nat) : SchemaExpr → String
+  | .string | .email | .uuid | .isoDate | .isoTime => "string"
+  | .isoDatetime true =>
+    match target with
+    | .date => "Date"
+    | .temporalInstant => "Temporal.Instant"
+    | .isoString => "string"
+  | .isoDatetime false => "string"
+  | .number | .int => "number"
+  | .bigIntString _ _ => "bigint"
+  | .boolean => "boolean"
+  | .null => "null"
+  | .unknown => "unknown"
+  | .literal v => jsonStr v
+  | .enum vals => vals.toList.map jsonStr |> String.intercalate " | "
+  | .regex inner _ _ | .min inner _ | .max inner _ | .brand inner _ =>
+    renderTsTypeAux target indent inner
+  | .nullable inner =>
+    let s := renderTsTypeAux target indent inner
+    s!"{s} | null"
+  | .optional inner | .exactOptional inner =>
+    let s := renderTsTypeAux target indent inner
+    s!"{s} | undefined"
+  | .array elem =>
+    let s := renderTsTypeAux target indent elem
+    if s.contains '|' || s.contains '&' || s.contains ' ' then s!"({s})[]" else s!"{s}[]"
+  | .record k v =>
+    s!"Record<{renderTsTypeAux target indent k}, {renderTsTypeAux target indent v}>"
+  | .tuple elems =>
+    let items := elems.toList.map (renderTsTypeAux target indent) |> String.intercalate ", "
+    s!"[{items}]"
+  | .object fields catchall =>
+    let childIndent := indent + 1
+    let prefixStr := indentStr childIndent
+    let fieldLines := fields.toList.map fun (k, expr, isOpt) =>
+      match expr with
+      | .optional inner | .exactOptional inner =>
+        s!"{prefixStr}{formatKey k}?: {renderTsTypeAux target childIndent inner};"
+      | other =>
+        let optMark := if isOpt then "?" else ""
+        s!"{prefixStr}{formatKey k}{optMark}: {renderTsTypeAux target childIndent other};"
+    let lines := match catchall with
+      | some ca => fieldLines ++ [s!"{prefixStr}[key: string]: {renderTsTypeAux target childIndent ca};"]
+      | none => fieldLines
+    if lines.isEmpty then "{}"
+    else
+      let body := String.intercalate "\n" lines
+      s!"\{\n{body}\n{indentStr indent}}"
+  | .union members | .discriminatedUnion _ members =>
+    members.toList.map (renderTsTypeAux target indent) |> String.intercalate " | "
+  | .named name _ _ | .recursiveRef name => name
+
+private def canReach (reg : SchemaRegistry) (start target : String) : Bool := Id.run do
+  let mut queue : List String := [start]
+  let mut visited : Array String := #[]
+  while !queue.isEmpty do
+    match queue with
+    | [] => break
+    | curr :: rest =>
+      queue := rest
+      if visited.contains curr then
+        continue
+      visited := visited.push curr
+      if let some d := reg.find? curr then
+        for next in d.definition.collectDirectRefs do
+          if next == target then
+            return true
+          if !visited.contains next then
+            queue := queue ++ [next]
+  return false
+
+private def isInMutualCycle (reg : SchemaRegistry) (name : String) : Bool :=
+  match reg.find? name with
+  | none => false
+  | some d =>
+    d.definition.collectDirectRefs.any fun dep =>
+      dep != name && canReach reg dep name
+
+private def emitDefWithFlags (opts : EmitOptions) (hasCodec : Bool) (isMutualCyclic : Bool) (d : NamedSchemaDef) : String := Id.run do
   let mut lines : Array String := #[]
   if opts.emitJsDoc then
     if let some desc := d.description then
       lines := lines.push (formatJsDoc desc)
-  lines := lines.push s!"export const {d.name}Schema = {renderTopLevel d.definition (timestampTarget := opts.timestampTarget)};"
-  if opts.emitTypes then
-    lines := lines.push s!"export type {d.name} = z.infer<typeof {d.name}Schema>;"
+  if isMutualCyclic then
+    let tsType := renderTsTypeAux opts.timestampTarget 0 d.definition
+    if opts.emitTypes then
+      lines := lines.push s!"export type {d.name} = {tsType};"
+    let rendered := renderAux opts.timestampTarget true true 0 d.definition
+    lines := lines.push s!"export const {d.name}Schema: z.ZodType<{d.name}, unknown> = {rendered};"
+  else
+    lines := lines.push s!"export const {d.name}Schema = {renderTopLevel d.definition (timestampTarget := opts.timestampTarget)};"
+    if opts.emitTypes then
+      lines := lines.push s!"export type {d.name} = z.infer<typeof {d.name}Schema>;"
   if opts.emitWireTypes && hasCodec then
     lines := lines.push s!"export type {d.name}Wire = z.input<typeof {d.name}Schema>;"
   lines.toList |> String.intercalate "\n"
 
 /-- Emit a single `NamedSchemaDef` as TypeScript `export const <Name>Schema = ...;` and optional type exports. -/
 public def emitDef (opts : EmitOptions := {}) (d : NamedSchemaDef) : String :=
-  emitDefWithCodecFlag opts (usesCodec d.definition (timestampTarget := opts.timestampTarget)) d
+  emitDefWithFlags opts (usesCodec d.definition (timestampTarget := opts.timestampTarget)) false d
 
 /-- Emit a complete TypeScript module containing all named schemas in `reg` in dependency order. -/
 public def emitModule (opts : EmitOptions := {}) (reg : SchemaRegistry) : String := Id.run do
@@ -233,7 +319,8 @@ public def emitModule (opts : EmitOptions := {}) (reg : SchemaRegistry) : String
     return s!"{head}\n"
   let body := reg.defs.toList.map (fun d =>
     let hasCodec := usesCodecInRegistryAux reg opts.timestampTarget #[d.name] d.definition
-    emitDefWithCodecFlag opts hasCodec d) |> String.intercalate "\n\n"
+    let isMutual := isInMutualCycle reg d.name
+    emitDefWithFlags opts hasCodec isMutual d) |> String.intercalate "\n\n"
   return s!"{head}\n\n{body}\n"
 
 end AppFrame.SDK.Zod

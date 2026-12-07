@@ -47,6 +47,10 @@ public def findTable? (g : QueryGraph) (tableName : String) : Option GraphTable 
 public def findRelation? (g : QueryGraph) (srcTable relName : String) : Option GraphRelation :=
   g.relations.find? fun r => r.srcTable == srcTable && r.name == relName
 
+/-- Return all outgoing includable relations registered for `srcTable`. -/
+public def relationsFrom (g : QueryGraph) (srcTable : String) : List GraphRelation :=
+  g.relations.filter fun r => r.srcTable == srcTable
+
 private def addTableIfMissing (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
   let schema := Queryable.table M
   if (g.findTable? schema.name).isSome then

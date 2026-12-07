@@ -8,6 +8,7 @@ public import AppFrame.SQLx
 import AppFrame.Batching
 import AppFrame.Query.SQLx
 import AppFrame.Query.HTTP
+import AppFrame.Query.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -17,6 +18,7 @@ namespace AppFrameTests.QueryHttp
 open AppFrame
 open AppFrame.Query
 open AppFrame.Query.HTTP
+open AppFrame.Query.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 

@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.Query.Present
+public import AppFrame.Query.Schema
 public import AppFrame.Query.Core
 public import AppFrame.Query.Graph
 public import AppFrame.Query.Attributes

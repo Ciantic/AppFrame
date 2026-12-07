@@ -398,6 +398,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       | some elemTy =>
         `(some (fun j => (Lean.fromJson? j : Except String $elemTy) |>.map AppFrame.Postgres.toSqlValue))
       | none => `(none)
+    let elemSchemaStx ← match f.elemTyStx? with
+      | some elemTy => `(AppFrame.Schema.OptSchema.schema? $elemTy)
+      | none => `(none)
     let cmStx ← `(
       { name := $colLit
         pgType := AppFrame.Postgres.PgType.pgType $fTy
@@ -406,6 +409,8 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         isOwnerTenant := $tenantIdent
         orderable := $ordIdent
         allowedOps := [$[$opStxs],*]
+        scalarSchema := (AppFrame.Schema.OptSchema.schema? $scalarTy).getD AppFrame.Schema.SchemaExpr.unknown
+        elemSchema := $elemSchemaStx
         decodeJson := fun j => (Lean.fromJson? j : Except String $scalarTy) |>.map AppFrame.Postgres.toSqlValue
         decodeJsonElem := $elemDecodeStx
         decodeSqlToJson := fun sv => (AppFrame.Postgres.fromSqlValue sv : Except String $fTy) |>.map Lean.toJson }

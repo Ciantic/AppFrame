@@ -8,9 +8,10 @@ public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.HTTP
 
-namespace AppFrame.UserService.Permissions
+namespace AppFrame.Query.Permissions
 
 open AppFrame.Query
+open AppFrame.UserService.Permissions
 
 /-- Default query permission for a `Queryable` model `M` (e.g. `InvoiceRow` → `invoicerow:query`). -/
 public def defaultQueryPermission (M : Type) [Queryable M] : AppFrame.UserService.Permission :=
@@ -177,7 +178,7 @@ private def queryRouteAuthHook : AppFrame.Query.HTTP.QueryRouteAuthHook := fun i
     let bChecker ← `(Lean.Parser.Term.instBinder|
       [AppFrame.UserService.Permissions.TenantPermissionChecker S])
     let wrapped ← `(
-      AppFrame.UserService.Permissions.withTenantQueryAuth $modelId $baseRoute
+      AppFrame.Query.Permissions.withTenantQueryAuth $modelId $baseRoute
         (graph? := $graphOptTerm) (permission? := $permOptTerm)
     )
     return { extraBinders := #[bPrincipal, bChecker], wrappedRoute := wrapped }
@@ -185,7 +186,7 @@ private def queryRouteAuthHook : AppFrame.Query.HTTP.QueryRouteAuthHook := fun i
     let bPrincipal ← `(Lean.Parser.Term.instBinder|
       [AppFrame.State.FromState S AppFrame.UserService.Permissions.Principal])
     let wrapped ← `(
-      AppFrame.UserService.Permissions.withGlobalQueryAuth $modelId $baseRoute
+      AppFrame.Query.Permissions.withGlobalQueryAuth $modelId $baseRoute
         (graph? := $graphOptTerm) (permission? := $permOptTerm)
     )
     return { extraBinders := #[bPrincipal], wrappedRoute := wrapped }
@@ -195,4 +196,4 @@ meta initialize
 
 end
 
-end AppFrame.UserService.Permissions
+end AppFrame.Query.Permissions

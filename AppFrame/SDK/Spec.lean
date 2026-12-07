@@ -48,6 +48,7 @@ public def RouteSpec.ofRoute {SOut SIn : Type} (route : Route SOut SIn) : RouteS
 
 private def registerRouteMetaSchemas (reg : SchemaRegistry) (m : RouteMeta) :
     Except SchemaRegistryError SchemaRegistry := do
+  let reg ← reg.registerAll m.extraSchemas
   let reg ← match m.querySchema with
     | some e => reg.register e
     | none => pure reg
