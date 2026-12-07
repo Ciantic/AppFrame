@@ -278,6 +278,15 @@ elab "#collectTests" : command => do
   let entries := testEntriesExt.getState env
   if entries.isEmpty then
     throwError "no `@[test]` declarations found; did `Main.lean` import the test modules?"
+  -- Re-check duplicates across all imported modules; the attribute can only see
+  -- the entries in its own import environment, so sibling modules need this pass.
+  let mut seen : Array (String × Bool × String) := #[]
+  for entry in entries do
+    let key := (entry.suite, entry.isDb, entry.name)
+    if seen.contains key then
+      throwError "duplicate test case `{entry.suite}.{entry.name}` \
+        (isDb: {entry.isDb}) across test modules"
+    seen := seen.push key
   let mut keys : Array (String × Bool) := #[]
   for entry in entries do
     unless keys.contains (entry.suite, entry.isDb) do
