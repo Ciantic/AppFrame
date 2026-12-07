@@ -7,26 +7,22 @@ Goal is to allow to write business logic in Lean.
 Then let Rust handle the dirty parts like HTTP Server, interacting with
 Postgres, or Redis, etc.
 
-## Lean business logic layer
-
-Idea is that you will build your application in Lean, but use libraries bound to
-Rust packages.
-
-Currently backend schema is built with macros in `AppFrame` and
-`AppFrame.Postgres` deriving handlers.
-
-## What it contains right now
-
-- Ability to run small Axum HTTP Server as a Lean library. Way to  write your
-  endpoint handlers code as Lean functions.
-
-- Ability to interact with Postgres server with SQLx Lean library.
-
 ## Key aspects
 
-- Backend has ability to generate TypeScript SDK, with type-safe errors.
-- Backend can execute multiple endpoints in a single HTTP call.
-- Backend can execute multiple transactional endpoints in a single HTTP call.
+Not all of these work as I would yet like, but they exist at some form:
+
+- Lean functions can be marked with attributes, to make them routes.
+- UserService that has minimal login mechanims and tenancy.
+- Permission system that supports tenancy.
+- Input and output types don't need to reference HTTP types, they need to be
+  serializable.
+    - One tertiary goal is that most endpoints could be executed in future with
+      e.g. GRPC or other ways rather than HTTP.
+- Dependency injection mechanims from AppState and via middlewares to the Lean
+  defined functions.
+- Can execute multiple endpoints in a single HTTP call.
+- Can execute multiple transactional endpoints in a single HTTP call.
+- Has ability to generate TypeScript SDK, with type-safe errors.
 
 ## Transactional batching
 
