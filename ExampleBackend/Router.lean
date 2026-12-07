@@ -13,6 +13,8 @@ open AppFrame
 
 namespace ExampleBackend
 
+open InvoicingService
+
 public structure AppState where
   tx : SQLx.TxNestable
   auth : UserService.Permissions.RequestAuthenticator
@@ -24,9 +26,13 @@ public def health : String :=
   "ok"
 
 public def buildRouter : IO (HTTP.Router AppState) :=
-  HTTP.Router.empty
+  (HTTP.Router.empty : HTTP.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState))
+    |>.addRoute Invoice.queryRoute
+    |>.addRoute Customer.queryRoute
+    |>.addRoute InvoiceRow.queryRoute
+    |>.addRoute sendInvoices.route
+    |>.withMiddleware UserService.Permissions.authenticate
     |>.addRoute health.route
-    |>.scope UserService.Permissions.authenticate InvoicingService.router
     |>.withBatching "/api/batch"
 
 end ExampleBackend
