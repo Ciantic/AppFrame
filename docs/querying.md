@@ -137,9 +137,42 @@ When executing `queryProjections`, `AppFrame.Query.SQLx` uses **batched split qu
 - For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
 - When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.
 
+## Deriving Optional HTTP Query `Route`s
+
+Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.HTTP`, `AppFrame.SQLx`, and `AppFrame.UserService.Permissions`. When you want a `GET <path>?q=...` route for a model, opt in at the service/HTTP layer (after `deriving instance Query.HasQueryGraph` if the model has includable relations) using `AppFrame.Query.HTTP` and `AppFrame.UserService.Permissions`:
+
+```lean
+import AppFrame.Query.HTTP
+import AppFrame.UserService.Permissions
+
+query_route Invoice "/api/invoices"
+query_route Customer "/api/customers" (defaultLimit := 25) (maxLimit := 100)
+```
+
+`query_route` validates at compile time that the model implements `Queryable`, that the path starts with `/`, that `defaultLimit`/`maxLimit` bounds are valid, and that tenant-scoped models allow `eq` or `any` on their owner-tenant column. It emits `M.queryRoute` (a composable `HTTP.Route` polymorphic in application state `S`), which mounts directly into a `Router`:
+
+```lean
+let authed := HTTP.Router.empty
+  |>.addRoute Invoice.queryRoute
+  |>.addRoute Customer.queryRoute
+
+let router := HTTP.Router.empty
+  |>.scope UserService.Permissions.authenticate authed
+```
+
+### Authorization Defaults and Opt-Out
+
+Authentication and permissions are enabled by default on `query_route` (using `{entity}:query`, e.g. `invoice:query`, `invoicerow:query`):
+
+- **Tenant-scoped models** (structures with an owner-tenant `tenantId` or `ownerTenantId` column) require `[FromState S Principal]` and `[TenantPermissionChecker S]`. Callers with global `{entity}:query` (and global `{target}:query` for every active `include`) can query across tenants; otherwise top-level (`AND`-level) `filters` must constrain `tenantId` (`eq` or `any`), and every missing permission is checked against every referenced tenant (`403 Forbidden` if omitted or placed inside `or`).
+- **Non-tenant models** require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
+- **Overrides and opt-out**: pass `(permission := "billing:query")` to override the root permission, `(auth := global)` to require global permission on a tenant model, `(auth := none)` to opt out of authentication/permissions altogether, or `(name := customRoute)` / `(operationId := "...")` / `(graph := customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata.
+
+Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Query.HTTP.queryRoute`, `UserService.Permissions.withTenantQueryAuth`, and `UserService.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.TxNestable` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
+
 ## Caveats and Current Scope
 
 - **Automatic primary key tie-breaker**: `renderSelect` appends `ORDER BY` primary key column(s) `ASC` when not already present so `limit`/`offset` pagination is deterministic.
 - **`queryModels` vs `queryProjections` vs `queryInto`**: `pool.queryModels` / `tx.queryModels` reject partial `select` and `include`; use `queryProjections` for dynamic/HTTP queries (`M.Projection` with `Present α`), or `queryInto` with `@[projection_of M]` for static Lean DTOs (see [Typed Query Projections](typed-query-projections.md)).
 - **Safety bounds (`QueryLimits`)**: defaults are `defaultLimit = 50`, `maxLimit = 200`, `maxFilterDepth = 16`, `maxFilterNodes = 128`, `maxIncludeDepth = 3`.
-- **HTTP route deriving**: HTTP `@[http_route]` query-endpoint deriving is not yet wired; `FromQuery` / route integration will build on `Query.fromJson?` and `decodeQueryWireParam`.
+- **SDK schemas for `Query M` / `M.Projection`**: `RouteMeta.querySchema` and `RouteMeta.outputSchema` currently resolve to `none` via `OptSchema` until `Schema` instances are added for `Query M` and `M.Projection`.

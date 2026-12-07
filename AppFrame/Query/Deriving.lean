@@ -196,6 +196,10 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let declId := Lean.mkIdent declName
   let currNs ← Lean.getCurrNamespace
   let userDeclName := Lean.privateToUserName declName
+  let entityNameStr := match userDeclName with
+    | .str _ s => s
+    | other => other.toString
+  let entityNameLit := Lean.Syntax.mkStrLit entityNameStr
   let relDeclName :=
     if currNs.isPrefixOf userDeclName then
       userDeclName.replacePrefix currNs .anonymous
@@ -469,6 +473,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
+        entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         columns := $colMetasId
         fieldToName := $fieldToNameExpr
@@ -495,6 +500,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
+        entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         columns := $colMetasId
         fieldToName := $fieldToNameExpr

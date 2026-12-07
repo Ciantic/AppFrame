@@ -12,6 +12,7 @@ open AppFrame.Postgres (SqlRow TableSchema)
 /-- Type-erased metadata for a `Queryable` model registered in a `QueryGraph`. -/
 public structure GraphTable where
   private mk ::
+  entityName : String
   table : TableSchema
   columns : List ColMeta
   decodeProjectionJson : SqlRow → List String → List (String × Lean.Json) → Except String Lean.Json
@@ -52,7 +53,8 @@ private def addTableIfMissing (g : QueryGraph) (M : Type) [Queryable M] : QueryG
     g
   else
     let gt : GraphTable :=
-      { table := schema
+      { entityName := Queryable.entityName M
+        table := schema
         columns := Queryable.columns M
         decodeProjectionJson := fun row sel inc => do
           let proj ← @Queryable.decodeProjection M _ row sel inc
@@ -103,5 +105,16 @@ end QueryGraph
 used by `Lean.FromJson (Query M)` to validate `include` clauses. -/
 public class HasQueryGraph (M : Type) where
   graph : QueryGraph
+
+/-- Optional `QueryGraph` resolver for a `Queryable` model `M`:
+uses `HasQueryGraph.graph M` when available, otherwise falls back to a single-table graph for `M`. -/
+public class OptQueryGraph (M : Type) where
+  graph : QueryGraph
+
+public instance (priority := high) {M : Type} [HasQueryGraph M] : OptQueryGraph M where
+  graph := HasQueryGraph.graph M
+
+public instance (priority := low) {M : Type} [Queryable M] : OptQueryGraph M where
+  graph := QueryGraph.empty.addModel M
 
 end AppFrame.Query

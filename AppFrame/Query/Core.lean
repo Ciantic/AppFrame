@@ -312,6 +312,7 @@ public class Queryable (M : Type) where
   Field : Type
   OrderField : Type
   Projection : Type
+  entityName : String
   table : TableSchema
   columns : List ColMeta
   fieldToName : Field → String
