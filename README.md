@@ -34,8 +34,9 @@ This is a feature that I see lacking in many backend systems, but in my opinion
 is extremely handy in practice.
 
 Suppose you are viewing an invoice that has invoice rows. These are usually in
-different tables at the backend. In other systemd updating invoice and rows are
-done with one own endpoint, which bloats up the endpoints.
+different tables at the backend. In other systems updating invoice and rows are
+done with one own endpoint, which bloats up the endpoints when you have more
+logic.
 
 Instead in this system you can create a client-side transactional batch, in
 pseudo code:
