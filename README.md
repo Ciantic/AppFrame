@@ -42,7 +42,7 @@ Instead in this system you can create a client-side transactional batch, in
 pseudo code:
 
 ```typescript
-const batch = transaction([insertInvoice(...), insertInvoiceRows]) -> Operation<...>
+const batch = transaction([insertInvoice(...), insertInvoiceRows(...)]) -> Operation<...>
 client.exec(batch) -> Promise<...>
 ```
 This ensures that invoice and its rows are done in one database transaction.
