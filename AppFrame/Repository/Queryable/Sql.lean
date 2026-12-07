@@ -1,9 +1,9 @@
 module
 
 public import AppFrame.Postgres
-public import AppFrame.Query.Core
+public import AppFrame.Repository.Queryable.Core
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Postgres (PgTypeKind SqlValue TableSchema)
 
@@ -343,4 +343,4 @@ public def renderChildBatchSelect (table : TableSchema) (cols : List ColMeta)
   let planned ← renderChildBatchPlan table cols joinColumns childQuery isMany extraSelectCols limits
   return { sql := planned.sql, params := planned.bindParams keyBatches }
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

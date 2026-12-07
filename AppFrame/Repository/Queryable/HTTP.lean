@@ -4,16 +4,16 @@ public meta import Lean
 public import AppFrame.State.Core
 public import AppFrame.Validation.Core
 public import AppFrame.Schema.Core
-public import AppFrame.Query.Schema
-public import AppFrame.Query.SDK
-public import AppFrame.Query
-public import AppFrame.Query.SQLx
+public import AppFrame.Repository.Queryable.Schema
+public import AppFrame.Repository.Queryable.SDK
+public import AppFrame.Repository.Queryable
+public import AppFrame.Repository.Queryable.SQLx
 public import AppFrame.HTTP
 public import AppFrame.SQLx.Core
 
-namespace AppFrame.Query.HTTP
+namespace AppFrame.Repository.Queryable.HTTP
 
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 
 /-- Compute the default `operationId` for a `Queryable` model `M` (e.g. `Invoice` → `"invoiceQuery"`). -/
 public def defaultQueryOperationId (M : Type) [Queryable M] : String :=
@@ -44,7 +44,7 @@ public instance {M : Type} [Queryable M] [OptQueryGraph M] : AppFrame.HTTP.FromQ
 public instance {M : Type} : AppFrame.Validation.Validatable (Query M) where
   validate := pure
 
-/-- Configuration options for `AppFrame.Query.HTTP.queryRoute`. -/
+/-- Configuration options for `AppFrame.Repository.Queryable.HTTP.queryRoute`. -/
 public structure QueryRouteOptions where
   operationId : Option String := none
   limits : QueryLimits := {}
@@ -162,8 +162,8 @@ public structure QueryRouteAuthHookOutput where
   extraBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder)
   wrappedRoute : Lean.TSyntax `term
 
-/-- Compile-time hook allowing `AppFrame.Query.Permissions` to attach default query
-authorization to `query_route` without coupling `AppFrame.Query.HTTP` to `UserService`. -/
+/-- Compile-time hook allowing `AppFrame.Repository.Queryable.Permissions` to attach default query
+authorization to `query_route` without coupling `AppFrame.Repository.Queryable.HTTP` to `UserService`. -/
 public abbrev QueryRouteAuthHook :=
   QueryRouteAuthHookInput → Lean.Elab.Command.CommandElabM QueryRouteAuthHookOutput
 
@@ -218,10 +218,10 @@ private def inspectOwnerTenant (modelName : Lean.Name) :
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing colsInfo.type fun _ body => do
           let bodyWhnf ← Lean.Meta.whnf body
-          if bodyWhnf.isAppOfArity ``AppFrame.Query.ColRef 4 then
+          if bodyWhnf.isAppOfArity ``AppFrame.Repository.Queryable.ColRef 4 then
             let opsExpr ← Lean.Meta.whnf (bodyWhnf.getAppArgs[2]!)
             let ops := parseQueryOpListExpr opsExpr
-            return ops.contains ``AppFrame.Query.QueryOp.eq || ops.contains ``AppFrame.Query.QueryOp.any
+            return ops.contains ``AppFrame.Repository.Queryable.QueryOp.eq || ops.contains ``AppFrame.Repository.Queryable.QueryOp.any
           else
             return false
     else
@@ -277,7 +277,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
   let modelName ← Lean.Elab.Command.liftCoreM <| Lean.Elab.realizeGlobalConstNoOverloadWithInfo modelId
   let hasQueryable ← Lean.Elab.Command.liftTermElabM do
     let inst ← Lean.Meta.synthInstance?
-      (← Lean.Meta.mkAppM ``AppFrame.Query.Queryable #[Lean.mkConst modelName])
+      (← Lean.Meta.mkAppM ``AppFrame.Repository.Queryable.Queryable #[Lean.mkConst modelName])
     pure inst.isSome
   if !hasQueryable then
     throwErrorAt modelId
@@ -388,7 +388,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
   let txIdent := Lean.mkIdent (if transactional?.getD true then ``true else ``false)
 
   let baseRouteTerm ← `(
-    AppFrame.Query.HTTP.queryRoute $resolvedModelId $pathLit {
+    AppFrame.Repository.Queryable.HTTP.queryRoute $resolvedModelId $pathLit {
       operationId := $opIdTerm
       limits := {
         defaultLimit := $defLimLit
@@ -423,7 +423,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
         pure (out.extraBinders, out.wrappedRoute)
       | none =>
         throwError
-          "query_route: authentication and permissions are enabled by default; import `AppFrame.Query.Permissions` or pass `(auth := none)` to opt out"
+          "query_route: authentication and permissions are enabled by default; import `AppFrame.Repository.Queryable.Permissions` or pass `(auth := none)` to opt out"
 
   let isPriv := explicitPrivate || Lean.isPrivateName modelName
   let currNs ← Lean.getCurrNamespace
@@ -449,7 +449,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
           [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
           $extraBinders:instBinder* :
           AppFrame.HTTP.Route S
-            (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (AppFrame.Query.Query $resolvedModelId)) S) :=
+            (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (AppFrame.Repository.Queryable.Query $resolvedModelId)) S) :=
         $finalRouteTerm
     )
   else
@@ -458,11 +458,11 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
           [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
           $extraBinders:instBinder* :
           AppFrame.HTTP.Route S
-            (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (AppFrame.Query.Query $resolvedModelId)) S) :=
+            (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (AppFrame.Repository.Queryable.Query $resolvedModelId)) S) :=
         $finalRouteTerm
     )
   Lean.Elab.Command.elabCommand cmd
 
 end
 
-end AppFrame.Query.HTTP
+end AppFrame.Repository.Queryable.HTTP

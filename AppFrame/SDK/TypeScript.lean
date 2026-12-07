@@ -40,7 +40,7 @@ public structure TsTypesEmit where
   deriving Repr, BEq
 
 /-- Pluggable TypeScript SDK emitter extension registered by downstream modules (such as
-`AppFrame.Query.SDK`) to customize `types.ts` and `operations.ts` without coupling `AppFrame.SDK`
+`AppFrame.Repository.Queryable.SDK`) to customize `types.ts` and `operations.ts` without coupling `AppFrame.SDK`
 to feature-specific route metadata. -/
 public structure TsExtension where
   name : String

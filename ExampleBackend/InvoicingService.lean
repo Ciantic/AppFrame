@@ -1,8 +1,8 @@
 module
 
 public import AppFrame
-public import AppFrame.Query.HTTP
-public import AppFrame.Query.Permissions
+public import AppFrame.Repository.Queryable.HTTP
+public import AppFrame.Repository.Queryable.Permissions
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models
 public import ExampleBackend.InvoicingService.Operations
@@ -21,7 +21,7 @@ public def postgresSchema : List Postgres.TableSchema := [
 ]
 
 -- Add each `DbQueryable` model whose `Query` is decoded via `Lean.fromJson?`.
-deriving instance Query.HasQueryGraph for Invoice, Customer, InvoiceRow
+deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer, InvoiceRow
 
 -- Define HTTP query routes for the models
 query_route Invoice "/api/invoices"

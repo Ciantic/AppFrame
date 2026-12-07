@@ -1,6 +1,6 @@
 module
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 /-- Three-state value distinguishing an omitted/unselected field (`.absent`)
 from an explicitly selected value (`.present v`, where `v` may be `none` for SQL `NULL`). -/
@@ -29,4 +29,4 @@ public def map (f : α → β) : Present α → Present β
 
 end Present
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

@@ -165,7 +165,7 @@ export function encodeQueryParams(
 
 /**
  * Encodes a structured `DbQueryable` query object into a `q=<url-encoded JSON>`
- * query string without a leading `?`, matching `AppFrame.Query.HTTP.decodeRequestQuery`
+ * query string without a leading `?`, matching `AppFrame.Repository.Queryable.HTTP.decodeRequestQuery`
  * and `AppFrame.Batching.BatchEntry.query`.
  *
  * If `schema` is provided, runs `z.encode(schema, query)` first so Zod v4 codecs

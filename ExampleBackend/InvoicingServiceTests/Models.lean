@@ -185,7 +185,7 @@ private def testInvoiceQueryJsonRoundTrip : IO Unit := do
       |>.filters [
         c.tenantId.eq tenantId,
         c.deletedAt.isNull,
-        AppFrame.Query.Filter.or [
+        AppFrame.Repository.Queryable.Filter.or [
           c.totalAmount.between { amount := 100 } { amount := 500 },
           c.number.iLike "%VIP%"
         ]
@@ -205,7 +205,7 @@ private def testInvoiceQueryJsonRoundTrip : IO Unit := do
       |>.orderBy [c.totalAmount.desc]
       |>.limit 20
   let json := Lean.toJson q
-  let parsed : AppFrame.Query.Query InvoicingService.Invoice ← match Lean.fromJson? json with
+  let parsed : AppFrame.Repository.Queryable.Query InvoicingService.Invoice ← match Lean.fromJson? json with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "Invoice query JSON round-trip is idempotent" (parsed.toJson == json)

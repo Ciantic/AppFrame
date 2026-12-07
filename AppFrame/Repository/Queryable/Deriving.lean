@@ -2,10 +2,10 @@ module
 
 public meta import Lean
 public import AppFrame.Postgres
-public import AppFrame.Query.Core
-public import AppFrame.Query.Attributes
+public import AppFrame.Repository.Queryable.Core
+public import AppFrame.Repository.Queryable.Attributes
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 /-- Marker type for `deriving DbQueryable`. -/
 public def DbQueryable : Unit := ()
@@ -90,23 +90,23 @@ private def validateOpForPgType (declName fieldName : Lean.Name) (op : QueryOp)
 
 private def queryOpToStx (op : QueryOp) : Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) :=
   match op with
-  | .eq => `(AppFrame.Query.QueryOp.eq)
-  | .neq => `(AppFrame.Query.QueryOp.neq)
-  | .any => `(AppFrame.Query.QueryOp.any)
-  | .notAny => `(AppFrame.Query.QueryOp.notAny)
-  | .gt => `(AppFrame.Query.QueryOp.gt)
-  | .gte => `(AppFrame.Query.QueryOp.gte)
-  | .lt => `(AppFrame.Query.QueryOp.lt)
-  | .lte => `(AppFrame.Query.QueryOp.lte)
-  | .between => `(AppFrame.Query.QueryOp.between)
-  | .contains => `(AppFrame.Query.QueryOp.contains)
-  | .startsWith => `(AppFrame.Query.QueryOp.startsWith)
-  | .endsWith => `(AppFrame.Query.QueryOp.endsWith)
-  | .like => `(AppFrame.Query.QueryOp.like)
-  | .iLike => `(AppFrame.Query.QueryOp.iLike)
-  | .isNull => `(AppFrame.Query.QueryOp.isNull)
-  | .overlaps => `(AppFrame.Query.QueryOp.overlaps)
-  | .containsAll => `(AppFrame.Query.QueryOp.containsAll)
+  | .eq => `(AppFrame.Repository.Queryable.QueryOp.eq)
+  | .neq => `(AppFrame.Repository.Queryable.QueryOp.neq)
+  | .any => `(AppFrame.Repository.Queryable.QueryOp.any)
+  | .notAny => `(AppFrame.Repository.Queryable.QueryOp.notAny)
+  | .gt => `(AppFrame.Repository.Queryable.QueryOp.gt)
+  | .gte => `(AppFrame.Repository.Queryable.QueryOp.gte)
+  | .lt => `(AppFrame.Repository.Queryable.QueryOp.lt)
+  | .lte => `(AppFrame.Repository.Queryable.QueryOp.lte)
+  | .between => `(AppFrame.Repository.Queryable.QueryOp.between)
+  | .contains => `(AppFrame.Repository.Queryable.QueryOp.contains)
+  | .startsWith => `(AppFrame.Repository.Queryable.QueryOp.startsWith)
+  | .endsWith => `(AppFrame.Repository.Queryable.QueryOp.endsWith)
+  | .like => `(AppFrame.Repository.Queryable.QueryOp.like)
+  | .iLike => `(AppFrame.Repository.Queryable.QueryOp.iLike)
+  | .isNull => `(AppFrame.Repository.Queryable.QueryOp.isNull)
+  | .overlaps => `(AppFrame.Repository.Queryable.QueryOp.overlaps)
+  | .containsAll => `(AppFrame.Repository.Queryable.QueryOp.containsAll)
 
 private structure FieldGenInfo where
   rawName : Lean.Name
@@ -320,7 +320,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let colNameLit := Lean.Syntax.mkStrLit f.colName
     let scalarTy := f.scalarTyStx
     let binder ← `(Lean.Parser.Command.structExplicitBinder|
-      ($fId : AppFrame.Query.ColRef $declId $scalarTy [$[$opStxs],*] $ordIdent := { fieldName := $colNameLit }))
+      ($fId : AppFrame.Repository.Queryable.ColRef $declId $scalarTy [$[$opStxs],*] $ordIdent := { fieldName := $colNameLit }))
     colFields := colFields.push binder
 
   let colsCmd ← if isPriv then
@@ -345,11 +345,11 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fTy := f.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit f.colName
     projFields := projFields.push (← `(Lean.Parser.Command.structExplicitBinder|
-      ($fId : AppFrame.Query.Present $fTy := .absent)))
+      ($fId : AppFrame.Repository.Queryable.Present $fTy := .absent)))
     projKvTerms := projKvTerms.push (← `(
       match p.$fId with
-      | AppFrame.Query.Present.absent => none
-      | AppFrame.Query.Present.present v => some ($colLit, Lean.toJson v)))
+      | AppFrame.Repository.Queryable.Present.absent => none
+      | AppFrame.Repository.Queryable.Present.present v => some ($colLit, Lean.toJson v)))
   projFields := projFields.push (← `(Lean.Parser.Command.structExplicitBinder|
     (included : List (String × Lean.Json) := [])))
 
@@ -437,9 +437,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     projBody ← `(
       Except.bind
         (if List.contains $selId $colLit then
-          AppFrame.Query.Present.present <$> (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy)
+          AppFrame.Repository.Queryable.Present.present <$> (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy)
         else
-          Except.ok AppFrame.Query.Present.absent)
+          Except.ok AppFrame.Repository.Queryable.Present.absent)
         fun $fId => $projBody
     )
 
@@ -471,10 +471,10 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           ($incId : List (String × Lean.Json)) : Except String $projStructId :=
         $projBody
 
-      private def $colMetasId : List AppFrame.Query.ColMeta :=
+      private def $colMetasId : List AppFrame.Repository.Queryable.ColMeta :=
         [$[$colMetaStxs],*]
 
-      @[expose] private instance : AppFrame.Query.Queryable $declId where
+      @[expose] private instance : AppFrame.Repository.Queryable.Queryable $declId where
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
@@ -487,7 +487,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         decodeProjection := $decodeProjId
         projectionToJson := Lean.toJson
 
-      private def $queryDefId : AppFrame.Query.Query $declId := {}
+      private def $queryDefId : AppFrame.Repository.Queryable.Query $declId := {}
     )
   else
     `(
@@ -498,10 +498,10 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           ($incId : List (String × Lean.Json)) : Except String $projStructId :=
         $projBody
 
-      public def $colMetasId : List AppFrame.Query.ColMeta :=
+      public def $colMetasId : List AppFrame.Repository.Queryable.ColMeta :=
         [$[$colMetaStxs],*]
 
-      @[expose] public instance : AppFrame.Query.Queryable $declId where
+      @[expose] public instance : AppFrame.Repository.Queryable.Queryable $declId where
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
@@ -514,7 +514,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         decodeProjection := $decodeProjId
         projectionToJson := Lean.toJson
 
-      public def $queryDefId : AppFrame.Query.Query $declId := {}
+      public def $queryDefId : AppFrame.Repository.Queryable.Query $declId := {}
     )
   Lean.Elab.Command.elabCommand qCmd
   return true
@@ -524,4 +524,4 @@ meta initialize
 
 end
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

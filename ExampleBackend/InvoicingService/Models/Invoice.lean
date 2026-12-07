@@ -8,7 +8,7 @@ public import ExampleBackend.InvoicingService.Models.Customer
 public import ExampleBackend.InvoicingService.Models.Seller
 
 open AppFrame
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 
 namespace InvoicingService
 

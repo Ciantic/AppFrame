@@ -1,10 +1,10 @@
 module
 
 public meta import Lean
-public import AppFrame.Query.Core
-public meta import AppFrame.Query.Core
+public import AppFrame.Repository.Queryable.Core
+public meta import AppFrame.Repository.Queryable.Core
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 meta section
 
@@ -88,4 +88,4 @@ meta initialize Lean.registerBuiltinAttribute {
 
 end
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

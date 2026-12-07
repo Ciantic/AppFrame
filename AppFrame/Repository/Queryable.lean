@@ -1,12 +1,12 @@
 module
 
-public import AppFrame.Query.Present
-public import AppFrame.Query.Schema
-public import AppFrame.Query.Core
-public import AppFrame.Query.Graph
-public import AppFrame.Query.Attributes
-public import AppFrame.Query.Deriving
-public import AppFrame.Query.Json
-public import AppFrame.Query.Sql
-public import AppFrame.Query.Projection
-public import AppFrame.Query.QueryPlan
+public import AppFrame.Repository.Queryable.Present
+public import AppFrame.Repository.Queryable.Schema
+public import AppFrame.Repository.Queryable.Core
+public import AppFrame.Repository.Queryable.Graph
+public import AppFrame.Repository.Queryable.Attributes
+public import AppFrame.Repository.Queryable.Deriving
+public import AppFrame.Repository.Queryable.Json
+public import AppFrame.Repository.Queryable.Sql
+public import AppFrame.Repository.Queryable.Projection
+public import AppFrame.Repository.Queryable.QueryPlan

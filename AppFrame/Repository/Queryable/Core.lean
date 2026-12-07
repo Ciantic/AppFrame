@@ -4,9 +4,9 @@ public import Lean.Data.Json
 public import AppFrame.Postgres
 public import AppFrame.Relations
 public import AppFrame.Schema.Core
-public import AppFrame.Query.Present
+public import AppFrame.Repository.Queryable.Present
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Postgres (PgType PgTypeKind SqlRow SqlValue ToSqlValue TableSchema toSqlValue)
 
@@ -541,4 +541,4 @@ public def desc {M α : Type} {ops : List QueryOp} {ord : Bool}
 
 end ColRef
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

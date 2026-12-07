@@ -6,7 +6,7 @@ public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models.Invoice
 
 open AppFrame
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 
 namespace InvoicingService
 

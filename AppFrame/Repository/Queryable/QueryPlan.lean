@@ -1,11 +1,11 @@
 module
 
-public import AppFrame.Query.Core
-public import AppFrame.Query.Graph
-public import AppFrame.Query.Sql
-public import AppFrame.Query.Projection
+public import AppFrame.Repository.Queryable.Core
+public import AppFrame.Repository.Queryable.Graph
+public import AppFrame.Repository.Queryable.Sql
+public import AppFrame.Repository.Queryable.Projection
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Postgres (SqlRow SqlValue TableSchema)
 
@@ -232,4 +232,4 @@ public def Query.planInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection
       QueryProjection.loadRows (M := M) (Dto := Dto) fetcher limits 0 parentRows q.raw.includes
   }
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

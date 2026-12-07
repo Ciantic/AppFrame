@@ -6,9 +6,9 @@ import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.SQLx
 import AppFrame.Batching
-import AppFrame.Query.SQLx
-import AppFrame.Query.HTTP
-import AppFrame.Query.Permissions
+import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Queryable.HTTP
+import AppFrame.Repository.Queryable.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -16,9 +16,9 @@ public import AppFrameTests.Harness
 namespace AppFrameTests.QueryHttp
 
 open AppFrame
-open AppFrame.Query
-open AppFrame.Query.HTTP
-open AppFrame.Query.Permissions
+open AppFrame.Repository.Queryable
+open AppFrame.Repository.Queryable.HTTP
+open AppFrame.Repository.Queryable.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -105,7 +105,7 @@ private def qInvoiceRowsRel : Relations.Relation QInvoice QInvoiceRow :=
   { name := "rows", cardinality := .many, includable := true,
     joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }
 
-deriving instance Query.HasQueryGraph for QInvoice
+deriving instance Repository.Queryable.HasQueryGraph for QInvoice
 
 -- 1. Default auth (tenant-scoped, auto-detected from `tenantId`)
 private query_route QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25)

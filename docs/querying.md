@@ -1,10 +1,10 @@
 # Querying, Wire Format, and Split-Query Includes
 
-`AppFrame.Query` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), a parameterized PostgreSQL `SELECT` renderer, and batched split-query `include` execution on top of `AppFrame.Postgres.Table` and `AppFrame.SQLx`.
+`AppFrame.Repository.Queryable` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), a parameterized PostgreSQL `SELECT` renderer, and batched split-query `include` execution on top of `AppFrame.Postgres.Table` and `AppFrame.SQLx`.
 
 ## Why One Shared Query AST
 
-Without a shared query layer, every endpoint or repository method either hand-writes SQL strings or builds ad-hoc filter structs that drift from the wire format. `AppFrame.Query` converges both faces onto a single representation:
+Without a shared query layer, every endpoint or repository method either hand-writes SQL strings or builds ad-hoc filter structs that drift from the wire format. `AppFrame.Repository.Queryable` converges both faces onto a single representation:
 
 1. **In Lean (`M.cols` + `Query M`)**: column handles carry their Lean value type, allowed operators, and sortability at the type level, so invalid filters or unsortable `orderBy` columns fail to compile via `by decide`.
 2. **Over JSON (`Query.fromJson?` / `Query.toJson`)**: external requests decode into the exact same `RawQuery` AST, checked against the model's `Queryable` metadata and `QueryLimits`, and serialize back losslessly.
@@ -127,23 +127,23 @@ let graph ← do
 To use `Lean.fromJson?` (and generic JSON/HTTP extractors) on `Query M` with `include` clauses, `M` needs a `HasQueryGraph M` instance. Rather than building and registering the `QueryGraph` by hand, you can mark includable relations with `@[db_relation]` and derive `HasQueryGraph` at the service root where all models are imported:
 
 ```lean
-deriving instance Query.HasQueryGraph for Invoice, Customer
+deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer
 ```
 
-`deriving instance Query.HasQueryGraph` walks all reachable `@[db_relation]` edges from each model at compile time, validates `includable` and `joinColumns`, and emits `HasQueryGraph`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
+`deriving instance Repository.Queryable.HasQueryGraph` walks all reachable `@[db_relation]` edges from each model at compile time, validates `includable` and `joinColumns`, and emits `HasQueryGraph`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
 
-When executing `queryProjections`, `AppFrame.Query.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
+When executing `queryProjections`, `AppFrame.Repository.Queryable.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
 - It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).
 - For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
 - When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.
 
 ## Deriving Optional HTTP Query `Route`s
 
-Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.HTTP`, `AppFrame.SQLx`, and `AppFrame.Query.Permissions`. When you want a `GET <path>?q=...` route for a model, opt in at the service/HTTP layer (after `deriving instance Query.HasQueryGraph` if the model has includable relations) using `AppFrame.Query.HTTP` and `AppFrame.Query.Permissions`:
+Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.HTTP`, `AppFrame.SQLx`, and `AppFrame.Repository.Queryable.Permissions`. When you want a `GET <path>?q=...` route for a model, opt in at the service/HTTP layer (after `deriving instance Repository.Queryable.HasQueryGraph` if the model has includable relations) using `AppFrame.Repository.Queryable.HTTP` and `AppFrame.Repository.Queryable.Permissions`:
 
 ```lean
-import AppFrame.Query.HTTP
-import AppFrame.Query.Permissions
+import AppFrame.Repository.Queryable.HTTP
+import AppFrame.Repository.Queryable.Permissions
 
 query_route Invoice "/api/invoices"
 query_route Customer "/api/customers" (defaultLimit := 25) (maxLimit := 100)
@@ -168,7 +168,7 @@ Authentication and permissions are enabled by default on `query_route` (using `{
 - **Non-tenant models** require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
 - **Overrides and opt-out**: pass `(permission := "billing:query")` to override the root permission, `(auth := global)` to require global permission on a tenant model, `(auth := none)` to opt out of authentication/permissions altogether, or `(name := customRoute)` / `(operationId := "...")` / `(graph := customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata.
 
-Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Query.HTTP.queryRoute`, `AppFrame.Query.Permissions.withTenantQueryAuth`, and `AppFrame.Query.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.TxNestable` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
+Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repository.Queryable.HTTP.queryRoute`, `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth`, and `AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.TxNestable` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 
 ## Caveats and Current Scope
 

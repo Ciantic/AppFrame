@@ -1,13 +1,13 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Query.Schema
+public import AppFrame.Repository.Queryable.Schema
 public import AppFrame.SDK.TypeScript
 public import AppFrame.SDK.Zod
 
-namespace AppFrame.Query.SDK
+namespace AppFrame.Repository.Queryable.SDK
 
-open AppFrame.Query (QueryEntitySpec QueryRouteSpec)
+open AppFrame.Repository.Queryable (QueryEntitySpec QueryRouteSpec)
 open AppFrame.Schema (SchemaExpr)
 open AppFrame.SDK (ApiSpec RouteSpec TsExtension TsOptions TsRouteEmit TsTypesEmit)
 
@@ -180,9 +180,9 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
     code
   }
 
-/-- TypeScript SDK emitter extension for `AppFrame.Query.HTTP.queryRoute` routes. -/
+/-- TypeScript SDK emitter extension for `AppFrame.Repository.Queryable.HTTP.queryRoute` routes. -/
 public def queryTsExtension : TsExtension := {
-  name := "AppFrame.Query"
+  name := "AppFrame.Repository.Queryable"
   emitTypes := emitQueryTypes
   emitRoute? := emitQueryRoute?
 }
@@ -190,4 +190,4 @@ public def queryTsExtension : TsExtension := {
 initialize
   AppFrame.SDK.registerTsExtension queryTsExtension
 
-end AppFrame.Query.SDK
+end AppFrame.Repository.Queryable.SDK

@@ -4,7 +4,7 @@ public import AppFrame
 public import AppFrame.UserService
 
 open AppFrame
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 
 namespace InvoicingService
 

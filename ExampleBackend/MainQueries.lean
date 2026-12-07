@@ -1,7 +1,7 @@
 module
 
 public import AppFrame
-public import AppFrame.Query.SQLx
+public import AppFrame.Repository.Queryable.SQLx
 public import ExampleBackend.InvoicingService
 public import ExampleBackend.Mockdata
 import AppFrame.FFI.PgtestServer
@@ -9,7 +9,7 @@ import AppFrame.FFI.PgtestServer
 namespace ExampleBackend.MainQueries
 
 open AppFrame
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 open AppFrame.SQLx
 open InvoicingService
 

@@ -2,7 +2,7 @@ module
 
 public import AppFrame.Schema.Core
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Schema (SchemaExpr)
 
@@ -197,4 +197,4 @@ public def allSchemaExprs (spec : QueryRouteSpec) : Array SchemaExpr := Id.run d
 
 end QueryRouteSpec
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

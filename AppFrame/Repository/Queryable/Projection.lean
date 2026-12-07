@@ -5,17 +5,17 @@ public import AppFrame.Postgres
 public meta import AppFrame.Postgres
 public import AppFrame.Relations
 public meta import AppFrame.Relations
-public import AppFrame.Query.Core
-public meta import AppFrame.Query.Core
-public import AppFrame.Query.Graph
-public import AppFrame.Query.Sql
+public import AppFrame.Repository.Queryable.Core
+public meta import AppFrame.Repository.Queryable.Core
+public import AppFrame.Repository.Queryable.Graph
+public import AppFrame.Repository.Queryable.Sql
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Postgres (SqlRow SqlValue TableSchema)
 
 /-- Callback executing a parameterized SQL query and returning `SqlRow`s.
-Decouples `AppFrame.Query.Projection` from `AppFrame.SQLx`. -/
+Decouples `AppFrame.Repository.Queryable.Projection` from `AppFrame.SQLx`. -/
 public abbrev RowFetcher := String → Array SqlValue → IO (Array SqlRow)
 
 /-- Lift an `Except String α` into `IO α` using `IO.userError`. -/
@@ -350,7 +350,7 @@ meta initialize Lean.registerBuiltinAttribute {
 
     let (parsed, selCols, joinCols, rNames) ← Lean.Meta.MetaM.run' do
       let qInst? ← Lean.Meta.synthInstance?
-        (← Lean.Meta.mkAppM ``AppFrame.Query.Queryable #[Lean.mkConst modelName])
+        (← Lean.Meta.mkAppM ``AppFrame.Repository.Queryable.Queryable #[Lean.mkConst modelName])
       if qInst?.isNone then
         throwError "@[projection_of] model `{modelName}` must have a `Queryable` instance (`deriving DbQueryable`)"
 
@@ -383,21 +383,21 @@ meta initialize Lean.registerBuiltinAttribute {
 
           let (childDtoTy, helperConst, isMany) ← match relEntry.cardinality with
             | .one =>
-              pure (dtoFieldTy, ``AppFrame.Query.loadProjectionOneBatch, false)
+              pure (dtoFieldTy, ``AppFrame.Repository.Queryable.loadProjectionOneBatch, false)
             | .optionalOne =>
               if !dtoFieldTy.isAppOfArity ``Option 1 then
                 throwError "@[projection_of] relation field `{fieldName}` has cardinality `.optionalOne`, expected `Option <ChildDto>` (got `{dtoFieldTy}`)"
-              pure (dtoFieldTy.appArg!, ``AppFrame.Query.loadProjectionOptOneBatch, false)
+              pure (dtoFieldTy.appArg!, ``AppFrame.Repository.Queryable.loadProjectionOptOneBatch, false)
             | .many =>
               if dtoFieldTy.isAppOfArity ``Array 1 then
-                pure (dtoFieldTy.appArg!, ``AppFrame.Query.loadProjectionManyBatch, true)
+                pure (dtoFieldTy.appArg!, ``AppFrame.Repository.Queryable.loadProjectionManyBatch, true)
               else if dtoFieldTy.isAppOfArity ``List 1 then
-                pure (dtoFieldTy.appArg!, ``AppFrame.Query.loadProjectionManyListBatch, true)
+                pure (dtoFieldTy.appArg!, ``AppFrame.Repository.Queryable.loadProjectionManyListBatch, true)
               else
                 throwError "@[projection_of] relation field `{fieldName}` has cardinality `.many`, expected `Array <ChildDto>` or `List <ChildDto>` (got `{dtoFieldTy}`)"
 
           let dstExpr := Lean.mkConst relEntry.dstType
-          let qpTy ← Lean.Meta.mkAppOptM ``AppFrame.Query.QueryProjection
+          let qpTy ← Lean.Meta.mkAppOptM ``AppFrame.Repository.Queryable.QueryProjection
             #[some dstExpr, some childDtoTy, none]
           let qpInst? ← Lean.Meta.synthInstance? qpTy
           if qpInst?.isNone then
@@ -467,11 +467,11 @@ meta initialize Lean.registerBuiltinAttribute {
       let mut out : Array $declId := Array.mkEmpty ($parentRowsId).size
       for $idxId in [0 : ($parentRowsId).size] do
         let $rowId := ($parentRowsId)[$idxId]!
-        let dto ← AppFrame.Query.liftProjectionExcept ($rowBody)
+        let dto ← AppFrame.Repository.Queryable.liftProjectionExcept ($rowBody)
         out := out.push dto
       return out)
 
-    let mut planBody : Lean.TSyntax `term ← `(Except.ok ([] : List AppFrame.Query.PlannedChildQuery))
+    let mut planBody : Lean.TSyntax `term ← `(Except.ok ([] : List AppFrame.Repository.Queryable.PlannedChildQuery))
 
     for pf in parsedFields.reverse do
       if let .relation rawName _ relConst dstStx childDtoStx helperConst isMany := pf then
@@ -484,9 +484,9 @@ meta initialize Lean.registerBuiltinAttribute {
             $fetcherId $limitsId $depthId $relId $parentRowsId $childIncludesId
           ($loadBody : IO _))
         planBody ← `(do
-          let headPlans ← @AppFrame.Query.planProjectionRelation _ $dstStx $childDtoStx _ _
+          let headPlans ← @AppFrame.Repository.Queryable.planProjectionRelation _ $dstStx $childDtoStx _ _
             $limitsId $depthId $parentPathId $relId $isManyStx $childIncludesId
-          let tailPlans ← ($planBody : Except String (List AppFrame.Query.PlannedChildQuery))
+          let tailPlans ← ($planBody : Except String (List AppFrame.Repository.Queryable.PlannedChildQuery))
           return headPlans ++ tailPlans)
 
     let instStx ← `(
@@ -498,11 +498,11 @@ meta initialize Lean.registerBuiltinAttribute {
           $planBody
         loadRows := fun $fetcherId $limitsId $depthId $parentRowsId $childIncludesId =>
           $loadBody
-      } : AppFrame.Query.QueryProjection $modelId $declId)
+      } : AppFrame.Repository.Queryable.QueryProjection $modelId $declId)
     )
 
     let (instTy, instVal) ← Lean.Meta.MetaM.run' <| Lean.Elab.Term.TermElabM.run' do
-      let expectedTy ← Lean.Meta.mkAppOptM ``AppFrame.Query.QueryProjection
+      let expectedTy ← Lean.Meta.mkAppOptM ``AppFrame.Repository.Queryable.QueryProjection
         #[some (Lean.mkConst modelName), some (Lean.mkConst decl), none]
       let val ← Lean.Elab.Term.elabTerm instStx (some expectedTy)
       Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing
@@ -565,7 +565,7 @@ private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.Co
 
   let ensureQueryable (tyName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
     let ok ← Lean.Elab.Command.liftTermElabM do
-      let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Query.Queryable #[Lean.mkConst tyName])
+      let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Repository.Queryable.Queryable #[Lean.mkConst tyName])
       pure inst.isSome
     if !ok then
       throwError "HasQueryGraph: `{tyName}` does not have a `Queryable` instance"
@@ -574,7 +574,7 @@ private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.Co
     ensureQueryable rootDecl
 
     let alreadyHasGraph ← Lean.Elab.Command.liftTermElabM do
-      let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Query.HasQueryGraph #[Lean.mkConst rootDecl])
+      let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Repository.Queryable.HasQueryGraph #[Lean.mkConst rootDecl])
       pure inst.isSome
     if alreadyHasGraph then
       throwError "HasQueryGraph: `{rootDecl}` already has a `HasQueryGraph` instance"
@@ -618,27 +618,27 @@ private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.Co
               queue := queue ++ [entry.dstType]
 
     if (env.getModuleIdxFor? rootDecl).isNone && edges.isEmpty then
-      throwError "HasQueryGraph: `{rootDecl}` is defined in the current module and has no `@[db_relation]` edges yet; do not put `HasQueryGraph` in `structure ... deriving` — use `deriving instance AppFrame.Query.HasQueryGraph for {rootDecl}` in a downstream service module (or after declaring its `@[db_relation]`s)"
+      throwError "HasQueryGraph: `{rootDecl}` is defined in the current module and has no `@[db_relation]` edges yet; do not put `HasQueryGraph` in `structure ... deriving` — use `deriving instance AppFrame.Repository.Queryable.HasQueryGraph for {rootDecl}` in a downstream service module (or after declaring its `@[db_relation]`s)"
 
     let rootId := declIdent rootDecl
     let mut graphTerm : Lean.TSyntax `term ←
-      `(AppFrame.Query.QueryGraph.addModel AppFrame.Query.QueryGraph.empty $rootId)
+      `(AppFrame.Repository.Queryable.QueryGraph.addModel AppFrame.Repository.Queryable.QueryGraph.empty $rootId)
     for relConst in edges do
       let relId := declIdent relConst
-      graphTerm ← `(AppFrame.Query.QueryGraph.addEdge $graphTerm $relId)
+      graphTerm ← `(AppFrame.Repository.Queryable.QueryGraph.addEdge $graphTerm $relId)
 
     let instCmd ← if Lean.isPrivateName rootDecl then
-      `(private instance : AppFrame.Query.HasQueryGraph $rootId where
+      `(private instance : AppFrame.Repository.Queryable.HasQueryGraph $rootId where
           graph := $graphTerm)
     else
-      `(public instance : AppFrame.Query.HasQueryGraph $rootId where
+      `(public instance : AppFrame.Repository.Queryable.HasQueryGraph $rootId where
           graph := $graphTerm)
     Lean.Elab.Command.elabCommand instCmd
   return true
 
 meta initialize
-  Lean.Elab.registerDerivingHandler ``AppFrame.Query.HasQueryGraph mkHasQueryGraph
+  Lean.Elab.registerDerivingHandler ``AppFrame.Repository.Queryable.HasQueryGraph mkHasQueryGraph
 
 end
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

@@ -7,6 +7,7 @@
 The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with core libraries and one removable example service:
 
 - `AppFrame` — primitives, `AppFrame.Schema` (target-neutral schema AST & registry), `AppFrame.Payload` / `AppFrame.Transparent` / `AppFrame.DbTable` / `AppFrame.DbColumn` composite derivers, JSON serialization, validation, and relations
+- `AppFrame.Repository` — repository layer; currently `AppFrame.Repository.Queryable` (type-safe query builder, `DbQueryable` deriving, `Query ↔ JSON` wire format, `QueryGraph`, and typed projections)
 - `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Postgres.Column`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `WithState`, `WithTxState` dependency injection and transaction abstractions

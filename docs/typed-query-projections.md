@@ -1,6 +1,6 @@
 # Typed Query Projections
 
-`AppFrame.Query` gives static Lean queries a way to project subsets of columns and nested `include` relations directly into plain Lean structures using `@[projection_of M]` and `queryInto` — without `Present α` wrappers, `QueryGraph` wiring, or `Lean.Json` intermediaries.
+`AppFrame.Repository.Queryable` gives static Lean queries a way to project subsets of columns and nested `include` relations directly into plain Lean structures using `@[projection_of M]` and `queryInto` — without `Present α` wrappers, `QueryGraph` wiring, or `Lean.Json` intermediaries.
 
 ## Why Two Projection Paths Exist
 

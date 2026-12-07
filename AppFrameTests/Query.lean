@@ -6,7 +6,7 @@ public import AppFrameTests.Harness
 namespace AppFrameTests.Query
 
 open AppFrame
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 open AppFrameTests.Harness
 
 private structure OrgId where

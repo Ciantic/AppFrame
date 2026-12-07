@@ -1,16 +1,16 @@
 module
 
 public meta import Lean
-public import AppFrame.Query
-public import AppFrame.Query.HTTP
-public meta import AppFrame.Query.HTTP
+public import AppFrame.Repository.Queryable
+public import AppFrame.Repository.Queryable.HTTP
+public meta import AppFrame.Repository.Queryable.HTTP
 public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.HTTP
 
-namespace AppFrame.Query.Permissions
+namespace AppFrame.Repository.Queryable.Permissions
 
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 open AppFrame.UserService.Permissions
 
 /-- Default query permission for a `Queryable` model `M` (e.g. `InvoiceRow` → `invoicerow:query`). -/
@@ -158,7 +158,7 @@ private def isValidQueryPermLiteral (s : String) : Bool :=
   | [scope, action] => !scope.isEmpty && !action.isEmpty
   | _ => false
 
-private def queryRouteAuthHook : AppFrame.Query.HTTP.QueryRouteAuthHook := fun input => do
+private def queryRouteAuthHook : AppFrame.Repository.Queryable.HTTP.QueryRouteAuthHook := fun input => do
   let permOptTerm ← match input.permOverride? with
     | some p =>
       if !isValidQueryPermLiteral p then
@@ -178,7 +178,7 @@ private def queryRouteAuthHook : AppFrame.Query.HTTP.QueryRouteAuthHook := fun i
     let bChecker ← `(Lean.Parser.Term.instBinder|
       [AppFrame.UserService.Permissions.TenantPermissionChecker S])
     let wrapped ← `(
-      AppFrame.Query.Permissions.withTenantQueryAuth $modelId $baseRoute
+      AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth $modelId $baseRoute
         (graph? := $graphOptTerm) (permission? := $permOptTerm)
     )
     return { extraBinders := #[bPrincipal, bChecker], wrappedRoute := wrapped }
@@ -186,14 +186,14 @@ private def queryRouteAuthHook : AppFrame.Query.HTTP.QueryRouteAuthHook := fun i
     let bPrincipal ← `(Lean.Parser.Term.instBinder|
       [AppFrame.State.FromState S AppFrame.UserService.Permissions.Principal])
     let wrapped ← `(
-      AppFrame.Query.Permissions.withGlobalQueryAuth $modelId $baseRoute
+      AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth $modelId $baseRoute
         (graph? := $graphOptTerm) (permission? := $permOptTerm)
     )
     return { extraBinders := #[bPrincipal], wrappedRoute := wrapped }
 
 meta initialize
-  AppFrame.Query.HTTP.registerQueryRouteAuthHook queryRouteAuthHook
+  AppFrame.Repository.Queryable.HTTP.registerQueryRouteAuthHook queryRouteAuthHook
 
 end
 
-end AppFrame.Query.Permissions
+end AppFrame.Repository.Queryable.Permissions

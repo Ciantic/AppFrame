@@ -3,9 +3,9 @@ module
 public import Lean.Data.Json
 public import AppFrame.Postgres
 public import AppFrame.Relations
-public import AppFrame.Query.Core
+public import AppFrame.Repository.Queryable.Core
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Postgres (SqlRow TableSchema)
 
@@ -121,4 +121,4 @@ public instance (priority := high) {M : Type} [HasQueryGraph M] : OptQueryGraph 
 public instance (priority := low) {M : Type} [Queryable M] : OptQueryGraph M where
   graph := QueryGraph.empty.addModel M
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

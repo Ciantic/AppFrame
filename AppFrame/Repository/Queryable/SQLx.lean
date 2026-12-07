@@ -1,11 +1,11 @@
 module
 
-public import AppFrame.Query
+public import AppFrame.Repository.Queryable
 public import AppFrame.SQLx.Core
 
 namespace AppFrame.SQLx
 
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 
 private def liftSqlxExcept {α : Type} : Except String α → IO α
   | .ok v => pure v

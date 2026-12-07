@@ -2,13 +2,13 @@ module
 
 import AppFrame
 public import AppFrame.SQLx.Core
-import AppFrame.Query.SQLx
+import AppFrame.Repository.Queryable.SQLx
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.QueryDb
 
 open AppFrame
-open AppFrame.Query
+open AppFrame.Repository.Queryable
 open AppFrame.SQLx
 open AppFrameTests.Harness
 

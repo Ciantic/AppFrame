@@ -1,10 +1,10 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Query.Core
-public import AppFrame.Query.Graph
+public import AppFrame.Repository.Queryable.Core
+public import AppFrame.Repository.Queryable.Graph
 
-namespace AppFrame.Query
+namespace AppFrame.Repository.Queryable
 
 open AppFrame.Postgres (PgTypeKind SqlValue TableSchema)
 
@@ -403,4 +403,4 @@ public def decodeQueryWireParam (q : String) : Except String Lean.Json := do
       | .error "Base64-decoded `?q=` payload is not valid UTF-8"
     Lean.Json.parse utf8
 
-end AppFrame.Query
+end AppFrame.Repository.Queryable

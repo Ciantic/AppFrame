@@ -1,7 +1,7 @@
 module
 
 public import AppFrame.HTTP.Core
-public import AppFrame.Query.Schema
+public import AppFrame.Repository.Queryable.Schema
 public import AppFrame.Schema.Core
 
 namespace AppFrame.HTTP
@@ -18,7 +18,7 @@ public structure RouteMeta where
   bodySchema : Option AppFrame.Schema.SchemaExpr := none
   outputSchema : Option AppFrame.Schema.SchemaExpr := none
   extraSchemas : Array AppFrame.Schema.SchemaExpr := #[]
-  queryRoute : Option AppFrame.Query.QueryRouteSpec := none
+  queryRoute : Option AppFrame.Repository.Queryable.QueryRouteSpec := none
   errors : Array RouteErrorSpec := #[]
   deriving Repr, BEq, Inhabited
 

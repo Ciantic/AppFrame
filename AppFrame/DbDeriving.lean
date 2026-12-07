@@ -3,8 +3,8 @@ module
 public import AppFrame.Payload
 public import AppFrame.Transparent
 public import AppFrame.Postgres
-public import AppFrame.Query.Attributes
-public import AppFrame.Query.Deriving
+public import AppFrame.Repository.Queryable.Attributes
+public import AppFrame.Repository.Queryable.Deriving
 
 namespace AppFrame
 
