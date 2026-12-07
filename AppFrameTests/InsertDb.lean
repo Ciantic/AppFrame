@@ -195,13 +195,13 @@ private def testSavepointIsolation (pool : Pool) : IO Unit := do
     assertEq "TX-1 survived savepoint rollback" rows.size 1
 
 public def dbSuite (pool : Pool) : TestSuite :=
-  { name := "InsertDb"
+  { name := "AppFrame.Repository.Insertable"
     isDb := true
     cases := [
-      { name := "mixed batch & insertReturning", run := testMixedBatchAndReturning pool },
-      { name := "composite PK & constraint errors", run := testCompositePkAndConstraintErrors pool },
-      { name := "explicit PK insert & returning", run := testExplicitPrimaryKeyReturning pool },
-      { name := "savepoint isolation on conflict", run := testSavepointIsolation pool }
+      { name := "mixedBatchAndInsertReturning", run := testMixedBatchAndReturning pool },
+      { name := "compositePkAndConstraintErrors", run := testCompositePkAndConstraintErrors pool },
+      { name := "explicitPkInsertAndReturning", run := testExplicitPrimaryKeyReturning pool },
+      { name := "savepointIsolationOnConflict", run := testSavepointIsolation pool }
     ] }
 
 end AppFrameTests.InsertDb

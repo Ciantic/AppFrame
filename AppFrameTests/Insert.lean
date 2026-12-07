@@ -253,14 +253,14 @@ private def testDerivedKeys : IO Unit := do
   assertEq "PKV version value" pkv.version.value 7
 
 public def suite : TestSuite :=
-  { name := "Insert"
+  { name := "AppFrame.Repository.Insertable"
     cases := [
-      { name := "single PK insert & JSON rules", run := testSinglePkInsertAndJson },
-      { name := "validation & schema", run := testValidationAndSchema },
-      { name := "planInsert & preconditions", run := testPlanInsertAndPreconditions },
-      { name := "composite PK & non-tenant", run := testCompositePkAndNonTenant },
-      { name := "explicit primary key", run := testExplicitPrimaryKey },
-      { name := "derived keys & PKV", run := testDerivedKeys }
+      { name := "singlePkInsertAndJson", run := testSinglePkInsertAndJson },
+      { name := "validationAndSchema", run := testValidationAndSchema },
+      { name := "planInsertAndPreconditions", run := testPlanInsertAndPreconditions },
+      { name := "compositePkAndNonTenant", run := testCompositePkAndNonTenant },
+      { name := "explicitPrimaryKey", run := testExplicitPrimaryKey },
+      { name := "derivedKeysAndPkv", run := testDerivedKeys }
     ] }
 
 end AppFrameTests.Insert

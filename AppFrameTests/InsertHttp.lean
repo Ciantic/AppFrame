@@ -283,17 +283,17 @@ private def testHttpPermissions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   assertEq "auth := none route is 201" rPub.status 201
 
 public def suite : TestSuite :=
-  { name := "InsertHttp"
+  { name := "AppFrame.Repository.Insertable.HTTP"
     cases := [
-      { name := "route metadata & SDK Zod emission", run := testRouteMetaAndSdk }
+      { name := "routeMetadataAndSdkZodEmission", run := testRouteMetaAndSdk }
     ] }
 
 public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite :=
-  { name := "InsertHttpDb"
+  { name := "AppFrame.Repository.Insertable.HTTP"
     isDb := true
     cases := [
-      { name := "HTTP insert 201 & typed errors (400/422/409)", run := testHttpInsertAndErrors pool },
-      { name := "HTTP insert permissions (tenant/global/none)", run := testHttpPermissions pool }
+      { name := "httpInsertAndTypedErrors", run := testHttpInsertAndErrors pool },
+      { name := "httpInsertPermissions", run := testHttpPermissions pool }
     ] }
 
 end AppFrameTests.InsertHttp
