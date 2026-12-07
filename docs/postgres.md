@@ -37,9 +37,9 @@ Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lea
      language : Primitives.LanguageCode
      key : String
      value : String
-     deriving DbTable, DbInsertable
+     deriving DbTable, DbKeys, DbInsertable
    ```
-   The attribute is shared with `deriving DbInsertable` (see [inserting.md](./inserting.md)), so both the table DDL and the generated `Translation.Insert` / `Translation.Key` agree on `PRIMARY KEY ("language", "key")`.
+   The attribute is shared with `deriving DbKeys` / `deriving DbInsertable` (see [inserting.md](./inserting.md)), so the table DDL, the generated `Translation.PK`, and `Translation.Insert` all agree on `PRIMARY KEY ("language", "key")`.
 2. **Owner tenant and composite foreign keys**: A field named `tenantId` or `ownerTenantId` whose type has `PgTenantKey` sets `TableSchema.ownerTenantColumn` and adds `UNIQUE (ownerTenantCol, id)`. Any other non-`id` `*Id` field adds an index and a foreign key to `{other}s`. If both the current table and the referenced table have an `ownerTenantColumn`, the foreign key is emitted as a composite tenant-scoped FK (`(tenantCol, col) → refTable (refTenantCol, id)`); otherwise it is a single-column FK. Secondary `PgTenantKey` fields with other names (e.g. `partnerTenantId`) stay normal foreign keys.
 3. **Automatic defaults**: `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'{}'::<elem>[]` for PostgreSQL array columns or `'[]'::jsonb` for `jsonb` fallback columns.
 4. **Naming (`SchemaNaming`)**: By default, columns keep their Lean `camelCase` names (`"createdAt"`, `"tenantId"`) and table names are pluralized `snake_case` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).

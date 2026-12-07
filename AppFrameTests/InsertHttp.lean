@@ -16,6 +16,7 @@ public import AppFrameTests.Harness
 namespace AppFrameTests.InsertHttp
 
 open AppFrame
+open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Insertable.HTTP
 open AppFrame.Repository.Insertable.Permissions
@@ -46,7 +47,7 @@ private structure IHCustomer where
   id : IHCustomerId
   tenantId : AppFrame.UserService.TenantId
   name : String
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure IHOrder where
   id : IHOrderId
@@ -57,23 +58,23 @@ private structure IHOrder where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure IHMembership where
   userId : IHUserId
   tenantId : AppFrame.UserService.TenantId
   role : String := "member"
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure IHGlobalItem where
   id : IHGlobalItemId
   code : String
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure IHPublicItem where
   id : IHPublicItemId
   label : String
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 insert_route IHCustomer "/api/ih-customers"
 insert_route IHOrder "/api/ih-orders" (maxBatchSize := 2)
@@ -144,7 +145,7 @@ private def testRouteMetaAndSdk : IO Unit := do
     | .error e => throw <| IO.userError s!"ApiSpec failed: {e}"
   let zod := AppFrame.SDK.Zod.emitModule {} spec.registry
   assertTrue "Zod emits IHOrderInsert" (zod.contains "IHOrderInsert")
-  assertTrue "Zod emits IHMembershipKey" (zod.contains "IHMembershipKey")
+  assertTrue "Zod emits IHMembershipPK" (zod.contains "IHMembershipPK")
 
 private def setupTables (pool : AppFrame.SQLx.Pool) : IO Unit := do
   discard <| pool.execute "DROP TABLE IF EXISTS \"ih_orders\" CASCADE"
@@ -194,7 +195,7 @@ private def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let custBody := Lean.Json.arr #[Lean.Json.mkObj [("tenantId", Lean.toJson tenant1), ("name", "Alice")]] |>.compress
   let r1 ← postJson router st "/api/ih-customers" custBody
   assertEq "customer insert status" r1.status 201
-  let custKeys ← match Lean.Json.parse r1.body >>= (Lean.fromJson? · : Lean.Json → Except String (Array IHCustomerId)) with
+  let custKeys ← match Lean.Json.parse r1.body >>= (Lean.fromJson? · : Lean.Json → Except String (Array IHCustomer.PK)) with
     | .ok ks => pure ks
     | .error e => throw <| IO.userError s!"decode customer keys failed: {e}"
   assertEq "1 customer key returned" custKeys.size 1
@@ -203,7 +204,7 @@ private def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
   -- 2. 201 Created for IHOrder with optional fields omitted
   let ordBody := Lean.Json.arr #[Lean.Json.mkObj [
     ("tenantId", Lean.toJson tenant1),
-    ("customerId", Lean.toJson firstCustKey),
+    ("customerId", Lean.toJson firstCustKey.id),
     ("number", "ORD-1")
   ]] |>.compress
   let r2 ← postJson router st "/api/ih-orders" ordBody

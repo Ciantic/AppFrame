@@ -14,9 +14,31 @@ A full database model `M` includes server-managed columns such as `version`, `cr
 - **Non-nullable columns with a Lean default** (such as `total : Int64 := 0` or `tags : List String := []`): keep their non-nullable type and Lean default on `M.Insert`. JSON callers may omit the field (falling back to the Lean default), while explicit `null` is rejected.
 - **Required non-nullable columns** (such as `tenantId`, non-defaulted or composite primary keys, and required scalars): remain required in both Lean and JSON.
 
+## Deriving Primary Keys (`DbKeys`)
+
+`deriving DbKeys` ([AppFrame/Repository/Keys.lean](../AppFrame/Repository/Keys.lean)) owns the primary-key representation, so insert, patch, merge, and future repository constructs share one nominal key type instead of each inventing its own:
+
+- **`{Model}PK`** (alias `M.PK`) is generated for every model, even when the key is a single column. It holds exactly the primary-key fields in model order and derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Schema.Schema`, plus `DecidableEq`/`Hashable` when supported.
+- **`{Model}PKV`** (alias `M.PKV`) is generated when the model has a `version` column: the primary-key fields followed by `version`. That is the natural identity-plus-concurrency token for later `patch` / `merge` constructs, so it is derived eagerly rather than re-derived per operation.
+- **`AppFrame.Repository.Keys M`** exposes `pkColumns`, `PK`, the JSON/Schema instances, `pkDecodeRow` (decode a key from a `RETURNING` row), and `pkExtract?` (read the key of a full model value).
+- Models with a `version` column also get **`AppFrame.Repository.Keys.Versioned M`**, exposing `versionColumn`, `PKV`, `pkvDecodeRow`, `pkvExtract?`, and `pkOfPKV`.
+
+```lean
+@[db_primary_key (language, key)]
+public structure Translation where
+  language : Primitives.LanguageCode
+  key : String
+  value : String
+  deriving DbTable, DbKeys, DbInsertable
+```
+
+This generates `TranslationPK { language, key }` with the `Translation.PK` alias; versioned models such as `Invoice` additionally get `InvoicePKV` / `Invoice.PKV`. Because keys are always structures, insert responses and `insert_route` payloads are JSON objects keyed by column name — a single-`id` key serializes as `[{"id": "..."}]` rather than a bare UUID.
+
+When the primary-key columns do not follow the `id` / `*Id` naming convention, declare them with `@[db_primary_key (...)]` so `DbTable`, `DbKeys`, and `DbInsertable` agree on the key.
+
 ## Making a `DbTable` Model Insertable
 
-Opt in with `deriving DbInsertable` alongside `DbTable`:
+Opt in with `deriving DbKeys, DbInsertable` alongside `DbTable`:
 
 ```lean
 public structure Invoice where
@@ -28,21 +50,10 @@ public structure Invoice where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable, DbInsertable
+  deriving DbTable, DbQueryable, DbKeys, DbInsertable
 ```
 
-For models with composite primary keys (such as `Membership` with `userId` and `tenantId`), `deriving DbInsertable` also generates `M.Key` and uses it as `Insertable.Key M`; single-key models use the primary key field type directly. When the primary-key columns do not follow the `id` / `*Id` naming convention, declare them with `@[db_primary_key (...)]` so both `deriving DbTable` and `deriving DbInsertable` agree on the key:
-
-```lean
-@[db_primary_key (language, key)]
-public structure Translation where
-  language : Primitives.LanguageCode
-  key : String
-  value : String
-  deriving DbTable, DbInsertable
-```
-
-`Translation.Insert` keeps both key fields required, `Translation.Key` is `{ language, key }`, and `insert` returns `Array Translation.Key` while `insertReturning` returns full `Translation` rows. See [ExampleBackend/InvoicingService/Models/Translation.lean](../ExampleBackend/InvoicingService/Models/Translation.lean).
+`DbInsertable` does not derive keys itself: it requires the `Keys M` instance (it reports a "add `deriving DbKeys`" error otherwise) and sets `Insertable.Key M := M.PK`. `Translation.Insert` keeps both key fields required, `Translation.PK` is `{ language, key }`, and `insert` returns `Array Translation.PK` while `insertReturning` returns full `Translation` rows. See [ExampleBackend/InvoicingService/Models/Translation.lean](../ExampleBackend/InvoicingService/Models/Translation.lean).
 
 ## Inserting in Lean (`SQLx` and `InsertPlan`)
 

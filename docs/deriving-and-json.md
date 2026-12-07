@@ -6,6 +6,7 @@ Domain primitives, value objects, and models in `AppFrame` are plain Lean 4 `str
 - **`AppFrame.Transparent`** ([AppFrame/Transparent.lean](../AppFrame/Transparent.lean)) for single-field wrapper types (such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`) that should unwrap transparently on the wire.
 - **`AppFrame.Postgres.Column`** ([Postgres/Deriving/Column.lean](../AppFrame/Postgres/Deriving/Column.lean)) and **`AppFrame.Postgres.Table`** ([Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) for PostgreSQL column and table instances.
 - **`AppFrame.DbColumn`** (single-field `structure` → `Transparent` + `Postgres.Column`; `inductive` or multi-field `structure` → `Payload` + `Postgres.Column`; for a 1-field non-transparent JSONB object, write `deriving Payload, Postgres.Column`) and **`AppFrame.DbTable`** (`Payload` + `Postgres.Table`) ([AppFrame/DbDeriving.lean](../AppFrame/DbDeriving.lean)) as shorthands for persisted types.
+- **`AppFrame.Repository.DbKeys`** ([AppFrame/Repository/Keys.lean](../AppFrame/Repository/Keys.lean)) for repository models: generates the nominal `{Model}PK` / `{Model}PKV` key structures (JSON, Schema, `Keys` / `Keys.Versioned` instances) shared by insert, patch, and merge. See [inserting.md](./inserting.md).
 
 ```lean
 structure EmailAddress where

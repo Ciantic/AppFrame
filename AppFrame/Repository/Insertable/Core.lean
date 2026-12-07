@@ -81,7 +81,8 @@ public structure InsertColumnSpec where
   deriving Repr, BEq
 
 /-- Typeclass associating a `DbTable` model `M` with its generated `Insert` contract,
-primary `Key` representation, JSON/Schema/Validation instances, and SQL row encoding/decoding. -/
+its `Insertable.Key M` (the `M.PK` structure derived by `deriving DbKeys`), JSON/Schema/Validation
+instances, and SQL row encoding/decoding. -/
 public class Insertable (M : Type) where
   entityName : String
   table : TableSchema

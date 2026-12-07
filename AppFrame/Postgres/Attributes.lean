@@ -33,7 +33,7 @@ private def ensureStructField (env : Lean.Environment) (decl : Lean.Name)
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `db_primary_key
-  descr := "Declare the primary-key fields of a `structure` for `deriving DbTable` and `deriving DbInsertable`"
+  descr := "Declare the primary-key fields of a `structure` for `deriving DbTable`, `deriving DbKeys`, and `deriving DbInsertable`"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv

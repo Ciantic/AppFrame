@@ -7,6 +7,7 @@ public import AppFrameTests.Harness
 namespace AppFrameTests.Insert
 
 open AppFrame
+open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrameTests.Harness
 
@@ -32,18 +33,18 @@ private structure TOrder where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure TMembership where
   userId : TUserId
   tenantId : AppFrame.UserService.TenantId
   role : String := "member"
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure TGlobalItem where
   id : TGlobalItemId
   code : String
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 /-- Composite primary key declared explicitly, since the field names do not end with `Id`. -/
 @[db_primary_key (language, key)]
@@ -51,7 +52,7 @@ private structure TTranslation where
   language : Primitives.LanguageCode
   key : String
   value : String
-  deriving DbTable, DbInsertable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
@@ -175,7 +176,7 @@ private def testPlanInsertAndPreconditions : IO Unit := do
 private def testCompositePkAndNonTenant : IO Unit := do
   let m1 : TMembership.Insert := { userId := userId1, tenantId := tenant1 }
   let m2 : TMembership.Insert := { userId := userId1, tenantId := tenant1, role := "admin" }
-  let expectedKey : TMembership.Key := { userId := userId1, tenantId := tenant1 }
+  let expectedKey : TMembership.PK := { userId := userId1, tenantId := tenant1 }
   assertTrue "composite extractKey?" (Insertable.extractKey? (M := TMembership) m1 == some expectedKey)
 
   let plan ← match planInsert (M := TMembership) #[m1] with
@@ -199,7 +200,7 @@ private def testExplicitPrimaryKey : IO Unit := do
     ((schema.columns.filter (·.primaryKey)).map (·.name) == ["language", "key"])
 
   let t1 : TTranslation.Insert := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
-  let expectedKey : TTranslation.Key := { language := ⟨"en"⟩, key := "greeting" }
+  let expectedKey : TTranslation.PK := { language := ⟨"en"⟩, key := "greeting" }
   assertTrue "explicit composite extractKey?" (Insertable.extractKey? (M := TTranslation) t1 == some expectedKey)
 
   let plan ← match planInsert (M := TTranslation) #[t1] with
@@ -227,6 +228,30 @@ private def testExplicitPrimaryKey : IO Unit := do
   | .ok rows => assertTrue "returning decodes the full row" (rows == #[expectedRow])
   | .error e => throw <| IO.userError s!"returning decode failed: {e}"
 
+private def testDerivedKeys : IO Unit := do
+  -- `DbKeys` generates a nominal `TTranslationPK` and a `TOrderPK` even for a single PK column.
+  let t : TTranslation := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
+  assertEq "Keys.pkColumns"
+    (AppFrame.Repository.Keys.pkColumns (M := TTranslation)) ["language", "key"]
+  assertTrue "Keys.pkExtract?"
+    (AppFrame.Repository.Keys.pkExtract? (M := TTranslation) t == some (⟨⟨"en"⟩, "greeting"⟩ : TTranslation.PK))
+
+  let ins : TOrder.Insert := { tenantId := tenant1, id := some orderId1 }
+  assertTrue "Insertable.Key is M.PK"
+    (Insertable.extractKey? (M := TOrder) ins == some (⟨orderId1⟩ : TOrder.PK))
+
+  -- `PKV` embeds the primary key plus the `version` column.
+  assertEq "versionColumn"
+    (AppFrame.Repository.Keys.Versioned.versionColumn (M := TOrder)) "version"
+  let row : AppFrame.Postgres.SqlRow :=
+    { columns := #[("id", .uuid "22222222-2222-4222-8222-222222222222"), ("version", .int64 7)] }
+  let pkv ← match AppFrame.Repository.Keys.Versioned.pkvDecodeRow (M := TOrder) row with
+    | .ok v => pure v
+    | .error e => throw <| IO.userError s!"PKV decode failed: {e}"
+  assertTrue "pkOfPKV"
+    (AppFrame.Repository.Keys.Versioned.pkOfPKV (M := TOrder) pkv == (⟨orderId1⟩ : TOrder.PK))
+  assertEq "PKV version value" pkv.version.value 7
+
 public def suite : TestSuite :=
   { name := "Insert"
     cases := [
@@ -234,7 +259,8 @@ public def suite : TestSuite :=
       { name := "validation & schema", run := testValidationAndSchema },
       { name := "planInsert & preconditions", run := testPlanInsertAndPreconditions },
       { name := "composite PK & non-tenant", run := testCompositePkAndNonTenant },
-      { name := "explicit primary key", run := testExplicitPrimaryKey }
+      { name := "explicit primary key", run := testExplicitPrimaryKey },
+      { name := "derived keys & PKV", run := testDerivedKeys }
     ] }
 
 end AppFrameTests.Insert

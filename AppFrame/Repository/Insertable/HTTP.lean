@@ -226,7 +226,7 @@ public def elabInsertRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
     pure inst.isSome
   if !hasInsertable then
     throwErrorAt modelId
-      "insert_route: `{modelName}` does not have an `Insertable` instance (add `deriving DbInsertable`)"
+      "insert_route: `{modelName}` does not have an `Insertable` instance (add `deriving DbKeys, DbInsertable`)"
 
   let mut maxBatchSize? : Option Nat := none
   let mut operationId? : Option String := none
