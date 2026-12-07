@@ -19,7 +19,8 @@ public def postgresSchema : List Postgres.TableSchema := [
   Postgres.Table.schema Invoice,
   Postgres.Table.schema InvoiceRow,
   Postgres.Table.schema InvoiceSent,
-  Postgres.Table.schema InvoiceRowSent
+  Postgres.Table.schema InvoiceRowSent,
+  Postgres.Table.schema Translation
 ]
 
 -- Add each `DbQueryable` model whose `Query` is decoded via `Lean.fromJson?`.

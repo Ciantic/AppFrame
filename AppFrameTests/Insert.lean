@@ -45,6 +45,14 @@ private structure TGlobalItem where
   code : String
   deriving DbTable, DbInsertable, BEq, Repr
 
+/-- Composite primary key declared explicitly, since the field names do not end with `Id`. -/
+@[db_primary_key (language, key)]
+private structure TTranslation where
+  language : Primitives.LanguageCode
+  key : String
+  value : String
+  deriving DbTable, DbInsertable, BEq, Repr
+
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
 
@@ -184,13 +192,49 @@ private def testCompositePkAndNonTenant : IO Unit := do
   assertTrue "non-tenant extractOwnerTenantJson? is none"
     (Insertable.extractOwnerTenantJson? (M := TGlobalItem) g1 == none)
 
+private def testExplicitPrimaryKey : IO Unit := do
+  let schema := AppFrame.Postgres.Table.schema TTranslation
+  assertEq "db_primary_key drives TableSchema.primaryKey" schema.primaryKey ["language", "key"]
+  assertTrue "db_primary_key flags ColumnDefs"
+    ((schema.columns.filter (·.primaryKey)).map (·.name) == ["language", "key"])
+
+  let t1 : TTranslation.Insert := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
+  let expectedKey : TTranslation.Key := { language := ⟨"en"⟩, key := "greeting" }
+  assertTrue "explicit composite extractKey?" (Insertable.extractKey? (M := TTranslation) t1 == some expectedKey)
+
+  let plan ← match planInsert (M := TTranslation) #[t1] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"translation planInsert failed: {e}"
+  assertTrue "insert lists all columns" (plan.sql.contains "(\"language\", \"key\", \"value\")")
+  assertTrue "RETURNING lists explicit PK" (plan.sql.endsWith "RETURNING \"language\", \"key\"")
+  assertEq "bound param count" plan.params.size 3
+
+  let t2 : TTranslation.Insert := { language := ⟨"fi"⟩, key := "greeting", value := "Hei" }
+  match planInsert (M := TTranslation) #[t2, t2] with
+  | .error (.duplicateKey _) => pure ()
+  | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
+  | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
+
+  let retPlan ← match planInsertReturning (M := TTranslation) #[t1] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"translation planInsertReturning failed: {e}"
+  assertTrue "returning plan selects all columns"
+    (retPlan.sql.endsWith "RETURNING \"language\", \"key\", \"value\"")
+  let row : AppFrame.Postgres.SqlRow :=
+    { columns := #[("language", .text "en"), ("key", .text "greeting"), ("value", .text "Hello")] }
+  let expectedRow : TTranslation := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
+  match retPlan.decodeRows #[row] with
+  | .ok rows => assertTrue "returning decodes the full row" (rows == #[expectedRow])
+  | .error e => throw <| IO.userError s!"returning decode failed: {e}"
+
 public def suite : TestSuite :=
   { name := "Insert"
     cases := [
       { name := "single PK insert & JSON rules", run := testSinglePkInsertAndJson },
       { name := "validation & schema", run := testValidationAndSchema },
       { name := "planInsert & preconditions", run := testPlanInsertAndPreconditions },
-      { name := "composite PK & non-tenant", run := testCompositePkAndNonTenant }
+      { name := "composite PK & non-tenant", run := testCompositePkAndNonTenant },
+      { name := "explicit primary key", run := testExplicitPrimaryKey }
     ] }
 
 end AppFrameTests.Insert

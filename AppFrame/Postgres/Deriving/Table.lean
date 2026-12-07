@@ -2,6 +2,7 @@ module
 
 public meta import Lean
 public meta import AppFrame.Postgres.Table
+public meta import AppFrame.Postgres.Attributes
 
 namespace AppFrame.Postgres
 
@@ -31,6 +32,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
   let fields := Lean.getStructureFields env declName
   let naming : SchemaNaming := {}
   let tableName := SchemaNaming.formatTableName naming declName.getString!
+  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
 
   let mut colStxs : Array (Lean.TSyntax `term) := #[]
   let mut hasId := false
@@ -52,6 +54,9 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     let rawName := fieldName.toString
     let colName := SchemaNaming.formatColumnName naming rawName
     let isId := rawName == "id"
+    let isPkCol := match pkOverride? with
+      | some pkFields => pkFields.contains fieldName
+      | none => isId
     let isOwnerTenant := isTenantKey && (rawName == "tenantId" || rawName == "ownerTenantId")
 
     if isId then
@@ -87,14 +92,14 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
       | none => `(none)
 
     let colNameLit := Lean.Syntax.mkStrLit colName
-    let isIdIdent := Lean.mkIdent (if isId then ``true else ``false)
+    let isPkColIdent := Lean.mkIdent (if isPkCol then ``true else ``false)
     let isOwnerIdent := Lean.mkIdent (if isOwnerTenant then ``true else ``false)
 
     let colStx ← `(
       { name := $colNameLit
         pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
         nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
-        primaryKey := $isIdIdent
+        primaryKey := $isPkColIdent
         unique := false
         isOwnerTenant := $isOwnerIdent
         defaultSql := $defaultSqlStx
@@ -103,8 +108,9 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     colStxs := colStxs.push colStx
 
   let pkStxs : Array (Lean.TSyntax `term) :=
-    if hasId then #[Lean.quote "id"]
-    else idCols.map Lean.quote
+    match pkOverride? with
+    | some pkFields => pkFields.map fun f => Lean.quote (SchemaNaming.formatColumnName naming f.toString)
+    | none => if hasId then #[Lean.quote "id"] else idCols.map Lean.quote
 
   let ownerTenantStx ← match ownerTenantCol with
     | some tc => `(some $(Lean.Syntax.mkStrLit tc))

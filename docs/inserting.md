@@ -31,7 +31,18 @@ public structure Invoice where
   deriving DbTable, DbQueryable, DbInsertable
 ```
 
-For models with composite primary keys (such as `Membership` with `userId` and `tenantId`), `deriving DbInsertable` also generates `M.Key` and uses it as `Insertable.Key M`; single-key models use the primary key field type directly.
+For models with composite primary keys (such as `Membership` with `userId` and `tenantId`), `deriving DbInsertable` also generates `M.Key` and uses it as `Insertable.Key M`; single-key models use the primary key field type directly. When the primary-key columns do not follow the `id` / `*Id` naming convention, declare them with `@[db_primary_key (...)]` so both `deriving DbTable` and `deriving DbInsertable` agree on the key:
+
+```lean
+@[db_primary_key (language, key)]
+public structure Translation where
+  language : Primitives.LanguageCode
+  key : String
+  value : String
+  deriving DbTable, DbInsertable
+```
+
+`Translation.Insert` keeps both key fields required, `Translation.Key` is `{ language, key }`, and `insert` returns `Array Translation.Key` while `insertReturning` returns full `Translation` rows. See [ExampleBackend/InvoicingService/Models/Translation.lean](../ExampleBackend/InvoicingService/Models/Translation.lean).
 
 ## Inserting in Lean (`SQLx` and `InsertPlan`)
 

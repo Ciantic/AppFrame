@@ -48,7 +48,16 @@ private structure IDbMembership where
   role : String := "member"
   deriving DbTable, DbInsertable, BEq, Repr
 
+/-- Primary key declared explicitly; the field names do not follow the `id` / `*Id` convention. -/
+@[db_primary_key (language, key)]
+private structure IDbTranslation where
+  language : String
+  key : String
+  value : String
+  deriving DbTable, DbInsertable, BEq, Repr
+
 private def setupTables (pool : Pool) : IO Unit := do
+  discard <| pool.execute "DROP TABLE IF EXISTS \"i_db_translations\" CASCADE"
   discard <| pool.execute "DROP TABLE IF EXISTS \"i_db_memberships\" CASCADE"
   discard <| pool.execute "DROP TABLE IF EXISTS \"i_db_orders\" CASCADE"
   discard <| pool.execute "DROP TABLE IF EXISTS \"i_db_orgs\" CASCADE"
@@ -72,6 +81,13 @@ private def setupTables (pool : Pool) : IO Unit := do
       \"tenantId\" uuid NOT NULL,
       \"role\" text NOT NULL DEFAULT 'member',
       PRIMARY KEY (\"userId\", \"tenantId\")
+    )"
+  discard <| pool.execute
+    "CREATE TABLE \"i_db_translations\" (
+      \"language\" text NOT NULL,
+      \"key\" text NOT NULL,
+      \"value\" text NOT NULL,
+      PRIMARY KEY (\"language\", \"key\")
     )"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -132,6 +148,27 @@ private def testCompositePkAndConstraintErrors (pool : Pool) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected foreignKeyViolation, got {e}"
   | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
 
+private def testExplicitPrimaryKeyReturning (pool : Pool) : IO Unit := do
+  setupTables pool
+  let key ← match ← pool.insertOne (M := IDbTranslation) { language := "en", key := "greeting", value := "Hello" } with
+    | .ok k => pure k
+    | .error e => throw <| IO.userError s!"translation insert failed: {e}"
+  assertEq "explicit composite key language" key.language "en"
+  assertEq "explicit composite key key" key.key "greeting"
+
+  let row ← match ← pool.insertOneReturning (M := IDbTranslation)
+      { language := "fi", key := "greeting", value := "Hei" } with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"translation insertReturning failed: {e}"
+  assertEq "returned language" row.language "fi"
+  assertEq "returned key" row.key "greeting"
+  assertEq "returned value" row.value "Hei"
+
+  match ← pool.insertOne (M := IDbTranslation) { language := "en", key := "greeting", value := "Hi" } with
+  | .error (.conflict _) => pure ()
+  | .error e => throw <| IO.userError s!"expected conflict on duplicate explicit PK, got {e}"
+  | .ok _ => throw <| IO.userError "expected conflict on duplicate explicit PK, got ok"
+
 private def testSavepointIsolation (pool : Pool) : IO Unit := do
   setupTables pool
   let org1 ← match ← pool.insertOneReturning (M := IDbOrg) { name := "UniqueCo" } with
@@ -162,6 +199,7 @@ public def dbSuite (pool : Pool) : TestSuite :=
     cases := [
       { name := "mixed batch & insertReturning", run := testMixedBatchAndReturning pool },
       { name := "composite PK & constraint errors", run := testCompositePkAndConstraintErrors pool },
+      { name := "explicit PK insert & returning", run := testExplicitPrimaryKeyReturning pool },
       { name := "savepoint isolation on conflict", run := testSavepointIsolation pool }
     ] }
 

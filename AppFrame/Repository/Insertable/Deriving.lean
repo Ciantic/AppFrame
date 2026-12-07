@@ -21,6 +21,13 @@ private def unwrapOptionExpr (ty : Lean.Expr) : Lean.Expr × Bool :=
   else
     (ty, false)
 
+/-- Flatten a dotted name into a single identifier component, so generated declaration
+names derived from it are unique within a namespace and do not collide with sibling models. -/
+private partial def nameToFlatString : Lean.Name → String
+  | .anonymous => ""
+  | .num n i => nameToFlatString n ++ "_" ++ toString i
+  | .str n s => if n.isAnonymous then s else nameToFlatString n ++ "_" ++ s
+
 private partial def parsePgTypeKindExpr? (e : Lean.Expr) : Option AppFrame.Postgres.PgTypeKind :=
   match e.getAppFn.constName? with
   | some ``AppFrame.Postgres.PgTypeKind.int2 => some .int2
@@ -120,6 +127,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let fields := Lean.getStructureFields env declName
   let naming : AppFrame.Postgres.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
+  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
 
   let mut hasId := false
   for fieldName in fields do
@@ -146,7 +154,9 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let rawStr := fieldName.toString
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
-    let isPk := if hasId then isId else rawStr.endsWith "Id" && rawStr.length > 2
+    let isPk := match pkOverride? with
+      | some pkFields => pkFields.contains fieldName
+      | none => if hasId then isId else rawStr.endsWith "Id" && rawStr.length > 2
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     if isOwnerTenant then
       tenantCount := tenantCount + 1
@@ -219,10 +229,12 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     else
       userDeclName
 
-  let insertStructName := relDeclName ++ `Insert
+  let insertStructName := Lean.Name.mkSimple (nameToFlatString relDeclName ++ "Insert")
   let insertStructId := Lean.mkIdent insertStructName
-  let keyStructName := relDeclName ++ `Key
+  let keyStructName := Lean.Name.mkSimple (nameToFlatString relDeclName ++ "Key")
   let keyStructId := Lean.mkIdent keyStructName
+  let insertAbbrevId := Lean.mkIdent (relDeclName ++ `Insert)
+  let keyAbbrevId := Lean.mkIdent (relDeclName ++ `Key)
 
   let activeFields := fieldInfos.filter (·.kind != .excluded)
 
@@ -261,6 +273,11 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       deriving instance AppFrame.Validation.ValidateFields for $insertStructId
     )
   Lean.Elab.Command.elabCommand insertStructCmd
+  let insertAbbrevCmd ← if isPriv then
+    `(private abbrev $insertAbbrevId := $insertStructId)
+  else
+    `(public abbrev $insertAbbrevId := $insertStructId)
+  Lean.Elab.Command.elabCommand insertAbbrevCmd
   AppFrame.Deriving.tryDerive ``DecidableEq insertStructId
   AppFrame.Deriving.tryDerive ``Hashable insertStructId
 
@@ -390,9 +407,14 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
               (AppFrame.Schema.SchemaExpr.object #[$keySchemaFields,*] none)
         )
       Lean.Elab.Command.elabCommand keyCmd
+      let keyAbbrevCmd ← if isPriv then
+        `(private abbrev $keyAbbrevId := $keyStructId)
+      else
+        `(public abbrev $keyAbbrevId := $keyStructId)
+      Lean.Elab.Command.elabCommand keyAbbrevCmd
       AppFrame.Deriving.tryDerive ``DecidableEq keyStructId
       AppFrame.Deriving.tryDerive ``Hashable keyStructId
-      pure (← `($keyStructId))
+      pure (← `($keyAbbrevId))
     else
       pure pkFields[0]!.fieldTyStx
 
@@ -482,7 +504,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         insertColumns := [$[$insertColSpecs],*]
-        Insert := $insertStructId
+        Insert := $insertAbbrevId
         Key := $keyTyStx
         insertFromJson := inferInstance
         insertToJson := inferInstance
@@ -505,7 +527,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         insertColumns := [$[$insertColSpecs],*]
-        Insert := $insertStructId
+        Insert := $insertAbbrevId
         Key := $keyTyStx
         insertFromJson := inferInstance
         insertToJson := inferInstance
