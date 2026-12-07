@@ -326,7 +326,7 @@ public instance {M : Type} [Queryable M] : Lean.ToJson (Queryable.Projection M) 
 /-- Typed filter expression for model `M`. -/
 public structure Filter (M : Type) where
   private mk ::
-  raw : RawFilter
+  private raw : RawFilter
   deriving Repr, BEq
 
 namespace Filter
@@ -342,7 +342,7 @@ end Filter
 /-- Typed `ORDER BY` term for model `M`. -/
 public structure OrderTerm (M : Type) where
   private mk ::
-  raw : RawOrderTerm
+  private raw : RawOrderTerm
   deriving Repr, BEq
 
 namespace OrderTerm

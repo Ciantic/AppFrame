@@ -30,8 +30,8 @@ public structure GraphRelation where
 Keeps individual model modules acyclic while enabling nested `include` validation and execution. -/
 public structure QueryGraph where
   private mk ::
-  tables : List GraphTable := []
-  relations : List GraphRelation := []
+  private tables : List GraphTable := []
+  private relations : List GraphRelation := []
 
 namespace QueryGraph
 

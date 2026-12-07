@@ -245,7 +245,7 @@ public structure PlannedChildSql where
   private mk ::
   sql : String
   params : Array (Option SqlValue)
-  joinColTypes : List PgTypeKind
+  private joinColTypes : List PgTypeKind
   deriving Repr, BEq
 
 /-- Fill the leading unbound parent join-key parameters from `keyBatches`. -/
