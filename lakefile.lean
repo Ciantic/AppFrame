@@ -55,11 +55,11 @@ lean_exe «example-backend» where
 
 @[default_target]
 lean_exe «example-backend-generator» where
-  root := `ExampleBackend.ExampleBackendGenerator
+  root := `ExampleBackend.MainSdkGenerator
 
 @[default_target]
-lean_exe «example-queries» where
-  root := `ExampleBackend.ExampleQueries
+lean_exe «example-backend-queries» where
+  root := `ExampleBackend.MainQueries
 
 @[default_target]
 lean_exe «example-http-minimal» where
@@ -84,10 +84,6 @@ lean_exe «example-transactional-batching» where
 @[default_target]
 lean_exe «example-user-service» where
   root := `ExampleUserService.Main
-
-@[default_target]
-lean_exe «example-typescript-gen» where
-  root := `ExampleTypeScriptGen.Main
 
 @[default_target]
 lean_exe «example-http-error-handling» where

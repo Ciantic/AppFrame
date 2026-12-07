@@ -129,8 +129,8 @@ let summaries ← pool.executePlan plan
 
 ## Runnable Example
 
-See [ExampleBackend/ExampleQueries.lean](../ExampleBackend/ExampleQueries.lean) for live PostgreSQL examples comparing `queryModels`, scalar `queryInto` (`InvoiceBrief`), nested `queryInto` (`InvoiceSummary`), and runtime `queryProjections` / `runJsonInvoiceQuery`. Run it with:
+See [ExampleBackend/MainQueries.lean](../ExampleBackend/MainQueries.lean) for live PostgreSQL examples comparing `queryModels`, scalar `queryInto` (`InvoiceBrief`), nested `queryInto` (`InvoiceSummary`), and runtime `queryProjections` / `runJsonInvoiceQuery`. Run it with:
 
 ```bash
-lake exe example-queries
+lake exe example-backend-queries
 ```

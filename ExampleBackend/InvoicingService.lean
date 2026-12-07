@@ -7,6 +7,7 @@ public import AppFrame.Query.Permissions
 public import AppFrame.UserService.Permissions
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models
+public import ExampleBackend.InvoicingService.Operations.sendInvoices
 
 open AppFrame
 
@@ -37,5 +38,6 @@ public def router {S : Type}
     |>.addRoute Invoice.queryRoute
     |>.addRoute Customer.queryRoute
     |>.addRoute InvoiceRow.queryRoute
+    |>.addRoute sendInvoices.route
 
 end InvoicingService

@@ -6,7 +6,7 @@ public import ExampleBackend.InvoicingService
 public import ExampleBackend.Mockdata
 import AppFrame.FFI.PgtestServer
 
-namespace ExampleBackend.ExampleQueries
+namespace ExampleBackend.MainQueries
 
 open AppFrame
 open AppFrame.Query
@@ -160,27 +160,27 @@ public def printPlanSql {α : Type} (label : String) (plan : QueryPlan α) : IO 
   IO.println plan
   IO.println ""
 
-end ExampleBackend.ExampleQueries
+end ExampleBackend.MainQueries
 
 public def main : IO Unit := do
   let previewTenantId : AppFrame.UserService.TenantId :=
     ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
-  let graph ← IO.ofExcept (ExampleBackend.ExampleQueries.buildInvoiceGraph.mapError IO.userError)
-  ExampleBackend.ExampleQueries.printQueryPreview
+  let graph ← IO.ofExcept (ExampleBackend.MainQueries.buildInvoiceGraph.mapError IO.userError)
+  ExampleBackend.MainQueries.printQueryPreview
     "Active Invoices (full rows)"
-    (ExampleBackend.ExampleQueries.activeInvoicesQuery previewTenantId)
+    (ExampleBackend.MainQueries.activeInvoicesQuery previewTenantId)
     graph
-  ExampleBackend.ExampleQueries.printQueryPreview
+  ExampleBackend.MainQueries.printQueryPreview
     "Invoice Summaries + Top 5 Rows (projection + split-query include)"
-    (ExampleBackend.ExampleQueries.invoiceSummariesWithTopRowsQuery previewTenantId)
+    (ExampleBackend.MainQueries.invoiceSummariesWithTopRowsQuery previewTenantId)
     graph
 
   -- Inspect a DTO projection plan purely in memory without touching the database
   let dtoPreviewPlan ← IO.ofExcept <|
-    ((ExampleBackend.ExampleQueries.invoiceSummariesDtoQuery previewTenantId)
-      |>.planInto ExampleBackend.ExampleQueries.InvoiceSummary)
+    ((ExampleBackend.MainQueries.invoiceSummariesDtoQuery previewTenantId)
+      |>.planInto ExampleBackend.MainQueries.InvoiceSummary)
     |>.mapError IO.userError
-  ExampleBackend.ExampleQueries.printPlanSql
+  ExampleBackend.MainQueries.printPlanSql
     "InvoiceSummary DTO (planInto, not executed)"
     dtoPreviewPlan
 
@@ -193,9 +193,9 @@ public def main : IO Unit := do
 
     -- Two-step flow: plan the query, log its SQL, then execute the plan
     let activePlan ← IO.ofExcept <|
-      ((ExampleBackend.ExampleQueries.activeInvoicesQuery seed.tenantId) |>.planModels)
+      ((ExampleBackend.MainQueries.activeInvoicesQuery seed.tenantId) |>.planModels)
       |>.mapError IO.userError
-    ExampleBackend.ExampleQueries.printPlanSql "activeInvoicesQuery (before executePlan)" activePlan
+    ExampleBackend.MainQueries.printPlanSql "activeInvoicesQuery (before executePlan)" activePlan
     let active ← pool.executePlan activePlan
     IO.println s!"=== Live executePlan (models): activeInvoicesQuery ({active.size} rows) ==="
     for inv in active do
@@ -203,7 +203,7 @@ public def main : IO Unit := do
     IO.println ""
 
     -- Shorthand flow: execute without manually planning first
-    let briefs ← ExampleBackend.ExampleQueries.listInvoiceBriefs pool seed.tenantId
+    let briefs ← ExampleBackend.MainQueries.listInvoiceBriefs pool seed.tenantId
     IO.println s!"=== Live queryInto (scalar DTO): InvoiceBrief ({briefs.size} rows) ==="
     for b in briefs do
       IO.println s!"  - {b.id.value.value}: {b.number.getD "-"} total={b.totalAmount.amount}"
@@ -211,10 +211,10 @@ public def main : IO Unit := do
 
     -- Two-step flow for a nested DTO projection: plan -> log SQL -> executePlan
     let summaryPlan ← IO.ofExcept <|
-      ((ExampleBackend.ExampleQueries.invoiceSummariesDtoQuery seed.tenantId)
-        |>.planInto ExampleBackend.ExampleQueries.InvoiceSummary)
+      ((ExampleBackend.MainQueries.invoiceSummariesDtoQuery seed.tenantId)
+        |>.planInto ExampleBackend.MainQueries.InvoiceSummary)
       |>.mapError IO.userError
-    ExampleBackend.ExampleQueries.printPlanSql "InvoiceSummary DTO (before executePlan)" summaryPlan
+    ExampleBackend.MainQueries.printPlanSql "InvoiceSummary DTO (before executePlan)" summaryPlan
     let dtoSummaries ← pool.executePlan summaryPlan
     IO.println s!"=== Live executePlan (nested DTO): InvoiceSummary ({dtoSummaries.size} rows) ==="
     for s in dtoSummaries do
@@ -224,13 +224,13 @@ public def main : IO Unit := do
         IO.println s!"      * {row.description.getD ""} ({row.totalAmount.amount})"
     IO.println ""
 
-    let summaries ← ExampleBackend.ExampleQueries.listInvoiceSummariesWithTopRows pool seed.tenantId
+    let summaries ← ExampleBackend.MainQueries.listInvoiceSummariesWithTopRows pool seed.tenantId
     IO.println s!"=== Live queryProjections: invoiceSummariesWithTopRowsQuery ({summaries.size} rows) ==="
     IO.println (Lean.toJson summaries |>.pretty)
     IO.println ""
 
     let wireInput :=
-      (ExampleBackend.ExampleQueries.invoiceSummariesWithTopRowsQuery seed.tenantId).toJson
-    let fromWire ← ExampleBackend.ExampleQueries.runJsonInvoiceQuery pool wireInput
+      (ExampleBackend.MainQueries.invoiceSummariesWithTopRowsQuery seed.tenantId).toJson
+    let fromWire ← ExampleBackend.MainQueries.runJsonInvoiceQuery pool wireInput
     IO.println s!"=== Live runJsonInvoiceQuery ({fromWire.size} rows) ==="
     IO.println (Lean.toJson fromWire |>.pretty)
