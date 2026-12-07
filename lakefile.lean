@@ -47,8 +47,15 @@ lean_lib ExampleBackend.InvoicingService
 lean_lib ExampleBackend.Mockdata
 
 @[default_target]
+lean_lib ExampleBackend.Router
+
+@[default_target]
 lean_exe «example-backend» where
   root := `ExampleBackend.Main
+
+@[default_target]
+lean_exe «example-backend-generator» where
+  root := `ExampleBackend.ExampleBackendGenerator
 
 @[default_target]
 lean_exe «example-queries» where
