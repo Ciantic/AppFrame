@@ -9,6 +9,7 @@ public import ExampleBackend.InvoicingService.Models.Seller
 
 open AppFrame
 open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
 
 namespace InvoicingService
 
@@ -49,7 +50,7 @@ public structure Invoice where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable
+  deriving DbTable, DbQueryable, DbInsertable
 
 @[expose]
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=

@@ -274,7 +274,18 @@ public instance : FromSqlValue ByteArray where
 public instance : FromSqlValue Std.Time.Timestamp where
   fromSqlValue
     | .timestamptz s =>
-      match Std.Time.DateTime.fromISO8601String s with
+      let withoutOffset :=
+        if s.endsWith "+00:00" then (s.dropEnd 6).toString ++ "Z"
+        else s
+      let normalized :=
+        if withoutOffset.endsWith "Z" then
+          let body := (withoutOffset.dropEnd 1).toString
+          match body.splitOn "." with
+          | [whole, _frac] => whole ++ "Z"
+          | _ => withoutOffset
+        else
+          withoutOffset
+      match Std.Time.DateTime.fromISO8601String normalized with
       | .ok dt => .ok dt.toTimestamp
       | .error err => .error s!"invalid timestamptz '{s}': {err}"
     | v => expectMismatch "timestamptz" v

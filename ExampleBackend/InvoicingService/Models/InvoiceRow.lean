@@ -7,6 +7,7 @@ public import ExampleBackend.InvoicingService.Models.Invoice
 
 open AppFrame
 open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
 
 namespace InvoicingService
 
@@ -41,7 +42,7 @@ public structure InvoiceRow where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable
+  deriving DbTable, DbQueryable, DbInsertable
 
 @[db_relation, expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=

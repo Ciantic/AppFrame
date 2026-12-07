@@ -15,6 +15,9 @@ import AppFrameTests.Postgres
 import AppFrameTests.Query
 import AppFrameTests.QueryDb
 import AppFrameTests.QueryHttp
+import AppFrameTests.Insert
+import AppFrameTests.InsertDb
+import AppFrameTests.InsertHttp
 import AppFrameTests.FFI.RegEx
 import AppFrameTests.State
 import AppFrameTests.HTTP
@@ -36,6 +39,8 @@ private def unitSuites : List AppFrameTests.Harness.TestSuite := [
   AppFrameTests.Postgres.suite,
   AppFrameTests.Query.suite,
   AppFrameTests.QueryHttp.suite,
+  AppFrameTests.Insert.suite,
+  AppFrameTests.InsertHttp.suite,
   AppFrameTests.FFI.RegEx.suite,
   AppFrameTests.State.suite,
   AppFrameTests.HTTP.suite,
@@ -47,6 +52,8 @@ private def dbSuites (pool : AppFrame.SQLx.Pool) : List AppFrameTests.Harness.Te
   AppFrameTests.SQLx.dbSuite pool,
   AppFrameTests.QueryDb.dbSuite pool,
   AppFrameTests.QueryHttp.dbSuite pool,
+  AppFrameTests.InsertDb.dbSuite pool,
+  AppFrameTests.InsertHttp.dbSuite pool,
   AppFrameTests.Batching.dbSuite pool,
   AppFrameTests.UserService.PermissionsDb.dbSuite pool
 ]

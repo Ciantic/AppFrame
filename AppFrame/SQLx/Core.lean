@@ -189,4 +189,32 @@ public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO
     let res ← f tx
     return (true, res)
 
+/-- Classification of common PostgreSQL `SQLSTATE` error codes. -/
+public inductive SqlErrorKind where
+  | uniqueViolation
+  | foreignKeyViolation
+  | notNullViolation
+  | checkViolation
+  | other (code : Option String)
+  deriving Repr, BEq, DecidableEq
+
+/-- Extract the 5-character PostgreSQL `SQLSTATE` code from a `sqlx_ffi` error message
+formatted with `[SQLSTATE XXXXX]`. -/
+public def extractSqlState? (errMsg : String) : Option String :=
+  match errMsg.splitOn "[SQLSTATE " with
+  | _ :: rest :: _ =>
+    match rest.splitOn "]" with
+    | code :: _ => if code.isEmpty then none else some code
+    | [] => none
+  | _ => none
+
+/-- Classify a `sqlx_ffi` error message into a `SqlErrorKind` based on its `SQLSTATE`. -/
+public def classifySqlError (errMsg : String) : SqlErrorKind :=
+  match extractSqlState? errMsg with
+  | some "23505" => .uniqueViolation
+  | some "23503" => .foreignKeyViolation
+  | some "23502" => .notNullViolation
+  | some "23514" => .checkViolation
+  | other => .other other
+
 end AppFrame.SQLx

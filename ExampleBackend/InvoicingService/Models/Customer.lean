@@ -5,6 +5,7 @@ public import AppFrame.UserService
 
 open AppFrame
 open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
 
 namespace InvoicingService
 
@@ -29,6 +30,6 @@ public structure Customer where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable
+  deriving DbTable, DbQueryable, DbInsertable
 
 end InvoicingService

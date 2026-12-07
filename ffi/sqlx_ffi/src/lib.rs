@@ -332,6 +332,19 @@ fn bind_array_param<'q>(
     }
 }
 
+fn format_sqlx_error(prefix: &str, err: sqlx::Error) -> String {
+    match &err {
+        sqlx::Error::Database(db_err) => {
+            if let Some(code) = db_err.code() {
+                format!("{prefix} [SQLSTATE {code}]: {db_err}")
+            } else {
+                format!("{prefix}: {db_err}")
+            }
+        }
+        _ => format!("{prefix}: {err}"),
+    }
+}
+
 async fn run_query<'e, E>(
     executor: E,
     sql: &str,
@@ -344,7 +357,7 @@ where
     let rows = q
         .fetch_all(executor)
         .await
-        .map_err(|e| format!("PostgreSQL query failed: {e}"))?;
+        .map_err(|e| format_sqlx_error("PostgreSQL query failed", e))?;
 
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -365,7 +378,7 @@ where
     let res = q
         .execute(executor)
         .await
-        .map_err(|e| format!("PostgreSQL execute failed: {e}"))?;
+        .map_err(|e| format_sqlx_error("PostgreSQL execute failed", e))?;
     Ok(res.rows_affected())
 }
 

@@ -1,0 +1,196 @@
+module
+
+import AppFrame
+import AppFrame.UserService
+public import AppFrameTests.Harness
+
+namespace AppFrameTests.Insert
+
+open AppFrame
+open AppFrame.Repository.Insertable
+open AppFrameTests.Harness
+
+private structure TOrderId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+private structure TUserId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+private structure TGlobalItemId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+private structure TOrder where
+  id : TOrderId
+  tenantId : AppFrame.UserService.TenantId
+  number : Option String := none
+  total : Int64 := 0
+  tags : List String := []
+  createdAt : Primitives.CreatedAt
+  updatedAt : Primitives.UpdatedAt
+  deletedAt : Primitives.DeletedAt := {}
+  version : Primitives.Version := {}
+  deriving DbTable, DbInsertable, BEq, Repr
+
+private structure TMembership where
+  userId : TUserId
+  tenantId : AppFrame.UserService.TenantId
+  role : String := "member"
+  deriving DbTable, DbInsertable, BEq, Repr
+
+private structure TGlobalItem where
+  id : TGlobalItemId
+  code : String
+  deriving DbTable, DbInsertable, BEq, Repr
+
+private def tenant1 : AppFrame.UserService.TenantId :=
+  ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+
+private def orderId1 : TOrderId :=
+  ⟨⟨"22222222-2222-4222-8222-222222222222"⟩⟩
+
+private def userId1 : TUserId :=
+  ⟨⟨"33333333-3333-4333-8333-333333333333"⟩⟩
+
+private def testSinglePkInsertAndJson : IO Unit := do
+  let ins : TOrder.Insert := { tenantId := tenant1 }
+  assertTrue "default total is 0" (ins.total == 0)
+  assertTrue "default tags is empty" (ins.tags == [])
+  assertTrue "default id is none" (ins.id == none)
+  assertTrue "extractKey? is none when id omitted" ((Insertable.extractKey? (M := TOrder) ins).isNone)
+  assertTrue "extractOwnerTenantJson? present" (Insertable.extractOwnerTenantJson? (M := TOrder) ins == some (Lean.toJson tenant1))
+
+  -- JSON round-trip with omitted optional/defaulted fields
+  let minimalJson := Lean.Json.mkObj [("tenantId", Lean.toJson tenant1)]
+  let decodedMinimal ← match (Lean.fromJson? minimalJson : Except String TOrder.Insert) with
+    | .ok v => pure v
+    | .error e => throw <| IO.userError s!"minimal decode failed: {e}"
+  assertEq "minimal decoded matches Lean default" decodedMinimal ins
+
+  -- Explicit `null` accepted on optional columns (id, number, createdAt, updatedAt, deletedAt)
+  let explicitNullJson := Lean.Json.mkObj [
+    ("id", .null),
+    ("tenantId", Lean.toJson tenant1),
+    ("number", .null),
+    ("createdAt", .null),
+    ("updatedAt", .null),
+    ("deletedAt", .null)
+  ]
+  let decodedNull ← match (Lean.fromJson? explicitNullJson : Except String TOrder.Insert) with
+    | .ok v => pure v
+    | .error e => throw <| IO.userError s!"explicit null decode failed: {e}"
+  assertEq "explicit null on optional cols matches default" decodedNull ins
+
+  -- Explicit `null` rejected on non-nullable defaulted fields (total, tags)
+  let nullTotalJson := Lean.Json.mkObj [
+    ("tenantId", Lean.toJson tenant1),
+    ("total", .null)
+  ]
+  match (Lean.fromJson? nullTotalJson : Except String TOrder.Insert) with
+  | .ok _ => throw <| IO.userError "expected explicit null on non-nullable `total` to fail"
+  | .error _ => pure ()
+
+  let nullTagsJson := Lean.Json.mkObj [
+    ("tenantId", Lean.toJson tenant1),
+    ("tags", .null)
+  ]
+  match (Lean.fromJson? nullTagsJson : Except String TOrder.Insert) with
+  | .ok _ => throw <| IO.userError "expected explicit null on non-nullable `tags` to fail"
+  | .error _ => pure ()
+
+  -- Missing required tenantId fails
+  let missingTenant := Lean.Json.mkObj []
+  match (Lean.fromJson? missingTenant : Except String TOrder.Insert) with
+  | .ok _ => throw <| IO.userError "expected missing tenantId to fail"
+  | .error _ => pure ()
+
+private def testValidationAndSchema : IO Unit := do
+  let badTenant : AppFrame.UserService.TenantId := ⟨⟨"not-a-uuid"⟩⟩
+  let badIns : TOrder.Insert := { tenantId := badTenant }
+  match AppFrame.Validation.validate badIns with
+  | .ok _ => throw <| IO.userError "expected validation failure for invalid tenant UUID"
+  | .errors errs =>
+    assertTrue "validation error targets tenantId" (errs.any fun e => e.field == some "tenantId")
+
+  let schemaExpr := AppFrame.Schema.Schema.schema TOrder.Insert
+  match schemaExpr with
+  | .named name (.object fields _) =>
+    assertEq "schema name is TOrderInsert" name "TOrderInsert"
+    let idField? := fields.find? fun (k, _, _) => k == "id"
+    let tenantField? := fields.find? fun (k, _, _) => k == "tenantId"
+    let totalField? := fields.find? fun (k, _, _) => k == "total"
+    assertTrue "id is optional in schema" (idField?.map (·.2.2) == some true)
+    assertTrue "tenantId is required in schema" (tenantField?.map (·.2.2) == some false)
+    assertTrue "total (defaulted) is optional in schema" (totalField?.map (·.2.2) == some true)
+  | _ => throw <| IO.userError "expected named object schema for TOrderInsert"
+
+private def testPlanInsertAndPreconditions : IO Unit := do
+  let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42 }
+  let ins2 : TOrder.Insert := { id := some orderId1, tenantId := tenant1, total := 99 }
+
+  let plan ← match planInsert (M := TOrder) #[ins1, ins2] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"planInsert failed: {e}"
+  assertTrue "SQL contains INSERT INTO" (plan.sql.contains "INSERT INTO \"t_orders\"")
+  assertTrue "SQL contains DEFAULT for omitted id/timestamps" (plan.sql.contains "DEFAULT")
+  assertTrue "SQL does not include version column" (!plan.sql.contains "\"version\"")
+  assertTrue "SQL contains RETURNING \"id\"" (plan.sql.endsWith "RETURNING \"id\"")
+  -- Row 1 binds: tenantId, number, total, tags, deletedAt (5 params) + Row 2 binds: id, tenantId, number, total, tags, deletedAt (6 params) = 11 params
+  assertEq "bound param count" plan.params.size 11
+
+  -- planInsertReturning returns all columns including version
+  let retPlan ← match planInsertReturning (M := TOrder) #[ins1] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"planInsertReturning failed: {e}"
+  assertTrue "RETURNING includes version" (retPlan.sql.contains "\"version\"")
+
+  -- Empty batch error
+  match planInsert (M := TOrder) #[] with
+  | .error .emptyBatch => pure ()
+  | .error e => throw <| IO.userError s!"expected emptyBatch, got {e}"
+  | .ok _ => throw <| IO.userError "expected emptyBatch, got ok"
+
+  -- Batch too large error
+  match planInsert (M := TOrder) #[ins1, ins2] { maxBatchSize := 1 } with
+  | .error (.batchTooLarge 2 1) => pure ()
+  | .error e => throw <| IO.userError s!"expected batchTooLarge 2 1, got {e}"
+  | .ok _ => throw <| IO.userError "expected batchTooLarge 2 1, got ok"
+
+  -- Duplicate key error
+  match planInsert (M := TOrder) #[ins2, ins2] with
+  | .error (.duplicateKey _) => pure ()
+  | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
+  | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
+
+private def testCompositePkAndNonTenant : IO Unit := do
+  let m1 : TMembership.Insert := { userId := userId1, tenantId := tenant1 }
+  let m2 : TMembership.Insert := { userId := userId1, tenantId := tenant1, role := "admin" }
+  let expectedKey : TMembership.Key := { userId := userId1, tenantId := tenant1 }
+  assertTrue "composite extractKey?" (Insertable.extractKey? (M := TMembership) m1 == some expectedKey)
+
+  let plan ← match planInsert (M := TMembership) #[m1] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"composite planInsert failed: {e}"
+  assertTrue "composite RETURNING lists both PKs" (plan.sql.endsWith "RETURNING \"userId\", \"tenantId\"")
+
+  match planInsert (M := TMembership) #[m1, m2] with
+  | .error (.duplicateKey _) => pure ()
+  | .error e => throw <| IO.userError s!"expected composite duplicateKey, got {e}"
+  | .ok _ => throw <| IO.userError "expected composite duplicateKey, got ok"
+
+  let g1 : TGlobalItem.Insert := { id := some ⟨⟨"44444444-4444-4444-8444-444444444444"⟩⟩, code := "G1" }
+  assertTrue "non-tenant extractOwnerTenantJson? is none"
+    (Insertable.extractOwnerTenantJson? (M := TGlobalItem) g1 == none)
+
+public def suite : TestSuite :=
+  { name := "Insert"
+    cases := [
+      { name := "single PK insert & JSON rules", run := testSinglePkInsertAndJson },
+      { name := "validation & schema", run := testValidationAndSchema },
+      { name := "planInsert & preconditions", run := testPlanInsertAndPreconditions },
+      { name := "composite PK & non-tenant", run := testCompositePkAndNonTenant }
+    ] }
+
+end AppFrameTests.Insert

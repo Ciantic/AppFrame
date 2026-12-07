@@ -3,6 +3,8 @@ module
 public import AppFrame
 public import AppFrame.Repository.Queryable.HTTP
 public import AppFrame.Repository.Queryable.Permissions
+public import AppFrame.Repository.Insertable.HTTP
+public import AppFrame.Repository.Insertable.Permissions
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models
 public import ExampleBackend.InvoicingService.Operations
@@ -27,5 +29,10 @@ deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer, Invo
 query_route Invoice "/api/invoices"
 query_route Customer "/api/customers"
 query_route InvoiceRow "/api/invoice-rows"
+
+-- Define HTTP insert routes for the models
+insert_route Invoice "/api/invoices"
+insert_route Customer "/api/customers"
+insert_route InvoiceRow "/api/invoice-rows"
 
 end InvoicingService

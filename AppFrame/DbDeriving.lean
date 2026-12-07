@@ -5,6 +5,7 @@ public import AppFrame.Transparent
 public import AppFrame.Postgres
 public import AppFrame.Repository.Queryable.Attributes
 public import AppFrame.Repository.Queryable.Deriving
+public import AppFrame.Repository.Insertable.Deriving
 
 namespace AppFrame
 

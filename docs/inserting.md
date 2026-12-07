@@ -1,0 +1,80 @@
+# Inserting, Batch Validation, and HTTP Insert Routes
+
+`AppFrame.Repository.Insertable` derives typed insert contracts (`M.Insert`) from `DbTable` models, plans parameterized multi-row `INSERT ... RETURNING` statements with per-cell `DEFAULT` support, classifies PostgreSQL constraint errors (`23505` / `23503`), and optionally generates authenticated `POST` routes via `insert_route`.
+
+## Why Derive `M.Insert` Instead of Using `M` Directly
+
+A full database model `M` includes server-managed columns such as `version`, `createdAt`, `updatedAt`, and database-generated UUID primary keys. Requiring callers to supply `version := 0` or `createdAt := ...` leaks persistence internals into every API payload and forces hand-written DTOs for every table.
+
+`deriving DbInsertable` derives `M.Insert` directly from the model's `Table` metadata and field types:
+
+- **`Primitives.Version`**: omitted from `M.Insert` and from the `INSERT` column list so PostgreSQL applies `DEFAULT 0`.
+- **UUID `id` primary keys, `Primitives.CreatedAt`, and `Primitives.UpdatedAt`**: become `Option T := none` on `M.Insert`. When omitted (or `null` in JSON), SQL emits `DEFAULT` in that cell (`uuidv7()` / `now()`); when supplied, the value is bound as a parameter.
+- **`Option T` and `Primitives.DeletedAt` columns**: keep their nullable type with default `none` / `{}`; JSON accepts either omission or explicit `null`.
+- **Non-nullable columns with a Lean default** (such as `total : Int64 := 0` or `tags : List String := []`): keep their non-nullable type and Lean default on `M.Insert`. JSON callers may omit the field (falling back to the Lean default), while explicit `null` is rejected.
+- **Required non-nullable columns** (such as `tenantId`, non-defaulted or composite primary keys, and required scalars): remain required in both Lean and JSON.
+
+## Making a `DbTable` Model Insertable
+
+Opt in with `deriving DbInsertable` alongside `DbTable`:
+
+```lean
+public structure Invoice where
+  id : InvoiceId
+  tenantId : UserService.TenantId
+  number : Option String := none
+  totalAmount : Money := { amount := 0 }
+  createdAt : Primitives.CreatedAt
+  updatedAt : Primitives.UpdatedAt
+  deletedAt : Primitives.DeletedAt := {}
+  version : Primitives.Version := {}
+  deriving DbTable, DbQueryable, DbInsertable
+```
+
+For models with composite primary keys (such as `Membership` with `userId` and `tenantId`), `deriving DbInsertable` also generates `M.Key` and uses it as `Insertable.Key M`; single-key models use the primary key field type directly.
+
+## Inserting in Lean (`SQLx` and `InsertPlan`)
+
+Use `pool.insert` / `tx.insert` to insert a batch and return primary keys, `insertOne` for a single record, or `insertReturning` / `insertOneReturning` to decode full `M` rows from `RETURNING`:
+
+```lean
+let keys ← pool.insert (M := Invoice) #[
+  { tenantId := tid, number := some "INV-1", totalAmount := { amount := 100 } },
+  { id := some clientId, tenantId := tid, totalAmount := { amount := 200 } }
+]
+```
+
+To inspect the generated SQL and bound parameters without executing against PostgreSQL, plan first with `planInsert` or `planInsertReturning`:
+
+```lean
+let plan ← IO.ofExcept <| (planInsert (M := Invoice) batch).mapError (IO.userError ∘ toString)
+IO.println plan
+let res ← pool.executeInsertPlan plan
+```
+
+`executeInsertPlan` runs inside `tx.withTxIf`, so a `23505` unique violation (`InsertError.conflict`) or `23503` foreign key violation (`InsertError.foreignKeyViolation`) rolls back the transaction or nested savepoint cleanly and returns `.error` instead of aborting an outer batch transaction.
+
+## Deriving Optional HTTP Insert `Route`s
+
+Just like `query_route`, `insert_route` stays decoupled from pure model modules and is declared at the service/HTTP layer:
+
+```lean
+import AppFrame.Repository.Insertable.HTTP
+import AppFrame.Repository.Insertable.Permissions
+
+insert_route Invoice "/api/invoices"
+insert_route Customer "/api/customers" (maxBatchSize := 500)
+```
+
+`insert_route` creates a `POST` route accepting `Array M.Insert` and returning `201 Created` with `Array (Insertable.Key M)`:
+
+- **Validation & preconditions**: invalid JSON returns `400` (`invalidJson`), field validation failures return `422` (`validationFailed`), and empty batches, oversized batches, or duplicate keys within the request return `400` (`emptyBatch`, `batchTooLarge`, `duplicateKey`).
+- **Constraint conflicts**: PostgreSQL `23505` and `23503` errors return `409 Conflict` (`conflict` and `foreignKeyViolation`).
+- **Authorization**: enabled by default using `{entity}:insert` (for example `invoice:insert`). Tenant-scoped models check every `tenantId` present in the batch via `TenantPermissionChecker` (callers with global `{entity}:insert` can insert across tenants); non-tenant models check global `{entity}:insert`. Pass `(permission := "...")`, `(auth := global)`, `(auth := tenant)`, `(auth := none)`, `(maxBatchSize := ...)`, `(operationId := "...")`, `(batchable := false)`, `(transactional := false)`, or `(name := ...)` to customize.
+- **SDK generation**: `RouteMeta` populates `bodySchema`, `outputSchema`, and all `HttpError` variants automatically, so `AppFrame.SDK` emits `{Entity}Insert` (and `{Entity}Key` for composite keys) Zod v4 schemas and typed TypeScript client methods.
+
+## Caveats and Current Scope
+
+- **Batch limits (`InsertLimits`)**: `maxBatchSize` defaults to `1000`, and `renderInsert` also guards against PostgreSQL's 65,535 bind-parameter limit.
+- **Non-dependent Lean defaults**: non-nullable fields on `M` with a zero-argument default expression become optional in `M.Insert` JSON; fields whose default expression depends on earlier fields remain required.
+- **Partial `RETURNING` projections**: `planInsert` returns primary keys (`Insertable.Key M`) and `planInsertReturning` returns full `M` rows; custom DTO `RETURNING` projections are not part of `Insertable`.
