@@ -13,7 +13,7 @@ import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.InsertHttp
+namespace AppFrameTests.Repository.Insertable.HTTP
 
 open AppFrame
 open AppFrame.Repository
@@ -116,7 +116,8 @@ private def postJson (router : HTTP.Router TestState) (state : TestState)
   | some r => r.handle state { method := "POST", path, body }
   | none => throw <| IO.userError s!"no POST route for {path}"
 
-private def testRouteMetaAndSdk : IO Unit := do
+@[test "Insert routes expose metadata and emit Zod schemas from the API spec."]
+public def testRouteMetaAndSdk : IO Unit := do
   let rOrder : HTTP.Route TestState _ := IHOrder.insertRoute
   assertEq "operationId" rOrder.metadata.operationId (some "iHOrderInsert")
   assertTrue "batchable" rOrder.metadata.batchable
@@ -186,7 +187,8 @@ private def buildRouter : HTTP.Router TestState :=
     |>.addRoute IHGlobalItem.insertRoute
     |>.addRoute IHPublicItem.insertRoute
 
-private def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "HTTP inserts return 201 and map empty/oversized/duplicate/FK/validation failures to typed statuses."]
+public def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
   setupTables pool
   let router := buildRouter
   let st := mkTestState pool (mkPrincipal []) [(tenant1, ["ihcustomer:insert", "ihorder:insert", "ihmembership:insert"])]
@@ -252,7 +254,8 @@ private def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
   assertEq "composite PK conflict status" rMem2.status 409
   assertTrue "conflict error code" (rMem2.body.contains "conflict")
 
-private def testHttpPermissions (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Tenant, global, and auth-none routes enforce their insert permissions."]
+public def testHttpPermissions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   setupTables pool
   let router := buildRouter
 
@@ -282,18 +285,4 @@ private def testHttpPermissions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let rPub ← postJson router stTenant1 "/api/ih-public-items" pubBody
   assertEq "auth := none route is 201" rPub.status 201
 
-public def suite : TestSuite :=
-  { name := "AppFrame.Repository.Insertable.HTTP"
-    cases := [
-      { name := "routeMetadataAndSdkZodEmission", run := testRouteMetaAndSdk }
-    ] }
-
-public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite :=
-  { name := "AppFrame.Repository.Insertable.HTTP"
-    isDb := true
-    cases := [
-      { name := "httpInsertAndTypedErrors", run := testHttpInsertAndErrors pool },
-      { name := "httpInsertPermissions", run := testHttpPermissions pool }
-    ] }
-
-end AppFrameTests.InsertHttp
+end AppFrameTests.Repository.Insertable.HTTP

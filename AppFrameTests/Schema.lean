@@ -37,7 +37,8 @@ private inductive FilterExpr where
   | all (items : Array FilterExpr)
   deriving AppFrame.Payload
 
-private def testSchemaQueries : IO Unit := do
+@[test "`collectNamed` and `usesBrand` schema traversal."]
+public def testSchemaQueries : IO Unit := do
   let namedDefs := schemaOf ContactModel |>.collectNamed |>.map (·.name)
   assertEq "ContactModel collectNamed" namedDefs #["EmailAddress", "ContactEmailWrapper", "ContactModel"]
   assertTrue "ContactModel usesBrand" (schemaOf ContactModel |>.usesBrand)
@@ -58,7 +59,8 @@ private def testSchemaQueries : IO Unit := do
   assertTrue "recursiveRef isNamedRef" (SchemaExpr.recursiveRef "Foo" |>.isNamedRef)
   assertEq "recursiveRef collectDirectRefs" (SchemaExpr.array (.recursiveRef "Foo") |>.collectDirectRefs) #["Foo"]
 
-private def testSchemaRegistry : IO Unit := do
+@[test "Schema registry."]
+public def testSchemaRegistry : IO Unit := do
   -- Post-order registration & deduplication across multiple types sharing EmailAddress
   let regRes := do
     let r ← SchemaRegistry.empty.registerType ContactModel
@@ -130,13 +132,5 @@ private def testSchemaRegistry : IO Unit := do
     assertEq "unresolvedRef referencedBy" referencedBy "Author"
   | .error err => throw <| IO.userError s!"FAIL [registry dangling]: unexpected error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [registry dangling]: expected unresolvedRef error"
-
-public def suite : TestSuite := {
-  name := "AppFrame.Schema"
-  cases := [
-    { name := "schemaQueries", run := testSchemaQueries },
-    { name := "schemaRegistry", run := testSchemaRegistry }
-  ]
-}
 
 end AppFrameTests.Schema

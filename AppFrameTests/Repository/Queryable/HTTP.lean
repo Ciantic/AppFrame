@@ -13,7 +13,7 @@ import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.QueryHttp
+namespace AppFrameTests.Repository.Queryable.HTTP
 
 open AppFrame
 open AppFrame.Repository.Queryable
@@ -156,7 +156,8 @@ private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
 private def mkUuid (suffix : String) : Primitives.Uuid :=
   ⟨s!"01950000-0000-7000-8000-00000001{suffix}"⟩
 
-private def testRouteMetadata : IO Unit := do
+@[test "Route metadata and options."]
+public def testRouteMetadata : IO Unit := do
   let invRoute :
       AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     QInvoice.queryRoute
@@ -196,7 +197,8 @@ private def testRouteMetadata : IO Unit := do
   assertTrue "public errors exclude forbidden"
     (!publicRoute.metadata.errors.any fun e => e.variants.any fun v => v.code == "forbidden")
 
-private def testExtractTopLevelTenantIds : IO Unit := do
+@[test "Extract top level tenant IDs."]
+public def testExtractTopLevelTenantIds : IO Unit := do
   let t1 := mkTenantId "0001"
   let t2 := mkTenantId "0002"
   let c := QInvoice.cols
@@ -216,7 +218,8 @@ private def testExtractTopLevelTenantIds : IO Unit := do
   let qNone := QInvoice.query |>.filter (c.number.eq "INV-1")
   assertEq "missing tenant" (extractTopLevelTenantIds QInvoice qNone) OwnerTenantSet.empty
 
-private def testCollectRequiredPermissions : IO Unit := do
+@[test "Collect required query permissions."]
+public def testCollectRequiredPermissions : IO Unit := do
   let graph := HasQueryGraph.graph QInvoice
   let qBase := QInvoice.query
   assertEq "root only"
@@ -236,7 +239,8 @@ private def testCollectRequiredPermissions : IO Unit := do
      AppFrame.UserService.Permission.of "qcustomer" "query",
      AppFrame.UserService.Permission.of "qinvoicerow" "query"]
 
-private def testDecodeRequestQuery : IO Unit := do
+@[test "Decode request query wire format and limits."]
+public def testDecodeRequestQuery : IO Unit := do
   let graph := HasQueryGraph.graph QInvoice
   let limits : QueryLimits := { defaultLimit := 10, maxLimit := 25 }
 
@@ -298,7 +302,8 @@ private def createPublicItem (tx : AppFrame.SQLx.TxNestable) (item : QPublicItem
     #[item.id, item.label]
   pure item
 
-private def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Derived query routes end to end."]
+public def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
   let schema :=
     match schemaRows[0]? with
@@ -575,22 +580,4 @@ private def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
     | .error e => throw <| IO.userError s!"expected batch results: {e}"
   | other => throw <| IO.userError s!"expected batch array, got {other.compress}"
 
-public def suite : TestSuite := {
-  name := "AppFrame.Repository.Queryable.HTTP"
-  cases := [
-    { name := "routeMetadataAndOptions", run := testRouteMetadata },
-    { name := "extractTopLevelTenantIds", run := testExtractTopLevelTenantIds },
-    { name := "collectRequiredQueryPermissions", run := testCollectRequiredPermissions },
-    { name := "decodeRequestQueryWireFormatAndLimits", run := testDecodeRequestQuery }
-  ]
-}
-
-public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
-  name := "AppFrame.Repository.Queryable.HTTP"
-  isDb := true
-  cases := [
-    { name := "derivedQueryRoutesEndToEnd", run := testQueryRoutesDb pool }
-  ]
-}
-
-end AppFrameTests.QueryHttp
+end AppFrameTests.Repository.Queryable.HTTP

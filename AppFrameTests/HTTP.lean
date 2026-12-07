@@ -80,13 +80,15 @@ private def testTextBody (input : TestCreateInput) : String :=
 
 private def appState : HttpTestState := { label := "http-unit" }
 
-private def testStaticRoute : IO Unit := do
+@[test "Static routes return the configured status and body."]
+public def testStaticRoute : IO Unit := do
   let r : AppFrame.HTTP.Endpoint HttpTestState := testStaticText.route |>.toEndpoint
   let res ← r.handler appState { method := "GET", path := "/http-test-static" }
   assertEq "static status" res.status 200
   assertEq "static body" res.body "static-ok"
 
-private def testJsonInputAndValidation : IO Unit := do
+@[test "JSON input and validation."]
+public def testJsonInputAndValidation : IO Unit := do
   let jsonInputRoute : AppFrame.HTTP.Endpoint HttpTestState := testJsonInput.route |>.toEndpoint
   let jsonOkRes ← jsonInputRoute.handler appState {
     method := "POST"
@@ -154,7 +156,8 @@ private structure TraceTag where
 private def testCtxRoute (rid : RequestId) (tag : TraceTag) (state : HttpTestState) : String :=
   s!"{state.label}:{rid.val}:{tag.val}"
 
-private def testRouteLifecycle : IO Unit := do
+@[test "Route lifecycle."]
+public def testRouteLifecycle : IO Unit := do
   let addHeaderMw : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
     AppFrame.HTTP.Middleware.ofFn fun next state req => do
       let res ← next state req
@@ -207,7 +210,8 @@ private def testRouteLifecycle : IO Unit := do
   assertEq "Route handle header" (trOk.headers.find? (·.1 == "x-mw") |>.map (·.2)) (some "applied")
   assertEq "Route afterValidation response header" (trOk.headers.find? (·.1 == "x-validated-id") |>.map (·.2)) (some "ok-1")
 
-private def testQueryParamsAndAttributes : IO Unit := do
+@[test "Query params and attributes."]
+public def testQueryParamsAndAttributes : IO Unit := do
   let qReq : AppFrame.HTTP.Request := {
     method := "GET"
     path := "/q"
@@ -280,7 +284,8 @@ private def testQueryParamsAndAttributes : IO Unit := do
   assertEq "http text body status" textBodyRes.status 200
   assertEq "http text body" textBodyRes.body "text-body:t1:hello"
 
-private def testRouteBuilders : IO Unit := do
+@[test "Route builders."]
+public def testRouteBuilders : IO Unit := do
   let plainText : AppFrame.HTTP.Route HttpTestState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated Unit) HttpTestState) :=
     AppFrame.HTTP.Route.text "GET" "/plain-text" ("plain-ok" : String)
   let plainTextRes ← plainText.toHandler appState { method := "GET", path := "/plain-text" }
@@ -324,7 +329,8 @@ private def testRouteBuilders : IO Unit := do
   assertEq "Route.json Query+Body status" plainQbRes.status 200
   assertEq "Route.json Query+Body body" plainQbRes.body "\"hello:b2\""
 
-private def testTypedMiddlewareStack : IO Unit := do
+@[test "Typed middleware stack."]
+public def testTypedMiddlewareStack : IO Unit := do
   let withRequestId {S : Type} : AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx RequestId S) :=
     AppFrame.HTTP.Middleware.ofFn fun next state req => do
       let rid : RequestId := { val := req.header "x-request-id" |>.getD "gen-0" }
@@ -348,7 +354,8 @@ private def testTypedMiddlewareStack : IO Unit := do
   assertEq "typed middleware stack response header"
     (res.headers.find? (·.1 == "x-request-id") |>.map (·.2)) (some "req-42")
 
-private def testMiddlewareRouteMeta : IO Unit := do
+@[test "Middleware composition preserves route metadata."]
+public def testMiddlewareRouteMeta : IO Unit := do
   let makeBatchable : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
     AppFrame.HTTP.Middleware.id |>.withMeta fun m => { m with batchable := true }
   let makeNonBatchable : AppFrame.HTTP.Middleware HttpTestState HttpTestState :=
@@ -424,7 +431,8 @@ private def testZodSchemasRoute (query : ZodQueryInput) (body : ZodBodyInput)
     (label : String) : IO ZodOutput :=
   pure { ok := !query.search.isEmpty && body.count > 0 && !label.isEmpty }
 
-private def testRouteSchemaDerivation : IO Unit := do
+@[test "Route schema derivation."]
+public def testRouteSchemaDerivation : IO Unit := do
   -- TextMode 0-arg route populates outputSchema := some .string
   let staticR : AppFrame.HTTP.Route HttpTestState _ := testStaticText.route
   assertEq "static text querySchema" staticR.metadata.querySchema none
@@ -446,7 +454,8 @@ private def testRouteSchemaDerivation : IO Unit := do
   assertEq "derived outputSchema" zodR.metadata.outputSchema
     (some (AppFrame.Schema.Schema.schema ZodOutput))
 
-private def testMiddlewareHelpers : IO Unit := do
+@[test "Middleware helpers."]
+public def testMiddlewareHelpers : IO Unit := do
   let seen ← IO.mkRef ("" : String)
   let withRequestId : AppFrame.HTTP.Middleware HttpTestState (AppFrame.State.WithCtx RequestId HttpTestState) :=
     AppFrame.HTTP.Middleware.provideRequest fun req =>
@@ -612,7 +621,8 @@ private def sumErrorRoute (req : TestOrderRequest) :
 private def overrideErrorRoute : Except TestOverrideError TestOrderDto :=
   .error (.custom "teapot")
 
-private def testTypedHttpErrors : IO Unit := do
+@[test "Typed HTTP errors."]
+public def testTypedHttpErrors : IO Unit := do
   -- Derived HttpError: default 400, custom 404 with Option none/some, 409 static message + payload, 503 nullary, 200 ok
   let route : AppFrame.HTTP.Route Unit _ := findOrderRoute.route
   let ep := route.toEndpoint
@@ -694,21 +704,5 @@ private def testTypedHttpErrors : IO Unit := do
   let errCodes := guardedRoute.metadata.errors.flatMap (fun s => s.variants.map (·.code))
   assertEq "RouteMeta accumulated error codes" errCodes
     #["invalidJson", "validationFailed", "invalidOrder", "notFound", "alreadyExists", "unavailable", "rateLimited"]
-
-public def suite : TestSuite := {
-  name := "AppFrame.HTTP"
-  cases := [
-    { name := "staticRoute", run := testStaticRoute },
-    { name := "jsonInputAndValidation", run := testJsonInputAndValidation },
-    { name := "routeLifecycle", run := testRouteLifecycle },
-    { name := "queryParamsAndAttributes", run := testQueryParamsAndAttributes },
-    { name := "routeBuilders", run := testRouteBuilders },
-    { name := "typedMiddlewareStack", run := testTypedMiddlewareStack },
-    { name := "middlewareHelpers", run := testMiddlewareHelpers },
-    { name := "middlewareRouteMeta", run := testMiddlewareRouteMeta },
-    { name := "routeSchemaDerivation", run := testRouteSchemaDerivation },
-    { name := "typedHttpErrors", run := testTypedHttpErrors }
-  ]
-}
 
 end AppFrameTests.HTTP

@@ -6,7 +6,7 @@ public import AppFrame.SQLx.Core
 import AppFrame.Repository.Insertable.SQLx
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.InsertDb
+namespace AppFrameTests.Repository.Insertable.SQLx
 
 open AppFrame
 open AppFrame.Repository
@@ -94,7 +94,8 @@ private def setupTables (pool : Pool) : IO Unit := do
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
 
-private def testMixedBatchAndReturning (pool : Pool) : IO Unit := do
+@[test db "Batched inserts mix generated and client keys, and `insertReturning` returns versioned rows."]
+public def testMixedBatchAndReturning (pool : Pool) : IO Unit := do
   setupTables pool
   let orgRes ← pool.insertOneReturning (M := IDbOrg) { name := "Acme Corp" }
   let org ← match orgRes with
@@ -126,7 +127,8 @@ private def testMixedBatchAndReturning (pool : Pool) : IO Unit := do
   assertEq "version defaulted to 0" r0.version.value 0
   assertEq "total preserved" r0.total 500
 
-private def testCompositePkAndConstraintErrors (pool : Pool) : IO Unit := do
+@[test db "Composite PK conflicts map to conflicts, and missing foreign keys map to FK violations."]
+public def testCompositePkAndConstraintErrors (pool : Pool) : IO Unit := do
   setupTables pool
   let u1 : IDbUserId := ⟨⟨"01950000-0000-7000-8000-000000000201"⟩⟩
   let mRes ← pool.insertOne (M := IDbMembership) { userId := u1, tenantId := tenant1 }
@@ -149,7 +151,8 @@ private def testCompositePkAndConstraintErrors (pool : Pool) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected foreignKeyViolation, got {e}"
   | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
 
-private def testExplicitPrimaryKeyReturning (pool : Pool) : IO Unit := do
+@[test db "Explicit composite PK inserts return keys and full rows, and reject duplicates."]
+public def testExplicitPrimaryKeyReturning (pool : Pool) : IO Unit := do
   setupTables pool
   let key ← match ← pool.insertOne (M := IDbTranslation) { language := "en", key := "greeting", value := "Hello" } with
     | .ok k => pure k
@@ -170,7 +173,8 @@ private def testExplicitPrimaryKeyReturning (pool : Pool) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected conflict on duplicate explicit PK, got {e}"
   | .ok _ => throw <| IO.userError "expected conflict on duplicate explicit PK, got ok"
 
-private def testSavepointIsolation (pool : Pool) : IO Unit := do
+@[test db "A conflict inside a nested savepoint rolls back without aborting the outer transaction."]
+public def testSavepointIsolation (pool : Pool) : IO Unit := do
   setupTables pool
   let org1 ← match ← pool.insertOneReturning (M := IDbOrg) { name := "UniqueCo" } with
     | .ok o => pure o
@@ -194,14 +198,4 @@ private def testSavepointIsolation (pool : Pool) : IO Unit := do
     let rows ← tx.query "SELECT \"number\" FROM \"i_db_orders\" WHERE \"number\" = $1" #[.text "TX-1"]
     assertEq "TX-1 survived savepoint rollback" rows.size 1
 
-public def dbSuite (pool : Pool) : TestSuite :=
-  { name := "AppFrame.Repository.Insertable"
-    isDb := true
-    cases := [
-      { name := "mixedBatchAndInsertReturning", run := testMixedBatchAndReturning pool },
-      { name := "compositePkAndConstraintErrors", run := testCompositePkAndConstraintErrors pool },
-      { name := "explicitPkInsertAndReturning", run := testExplicitPrimaryKeyReturning pool },
-      { name := "savepointIsolationOnConflict", run := testSavepointIsolation pool }
-    ] }
-
-end AppFrameTests.InsertDb
+end AppFrameTests.Repository.Insertable.SQLx

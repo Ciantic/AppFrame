@@ -12,12 +12,12 @@ import AppFrameTests.SDK.JsonSchema
 import AppFrameTests.SDK.TypeScript
 import AppFrameTests.InductivePrimitives
 import AppFrameTests.Postgres
-import AppFrameTests.Query
-import AppFrameTests.QueryDb
-import AppFrameTests.QueryHttp
-import AppFrameTests.Insert
-import AppFrameTests.InsertDb
-import AppFrameTests.InsertHttp
+import AppFrameTests.Repository.Queryable
+import AppFrameTests.Repository.Queryable.SQLx
+import AppFrameTests.Repository.Queryable.HTTP
+import AppFrameTests.Repository.Insertable
+import AppFrameTests.Repository.Insertable.SQLx
+import AppFrameTests.Repository.Insertable.HTTP
 import AppFrameTests.FFI.RegEx
 import AppFrameTests.State
 import AppFrameTests.HTTP
@@ -25,38 +25,11 @@ import AppFrameTests.SQLx
 import AppFrameTests.Batching
 import AppFrameTests.UserService.Models
 import AppFrameTests.UserService.Permissions
-import AppFrameTests.UserService.PermissionsDb
+import AppFrameTests.UserService.Permissions.SQLx
 
-private def unitSuites : List AppFrameTests.Harness.TestSuite := [
-  AppFrameTests.Primitives.suite,
-  AppFrameTests.Json.suite,
-  AppFrameTests.Validation.suite,
-  AppFrameTests.Schema.suite,
-  AppFrameTests.SDK.Zod.suite,
-  AppFrameTests.SDK.JsonSchema.suite,
-  AppFrameTests.SDK.TypeScript.suite,
-  AppFrameTests.InductivePrimitives.suite,
-  AppFrameTests.Postgres.suite,
-  AppFrameTests.Query.suite,
-  AppFrameTests.QueryHttp.suite,
-  AppFrameTests.Insert.suite,
-  AppFrameTests.InsertHttp.suite,
-  AppFrameTests.FFI.RegEx.suite,
-  AppFrameTests.State.suite,
-  AppFrameTests.HTTP.suite,
-  AppFrameTests.UserService.Models.suite,
-  AppFrameTests.UserService.Permissions.suite
-]
-
-private def dbSuites (pool : AppFrame.SQLx.Pool) : List AppFrameTests.Harness.TestSuite := [
-  AppFrameTests.SQLx.dbSuite pool,
-  AppFrameTests.QueryDb.dbSuite pool,
-  AppFrameTests.QueryHttp.dbSuite pool,
-  AppFrameTests.InsertDb.dbSuite pool,
-  AppFrameTests.InsertHttp.dbSuite pool,
-  AppFrameTests.Batching.dbSuite pool,
-  AppFrameTests.UserService.PermissionsDb.dbSuite pool
-]
+-- Every `@[test]` declaration in the imported modules becomes a suite case;
+-- `#collectTests` emits `unitSuites` and `dbSuites pool` from the environment.
+#collectTests
 
 public def main (args : List String) : IO Unit := do
   let opts ← AppFrameTests.Harness.parseArgs args

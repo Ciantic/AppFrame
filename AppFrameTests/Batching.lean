@@ -137,7 +137,8 @@ private def ensureBatchTable (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let _ ← pool.execute "CREATE TABLE IF NOT EXISTS batch_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
   let _ ← pool.execute "DELETE FROM batch_test"
 
-private def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Route metadata and dup rejection."]
+public def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let rStatic := batchStaticText.route (S := TestBatchState)
   let rPoolOnly := batchDbText.route (S := TestBatchState)
   let rTxOnly := batchTxInsert.route (S := TestBatchState)
@@ -162,7 +163,8 @@ private def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Un
   let (_, batchRoute) ← mkBatchedRouter pool
   assertTrue "/$batch metadata" (!batchRoute.metadata.batchable && !batchRoute.metadata.transactional && batchRoute.metadata.operationId == some "batch")
 
-private def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Batch validation errors and per-operation forwarding."]
+public def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let (batchInitState, batchRoute) ← mkBatchedRouter pool
   let callBatch (body : String) (headers : Array AppFrame.HTTP.Header := #[]) :=
     batchRoute.toHandler batchInitState {
@@ -201,7 +203,8 @@ private def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit :=
     expectField "batch echo label" b "label" (Lean.Json.str "ok")
   | _ => throw <| IO.userError s!"FAIL [batch echo parse]: {echoRes.body}"
 
-private def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Batch commit and rollback propagate to the database."]
+public def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
   ensureBatchTable pool
   let (batchInitState, batchRoute) ← mkBatchedRouter pool
   let callBatch (body : String) :=
@@ -250,7 +253,8 @@ private def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
   assertEq "batch rb rows" rbRows.size 1
   expectCol "batch rb row 0" rbRows[0]! "id" (14 : Int32)
 
-private def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Nested savepoint rollback preserves outer batch work."]
+public def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
   ensureBatchTable pool
   let (batchInitState, batchRoute) ← mkBatchedRouter pool
   let callBatch (body : String) :=
@@ -296,16 +300,5 @@ private def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit :=
   | _ => throw <| IO.userError s!"FAIL [batch nested abort parse]: {nestedAbortRes.body}"
   let nestedAbortRows ← pool.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch nested abort rows" nestedAbortRows.size 0
-
-public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
-  name := "AppFrame.Batching"
-  isDb := true
-  cases := [
-    { name := "routeMetadataAndDupRejection", run := testRouteMetadataAndDupRejection pool },
-    { name := "validationAndForwarding", run := testValidationAndForwarding pool },
-    { name := "commitAndRollback", run := testCommitAndRollback pool },
-    { name := "nestedSavepointRollback", run := testNestedSavepointRollback pool }
-  ]
-}
 
 end AppFrameTests.Batching

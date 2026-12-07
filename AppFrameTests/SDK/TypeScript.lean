@@ -53,7 +53,8 @@ private def searchRoute (query : SearchQueryInput) (body : SearchBodyInput)
 private def pingRoute : String :=
   "pong"
 
-private def testApiSpecExtraction : IO Unit := do
+@[test "API spec extraction."]
+public def testApiSpecExtraction : IO Unit := do
   let contactRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
     |>.addRoute createContactRoute.route
     |>.addRoute listContactsRoute.route
@@ -172,7 +173,8 @@ private def sdkListItems (query : SdkOptQuery) : Array OrderDto :=
 private def sdkHealth : String :=
   "ok"
 
-private def testErrorSchemasAndConflicts : IO Unit := do
+@[test "Error schemas and conflicts."]
+public def testErrorSchemasAndConflicts : IO Unit := do
   let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
     AppFrame.HTTP.Middleware.guardAppError fun _ _ => pure (none : Option RateLimitError)
   let route : AppFrame.HTTP.Route Unit _ := findOrderRoute.route
@@ -205,7 +207,8 @@ private def testErrorSchemasAndConflicts : IO Unit := do
   | .error err => throw <| IO.userError s!"FAIL [dup error code]: wrong error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [dup error code]: expected duplicateErrorCode error"
 
-private def testTsSdkEmission : IO Unit := do
+@[test "TS SDK emission."]
+public def testTsSdkEmission : IO Unit := do
   let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
     AppFrame.HTTP.Middleware.guardAppError fun _ _ => pure (none : Option RateLimitError)
   let guardedOrderRoute := (findOrderRoute.route : AppFrame.HTTP.Route Unit _) |>.withMiddleware rateLimitMw
@@ -254,14 +257,5 @@ private def testTsSdkEmission : IO Unit := do
   assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
   assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")
   assertTrue "index exports operations" (files.indexTs.contains "export * from \"./operations.ts\";")
-
-public def suite : TestSuite := {
-  name := "AppFrame.SDK.TypeScript"
-  cases := [
-    { name := "apiSpecExtraction", run := testApiSpecExtraction },
-    { name := "errorSchemasAndConflicts", run := testErrorSchemasAndConflicts },
-    { name := "tsSdkEmission", run := testTsSdkEmission }
-  ]
-}
 
 end AppFrameTests.SDK.TypeScript

@@ -95,7 +95,8 @@ private structure NotificationModel where
   channel : ContactChannel
   deriving AppFrame.Payload
 
-private def testNullaryEnums : IO Unit := do
+@[test "Nullary enums."]
+public def testNullaryEnums : IO Unit := do
   assertTrue "InvoiceStatus ToJson" (Lean.toJson InvoiceStatus.sent == Lean.Json.str "sent")
   assertJsonRoundtrip "InvoiceStatus.draft" InvoiceStatus.draft
   assertJsonRoundtrip "InvoiceStatus.sent" InvoiceStatus.sent
@@ -116,7 +117,8 @@ private def testNullaryEnums : IO Unit := do
   assertTrue "PublicPriority Zod" (AppFrame.SDK.Zod.toZodString PublicPriority == "z.enum([\"low\", \"high\"])")
   assertJsonRoundtrip "PublicPriority" PublicPriority.high
 
-private def testTaggedUnions : IO Unit := do
+@[test "Tagged unions."]
+public def testTaggedUnions : IO Unit := do
   let pmCash : PaymentMethod := .cash
   let pmBank : PaymentMethod := .bankTransfer "FI2112345600000785"
   let pmCard : PaymentMethod := .card "4242" "visa"
@@ -149,7 +151,8 @@ private def testTaggedUnions : IO Unit := do
   let omittedCcJson := Lean.Json.mkObj [("kind", Lean.Json.str "email"), ("addr", Lean.Json.str "a@b.com")]
   assertTrue "ContactChannel omitted Option" ((Lean.fromJson? (α := ContactChannel) omittedCcJson |>.toOption) == some (.email ⟨"a@b.com"⟩ none))
 
-private def testOverridesAndRecursive : IO Unit := do
+@[test "Tag/constructor overrides and recursive payloads."]
+public def testOverridesAndRecursive : IO Unit := do
   assertTrue "CustomSqlTag PgType override" (AppFrame.Postgres.PgType.pgType CustomSqlTag == .text)
   assertTrue "CustomSqlTag ToSqlValue override" (AppFrame.Postgres.toSqlValue (CustomSqlTag.alpha "xyz") == .text "alpha:xyz")
   assertTrue "CustomSqlTag FromSqlValue override" ((AppFrame.Postgres.fromSqlValue (.text "alpha:xyz") |>.toOption) == some (CustomSqlTag.alpha "xyz"))
@@ -170,7 +173,8 @@ private def testOverridesAndRecursive : IO Unit := do
   assertTrue "RecursiveExpr Zod getter"
     ((AppFrame.SDK.Zod.toZodRefString RecursiveExpr).contains "get inner() { return RecursiveExprSchema; },")
 
-private def testModelAndValidationIntegration : IO Unit := do
+@[test "Model and validation integration."]
+public def testModelAndValidationIntegration : IO Unit := do
   let orderCols := (AppFrame.Postgres.Table.schema (α := InductiveOrderModel)).columns
   assertTrue "InductiveOrderModel status col text" (orderCols.any fun c => c.name == "status" && c.pgType == .text)
   assertTrue "InductiveOrderModel payment col jsonb" (orderCols.any fun c => c.name == "payment" && c.pgType == .jsonb)
@@ -195,15 +199,5 @@ private def testModelAndValidationIntegration : IO Unit := do
   | .ok _ => throw <| IO.userError "FAIL [NotificationModel invalid]: expected errors"
   | .errors errs =>
     assertTrue "NotificationModel nested path" (errs.size == 1 && errs[0]!.field == some "channel.addr" && errs[0]!.code == "invalid_email")
-
-public def suite : TestSuite := {
-  name := "AppFrame.InductivePrimitives"
-  cases := [
-    { name := "nullaryEnums", run := testNullaryEnums },
-    { name := "taggedUnions", run := testTaggedUnions },
-    { name := "overridesAndRecursive", run := testOverridesAndRecursive },
-    { name := "modelAndValidationIntegration", run := testModelAndValidationIntegration }
-  ]
-}
 
 end AppFrameTests.InductivePrimitives

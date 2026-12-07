@@ -20,7 +20,8 @@ private structure ContactModel where
   wrapped : ContactEmailWrapper
   deriving AppFrame.Payload
 
-private def testValuesAndEquality : IO Unit := do
+@[test "Values and equality."]
+public def testValuesAndEquality : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
@@ -38,7 +39,8 @@ private def testValuesAndEquality : IO Unit := do
     createdAt == ⟨ts⟩ && updatedAt == ⟨ts⟩ &&
     deletedAt == ⟨none⟩ && deletedAtSet == ⟨some ts⟩)
 
-private def testJsonEncodingAndRoundtrip : IO Unit := do
+@[test "JSON encoding and roundtrip."]
+public def testJsonEncodingAndRoundtrip : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
@@ -65,7 +67,8 @@ private def testJsonEncodingAndRoundtrip : IO Unit := do
   assertJsonRoundtrip "DeletedAt (some)" deletedAtSet
   assertJsonRoundtrip "Std.Time.PlainDate" date
 
-private def testToStringAndHashable : IO Unit := do
+@[test "To string and hashable."]
+public def testToStringAndHashable : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let version : AppFrame.Primitives.Version := {}
   let validContact : ContactModel := {
@@ -82,7 +85,8 @@ private def testToStringAndHashable : IO Unit := do
   let contactSet : Std.HashSet ContactModel := Std.HashSet.ofList [validContact, validContact]
   assertTrue "HashSet Payload size" (contactSet.size == 1 && contactSet.contains validContact)
 
-private def testPrimitiveValidation : IO Unit := do
+@[test "Email, UUID, language-code, and timestamp validation."]
+public def testPrimitiveValidation : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
@@ -114,7 +118,8 @@ private def testPrimitiveValidation : IO Unit := do
   assertTrue "UpdatedAt valid" ((AppFrame.Validation.validate updatedAt).isOk)
   assertTrue "DeletedAt valid" ((AppFrame.Validation.validate deletedAt).isOk)
 
-private def testDecimal : IO Unit := do
+@[test "Decimal string/JSON roundtrip and PostgreSQL numeric mapping."]
+public def testDecimal : IO Unit := do
   let price : AppFrame.Primitives.Decimal 10 2 := ⟨"19.99"⟩
   assertEq "Decimal ToString" (toString price) "19.99"
   assertJsonRoundtrip "Decimal 10 2" price
@@ -130,16 +135,5 @@ private def testDecimal : IO Unit := do
   assertTrue "Decimal non-numeric" (!(AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "12.ab").isOk)
   assertTrue "Decimal badScale invalid" (!(AppFrame.Validation.validate (⟨"1"⟩ : AppFrame.Primitives.Decimal 2 3)).isOk)
   assertTrue "Decimal Schema" (((AppFrame.SDK.Zod.render (AppFrame.Schema.Schema.schema (α := AppFrame.Primitives.Decimal 10 2))).splitOn "Decimal_10_2").length > 1)
-
-public def suite : TestSuite := {
-  name := "AppFrame.Primitives"
-  cases := [
-    { name := "valuesAndEquality", run := testValuesAndEquality },
-    { name := "jsonEncodingAndRoundtrip", run := testJsonEncodingAndRoundtrip },
-    { name := "toStringAndHashable", run := testToStringAndHashable },
-    { name := "validation", run := testPrimitiveValidation },
-    { name := "decimal", run := testDecimal }
-  ]
-}
 
 end AppFrameTests.Primitives

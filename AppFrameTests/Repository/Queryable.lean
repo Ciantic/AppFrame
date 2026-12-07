@@ -3,7 +3,7 @@ module
 import AppFrame
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Query
+namespace AppFrameTests.Repository.Queryable
 
 open AppFrame
 open AppFrame.Repository.Queryable
@@ -74,7 +74,8 @@ private def buildTestGraph : Except String QueryGraph := do
   let g ← g.addRelation orgRel
   g.addRelation linesRel
 
-private def testTypedBuilderAndWireRoundTrip : IO Unit := do
+@[test "Typed builder and wire round trip."]
+public def testTypedBuilderAndWireRoundTrip : IO Unit := do
   let graph ← match buildTestGraph with
     | .ok g => pure g
     | .error e => throw <| IO.userError s!"graph failed: {e}"
@@ -114,7 +115,8 @@ private def testTypedBuilderAndWireRoundTrip : IO Unit := do
   assertTrue "round-trip preserves filter count" (parsed.raw.filters.length == q.raw.filters.length)
   assertTrue "round-trip preserves include count" (parsed.raw.includes.length == q.raw.includes.length)
 
-private def testKeyCollisionFallbackRoundTrip : IO Unit := do
+@[test "Key collision fallback round trip."]
+public def testKeyCollisionFallbackRoundTrip : IO Unit := do
   let c := TestOrder.cols
   let q :=
     TestOrder.query
@@ -133,7 +135,8 @@ private def testKeyCollisionFallbackRoundTrip : IO Unit := do
   | [.and [_, _]] => pure ()
   | other => throw <| IO.userError s!"expected single top-level `and` with 2 `or` children, got {repr other}"
 
-private def testJsonValidationErrors : IO Unit := do
+@[test "JSON validation errors."]
+public def testJsonValidationErrors : IO Unit := do
   let graph ← match buildTestGraph with
     | .ok g => pure g
     | .error e => throw <| IO.userError e
@@ -166,7 +169,8 @@ private def testJsonValidationErrors : IO Unit := do
     "{\"filters\": {\"total__gt\": 1, \"total__lt\": 10}}"
     { maxFilterNodes := 1 }
 
-private def testWireParamDecoder : IO Unit := do
+@[test "Wire param decoder."]
+public def testWireParamDecoder : IO Unit := do
   let jEmpty ← match decodeQueryWireParam "" with
     | .ok j => pure j
     | .error e => throw <| IO.userError e
@@ -183,7 +187,8 @@ private def testWireParamDecoder : IO Unit := do
     | .error e => throw <| IO.userError e
   assertTrue "base64url q" ((jB64Url.getObjValAs? Nat "limit").toOption == some 10)
 
-private def testSqlRendering : IO Unit := do
+@[test "SQL rendering."]
+public def testSqlRendering : IO Unit := do
   let c := TestOrder.cols
   let id1 : OrderId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
   let q :=
@@ -231,7 +236,8 @@ private def testSqlRendering : IO Unit := do
   assertTrue "child batch includes ROW_NUMBER" (batchRendered.sql.contains "ROW_NUMBER() OVER (PARTITION BY \"orderId\"")
   assertTrue "child batch selects orderId internally" (batchRendered.sql.contains "\"orderId\"")
 
-private def testProjectionJsonOmitsAbsent : IO Unit := do
+@[test "Projection JSON omits absent."]
+public def testProjectionJsonOmitsAbsent : IO Unit := do
   let p : TestOrder.Projection :=
     { id := .present ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
       number := .present none
@@ -248,7 +254,8 @@ private structure TestOrderBrief where
   total : Int64
   deriving BEq, Repr
 
-private def testProjectionOfMetadata : IO Unit := do
+@[test "`@[projection_of]` metadata and relation lookup."]
+public def testProjectionOfMetadata : IO Unit := do
   assertTrue "selectCols match DTO fields"
     (QueryProjection.selectCols TestOrder TestOrderBrief == ["id", "number", "total"])
   assertTrue "extraJoinCols empty for scalar DTO"
@@ -256,7 +263,8 @@ private def testProjectionOfMetadata : IO Unit := do
   assertTrue "relationNames empty for scalar DTO"
     (QueryProjection.relationNames TestOrder TestOrderBrief == [])
 
-private def testFromJsonWithIncludes : IO Unit := do
+@[test "From JSON with includes."]
+public def testFromJsonWithIncludes : IO Unit := do
   let c := TestOrder.cols
   let rc := TestOrderLine.cols
   let orgId : OrgId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -286,17 +294,4 @@ private def testFromJsonWithIncludes : IO Unit := do
     | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
 
-public def suite : TestSuite :=
-  { name := "AppFrame.Repository.Queryable"
-    cases := [
-      { name := "typedBuilderAndWireRoundTrip", run := testTypedBuilderAndWireRoundTrip },
-      { name := "keyCollisionFallbackRoundTrip", run := testKeyCollisionFallbackRoundTrip },
-      { name := "jsonValidationErrors", run := testJsonValidationErrors },
-      { name := "wireParamDecoder", run := testWireParamDecoder },
-      { name := "sqlRendering", run := testSqlRendering },
-      { name := "projectionJsonOmitsAbsent", run := testProjectionJsonOmitsAbsent },
-      { name := "projectionOfMetadata", run := testProjectionOfMetadata },
-      { name := "fromJsonWithIncludes", run := testFromJsonWithIncludes }
-    ] }
-
-end AppFrameTests.Query
+end AppFrameTests.Repository.Queryable

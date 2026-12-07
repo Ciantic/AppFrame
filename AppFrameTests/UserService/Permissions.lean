@@ -152,7 +152,8 @@ private def mkMockState : IO (PermTestState × IO.Ref Nat × IO.Ref Nat) := do
   }
   pure (state, authCalls, checkerCalls)
 
-private def testPermissionAndPrincipal : IO Unit := do
+@[test "Permission and principal."]
+public def testPermissionAndPrincipal : IO Unit := do
   assertEq "Permission.of" pPatch.value "invoice:patch"
   assertEq "Permission.toString" (toString pPatch) "invoice:patch"
   assertEq "Permission.parse ok"
@@ -181,7 +182,8 @@ private def testPermissionAndPrincipal : IO Unit := do
   assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [pPatch, pQuery]) true
   assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [pPatch, pInsert]) false
 
-private def testOwnerTenantIds : IO Unit := do
+@[test "`OwnerTenantIds` extraction and set operations."]
+public def testOwnerTenantIds : IO Unit := do
   let p1 : InvoicePatchInput := { tenantId := t1, note := "ok" }
   let p2 : OwnerTenantInput := { ownerTenantId := t2, label := "owner" }
   let p3Some : OptionalTenantInput := { tenantId := some t1, label := "some" }
@@ -202,7 +204,8 @@ private def testOwnerTenantIds : IO Unit := do
   assertEq "OwnerTenantSet.append dedups" (owners [t1] ++ owners [t2, t1]) (owners [t1, t2])
   assertEq "OwnerTenantSet.empty isEmpty" (AppFrame.UserService.Permissions.OwnerTenantSet.isEmpty AppFrame.UserService.Permissions.OwnerTenantSet.empty) true
 
-private def testExtractorsAndCombinators : IO Unit := do
+@[test "Permission extractors and request combinators."]
+public def testExtractorsAndCombinators : IO Unit := do
   let publicEndpoint : AppFrame.HTTP.Endpoint Unit := publicHealth.route |>.toEndpoint
   let publicRes ← publicEndpoint.handler () { method := "GET", path := "/perm-public-health" }
   assertEq "public route status" publicRes.status 200
@@ -322,7 +325,8 @@ private def testExtractorsAndCombinators : IO Unit := do
   assertEq "requirePerms 403" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "admin")] }).status 403
   assertEq "requirePerms 200" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
 
-private def testPermissionAttributes : IO Unit := do
+@[test "Permission attributes."]
+public def testPermissionAttributes : IO Unit := do
   let (state, authCalls, checkerCalls) ← mkMockState
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
@@ -381,15 +385,5 @@ private def testPermissionAttributes : IO Unit := do
   assertEq "attr tenant deduplicates" (← checkerCalls.get) 1
   assertEq "attr tenant mixed 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := mixedBody }).status 403
   assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403
-
-public def suite : TestSuite := {
-  name := "AppFrame.UserService.Permissions"
-  cases := [
-    { name := "permissionAndPrincipal", run := testPermissionAndPrincipal },
-    { name := "ownerTenantIds", run := testOwnerTenantIds },
-    { name := "extractorsAndCombinators", run := testExtractorsAndCombinators },
-    { name := "permissionAttributes", run := testPermissionAttributes }
-  ]
-}
 
 end AppFrameTests.UserService.Permissions

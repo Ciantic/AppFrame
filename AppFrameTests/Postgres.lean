@@ -31,7 +31,8 @@ private structure CustomerWithAddress where
   note : SingleFieldNote
   deriving AppFrame.DbTable
 
-private def testToAndFromSqlValue : IO Unit := do
+@[test "To and from SQL value."]
+public def testToAndFromSqlValue : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let version : AppFrame.Primitives.Version := {}
@@ -76,14 +77,16 @@ private def testToAndFromSqlValue : IO Unit := do
   assertTrue "ToSqlValue List JsonOnlyItem fallback" (AppFrame.Postgres.toSqlValue jsonItems == .jsonb (Lean.toJson jsonItems))
   assertTrue "FromSqlValue List JsonOnlyItem fallback" ((AppFrame.Postgres.fromSqlValue (.jsonb (Lean.toJson jsonItems)) |>.toOption) == some jsonItems)
 
-private def testSqlRow : IO Unit := do
+@[test "`SqlRow` lookup by name and index, including NULL columns."]
+public def testSqlRow : IO Unit := do
   let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let testRow : AppFrame.Postgres.SqlRow := { columns := #[("id", .uuid uuid.value), ("note", .null)] }
   assertTrue "SqlRow.get ok" ((testRow.get "id" |>.toOption) == some uuid)
   assertTrue "SqlRow.get option none" ((testRow.get "note" |>.toOption) == some (none : Option String))
   assertTrue "SqlRow.getAt ok" ((testRow.getAt 0 |>.toOption) == some uuid)
 
-private def testStructDbColumn : IO Unit := do
+@[test "Struct DB column."]
+public def testStructDbColumn : IO Unit := do
   let addr : AddressJsonb := { street := "Main St 1", city := "Helsinki" }
   assertTrue "AddressJsonb PgType" (AppFrame.Postgres.PgType.pgType AddressJsonb == .jsonb)
   assertTrue "AddressJsonb ToSqlValue" (AppFrame.Postgres.toSqlValue addr == .jsonb (Lean.toJson addr))
@@ -103,14 +106,5 @@ private def testStructDbColumn : IO Unit := do
   let cols := (AppFrame.Postgres.Table.schema (α := CustomerWithAddress)).columns
   assertTrue "CustomerWithAddress address col jsonb" (cols.any fun c => c.name == "address" && c.pgType == .jsonb)
   assertTrue "CustomerWithAddress note col jsonb" (cols.any fun c => c.name == "note" && c.pgType == .jsonb)
-
-public def suite : TestSuite := {
-  name := "AppFrame.Postgres"
-  cases := [
-    { name := "toAndFromSqlValue", run := testToAndFromSqlValue },
-    { name := "sqlRow", run := testSqlRow },
-    { name := "structDbColumn", run := testStructDbColumn }
-  ]
-}
 
 end AppFrameTests.Postgres

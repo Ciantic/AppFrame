@@ -9,7 +9,7 @@ import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.UserService.PermissionsDb
+namespace AppFrameTests.UserService.Permissions.SQLx
 
 open AppFrameTests.Harness
 
@@ -50,7 +50,8 @@ private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
 private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
-private def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Membership tenant checker."]
+public def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
   let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
   let t1 := mkTenantId "0001"
@@ -109,12 +110,4 @@ private def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit :=
   assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
-public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
-  name := "AppFrame.UserService.PermissionsDb"
-  isDb := true
-  cases := [
-    { name := "membershipTenantChecker", run := testMembershipTenantChecker pool }
-  ]
-}
-
-end AppFrameTests.UserService.PermissionsDb
+end AppFrameTests.UserService.Permissions.SQLx

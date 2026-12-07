@@ -28,7 +28,8 @@ private structure BigNatModel where
   amount : BigNat
   deriving AppFrame.Payload
 
-private def testNatAsStringCodec : IO Unit := do
+@[test "Nat as string codec."]
+public def testNatAsStringCodec : IO Unit := do
   let hugeNat : BigNat := ⟨123456789012345678901234567890⟩
   assertTrue "BigNat ToJson string" (Lean.toJson hugeNat == Lean.Json.str "123456789012345678901234567890")
   assertJsonRoundtrip "BigNat" hugeNat
@@ -40,7 +41,8 @@ private def testNatAsStringCodec : IO Unit := do
   let bigModel : BigNatModel := { label := "tx", amount := hugeNat }
   assertJsonRoundtrip "BigNatModel" bigModel
 
-private def testIntAsStringCodecs : IO Unit := do
+@[test "Int as string codecs."]
+public def testIntAsStringCodecs : IO Unit := do
   assertTrue "intAsString encode" (AppFrame.Json.intAsStringToJson (-42) == Lean.Json.str "-42")
   assertTrue "intAsString decode" ((AppFrame.Json.intAsStringFromJson? (Lean.Json.str "-42")).toOption == some (-42))
   assertTrue "intAsString reject dash" ((AppFrame.Json.intAsStringFromJson? (Lean.Json.str "-")).isOk == false)
@@ -49,13 +51,5 @@ private def testIntAsStringCodecs : IO Unit := do
   assertTrue "int64AsString encode min" (AppFrame.Json.int64AsStringToJson Int64.minValue == Lean.Json.str "-9223372036854775808")
   assertTrue "int64AsString decode min" ((AppFrame.Json.int64AsStringFromJson? (Lean.Json.str "-9223372036854775808")).toOption == some Int64.minValue)
   assertTrue "int64AsString reject overflow" ((AppFrame.Json.int64AsStringFromJson? (Lean.Json.str "9223372036854775808")).isOk == false)
-
-public def suite : TestSuite := {
-  name := "AppFrame.Json"
-  cases := [
-    { name := "natAsStringCodec", run := testNatAsStringCodec },
-    { name := "intAsStringCodecs", run := testIntAsStringCodecs }
-  ]
-}
 
 end AppFrameTests.Json

@@ -32,7 +32,8 @@ private instance : AppFrame.Validation.Validatable DateRangeModel where
             (AppFrame.Validation.check (x.startDay <= x.endDay)
               "invalid_range" "endDay must be >= startDay" x)
 
-private def testApplicativeAndCombinators : IO Unit := do
+@[test "Applicative and combinators."]
+public def testApplicativeAndCombinators : IO Unit := do
   let bad :=
     Prod.mk
       <$> AppFrame.Validation.field "name" (AppFrame.Validation.nonEmpty "")
@@ -68,7 +69,8 @@ private def testApplicativeAndCombinators : IO Unit := do
     assertTrue "each index 1" (errs[0]!.field == some "[1]")
     assertTrue "each index 3" (errs[1]!.field == some "[3]")
 
-private def testDerivedModelValidation : IO Unit := do
+@[test "Derived model validation."]
+public def testDerivedModelValidation : IO Unit := do
   let validContact : ContactModel := {
     name := ""
     primary := ⟨"alice@example.com"⟩
@@ -102,7 +104,8 @@ private def testDerivedModelValidation : IO Unit := do
     assertTrue "DateRangeModel email field" (errs[0]!.field == some "email" && errs[0]!.code == "invalid_email")
     assertTrue "DateRangeModel endDay field" (errs[1]!.field == some "endDay" && errs[1]!.code == "invalid_range")
 
-private def testChainingAndNumericBounds : IO Unit := do
+@[test "Chaining and numeric bounds."]
+public def testChainingAndNumericBounds : IO Unit := do
   let validateTag := AppFrame.Validation.andBoth
     (AppFrame.Validation.minLength 3)
     (AppFrame.Validation.maxLength 5)
@@ -125,14 +128,5 @@ private def testChainingAndNumericBounds : IO Unit := do
   assertTrue "Validation minNat/maxNat ok" ((validateBoundedNat 50).isOk)
   assertTrue "Validation minNat fail" (!(validateBoundedNat 0).isOk)
   assertTrue "Validation maxNat fail" (!(validateBoundedNat 101).isOk)
-
-public def suite : TestSuite := {
-  name := "AppFrame.Validation"
-  cases := [
-    { name := "applicativeAndCombinators", run := testApplicativeAndCombinators },
-    { name := "derivedModelValidation", run := testDerivedModelValidation },
-    { name := "chainingAndNumericBounds", run := testChainingAndNumericBounds }
-  ]
-}
 
 end AppFrameTests.Validation

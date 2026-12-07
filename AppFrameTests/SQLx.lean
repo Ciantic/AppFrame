@@ -77,7 +77,8 @@ private def ensureNestTable (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let _ ← pool.execute "CREATE TABLE IF NOT EXISTS nest_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
   let _ ← pool.execute "DELETE FROM nest_test"
 
-private def testBasicQueryAndSchema (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Basic query and schema."]
+public def testBasicQueryAndSchema (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let basicRows ← pool.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
   assertEq "basic row count" basicRows.size 1
   let row0 := basicRows[0]!
@@ -92,7 +93,8 @@ private def testBasicQueryAndSchema (pool : AppFrame.SQLx.Pool) : IO Unit := do
   | .error err => throw <| IO.userError s!"FAIL [schema]: missing/invalid 'schema': {err}"
   | .ok schema => assertTrue "schema starts with test_" (schema.startsWith "test_")
 
-private def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Typed binds and execute."]
+public def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let _ ← pool.execute
     "CREATE TABLE IF NOT EXISTS sqlx_runner_test (
       id INT4 PRIMARY KEY,
@@ -182,7 +184,8 @@ private def testTypedBindsAndExecute (pool : AppFrame.SQLx.Pool) : IO Unit := do
   assertEq "empty tags row count" emptyTagRows.size 1
   expectCol "empty tags" emptyTagRows[0]! "tags" (#[] : Array String)
 
-private def testTransactions (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Transaction commit, rollback, and nesting."]
+public def testTransactions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let _ ← pool.execute "CREATE TABLE IF NOT EXISTS tx_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
   let _ ← pool.execute "DELETE FROM tx_test"
   pool.withTx fun tx => do
@@ -199,7 +202,8 @@ private def testTransactions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   expectCol "tx select" txRows[0]! "id" (1 : Int32)
   expectCol "tx select" txRows[0]! "label" ("committed" : String)
 
-private def testHttpStateDiWithPool (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "HTTP state built from a pooled database and nested transaction."]
+public def testHttpStateDiWithPool (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let appState : TestAppState := {
     db := pool
     tx := AppFrame.SQLx.TxNestable.fromPool pool
@@ -242,7 +246,8 @@ private def testHttpStateDiWithPool (pool : AppFrame.SQLx.Pool) : IO Unit := do
     tx.query "SELECT current_schema()::text AS schema"
   assertEq "WithState TxNestable direct" directRows.size 1
 
-private def testTxNestableDirectAndHttp (pool : AppFrame.SQLx.Pool) : IO Unit := do
+@[test db "Tx nestable direct and HTTP."]
+public def testTxNestableDirectAndHttp (pool : AppFrame.SQLx.Pool) : IO Unit := do
   ensureNestTable pool
   pool.withTx fun outer => do
     let _ ← outer.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "outer"]
@@ -312,7 +317,8 @@ private def testTxNestableDirectAndHttp (pool : AppFrame.SQLx.Pool) : IO Unit :=
   let afterOuterAbort ← pool.query "SELECT id FROM nest_test"
   assertEq "http tx batch after outer abort" afterOuterAbort.size 0
 
-private def testIsolatedPools : IO Unit := do
+@[test "Isolated pools keep separate transactions and connections."]
+public def testIsolatedPools : IO Unit := do
   let urlA ← AppFrame.FFI.PgtestServer.start
   let urlB ← AppFrame.FFI.PgtestServer.start
   AppFrame.SQLx.withPool urlA fun poolA =>
@@ -321,18 +327,5 @@ private def testIsolatedPools : IO Unit := do
       let regRows ← poolB.query "SELECT to_regclass('only_in_a')::text AS tbl"
       assertEq "isolated pools count" regRows.size 1
       expectCol "isolated pools" regRows[0]! "tbl" (none : Option String)
-
-public def dbSuite (pool : AppFrame.SQLx.Pool) : TestSuite := {
-  name := "AppFrame.SQLx"
-  isDb := true
-  cases := [
-    { name := "basicQueryAndSchema", run := testBasicQueryAndSchema pool },
-    { name := "typedBindsAndExecute", run := testTypedBindsAndExecute pool },
-    { name := "transactions", run := testTransactions pool },
-    { name := "httpStateDiWithPool", run := testHttpStateDiWithPool pool },
-    { name := "txNestableDirectAndHttp", run := testTxNestableDirectAndHttp pool },
-    { name := "isolatedPools", run := testIsolatedPools }
-  ]
-}
 
 end AppFrameTests.SQLx

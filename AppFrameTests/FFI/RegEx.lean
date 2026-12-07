@@ -8,7 +8,8 @@ namespace AppFrameTests.FFI.RegEx
 
 open AppFrameTests.Harness
 
-private def testCompileAndMatch : IO Unit := do
+@[test "RegEx compile and match plus invalid-pattern rejection."]
+public def testCompileAndMatch : IO Unit := do
   match AppFrame.FFI.RegEx.compile "^[a-z]+$" "i" with
   | .error err => throw <| IO.userError s!"FAIL [RegEx compile]: {err}"
   | .ok re =>
@@ -19,16 +20,9 @@ private def testCompileAndMatch : IO Unit := do
   | .ok _ => throw <| IO.userError "FAIL [RegEx invalid]: expected compile error"
   | .error _ => pure ()
 
-private def testValidationPattern : IO Unit := do
+@[test "`Validation.pattern` compiles and matches with flags."]
+public def testValidationPattern : IO Unit := do
   assertTrue "Validation.pattern flags match"
     ((AppFrame.Validation.pattern "^[a-z]+$" "bad" "bad" "i" "AbC").isOk)
-
-public def suite : TestSuite := {
-  name := "AppFrame.FFI.RegEx"
-  cases := [
-    { name := "compileAndMatch", run := testCompileAndMatch },
-    { name := "validationPattern", run := testValidationPattern }
-  ]
-}
 
 end AppFrameTests.FFI.RegEx

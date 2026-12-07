@@ -4,7 +4,7 @@ import AppFrame
 import AppFrame.UserService
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Insert
+namespace AppFrameTests.Repository.Insertable
 
 open AppFrame
 open AppFrame.Repository
@@ -63,7 +63,8 @@ private def orderId1 : TOrderId :=
 private def userId1 : TUserId :=
   ⟨⟨"33333333-3333-4333-8333-333333333333"⟩⟩
 
-private def testSinglePkInsertAndJson : IO Unit := do
+@[test "Single-column PK inserts apply defaults and follow the JSON null/omit rules."]
+public def testSinglePkInsertAndJson : IO Unit := do
   let ins : TOrder.Insert := { tenantId := tenant1 }
   assertTrue "default total is 0" (ins.total == 0)
   assertTrue "default tags is empty" (ins.tags == [])
@@ -115,7 +116,8 @@ private def testSinglePkInsertAndJson : IO Unit := do
   | .ok _ => throw <| IO.userError "expected missing tenantId to fail"
   | .error _ => pure ()
 
-private def testValidationAndSchema : IO Unit := do
+@[test "Generated insert structs validate tenant IDs and expose the insert schema."]
+public def testValidationAndSchema : IO Unit := do
   let badTenant : AppFrame.UserService.TenantId := ⟨⟨"not-a-uuid"⟩⟩
   let badIns : TOrder.Insert := { tenantId := badTenant }
   match AppFrame.Validation.validate badIns with
@@ -135,7 +137,8 @@ private def testValidationAndSchema : IO Unit := do
     assertTrue "total (defaulted) is optional in schema" (totalField?.map (·.2.2) == some true)
   | _ => throw <| IO.userError "expected named object schema for TOrderInsert"
 
-private def testPlanInsertAndPreconditions : IO Unit := do
+@[test "Batch insert SQL, bound parameters, and empty/oversized/duplicate preconditions."]
+public def testPlanInsertAndPreconditions : IO Unit := do
   let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42 }
   let ins2 : TOrder.Insert := { id := some orderId1, tenantId := tenant1, total := 99 }
 
@@ -173,7 +176,8 @@ private def testPlanInsertAndPreconditions : IO Unit := do
   | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
 
-private def testCompositePkAndNonTenant : IO Unit := do
+@[test "Composite keys derive keys correctly, and non-tenant models omit owner tenant JSON."]
+public def testCompositePkAndNonTenant : IO Unit := do
   let m1 : TMembership.Insert := { userId := userId1, tenantId := tenant1 }
   let m2 : TMembership.Insert := { userId := userId1, tenantId := tenant1, role := "admin" }
   let expectedKey : TMembership.PK := { userId := userId1, tenantId := tenant1 }
@@ -193,7 +197,8 @@ private def testCompositePkAndNonTenant : IO Unit := do
   assertTrue "non-tenant extractOwnerTenantJson? is none"
     (Insertable.extractOwnerTenantJson? (M := TGlobalItem) g1 == none)
 
-private def testExplicitPrimaryKey : IO Unit := do
+@[test "Explicit composite PKs feed the table schema and round-trip through RETURNING."]
+public def testExplicitPrimaryKey : IO Unit := do
   let schema := AppFrame.Postgres.Table.schema TTranslation
   assertEq "db_primary_key drives TableSchema.primaryKey" schema.primaryKey ["language", "key"]
   assertTrue "db_primary_key flags ColumnDefs"
@@ -228,7 +233,8 @@ private def testExplicitPrimaryKey : IO Unit := do
   | .ok rows => assertTrue "returning decodes the full row" (rows == #[expectedRow])
   | .error e => throw <| IO.userError s!"returning decode failed: {e}"
 
-private def testDerivedKeys : IO Unit := do
+@[test "`DbKeys` derives nominal keys and `PKV` decodes the key plus version."]
+public def testDerivedKeys : IO Unit := do
   -- `DbKeys` generates a nominal `TTranslationPK` and a `TOrderPK` even for a single PK column.
   let t : TTranslation := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
   assertEq "Keys.pkColumns"
@@ -252,15 +258,4 @@ private def testDerivedKeys : IO Unit := do
     (AppFrame.Repository.Keys.Versioned.pkOfPKV (M := TOrder) pkv == (⟨orderId1⟩ : TOrder.PK))
   assertEq "PKV version value" pkv.version.value 7
 
-public def suite : TestSuite :=
-  { name := "AppFrame.Repository.Insertable"
-    cases := [
-      { name := "singlePkInsertAndJson", run := testSinglePkInsertAndJson },
-      { name := "validationAndSchema", run := testValidationAndSchema },
-      { name := "planInsertAndPreconditions", run := testPlanInsertAndPreconditions },
-      { name := "compositePkAndNonTenant", run := testCompositePkAndNonTenant },
-      { name := "explicitPrimaryKey", run := testExplicitPrimaryKey },
-      { name := "derivedKeysAndPkv", run := testDerivedKeys }
-    ] }
-
-end AppFrameTests.Insert
+end AppFrameTests.Repository.Insertable

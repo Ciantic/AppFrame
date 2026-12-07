@@ -35,7 +35,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Typed HTTP Error Handling](error-handling.md) — `HttpError`, `@[http_error]`, `deriving HttpError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `TxNestable` savepoints, and permissions behavior.
 - [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
-- [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `--unit` / `--db` / filter flags, and how to add new unit and DB suites.
+- [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `@[test]` registration, `#collectTests`, `--unit` / `--db` / `--list` / filter flags, and how to add new unit and DB tests.
 
 ### Future Design Notes
 
@@ -54,6 +54,9 @@ lake test
 
 # Run only pure / in-process unit tests (no Postgres startup)
 lake test -- --unit
+
+# List matching tests and descriptions without running them
+lake test -- --unit --list
 
 # Run the standalone InvoicingService example tests
 lake exe invoicing-service-tests

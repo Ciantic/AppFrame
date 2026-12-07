@@ -32,7 +32,8 @@ private inductive JsonTree where
   | branch (children : Array JsonTree)
   deriving AppFrame.Payload
 
-private def testTypesAndPrimitives : IO Unit := do
+@[test "Types and primitives."]
+public def testTypesAndPrimitives : IO Unit := do
   assertEq "EmailAddress JsonSchema"
     (AppFrame.SDK.JsonSchema.ofType AppFrame.Primitives.EmailAddress |>.compress)
     "{\"description\":\"E-mail address value object.\",\"format\":\"email\",\"type\":\"string\"}"
@@ -53,7 +54,8 @@ private def testTypesAndPrimitives : IO Unit := do
     (AppFrame.SDK.JsonSchema.ofType Nat |>.compress)
     "{\"minimum\":0,\"type\":\"integer\"}"
 
-private def testDocumentEmission : IO Unit := do
+@[test "Document emission."]
+public def testDocumentEmission : IO Unit := do
   let docStr := AppFrame.SDK.JsonSchema.documentOfType ContactModel |>.compress
   assertTrue "ContactModel doc has $schema"
     (docStr.contains "\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"")
@@ -71,13 +73,5 @@ private def testDocumentEmission : IO Unit := do
     (treeDocStr.contains "\"JsonTree\":{")
   assertTrue "JsonTree doc emits self $ref"
     (treeDocStr.contains "\"items\":{\"$ref\":\"#/$defs/JsonTree\"}")
-
-public def suite : TestSuite := {
-  name := "AppFrame.SDK.JsonSchema"
-  cases := [
-    { name := "typesAndPrimitives", run := testTypesAndPrimitives },
-    { name := "documentEmission", run := testDocumentEmission }
-  ]
-}
 
 end AppFrameTests.SDK.JsonSchema

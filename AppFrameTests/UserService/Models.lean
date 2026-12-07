@@ -8,7 +8,8 @@ namespace AppFrameTests.UserService.Models
 
 open AppFrameTests.Harness
 
-private def testCoreModelsAndRelations : IO Unit := do
+@[test "Core models and relations."]
+public def testCoreModelsAndRelations : IO Unit := do
   let tenantId : AppFrame.UserService.TenantId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
   let tenant : AppFrame.UserService.Tenant := { id := tenantId, name := "Acme Corp" }
   assertTrue "Tenant" (tenant.name == "Acme Corp" && tenant == { id := tenantId, name := "Acme Corp" })
@@ -62,7 +63,8 @@ private def testCoreModelsAndRelations : IO Unit := do
   assertTrue "Membership permissions column is text[]"
     (permCol?.map (fun c => (c.pgType, c.nullable, c.defaultSql)) == some (.array .text, false, some "'{}'::text[]"))
 
-private def testUserSession : IO Unit := do
+@[test "UserSession model and its validation."]
+public def testUserSession : IO Unit := do
   let userId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩
   let user : AppFrame.UserService.User := {
     id := userId
@@ -103,7 +105,8 @@ private def testUserSession : IO Unit := do
      sessionSchema.ownerTenantColumn == none &&
      sessionSchema.foreignKeys.length == 1)
 
-private def testZodAndValidation : IO Unit := do
+@[test "Zod and validation."]
+public def testZodAndValidation : IO Unit := do
   let userId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩
   let sessionToken : AppFrame.UserService.SessionToken := { value := "sha256-session-token-hash" }
   assertEq "TenantId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.TenantId) "z.uuid().brand<\"TenantId\">()"
@@ -119,14 +122,5 @@ private def testZodAndValidation : IO Unit := do
   assertTrue "UserId invalid" (!(AppFrame.Validation.validate (⟨⟨"bad-uuid"⟩⟩ : AppFrame.UserService.UserId)).isOk)
   assertTrue "SessionToken valid" ((AppFrame.Validation.validate sessionToken).isOk)
   assertTrue "SessionToken empty invalid" (!(AppFrame.Validation.validate (⟨""⟩ : AppFrame.UserService.SessionToken)).isOk)
-
-public def suite : TestSuite := {
-  name := "AppFrame.UserService.Models"
-  cases := [
-    { name := "coreModelsAndRelations", run := testCoreModelsAndRelations },
-    { name := "userSession", run := testUserSession },
-    { name := "zodAndValidation", run := testZodAndValidation }
-  ]
-}
 
 end AppFrameTests.UserService.Models

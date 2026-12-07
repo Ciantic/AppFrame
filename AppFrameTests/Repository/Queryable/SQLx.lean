@@ -5,7 +5,7 @@ public import AppFrame.SQLx.Core
 import AppFrame.Repository.Queryable.SQLx
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.QueryDb
+namespace AppFrameTests.Repository.Queryable.SQLx
 
 open AppFrame
 open AppFrame.Repository.Queryable
@@ -144,7 +144,8 @@ private def setupTables (pool : Pool) : IO Unit := do
       ('01950000-0000-7000-8000-000000001004', $2, 'Line D', 150)"
     #[.uuid ord1, .uuid ord2]
 
-private def testQueryModelsAndOperators (pool : Pool) : IO Unit := do
+@[test db "Query models and operators."]
+public def testQueryModelsAndOperators (pool : Pool) : IO Unit := do
   setupTables pool
   let c := QOrder.cols
   let rows ← pool.queryModels (
@@ -173,7 +174,8 @@ private def testQueryModelsAndOperators (pool : Pool) : IO Unit := do
     assertTrue "second is total 300" (r1.total == 300)
   | _, _ => throw <| IO.userError "missing overlap rows"
 
-private def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
+@[test db "Split query includes and projections."]
+public def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
   setupTables pool
   let graph ← match (do
     let g := QueryGraph.empty
@@ -231,7 +233,8 @@ private def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
   assertTrue "p1 has 1 line" (lines1.size == 1)
   assertTrue "p1 line is Line D" ((lines1[0]!.getObjValAs? String "label").toOption == some "Line D")
 
-private def testQueryIntoScalarDto (pool : Pool) : IO Unit := do
+@[test db "Query into scalar DTO."]
+public def testQueryIntoScalarDto (pool : Pool) : IO Unit := do
   setupTables pool
   let c := QOrder.cols
   let briefs ← pool.queryInto QOrderBrief (
@@ -254,7 +257,8 @@ private def expectThrows {α : Type} (label : String) (act : IO α) : IO Unit :=
     pure true
   assertTrue s!"expected error for {label}" threw
 
-private def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
+@[test db "Query into nested DTO."]
+public def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
   setupTables pool
   let c := QOrder.cols
   let lc := QOrderLine.cols
@@ -299,7 +303,8 @@ private def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
   expectThrows "unknown include on scalar DTO" <|
     pool.queryInto QOrderBrief (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query)
 
-private def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
+@[test db "Plan and execute separately."]
+public def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
   setupTables pool
   let c := QOrder.cols
   let lc := QOrderLine.cols
@@ -386,15 +391,4 @@ private def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
     | throw <| IO.userError s!"expected 2 projections, got {projs.size}"
   assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent
 
-public def dbSuite (pool : Pool) : TestSuite :=
-  { name := "AppFrame.Repository.Queryable"
-    isDb := true
-    cases := [
-      { name := "queryModelsAndOperators", run := testQueryModelsAndOperators pool },
-      { name := "splitQueryIncludesAndProjections", run := testSplitQueryIncludesAndProjections pool },
-      { name := "queryIntoScalarDto", run := testQueryIntoScalarDto pool },
-      { name := "queryIntoNestedDto", run := testQueryIntoNestedDto pool },
-      { name := "planAndExecuteSeparately", run := testPlanAndExecuteSeparately pool }
-    ] }
-
-end AppFrameTests.QueryDb
+end AppFrameTests.Repository.Queryable.SQLx
