@@ -13,6 +13,6 @@ public instance : AppFrame.Postgres.PgTenantKey TenantId where
 public structure Tenant where
   id : TenantId
   name : String
-  deriving AppFrame.DbTable
+  deriving AppFrame.DbTable, AppFrame.Repository.Insertable.DbInsertable
 
 end AppFrame.UserService
