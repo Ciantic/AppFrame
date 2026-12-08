@@ -3,7 +3,11 @@ module
 namespace AppFrame.Repository.Queryable
 
 /-- Three-state value distinguishing an omitted/unselected field (`.absent`)
-from an explicitly selected value (`.present v`, where `v` may be `none` for SQL `NULL`). -/
+from an explicitly selected value (`.present v`, where `v` may be `none` for SQL `NULL`).
+
+This is an implementation detail of `deriving DbQueryable`: it types the fields of the
+generated `M.Projection`. Prefer `queryInto` (see `@[projection_of]`) when you want plain
+Lean DTOs instead of inspecting `Present` values. -/
 public inductive Present (α : Type) where
   | absent
   | present (v : α)
@@ -11,21 +15,9 @@ public inductive Present (α : Type) where
 
 namespace Present
 
-public def isPresent : Present α → Bool
-  | .present _ => true
-  | .absent => false
-
 public def isAbsent : Present α → Bool
   | .absent => true
   | .present _ => false
-
-public def toOption : Present α → Option α
-  | .present v => some v
-  | .absent => none
-
-public def map (f : α → β) : Present α → Present β
-  | .present v => .present (f v)
-  | .absent => .absent
 
 end Present
 
