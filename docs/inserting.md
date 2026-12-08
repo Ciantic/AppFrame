@@ -14,6 +14,8 @@ A full database model `M` includes server-managed columns such as `version`, `cr
 - **Non-nullable columns with a Lean default** (such as `total : Int64 := 0` or `tags : List String := []`): keep their non-nullable type and Lean default on `M.Insert`. JSON callers may omit the field (falling back to the Lean default), while explicit `null` is rejected.
 - **Required non-nullable columns** (such as `tenantId`, non-defaulted or composite primary keys, and required scalars): remain required in both Lean and JSON.
 
+The derived `Schema` for `M.Insert` mirrors those JSON rules one-to-one, so the generated Zod schema accepts exactly what the server accepts: nullable optionals and DB-defaulted columns render as `z.exactOptional(<inner>.nullable())` (omission and `null` are both valid), while non-nullable defaulted columns stay non-nullable. That keeps typed clients able to send `null` for nullable columns and to re-insert a projection without null-stripping, while `null` on a column such as `total : Int64 := 0` is still rejected both by Zod and by the server decoder.
+
 ## Deriving Primary Keys (`DbKeys`)
 
 `deriving DbKeys` ([AppFrame/Repository/Keys.lean](../AppFrame/Repository/Keys.lean)) owns the primary-key representation, so insert, patch, merge, and future repository constructs share one nominal key type instead of each inventing its own:

@@ -1,6 +1,7 @@
 module
 
 import AppFrame
+import AppFrame.SDK.Zod
 import AppFrame.UserService
 public import AppFrameTests.Harness
 
@@ -135,6 +136,27 @@ public def testValidationAndSchema : IO Unit := do
     assertTrue "id is optional in schema" (idField?.map (·.2.2) == some true)
     assertTrue "tenantId is required in schema" (tenantField?.map (·.2.2) == some false)
     assertTrue "total (defaulted) is optional in schema" (totalField?.map (·.2.2) == some true)
+
+    let isNullable : AppFrame.Schema.SchemaExpr → Bool
+      | .nullable _ => true
+      | _ => false
+    let fieldIsNullable (name : String) : Bool :=
+      match fields.find? (fun (k, _, _) => k == name) with
+      | some (_, expr, _) => isNullable expr
+      | none => false
+    -- Nullable optionals (`Option T`, `DeletedAt`) and DB-defaulted columns accept `null`.
+    assertTrue "id accepts null" (fieldIsNullable "id")
+    assertTrue "number accepts null" (fieldIsNullable "number")
+    assertTrue "deletedAt accepts null" (fieldIsNullable "deletedAt")
+    -- Non-nullable defaulted columns reject `null` (the decoder rejects it too).
+    assertTrue "total rejects null" (!fieldIsNullable "total")
+    assertTrue "tenantId rejects null" (!fieldIsNullable "tenantId")
+
+    let rendered := AppFrame.SDK.Zod.render (AppFrame.Schema.Schema.schema TOrder.Insert)
+    assertTrue "rendered id is nullable without nested optional"
+      (rendered.contains "id: z.exactOptional(z.uuid().brand<\"TOrderId\">().nullable())")
+    assertTrue "rendered number is nullable" (rendered.contains "number: z.exactOptional(z.string().nullable())")
+    assertTrue "rendered total is not nullable" (rendered.contains "total: z.exactOptional(z.number().int())")
   | _ => throw <| IO.userError "expected named object schema for TOrderInsert"
 
 @[test "Batch insert SQL, bound parameters, and empty/oversized/duplicate preconditions."]

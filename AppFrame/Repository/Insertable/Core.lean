@@ -158,6 +158,18 @@ public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.K
 public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
   Insertable.keyBeq
 
+/-- Schema for an insert column that accepts `null`: omission and `null` both mean "no value"
+(`none` for nullable optionals, `DEFAULT` for DB-defaulted columns).
+
+Unwraps a top-level `.exactOptional` / `.optional` / `.nullable` wrapper (such as `Option α`)
+before adding `.nullable`, so `Option α` renders as `T | null` rather than a nested optional or
+duplicate nullable while named wrappers like `DeletedAt` keep their `.named` reference. -/
+public def nullableInsertSchema {α : Type} [AppFrame.Schema.Schema α] :
+    AppFrame.Schema.SchemaExpr :=
+  match AppFrame.Schema.Schema.schema α with
+  | .exactOptional inner | .optional inner | .nullable inner => .nullable inner
+  | other => .nullable other
+
 /-- Decode a DB-defaulted optional field (`id`, `createdAt`, `updatedAt`) from JSON:
 omitted or `null` yields `none`; any other value decodes via `FromJson`. -/
 public def decodeDbDefaultOptField {α : Type} [Lean.FromJson α]

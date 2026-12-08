@@ -341,13 +341,18 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   for f in activeFields do
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    let (schemaTyStx, isOptIdent) ← match f.kind with
-      | .dbDefaultOpt => pure (← `(Option $fTy), Lean.mkIdent ``true)
-      | .nullableOpt => pure (fTy, Lean.mkIdent ``true)
-      | .defaultedRequired _ => pure (fTy, Lean.mkIdent ``true)
-      | .required => pure (fTy, Lean.mkIdent ``false)
+    -- Mirror the JSON decoders: `decodeDbDefaultOptField`/`decodeNullableOptField` accept both
+    -- omission and `null`, while `decodeDefaultedField` rejects `null` and `decodeRequiredField`
+    -- rejects both.
+    let (schemaExprStx, isOptIdent) ← match f.kind with
+      | .dbDefaultOpt | .nullableOpt =>
+        pure (← `(AppFrame.Repository.Insertable.nullableInsertSchema (α := $fTy)),
+          Lean.mkIdent ``true)
+      | .defaultedRequired _ =>
+        pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``true)
+      | .required => pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``false)
       | .excluded => unreachable!
-    let entry ← `(($colLit, AppFrame.Schema.Schema.schema $schemaTyStx, $isOptIdent))
+    let entry ← `(($colLit, $schemaExprStx, $isOptIdent))
     schemaFields := schemaFields.push entry
 
   let insertSchemaNameLit := Lean.Syntax.mkStrLit (entityNameStr ++ "Insert")

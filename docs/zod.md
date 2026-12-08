@@ -84,6 +84,8 @@ When `AppFrame.SDK.Zod` renders these nodes, it emits Zod v4 `z.codec(wireSchema
 
 `Option α` renders as `z.exactOptional(<inner>)` rather than `.nullable()`. Explicit `null` values are reserved for future `{Model}Patch` request types.
 
+Insert schemas (alongside query projections and inputs) are an intentional exception: `deriving DbInsertable` emits `M.Insert` with `z.exactOptional(<inner>.nullable())` for columns whose JSON decoders accept `null` (nullable optionals, `DeletedAt`, and DB-defaulted `id`/timestamps), so the schema describes exactly what the server accepts. See [inserting.md](./inserting.md#why-derive-minsert-instead-of-using-m-directly).
+
 Nullary `inductive` types derive `.enum [...]` (`z.enum([...])`), and structural inductives—including recursive tagged unions with named fields—derive `.discriminatedUnion "kind" [...]` (`z.discriminatedUnion("kind", [...])`) matching `AppFrame.Deriving.ToJsonTagged`/`FromJsonTagged` (`{ kind: "<branchName>", ... }`). Self-references are encoded as `SchemaExpr.recursiveRef "<Name>"`, emitted as Zod v4 `get` properties (`get inner() { return FooSchema; }`) and Draft 2020-12 JSON Schema `$ref`s (`{ "$ref": "#/$defs/Foo" }`). Both work directly via `deriving AppFrame.Payload` (or `AppFrame.DbColumn`) or `deriving AppFrame.Schema.Schema` at `low` priority; for payloads whose fields lack `Schema`, `AppFrame.Payload` skips `Schema` so you can provide a custom instance.
 
 ## `ApiSpec` and Route-Driven TypeScript Emission
