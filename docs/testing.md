@@ -92,7 +92,7 @@ AppFrameTests/
 │   └── Insertable/
 │       ├── SQLx.lean          -- [db] batch inserts, constraints, savepoints
 │       └── HTTP.lean          -- Insert route metadata (no DB) + [db] status/permission matrix
-├── SQLx.lean                  -- [db] Pool, transactions, TxNestable savepoints, DI, isolated pools
+├── SQLx.lean                  -- [db] Db pool/transaction handles, savepoints, DI, isolated pools
 ├── Batching.lean              -- [db] /$batch validation, forwarding, commits, savepoint rollbacks
 └── UserService/
     ├── Models.lean            -- Tenant, User, Role, Membership, UserSession (no DB)
@@ -146,10 +146,10 @@ DB tests receive the shared pool, so declare the parameter and use `@[test db]`:
 
 ```lean
 @[test db "Queries return one row with the expected column."]
-public def testQuery (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  let _ ← pool.execute "CREATE TABLE IF NOT EXISTS my_feature_test (id INT4 PRIMARY KEY)"
-  let _ ← pool.execute "DELETE FROM my_feature_test"
-  let rows ← pool.query "SELECT 1 AS ok"
+public def testQuery (db : AppFrame.SQLx.Db) : IO Unit := do
+  let _ ← db.execute "CREATE TABLE IF NOT EXISTS my_feature_test (id INT4 PRIMARY KEY)"
+  let _ ← db.execute "DELETE FROM my_feature_test"
+  let rows ← db.query "SELECT 1 AS ok"
   expectCol "query" rows[0]! "ok" (1 : Int32)
 ```
 
@@ -162,5 +162,5 @@ public def testQuery (pool : AppFrame.SQLx.Pool) : IO Unit := do
 - **Empty filter matches fail loudly**: `runSuites` in [AppFrameTests/Harness.lean](../AppFrameTests/Harness.lean) throws an error if zero tests match a filter, so misspelled suite or case names cannot pass silently.
 - **Descriptions are not docstrings**: pass prose to `@[test "..."]`. A plain docstring on the declaration is still fine for editors, but the harness cannot export and re-read it from imported modules.
 - **`assertThrows` with `throw`**: Because `throw` is polymorphic in its return type, annotate `assertThrows (α := Unit) "label" do ...` when the action body ends in `throw`.
-- **Lean `module` visibility**: Test modules need `public import AppFrameTests.Harness` (and `public import AppFrame.SQLx` when a `Pool` appears in a `public` signature). If a test module defines `public inductive` types to test deriving handlers (like [InductivePrimitives.lean](../AppFrameTests/InductivePrimitives.lean)), use `public import AppFrame`.
+- **Lean `module` visibility**: Test modules need `public import AppFrameTests.Harness` (and `public import AppFrame.SQLx` when a `Db` appears in a `public` signature). If a test module defines `public inductive` types to test deriving handlers (like [InductivePrimitives.lean](../AppFrameTests/InductivePrimitives.lean)), use `public import AppFrame`.
 - **Single-field literals**: Prefer angle-bracket notation (`⟨x⟩`, `⟨⟨x⟩⟩`) for single-field primitive/wrapper instances in tests, keeping `{}` only where default-value construction is specifically being tested.

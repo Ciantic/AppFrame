@@ -12,15 +12,15 @@ meta import AppFrame.HTTP.Attributes
 namespace AppFrame.Batching
 
 meta initialize
+  -- A handler that takes a `Db` can read and write through the active transaction, so it is
+  -- safe inside a batch transaction block. Opt out explicitly with `@[http_not_transactional]`
+  -- for routes that perform externally visible side effects.
   AppFrame.HTTP.registerTransactionalCheck fun argTys => do
-    let mut hasTx := false
-    let mut hasPool := false
+    let mut hasDb := false
     for argTy in argTys do
-      if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.SQLx.TxNestable) then
-        hasTx := true
-      else if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.SQLx.Pool) then
-        hasPool := true
-    return hasTx && !hasPool
+      if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.SQLx.Db) then
+        hasDb := true
+    return hasDb
 
 /-- Configuration for batch execution limits. -/
 public structure BatchOptions where

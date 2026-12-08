@@ -56,7 +56,7 @@ private def serve : IO Unit := do
       | _ => pure none
 
     let state : ExampleBackend.AppState := {
-      tx := SQLx.TxNestable.fromPool pool
+      db := pool
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser
       checker := UserService.Permissions.membershipTenantChecker pool
     }

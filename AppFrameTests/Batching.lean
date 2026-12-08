@@ -15,8 +15,7 @@ open AppFrameTests.Harness
 open AppFrameTests.DbHarness
 
 private structure TestBatchState where
-  db : AppFrame.SQLx.Pool
-  tx : AppFrame.SQLx.TxNestable
+  db : AppFrame.SQLx.Db
   deriving AppFrame.State.FromState, AppFrame.State.WithTxState
 
 private structure TestQueryInput where
@@ -52,19 +51,19 @@ private def batchStaticText : String :=
   "static-ok"
 
 @[http_route text get "/batch-test-db-text"]
-private def batchDbText (pool : AppFrame.SQLx.Pool) : IO String := do
-  let rows ← pool.query "SELECT current_schema()::text AS schema"
+private def batchDbText (db : AppFrame.SQLx.Db) : IO String := do
+  let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows |>.compress
 
 @[http_route post "/batch/insert"]
-private def batchTxInsert (input : BatchItemInput) (tx : AppFrame.SQLx.TxNestable) : IO String := do
-  let _ ← tx.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
+private def batchTxInsert (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+  let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   return s!"inserted:{input.id}"
 
 @[http_route post "/batch/insert-custom", http_operation_id "customInsert"]
-private def batchTxInsertCustom (input : BatchItemInput) (tx : AppFrame.SQLx.TxNestable) : IO String := do
-  let _ ← tx.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
+private def batchTxInsertCustom (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+  let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   return s!"custom:{input.id}"
 
@@ -73,13 +72,8 @@ private def batchNotBatchable : String :=
   "no-batch"
 
 @[http_route post "/batch/not-transactional", http_not_transactional]
-private def batchNotTransactional (tx : AppFrame.SQLx.TxNestable) : IO String := do
-  let rows ← tx.query "SELECT 1 AS ok"
-  return Lean.toJson rows |>.compress
-
-@[http_route post "/batch/pool-and-tx"]
-private def batchPoolAndTx (_pool : AppFrame.SQLx.Pool) (tx : AppFrame.SQLx.TxNestable) : IO String := do
-  let rows ← tx.query "SELECT 1 AS ok"
+private def batchNotTransactional (db : AppFrame.SQLx.Db) : IO String := do
+  let rows ← db.query "SELECT 1 AS ok"
   return Lean.toJson rows |>.compress
 
 @[http_route post "/batch/echo", http_query_param query, http_body_param body]
@@ -89,19 +83,19 @@ private def batchEcho (req : AppFrame.HTTP.Request) (query : TestQueryInput) (bo
     label := body.label }
 
 @[http_route post "/batch/inner-tx"]
-private def batchInnerTx (input : BatchItemInput) (tx : AppFrame.SQLx.TxNestable) : IO String :=
-  tx.withTx fun inner => do
+private def batchInnerTx (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String :=
+  db.withTx fun inner => do
     let _ ← inner.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
       #[.int32 (Int32.ofInt input.id), .text input.label]
     return s!"inner:{input.id}"
 
 @[http_route post "/batch/throw"]
-private def batchThrow (input : BatchItemInput) (tx : AppFrame.SQLx.TxNestable) : IO String := do
-  let _ ← tx.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
+private def batchThrow (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+  let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   throw <| IO.userError "boom-in-tx"
 
-private def mkBatchedRouter (pool : AppFrame.SQLx.Pool) :
+private def mkBatchedRouter (db : AppFrame.SQLx.Db) :
     IO (TestBatchState × AppFrame.HTTP.Route TestBatchState TestBatchState) := do
   let rFail400 : AppFrame.HTTP.Route TestBatchState TestBatchState :=
     { method := "POST"
@@ -114,7 +108,7 @@ private def mkBatchedRouter (pool : AppFrame.SQLx.Pool) :
         transactional := true
       } }
 
-  let batchInitState : TestBatchState := { db := pool, tx := AppFrame.SQLx.TxNestable.fromPool pool }
+  let batchInitState : TestBatchState := { db := db }
   let batchedRouter ← (AppFrame.HTTP.Router.empty : AppFrame.HTTP.Router TestBatchState)
     |>.addRoute batchStaticText.route
     |>.addRoute batchDbText.route
@@ -122,7 +116,6 @@ private def mkBatchedRouter (pool : AppFrame.SQLx.Pool) :
     |>.addRoute batchTxInsertCustom.route
     |>.addRoute batchNotBatchable.route
     |>.addRoute batchNotTransactional.route
-    |>.addRoute batchPoolAndTx.route
     |>.addRoute batchEcho.route
     |>.addRoute batchInnerTx.route
     |>.addRoute batchThrow.route
@@ -133,39 +126,37 @@ private def mkBatchedRouter (pool : AppFrame.SQLx.Pool) :
     | throw <| IO.userError "FAIL [withBatching]: missing /$batch route"
   return (batchInitState, batchRoute)
 
-private def ensureBatchTable (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  let _ ← pool.execute "CREATE TABLE IF NOT EXISTS batch_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
-  let _ ← pool.execute "DELETE FROM batch_test"
+private def ensureBatchTable (db : AppFrame.SQLx.Db) : IO Unit := do
+  let _ ← db.execute "CREATE TABLE IF NOT EXISTS batch_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
+  let _ ← db.execute "DELETE FROM batch_test"
 
 @[test db "Route metadata and dup rejection."]
-public def testRouteMetadataAndDupRejection (pool : AppFrame.SQLx.Pool) : IO Unit := do
+public def testRouteMetadataAndDupRejection (db : AppFrame.SQLx.Db) : IO Unit := do
   let rStatic := batchStaticText.route (S := TestBatchState)
-  let rPoolOnly := batchDbText.route (S := TestBatchState)
+  let rDbOnly := batchDbText.route (S := TestBatchState)
   let rTxOnly := batchTxInsert.route (S := TestBatchState)
   let rCustomOp := batchTxInsertCustom.route (S := TestBatchState)
   let rNoBatch := batchNotBatchable.route (S := TestBatchState)
   let rNoTx := batchNotTransactional.route (S := TestBatchState)
-  let rPoolAndTx := batchPoolAndTx.route (S := TestBatchState)
 
   assertTrue "route meta static" (rStatic.metadata.operationId == some "batchStaticText" && rStatic.metadata.batchable && !rStatic.metadata.transactional)
-  assertTrue "route meta poolOnly" (!rPoolOnly.metadata.transactional)
+  assertTrue "route meta dbOnly" (rDbOnly.metadata.transactional)
   assertTrue "route meta txOnly" (rTxOnly.metadata.transactional && rTxOnly.metadata.operationId == some "batchTxInsert")
   assertTrue "route meta customOp" (rCustomOp.metadata.operationId == some "customInsert" && rCustomOp.metadata.transactional)
   assertTrue "route meta noBatch" (!rNoBatch.metadata.batchable)
   assertTrue "route meta noTx" (!rNoTx.metadata.transactional)
-  assertTrue "route meta poolAndTx" (!rPoolAndTx.metadata.transactional)
 
   let dupRouter := (AppFrame.HTTP.Router.empty : AppFrame.HTTP.Router TestBatchState)
     |>.addRoute rTxOnly
     |>.addRoute (rStatic.withOperationId "batchTxInsert")
   assertThrows "batch dup operationId" (dupRouter.withBatching "/api/batch")
 
-  let (_, batchRoute) ← mkBatchedRouter pool
+  let (_, batchRoute) ← mkBatchedRouter db
   assertTrue "/$batch metadata" (!batchRoute.metadata.batchable && !batchRoute.metadata.transactional && batchRoute.metadata.operationId == some "batch")
 
 @[test db "Batch validation errors and per-operation forwarding."]
-public def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  let (batchInitState, batchRoute) ← mkBatchedRouter pool
+public def testValidationAndForwarding (db : AppFrame.SQLx.Db) : IO Unit := do
+  let (batchInitState, batchRoute) ← mkBatchedRouter db
   let callBatch (body : String) (headers : Array AppFrame.HTTP.Header := #[]) :=
     batchRoute.toHandler batchInitState {
       method := "POST"
@@ -182,7 +173,6 @@ public def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := 
     ("recursive-batch", "[{\"operationId\":\"batch\"}]"),
     ("non-tx-in-tx", "[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchStaticText\"}]}]"),
     ("not-tx-attr-in-tx", "[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchNotTransactional\"}]}]"),
-    ("pool-and-tx-in-tx", "[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchPoolAndTx\"}]}]"),
     ("empty-tx", "[{\"kind\":\"transaction\",\"operations\":[]}]"),
     ("depth-exceeded", "[{\"kind\":\"transaction\",\"operations\":[{\"kind\":\"transaction\",\"operations\":[{\"kind\":\"transaction\",\"operations\":[{\"kind\":\"transaction\",\"operations\":[{\"operationId\":\"batchTxInsert\",\"body\":{\"id\":1,\"label\":\"x\"}}]}]}]}]}]"),
     ("max-ops-exceeded", "[{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"},{\"operationId\":\"batchStaticText\"}]")
@@ -204,9 +194,9 @@ public def testValidationAndForwarding (pool : AppFrame.SQLx.Pool) : IO Unit := 
   | _ => throw <| IO.userError s!"FAIL [batch echo parse]: {echoRes.body}"
 
 @[test db "Batch commit and rollback propagate to the database."]
-public def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  ensureBatchTable pool
-  let (batchInitState, batchRoute) ← mkBatchedRouter pool
+public def testCommitAndRollback (db : AppFrame.SQLx.Db) : IO Unit := do
+  ensureBatchTable db
+  let (batchInitState, batchRoute) ← mkBatchedRouter db
   let callBatch (body : String) :=
     batchRoute.toHandler batchInitState { method := "POST", path := "/$batch", body }
 
@@ -225,10 +215,10 @@ public def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
     expectField "batch commit s1" rS1 "status" (Lean.toJson (200 : Int))
     expectField "batch commit tx1" rTx1 "committed" (Lean.Json.bool true)
   | _ => throw <| IO.userError s!"FAIL [batch commit parse]: {commitRes.body}"
-  let committedRows ← pool.query "SELECT id FROM batch_test ORDER BY id"
+  let committedRows ← db.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch commit rows" committedRows.size 3
 
-  let _ ← pool.execute "DELETE FROM batch_test"
+  let _ ← db.execute "DELETE FROM batch_test"
   let rollbackPayload := "[
     {\"id\":\"tx-fail-400\",\"kind\":\"transaction\",\"operations\":[
       {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":10,\"label\":\"rolled-back-400\"}},
@@ -249,14 +239,14 @@ public def testCommitAndRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
     expectField "batch rb ex" rFailEx "committed" (Lean.Json.bool false)
     expectField "batch rb kept" rKept "status" (Lean.toJson (200 : Int))
   | _ => throw <| IO.userError s!"FAIL [batch rollback parse]: {rbRes.body}"
-  let rbRows ← pool.query "SELECT id FROM batch_test ORDER BY id"
+  let rbRows ← db.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch rb rows" rbRows.size 1
   expectCol "batch rb row 0" rbRows[0]! "id" (14 : Int32)
 
 @[test db "Nested savepoint rollback preserves outer batch work."]
-public def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  ensureBatchTable pool
-  let (batchInitState, batchRoute) ← mkBatchedRouter pool
+public def testNestedSavepointRollback (db : AppFrame.SQLx.Db) : IO Unit := do
+  ensureBatchTable db
+  let (batchInitState, batchRoute) ← mkBatchedRouter db
   let callBatch (body : String) :=
     batchRoute.toHandler batchInitState { method := "POST", path := "/$batch", body }
 
@@ -276,12 +266,12 @@ public def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit := 
   | .ok (.arr #[outerRes]) =>
     expectField "batch nested outer" outerRes "committed" (Lean.Json.bool true)
   | _ => throw <| IO.userError s!"FAIL [batch nested default parse]: {nestedDefRes.body}"
-  let nestedRows ← pool.query "SELECT id FROM batch_test ORDER BY id"
+  let nestedRows ← db.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch nested default rows" nestedRows.size 2
   expectCol "batch nested row 0" nestedRows[0]! "id" (20 : Int32)
   expectCol "batch nested row 1" nestedRows[1]! "id" (22 : Int32)
 
-  let _ ← pool.execute "DELETE FROM batch_test"
+  let _ ← db.execute "DELETE FROM batch_test"
   let nestedAbortPayload := "[
     {\"id\":\"outer\",\"kind\":\"transaction\",\"operations\":[
       {\"operationId\":\"batchTxInsert\",\"body\":{\"id\":30,\"label\":\"outer-rb\"}},
@@ -298,7 +288,7 @@ public def testNestedSavepointRollback (pool : AppFrame.SQLx.Pool) : IO Unit := 
   | .ok (.arr #[outerRes]) =>
     expectField "batch nested abort outer" outerRes "committed" (Lean.Json.bool false)
   | _ => throw <| IO.userError s!"FAIL [batch nested abort parse]: {nestedAbortRes.body}"
-  let nestedAbortRows ← pool.query "SELECT id FROM batch_test ORDER BY id"
+  let nestedAbortRows ← db.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch nested abort rows" nestedAbortRows.size 0
 
 end AppFrameTests.Batching

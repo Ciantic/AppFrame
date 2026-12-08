@@ -144,8 +144,8 @@ declaration name, and the runner's suite list all had to be edited together.
 * `#collectTests` generates the runner's suite lists from the environment,
   so `Main.lean` no longer lists suites by hand.
 
-DB tests take `(pool : AppFrame.SQLx.Pool)` and use `@[test db]`; `#collectTests`
-applies the pool when building their closures. -/
+DB tests take `(db : AppFrame.SQLx.Db)` and use `@[test db]`; `#collectTests`
+applies the database handle when building their closures. -/
 
 /-- Compile-time record produced by `@[test]`. -/
 private structure TestEntry where
@@ -264,7 +264,7 @@ syntax (name := testAttr) "test" (ppSpace ident)? (ppSpace str)? : attr
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `testAttr
-  descr := "Register a test case; `@[test db]` for a case taking a `SQLx.Pool`"
+  descr := "Register a test case; `@[test db]` for a case taking a `SQLx.Db`"
   applicationTime := .afterTypeChecking
   add := addTestEntry
 }
@@ -293,13 +293,13 @@ elab "#collectTests" : command => do
       keys := keys.push (entry.suite, entry.isDb)
   -- Build generated names with `mkIdent` so they resolve unhygienically in the
   -- calling module (`Main.lean` refers to them by their plain names).
-  let poolId := mkIdent `pool
-  let mkCase (withPool : Bool) (entry : TestEntry) : CommandElabM (TSyntax `term) := do
+  let dbId := mkIdent `db
+  let mkCase (withDb : Bool) (entry : TestEntry) : CommandElabM (TSyntax `term) := do
     let nameLit := Syntax.mkStrLit entry.name
     let descLit := Syntax.mkStrLit entry.description
     let fn := mkIdent entry.decl
-    if withPool then
-      `(TestCase.mk $nameLit $descLit ($fn $poolId))
+    if withDb then
+      `(TestCase.mk $nameLit $descLit ($fn $dbId))
     else
       `(TestCase.mk $nameLit $descLit $fn)
   let mut unitCases : Array (TSyntax `term) := #[]
@@ -318,9 +318,9 @@ elab "#collectTests" : command => do
       unitCases := unitCases.push suiteTerm
   let unitSuitesId := mkIdent `unitSuites
   let dbSuitesId := mkIdent `dbSuites
-  let poolTy := mkIdent `AppFrame.SQLx.Pool
+  let dbTy := mkIdent `AppFrame.SQLx.Db
   elabCommand (← `(private def $unitSuitesId : List TestSuite := [$unitCases,*]))
-  elabCommand (← `(private def $dbSuitesId ($poolId : $poolTy) :
+  elabCommand (← `(private def $dbSuitesId ($dbId : $dbTy) :
       List TestSuite := [$dbCases,*]))
 
 end AppFrameTests.Harness

@@ -98,13 +98,13 @@ private structure QOrderSummary where
   lines : Array QOrderLineSummary
   deriving BEq, Repr
 
-private def setupTables (pool : Pool) : IO Unit := do
-  discard <| pool.execute "DROP TABLE IF EXISTS \"q_order_lines\" CASCADE"
-  discard <| pool.execute "DROP TABLE IF EXISTS \"q_orders\" CASCADE"
-  discard <| pool.execute "DROP TABLE IF EXISTS \"q_orgs\" CASCADE"
-  discard <| pool.execute
+private def setupTables (db : Db) : IO Unit := do
+  discard <| db.execute "DROP TABLE IF EXISTS \"q_order_lines\" CASCADE"
+  discard <| db.execute "DROP TABLE IF EXISTS \"q_orders\" CASCADE"
+  discard <| db.execute "DROP TABLE IF EXISTS \"q_orgs\" CASCADE"
+  discard <| db.execute
     "CREATE TABLE \"q_orgs\" (\"id\" uuid PRIMARY KEY, \"name\" text NOT NULL)"
-  discard <| pool.execute
+  discard <| db.execute
     "CREATE TABLE \"q_orders\" (
       \"id\" uuid PRIMARY KEY,
       \"orgId\" uuid NULL REFERENCES \"q_orgs\"(\"id\"),
@@ -113,7 +113,7 @@ private def setupTables (pool : Pool) : IO Unit := do
       \"tags\" text[] NOT NULL DEFAULT '{}'::text[],
       \"deletedAt\" timestamptz NULL
     )"
-  discard <| pool.execute
+  discard <| db.execute
     "CREATE TABLE \"q_order_lines\" (
       \"id\" uuid PRIMARY KEY,
       \"orderId\" uuid NOT NULL REFERENCES \"q_orders\"(\"id\"),
@@ -123,20 +123,20 @@ private def setupTables (pool : Pool) : IO Unit := do
 
   let org1 := "01950000-0000-7000-8000-000000000011"
   let org2 := "01950000-0000-7000-8000-000000000012"
-  discard <| pool.execute "INSERT INTO \"q_orgs\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
+  discard <| db.execute "INSERT INTO \"q_orgs\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
     #[.uuid org1, .text "Acme", .uuid org2, .text "Beta"]
 
   let ord1 := "01950000-0000-7000-8000-000000000101"
   let ord2 := "01950000-0000-7000-8000-000000000102"
   let ord3 := "01950000-0000-7000-8000-000000000103"
-  discard <| pool.execute
+  discard <| db.execute
     "INSERT INTO \"q_orders\" (\"id\", \"orgId\", \"number\", \"total\", \"tags\", \"deletedAt\") VALUES
       ($1, $2, 'ORD-100', 300, ARRAY['vip','eu'], NULL),
       ($3, $4, NULL, 150, ARRAY['retail'], NULL),
       ($5, NULL, 'ORD-999', 500, ARRAY['vip'], '2026-01-01T00:00:00Z')"
     #[.uuid ord1, .uuid org1, .uuid ord2, .uuid org2, .uuid ord3]
 
-  discard <| pool.execute
+  discard <| db.execute
     "INSERT INTO \"q_order_lines\" (\"id\", \"orderId\", \"label\", \"amount\") VALUES
       ('01950000-0000-7000-8000-000000001001', $1, 'Line A', 100),
       ('01950000-0000-7000-8000-000000001002', $1, 'Line B', 200),
@@ -145,10 +145,10 @@ private def setupTables (pool : Pool) : IO Unit := do
     #[.uuid ord1, .uuid ord2]
 
 @[test db "Query models and operators."]
-public def testQueryModelsAndOperators (pool : Pool) : IO Unit := do
-  setupTables pool
+public def testQueryModelsAndOperators (db : Db) : IO Unit := do
+  setupTables db
   let c := QOrder.cols
-  let rows ← pool.queryModels (
+  let rows ← db.queryModels (
     QOrder.query
       |>.filters [
         c.deletedAt.isNull,
@@ -162,7 +162,7 @@ public def testQueryModelsAndOperators (pool : Pool) : IO Unit := do
   | some r => assertTrue "expected ORD-100" (r.number == some "ORD-100")
   | none => throw <| IO.userError "missing row 0"
 
-  let overlapRows ← pool.queryModels (
+  let overlapRows ← db.queryModels (
     QOrder.query
       |>.filters [c.deletedAt.isNull, c.tags.overlaps ["eu", "retail"]]
       |>.orderBy [c.total.asc]
@@ -175,8 +175,8 @@ public def testQueryModelsAndOperators (pool : Pool) : IO Unit := do
   | _, _ => throw <| IO.userError "missing overlap rows"
 
 @[test db "Split query includes and projections."]
-public def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
-  setupTables pool
+public def testSplitQueryIncludesAndProjections (db : Db) : IO Unit := do
+  setupTables db
   let graph ← match (do
     let g := QueryGraph.empty
     let g ← g.addRelation qOrderOrgRel
@@ -202,7 +202,7 @@ public def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
       )
       |>.orderBy [c.total.desc]
 
-  let projs ← pool.queryProjections q graph
+  let projs ← db.queryProjections q graph
   assertTrue "expected 2 projections" (projs.size == 2)
 
   -- First order: total 300, number "ORD-100", org "Acme", top line "Line B" (200)
@@ -234,10 +234,10 @@ public def testSplitQueryIncludesAndProjections (pool : Pool) : IO Unit := do
   assertTrue "p1 line is Line D" ((lines1[0]!.getObjValAs? String "label").toOption == some "Line D")
 
 @[test db "Query into scalar DTO."]
-public def testQueryIntoScalarDto (pool : Pool) : IO Unit := do
-  setupTables pool
+public def testQueryIntoScalarDto (db : Db) : IO Unit := do
+  setupTables db
   let c := QOrder.cols
-  let briefs ← pool.queryInto QOrderBrief (
+  let briefs ← db.queryInto QOrderBrief (
     QOrder.query
       |>.filter c.deletedAt.isNull
       |>.orderBy [c.total.desc]
@@ -258,13 +258,13 @@ private def expectThrows {α : Type} (label : String) (act : IO α) : IO Unit :=
   assertTrue s!"expected error for {label}" threw
 
 @[test db "Query into nested DTO."]
-public def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
-  setupTables pool
+public def testQueryIntoNestedDto (db : Db) : IO Unit := do
+  setupTables db
   let c := QOrder.cols
   let lc := QOrderLine.cols
 
   -- Without explicit `.includeMany` / `.includeRef`, all relation fields on `QOrderSummary` still load
-  let allSummaries ← pool.queryInto QOrderSummary (
+  let allSummaries ← db.queryInto QOrderSummary (
     QOrder.query
       |>.filter c.deletedAt.isNull
       |>.orderBy [c.total.desc]
@@ -277,7 +277,7 @@ public def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
   assertTrue "summary 1 has 1 line" (s1.lines.size == 1)
 
   -- With `.includeMany` filter/order/limit, child clauses apply orthogonally
-  let topSummaries ← pool.queryInto QOrderSummary (
+  let topSummaries ← db.queryInto QOrderSummary (
     QOrder.query
       |>.filter c.deletedAt.isNull
       |>.includeMany qOrderLinesRel (
@@ -299,13 +299,13 @@ public def testQueryIntoNestedDto (pool : Pool) : IO Unit := do
 
   -- Guardrails: reject manual `select` and unknown `include`
   expectThrows "manual select on queryInto" <|
-    pool.queryInto QOrderBrief (QOrder.query |>.select [QOrder.Field.id])
+    db.queryInto QOrderBrief (QOrder.query |>.select [QOrder.Field.id])
   expectThrows "unknown include on scalar DTO" <|
-    pool.queryInto QOrderBrief (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query)
+    db.queryInto QOrderBrief (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query)
 
 @[test db "Plan and execute separately."]
-public def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
-  setupTables pool
+public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
+  setupTables db
   let c := QOrder.cols
   let lc := QOrderLine.cols
 
@@ -322,7 +322,7 @@ public def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "expected planInto to reject unknown include"
 
-  -- 2. Plan models, inspect SQL + params, then execute on Pool
+  -- 2. Plan models, inspect SQL + params, then execute on a pool-backed Db
   let modelsPlan ← IO.ofExcept <|
     ((QOrder.query
       |>.filters [c.deletedAt.isNull, c.total.gte 200]
@@ -330,12 +330,12 @@ public def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
     |>.mapError IO.userError
   assertTrue "modelsPlan SQL selects from q_orders" (modelsPlan.sql.contains "FROM \"q_orders\"")
   assertTrue "modelsPlan has bound params" (!modelsPlan.params.isEmpty)
-  let modelRows ← pool.executePlan modelsPlan
+  let modelRows ← db.executePlan modelsPlan
   let [m0] := modelRows.toList
     | throw <| IO.userError s!"expected 1 model row, got {modelRows.size}"
   assertTrue "modelsPlan row is ORD-100" (m0.number == some "ORD-100")
 
-  -- 3. Plan nested DTO, inspect SQL includes join col `orgId`, then execute inside TxNestable
+  -- 3. Plan nested DTO, inspect SQL includes join col `orgId`, then execute inside a Db transaction
   let dtoPlan ← IO.ofExcept <|
     ((QOrder.query
       |>.filter c.deletedAt.isNull
@@ -358,7 +358,7 @@ public def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
     assertTrue "linesPlan has 1 unbound parent-key param followed by static params"
       (linesPlan.params.size == 4 && linesPlan.params[0]! == none && linesPlan.params[1]! == some (.int64 100))
   | _ => throw <| IO.userError "expected 2 child plans on dtoPlan"
-  let dtoRows ← pool.withTx fun tx => tx.executePlan dtoPlan
+  let dtoRows ← db.withTx fun tx => tx.executePlan dtoPlan
   let [d0, d1] := dtoRows.toList
     | throw <| IO.userError s!"expected 2 DTO rows, got {dtoRows.size}"
   assertTrue "dtoPlan d0 org is Acme" ((d0.org.map (·.name)) == some "Acme")
@@ -386,7 +386,7 @@ public def testPlanAndExecuteSeparately (pool : Pool) : IO Unit := do
   assertTrue "projPlan has 2 child split-query plans" (projPlan.includes.length == 2)
   assertTrue "projPlan child SQL uses ROW_NUMBER for paged lines"
     ((toString projPlan).contains "ROW_NUMBER() OVER")
-  let projs ← pool.executePlan projPlan
+  let projs ← db.executePlan projPlan
   let [p0, _] := projs.toList
     | throw <| IO.userError s!"expected 2 projections, got {projs.size}"
   assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent

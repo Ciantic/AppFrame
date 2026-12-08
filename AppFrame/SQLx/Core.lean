@@ -5,12 +5,17 @@ import AppFrame.FFI.SQLx
 
 namespace AppFrame.SQLx
 
-/-- Opaque handle to a PostgreSQL connection pool managed by `sqlx`. -/
-public def Pool : Type := AppFrame.FFI.SQLx.Pool
+/-- Backing representation of `Db`: the pool itself, or a transaction with its savepoint depth. -/
+private inductive DbInner where
+  | pool (pool : AppFrame.FFI.SQLx.Pool)
+  | tx (tx : AppFrame.FFI.SQLx.Tx) (depth : Nat)
 
-public instance : Nonempty Pool := inferInstanceAs (Nonempty AppFrame.FFI.SQLx.Pool)
+/-- Database handle: a connection pool or an active transaction. -/
+public structure Db where
+  private inner : DbInner
 
-private abbrev Tx := AppFrame.FFI.SQLx.Tx
+public instance : Nonempty Db :=
+  ⟨{ inner := .pool (Classical.choice inferInstance) }⟩
 
 /-- Configuration options for opening a PostgreSQL connection pool. -/
 public structure PoolConfig where
@@ -18,6 +23,7 @@ public structure PoolConfig where
   minConnections : UInt32 := 0
   acquireTimeoutMs : UInt64 := 30000
   idleTimeoutMs : UInt64 := 600000
+  connectLazy : Bool := true
   deriving Repr, BEq
 
 private partial def sqlValueToFfiValue : AppFrame.Postgres.SqlValue → AppFrame.FFI.SQLx.FFISqlValue
@@ -81,112 +87,73 @@ private def decodeRows (rawRows : Array (Array (String × AppFrame.FFI.SQLx.FFIS
       return (name, sqlVal)
     return { columns := decodedCols }
 
-/-- Open a PostgreSQL connection pool. -/
-public def connect (databaseUrl : String) (config : PoolConfig := {}) : IO Pool :=
-  AppFrame.FFI.SQLx.connect databaseUrl config.maxConnections config.minConnections config.acquireTimeoutMs config.idleTimeoutMs
-
-/-- Close a PostgreSQL connection pool. -/
-public def Pool.close (pool : Pool) : IO Unit :=
-  AppFrame.FFI.SQLx.poolClose pool
-
-/-- Open a pool, run `f`, and close the pool even if `f` throws. -/
-public def withPool (databaseUrl : String) (f : Pool → IO α) (config : PoolConfig := {}) : IO α := do
-  let pool ← connect databaseUrl config
+/-- Open a PostgreSQL connection pool, run `f`, and close the pool even if `f` throws. -/
+public def withPool (databaseUrl : String) (f : Db → IO α) (config : PoolConfig := {}) : IO α := do
+  let pool ← AppFrame.FFI.SQLx.connect databaseUrl config.maxConnections config.minConnections
+    config.acquireTimeoutMs config.idleTimeoutMs config.connectLazy
   try
-    f pool
+    f { inner := .pool pool }
   finally
-    pool.close
+    AppFrame.FFI.SQLx.poolClose pool
 
 /-- Execute a parameterized PostgreSQL query and return typed `SqlRow`s. -/
-public def Pool.query (pool : Pool) (sql : String)
+public def Db.query (self : Db) (sql : String)
     (params : Array AppFrame.Postgres.SqlValue := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
-  let raw ← AppFrame.FFI.SQLx.query pool sql (encodeParams params)
+  let raw ← match self.inner with
+    | .pool p => AppFrame.FFI.SQLx.query p sql (encodeParams params)
+    | .tx t _ => AppFrame.FFI.SQLx.txQuery t sql (encodeParams params)
   decodeRows raw
 
 /-- Execute a parameterized PostgreSQL statement and return the number of affected rows. -/
-public def Pool.execute (pool : Pool) (sql : String)
-    (params : Array AppFrame.Postgres.SqlValue := #[]) : IO UInt64 :=
-  AppFrame.FFI.SQLx.execute pool sql (encodeParams params)
-
-private inductive TxNestableInner where
-  | pool (pool : Pool)
-  | tx (tx : Tx) (depth : Nat)
-
-/-- Opaque nestable transaction handle supporting lazy transactions and savepoints without exposing `commit`/`rollback`. -/
-public structure TxNestable where
-  private inner : TxNestableInner
-
-/-- Wrap a `Pool` as a lazy `TxNestable` that runs queries on the pool until `withTx` is called. -/
-public def TxNestable.fromPool (pool : Pool) : TxNestable :=
-  { inner := .pool pool }
-
-/-- Execute a parameterized PostgreSQL query and return typed `SqlRow`s. -/
-public def TxNestable.query (self : TxNestable) (sql : String)
-    (params : Array AppFrame.Postgres.SqlValue := #[]) : IO (Array AppFrame.Postgres.SqlRow) := do
-  match self.inner with
-  | .pool p => p.query sql params
-  | .tx t _ =>
-    let raw ← AppFrame.FFI.SQLx.txQuery t sql (encodeParams params)
-    decodeRows raw
-
-/-- Execute a parameterized PostgreSQL statement and return affected rows. -/
-public def TxNestable.execute (self : TxNestable) (sql : String)
+public def Db.execute (self : Db) (sql : String)
     (params : Array AppFrame.Postgres.SqlValue := #[]) : IO UInt64 :=
   match self.inner with
-  | .pool p => p.execute sql params
+  | .pool p => AppFrame.FFI.SQLx.execute p sql (encodeParams params)
   | .tx t _ => AppFrame.FFI.SQLx.txExecute t sql (encodeParams params)
 
-/-- Run `f` inside a PostgreSQL transaction, committing if `f` returns `(true, res)` or rolling back if `(false, res)` or on error. -/
-public def Pool.withTxIf (pool : Pool) (f : TxNestable → IO (Bool × α)) : IO α := do
-  let tx ← AppFrame.FFI.SQLx.txBegin pool
-  try
-    let (shouldCommit, res) ← f { inner := .tx tx 0 }
-    if shouldCommit then
-      AppFrame.FFI.SQLx.txCommit tx
-    else
-      AppFrame.FFI.SQLx.txRollback tx
-    return res
-  catch e =>
-    try AppFrame.FFI.SQLx.txRollback tx catch _ => pure ()
-    throw e
-
-/-- Run `f` inside a PostgreSQL transaction, committing on success or rolling back on error. -/
-public def Pool.withTx (pool : Pool) (f : TxNestable → IO α) : IO α :=
-  pool.withTxIf fun tx => do
-    let res ← f tx
-    return (true, res)
-
-private def Tx.exec (tx : Tx) (sql : String) : IO Unit :=
+private def runTxStatement (tx : AppFrame.FFI.SQLx.Tx) (sql : String) : IO Unit :=
   discard <| AppFrame.FFI.SQLx.txExecute tx sql #[]
 
-/-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction),
-committing/releasing if `f` returns `(true, res)` or rolling back if `(false, res)` or on error. -/
-public def TxNestable.withTxIf (self : TxNestable) (f : TxNestable → IO (Bool × α)) : IO α := do
+/-- Run `f` inside a PostgreSQL transaction, or inside a nested `SAVEPOINT` when `self` is
+already transactional. Commits (or releases the savepoint) if `f` returns `(true, res)`, rolls
+back (or rolls back to the savepoint) if `(false, res)`, and always rolls back on error. -/
+public def Db.withTxIf (self : Db) (f : Db → IO (Bool × α)) : IO α := do
   match self.inner with
-  | .pool p => p.withTxIf f
+  | .pool p =>
+    let tx ← AppFrame.FFI.SQLx.txBegin p
+    try
+      let (shouldCommit, res) ← f { inner := .tx tx 0 }
+      if shouldCommit then
+        AppFrame.FFI.SQLx.txCommit tx
+      else
+        AppFrame.FFI.SQLx.txRollback tx
+      return res
+    catch e =>
+      try AppFrame.FFI.SQLx.txRollback tx catch _ => pure ()
+      throw e
   | .tx t depth =>
     let nextDepth := depth + 1
     let sp := s!"sp_{nextDepth}"
-    t.exec s!"SAVEPOINT {sp}"
+    runTxStatement t s!"SAVEPOINT {sp}"
     try
       let (shouldCommit, res) ← f { inner := .tx t nextDepth }
       if shouldCommit then
-        t.exec s!"RELEASE SAVEPOINT {sp}"
+        runTxStatement t s!"RELEASE SAVEPOINT {sp}"
       else
-        t.exec s!"ROLLBACK TO SAVEPOINT {sp}"
-        t.exec s!"RELEASE SAVEPOINT {sp}"
+        runTxStatement t s!"ROLLBACK TO SAVEPOINT {sp}"
+        runTxStatement t s!"RELEASE SAVEPOINT {sp}"
       return res
     catch e =>
       try
-        t.exec s!"ROLLBACK TO SAVEPOINT {sp}"
-        t.exec s!"RELEASE SAVEPOINT {sp}"
+        runTxStatement t s!"ROLLBACK TO SAVEPOINT {sp}"
+        runTxStatement t s!"RELEASE SAVEPOINT {sp}"
       catch _ => pure ()
       throw e
 
-/-- Run `f` inside a transaction (if backed by a pool) or a nested PostgreSQL `SAVEPOINT` (if already in a transaction). -/
-public def TxNestable.withTx (self : TxNestable) (f : TxNestable → IO α) : IO α :=
-  self.withTxIf fun tx => do
-    let res ← f tx
+/-- Run `f` inside a transaction, or a nested `SAVEPOINT` when `self` is already transactional. -/
+public def Db.withTx (self : Db) (f : Db → IO α) : IO α :=
+  self.withTxIf fun db => do
+    let res ← f db
     return (true, res)
 
 /-- Classification of common PostgreSQL `SQLSTATE` error codes. -/

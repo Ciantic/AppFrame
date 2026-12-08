@@ -46,7 +46,8 @@ public opaque connect
   (maxConnections : UInt32)
   (minConnections : UInt32)
   (acquireTimeoutMs : UInt64)
-  (idleTimeoutMs : UInt64) : IO Pool
+  (idleTimeoutMs : UInt64)
+  (connectLazy : Bool) : IO Pool
 
 @[extern "sqlx_pg_pool_close"]
 public opaque poolClose (pool : @& Pool) : IO Unit

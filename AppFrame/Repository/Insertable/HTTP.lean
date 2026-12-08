@@ -63,10 +63,10 @@ private def insertRouteErrors : Array AppFrame.HTTP.RouteErrorSpec :=
 Stage 1 decodes `Array (Insertable.Insert M)`, validates each element via `Validatable`,
 and checks batch preconditions (non-empty, `maxBatchSize`, duplicate keys);
 the open `afterValidation` splice point allows post-validation guards (such as tenant/global
-authorization) to run before SQL execution; Stage 2 executes `tx.insert` and returns
+authorization) to run before SQL execution; Stage 2 executes `db.insert` and returns
 `201 Created` with `Array (Insertable.Key M)` (or `409 Conflict` on unique/FK violations). -/
 public def insertRoute (M : Type) [Insertable M]
-    {S : Type} [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
+    {S : Type} [AppFrame.State.FromState S AppFrame.SQLx.Db]
     (path : String) (opts : InsertRouteOptions := {}) :
     AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
   let opId := opts.operationId.getD (defaultInsertOperationId M)
@@ -91,8 +91,8 @@ public def insertRoute (M : Type) [Insertable M]
       AppFrame.HTTP.Handler
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
     fun w _req => do
-      let tx : AppFrame.SQLx.TxNestable := AppFrame.State.FromState.fromState w.inner
-      match ← AppFrame.SQLx.TxNestable.insert (M := M) tx w.ctx.val opts.limits with
+      let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
+      match ← AppFrame.SQLx.Db.insert (M := M) db w.ctx.val opts.limits with
       | .ok keys =>
         return AppFrame.HTTP.Response.json keys (status := 201)
       | .error err =>
@@ -342,7 +342,7 @@ public def elabInsertRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
   let cmd ← if isPriv then
     `(
       private def $targetId {S : Type}
-          [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
+          [AppFrame.State.FromState S AppFrame.SQLx.Db]
           $extraBinders:instBinder* :
           AppFrame.HTTP.Route S
             (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (AppFrame.Repository.Insertable.Insertable.Insert $resolvedModelId))) S) :=
@@ -351,7 +351,7 @@ public def elabInsertRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
   else
     `(
       public def $targetId {S : Type}
-          [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
+          [AppFrame.State.FromState S AppFrame.SQLx.Db]
           $extraBinders:instBinder* :
           AppFrame.HTTP.Route S
             (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (AppFrame.Repository.Insertable.Insertable.Insert $resolvedModelId))) S) :=

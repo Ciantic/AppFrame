@@ -5,7 +5,7 @@
 
 ## Why Build a Typed Query Layer
 
-Today, handlers write parameterized SQL strings directly against `SQLx.Pool` or `SQLx.TxNestable` using `SqlValue`. A typed query layer parameterized by `AppFrame.Postgres.TableSchema` can eliminate repetitive boilerplate—and enforce tenant isolation and optimistic concurrency by construction—without code-generation steps.
+Today, handlers write parameterized SQL strings directly against a `SQLx.Db` handle using `SqlValue`. A typed query layer parameterized by `AppFrame.Postgres.TableSchema` can eliminate repetitive boilerplate—and enforce tenant isolation and optimistic concurrency by construction—without code-generation steps.
 
 ## `Present α` for PATCH Semantics
 

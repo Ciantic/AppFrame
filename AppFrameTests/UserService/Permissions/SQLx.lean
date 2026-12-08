@@ -26,7 +26,7 @@ private instance : AppFrame.Validation.Validatable InvoicePatchInput where
 private structure DbPermTestState where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
   checker : AppFrame.UserService.Permissions.TenantChecker
-  pool : AppFrame.SQLx.Pool
+  db : AppFrame.SQLx.Db
   deriving AppFrame.State.FromState
 
 private structure AuthResponse where
@@ -51,7 +51,7 @@ private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
 @[test db "Membership tenant checker."]
-public def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit := do
+public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
   let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
   let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
   let t1 := mkTenantId "0001"
@@ -64,22 +64,22 @@ public def testMembershipTenantChecker (pool : AppFrame.SQLx.Pool) : IO Unit := 
   let lookupUser : String → IO (Option AppFrame.UserService.Permissions.Principal) := fun name =>
     if name == "bob" then pure (some bob) else pure none
 
-  let _ ← pool.execute
+  let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS \"memberships\" (
       \"userId\" uuid NOT NULL,
       \"tenantId\" uuid NOT NULL,
       \"permissions\" text[] NOT NULL DEFAULT '{}'::text[],
       PRIMARY KEY (\"userId\", \"tenantId\")
     )"
-  let _ ← pool.execute "DELETE FROM \"memberships\""
-  let _ ← pool.execute
+  let _ ← db.execute "DELETE FROM \"memberships\""
+  let _ ← db.execute
     "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
     #[bob.userId, t1, #[pPatch]]
 
   let dbState : DbPermTestState := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
-    checker := AppFrame.UserService.Permissions.membershipTenantChecker pool
-    pool
+    checker := AppFrame.UserService.Permissions.membershipTenantChecker db
+    db
   }
 
   let dbRoute : AppFrame.HTTP.Endpoint DbPermTestState :=

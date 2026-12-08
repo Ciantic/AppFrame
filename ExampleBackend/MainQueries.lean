@@ -33,9 +33,9 @@ public def activeInvoicesQuery (tenantId : UserService.TenantId) : Query Invoice
     |>.offset 0
 
 /-- Execute `activeInvoicesQuery` and decode full `Invoice` rows. -/
-public def listActiveInvoices (pool : Pool) (tenantId : UserService.TenantId) :
+public def listActiveInvoices (db : Db) (tenantId : UserService.TenantId) :
     IO (Array Invoice) :=
-  pool.queryModels (activeInvoicesQuery tenantId)
+  db.queryModels (activeInvoicesQuery tenantId)
 
 /-- Typed projection + split-query `include` query (runtime / JSON-serializable `Invoice.Projection`). -/
 public def invoiceSummariesWithTopRowsQuery (tenantId : UserService.TenantId) : Query Invoice :=
@@ -70,10 +70,10 @@ public structure InvoiceBrief where
   deriving Repr
 
 /-- Execute a scalar DTO projection directly into `Array InvoiceBrief`. -/
-public def listInvoiceBriefs (pool : Pool) (tenantId : UserService.TenantId) :
+public def listInvoiceBriefs (db : Db) (tenantId : UserService.TenantId) :
     IO (Array InvoiceBrief) := do
   let c := Invoice.cols
-  pool.queryInto InvoiceBrief (
+  db.queryInto InvoiceBrief (
     Invoice.query
       |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
       |>.orderBy [c.totalAmount.desc]
@@ -120,24 +120,24 @@ public def invoiceSummariesDtoQuery (tenantId : UserService.TenantId) : Query In
 
 /-- Execute a nested DTO projection with batched split-query `include`s.
 No `QueryGraph` wiring or `Present` / `Lean.Json` unwrapping is needed. -/
-public def listInvoiceSummariesDto (pool : Pool) (tenantId : UserService.TenantId) :
+public def listInvoiceSummariesDto (db : Db) (tenantId : UserService.TenantId) :
     IO (Array InvoiceSummary) :=
-  pool.queryInto InvoiceSummary (invoiceSummariesDtoQuery tenantId)
+  db.queryInto InvoiceSummary (invoiceSummariesDtoQuery tenantId)
 
 /-- Execute `invoiceSummariesWithTopRowsQuery` using batched split-query includes,
 returning `Invoice.Projection` values ready for JSON serialization. -/
-public def listInvoiceSummariesWithTopRows (pool : Pool) (tenantId : UserService.TenantId) :
+public def listInvoiceSummariesWithTopRows (db : Db) (tenantId : UserService.TenantId) :
     IO (Array (Queryable.Projection Invoice)) := do
   let graph ← IO.ofExcept (buildInvoiceGraph.mapError IO.userError)
-  pool.queryProjections (invoiceSummariesWithTopRowsQuery tenantId) graph
+  db.queryProjections (invoiceSummariesWithTopRowsQuery tenantId) graph
 
 /-- Decode an external JSON query (such as from `?q=` or a POST body) against `Invoice`
 and `QueryGraph`, then execute it as projections. -/
-public def runJsonInvoiceQuery (pool : Pool) (json : Lean.Json) :
+public def runJsonInvoiceQuery (db : Db) (json : Lean.Json) :
     IO (Array (Queryable.Projection Invoice)) := do
   let graph ← IO.ofExcept (buildInvoiceGraph.mapError IO.userError)
   let q ← IO.ofExcept ((Query.fromJson? (M := Invoice) json graph).mapError IO.userError)
-  pool.queryProjections q graph
+  db.queryProjections q graph
 
 /-- Inspect the rendered PostgreSQL `SELECT` statement and bound parameters for a `Query Invoice`. -/
 public def previewInvoiceSql (q : Query Invoice) : Except String RenderedSql :=

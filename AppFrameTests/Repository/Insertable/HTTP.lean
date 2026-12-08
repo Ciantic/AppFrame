@@ -83,7 +83,7 @@ insert_route IHGlobalItem "/api/ih-global-items"
 insert_route IHPublicItem "/api/ih-public-items" (auth := none)
 
 private structure TestState where
-  tx : AppFrame.SQLx.TxNestable
+  db : AppFrame.SQLx.Db
   principal : Principal
   checker : TenantChecker
   deriving AppFrame.State.FromState
@@ -101,9 +101,9 @@ private def mkPrincipal (perms : List String) : Principal :=
   { userId := user1
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (pool : AppFrame.SQLx.Pool) (principal : Principal)
+private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
     (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
-  { tx := AppFrame.SQLx.TxNestable.fromPool pool
+  { db := db
     principal
     checker := {
       hasPermission := fun _ tid perm =>
@@ -148,15 +148,15 @@ public def testRouteMetaAndSdk : IO Unit := do
   assertTrue "Zod emits IHOrderInsert" (zod.contains "IHOrderInsert")
   assertTrue "Zod emits IHMembershipPK" (zod.contains "IHMembershipPK")
 
-private def setupTables (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  discard <| pool.execute "DROP TABLE IF EXISTS \"ih_orders\" CASCADE"
-  discard <| pool.execute "DROP TABLE IF EXISTS \"ih_customers\" CASCADE"
-  discard <| pool.execute "DROP TABLE IF EXISTS \"ih_memberships\" CASCADE"
-  discard <| pool.execute "DROP TABLE IF EXISTS \"ih_global_items\" CASCADE"
-  discard <| pool.execute "DROP TABLE IF EXISTS \"ih_public_items\" CASCADE"
-  discard <| pool.execute
+private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
+  discard <| db.execute "DROP TABLE IF EXISTS \"ih_orders\" CASCADE"
+  discard <| db.execute "DROP TABLE IF EXISTS \"ih_customers\" CASCADE"
+  discard <| db.execute "DROP TABLE IF EXISTS \"ih_memberships\" CASCADE"
+  discard <| db.execute "DROP TABLE IF EXISTS \"ih_global_items\" CASCADE"
+  discard <| db.execute "DROP TABLE IF EXISTS \"ih_public_items\" CASCADE"
+  discard <| db.execute
     "CREATE TABLE \"ih_customers\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"tenantId\" uuid NOT NULL, \"name\" text NOT NULL)"
-  discard <| pool.execute
+  discard <| db.execute
     "CREATE TABLE \"ih_orders\" (
       \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
       \"tenantId\" uuid NOT NULL,
@@ -167,16 +167,16 @@ private def setupTables (pool : AppFrame.SQLx.Pool) : IO Unit := do
       \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
       \"version\" int8 NOT NULL DEFAULT 0
     )"
-  discard <| pool.execute
+  discard <| db.execute
     "CREATE TABLE \"ih_memberships\" (
       \"userId\" uuid NOT NULL,
       \"tenantId\" uuid NOT NULL,
       \"role\" text NOT NULL DEFAULT 'member',
       PRIMARY KEY (\"userId\", \"tenantId\")
     )"
-  discard <| pool.execute
+  discard <| db.execute
     "CREATE TABLE \"ih_global_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"code\" text NOT NULL UNIQUE)"
-  discard <| pool.execute
+  discard <| db.execute
     "CREATE TABLE \"ih_public_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"label\" text NOT NULL)"
 
 private def buildRouter : HTTP.Router TestState :=
@@ -188,10 +188,10 @@ private def buildRouter : HTTP.Router TestState :=
     |>.addRoute IHPublicItem.insertRoute
 
 @[test db "HTTP inserts return 201 and map empty/oversized/duplicate/FK/validation failures to typed statuses."]
-public def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  setupTables pool
+public def testHttpInsertAndErrors (db : AppFrame.SQLx.Db) : IO Unit := do
+  setupTables db
   let router := buildRouter
-  let st := mkTestState pool (mkPrincipal []) [(tenant1, ["ihcustomer:insert", "ihorder:insert", "ihmembership:insert"])]
+  let st := mkTestState db (mkPrincipal []) [(tenant1, ["ihcustomer:insert", "ihorder:insert", "ihmembership:insert"])]
 
   -- 1. 201 Created for IHCustomer
   let custBody := Lean.Json.arr #[Lean.Json.mkObj [("tenantId", Lean.toJson tenant1), ("name", "Alice")]] |>.compress
@@ -255,12 +255,12 @@ public def testHttpInsertAndErrors (pool : AppFrame.SQLx.Pool) : IO Unit := do
   assertTrue "conflict error code" (rMem2.body.contains "conflict")
 
 @[test db "Tenant, global, and auth-none routes enforce their insert permissions."]
-public def testHttpPermissions (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  setupTables pool
+public def testHttpPermissions (db : AppFrame.SQLx.Db) : IO Unit := do
+  setupTables db
   let router := buildRouter
 
   -- Tenant-scoped: allowed for tenant1, forbidden for batch containing tenant2
-  let stTenant1 := mkTestState pool (mkPrincipal []) [(tenant1, ["ihorder:insert"])]
+  let stTenant1 := mkTestState db (mkPrincipal []) [(tenant1, ["ihorder:insert"])]
   let mixedTenants := Lean.Json.arr #[
     Lean.Json.mkObj [("tenantId", Lean.toJson tenant1)],
     Lean.Json.mkObj [("tenantId", Lean.toJson tenant2)]
@@ -269,7 +269,7 @@ public def testHttpPermissions (pool : AppFrame.SQLx.Pool) : IO Unit := do
   assertEq "cross-tenant batch forbidden" rForbidden.status 403
 
   -- Global permission passes cross-tenant batch
-  let stGlobal := mkTestState pool (mkPrincipal ["ihorder:insert", "ihglobalitem:insert"]) []
+  let stGlobal := mkTestState db (mkPrincipal ["ihorder:insert", "ihglobalitem:insert"]) []
   let rAllowed ← postJson router stGlobal "/api/ih-orders" mixedTenants
   assertEq "global perm allows cross-tenant" rAllowed.status 201
 

@@ -99,10 +99,10 @@ public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
 /-- Build a composable `GET` `HTTP.Route` for a `Queryable` model `M`.
 Stage 1 decodes `?q=` into `Validated (Query M)` (returning `400` on invalid queries);
 the open `afterValidation` splice point allows post-validation guards (such as tenant/include
-authorization) to run before SQL execution; Stage 2 executes `tx.queryProjections` and returns
+authorization) to run before SQL execution; Stage 2 executes `db.queryProjections` and returns
 a JSON array of `Queryable.Projection M`. -/
 public def queryRoute (M : Type) [Queryable M] [OptQueryGraph M]
-    {S : Type} [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
+    {S : Type} [AppFrame.State.FromState S AppFrame.SQLx.Db]
     (path : String) (opts : QueryRouteOptions := {}) :
     AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
   let effectiveGraph := opts.graph.getD (OptQueryGraph.graph M)
@@ -118,8 +118,8 @@ public def queryRoute (M : Type) [Queryable M] [OptQueryGraph M]
   let handleFn :
       AppFrame.HTTP.Handler (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
     fun w _req => do
-      let tx : AppFrame.SQLx.TxNestable := AppFrame.State.FromState.fromState w.inner
-      let rows ← tx.queryProjections w.ctx.val (graph := effectiveGraph) (limits := opts.limits)
+      let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
+      let rows ← db.queryProjections w.ctx.val (graph := effectiveGraph) (limits := opts.limits)
       return AppFrame.HTTP.Response.json rows
   { method := "GET"
     path
@@ -446,7 +446,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
   let cmd ← if isPriv then
     `(
       private def $targetId {S : Type}
-          [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
+          [AppFrame.State.FromState S AppFrame.SQLx.Db]
           $extraBinders:instBinder* :
           AppFrame.HTTP.Route S
             (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (AppFrame.Repository.Queryable.Query $resolvedModelId)) S) :=
@@ -455,7 +455,7 @@ public def elabQueryRouteCmd : Lean.Elab.Command.CommandElab := fun stx => do
   else
     `(
       public def $targetId {S : Type}
-          [AppFrame.State.FromState S AppFrame.SQLx.TxNestable]
+          [AppFrame.State.FromState S AppFrame.SQLx.Db]
           $extraBinders:instBinder* :
           AppFrame.HTTP.Route S
             (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (AppFrame.Repository.Queryable.Query $resolvedModelId)) S) :=

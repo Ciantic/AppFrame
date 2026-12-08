@@ -18,7 +18,7 @@ open InvoicingService
 open InvoicingService.Operations
 
 public structure AppState where
-  tx : SQLx.TxNestable
+  db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
   deriving State.FromState, State.WithTxState

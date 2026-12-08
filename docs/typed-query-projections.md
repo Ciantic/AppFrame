@@ -14,7 +14,7 @@ Inside **static Lean application code**, however, the desired row shape is known
 
 ## Scalar DTO Projections
 
-Annotate a `structure` with `@[projection_of M]` where `M` has `deriving DbQueryable`, then execute a `Query M` with `pool.queryInto` or `tx.queryInto`:
+Annotate a `structure` with `@[projection_of M]` where `M` has `deriving DbQueryable`, then execute a `Query M` with `db.queryInto`:
 
 ```lean
 @[projection_of Invoice]
@@ -24,10 +24,10 @@ public structure InvoiceBrief where
   totalAmount : Money
   deriving Repr
 
-public def listInvoiceBriefs (pool : Pool) (tenantId : UserService.TenantId) :
+public def listInvoiceBriefs (db : Db) (tenantId : UserService.TenantId) :
     IO (Array InvoiceBrief) := do
   let c := Invoice.cols
-  pool.queryInto InvoiceBrief (
+  db.queryInto InvoiceBrief (
     Invoice.query
       |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
       |>.orderBy [c.totalAmount.desc]
@@ -95,7 +95,7 @@ Relation fields on `InvoiceSummary` load automatically in batched split-queries 
 let c := Invoice.cols
 let rc := InvoiceRow.cols
 let summaries : Array InvoiceSummary ←
-  pool.queryInto InvoiceSummary (
+  db.queryInto InvoiceSummary (
     Invoice.query
       |>.filters [c.tenantId.eq tenantId, c.deletedAt.isNull]
       |>.includeMany Invoice.rowsRel (
@@ -111,12 +111,12 @@ let summaries : Array InvoiceSummary ←
 
 Under the hood, `QueryProjection` automatically adds any parent `joinColumns` (such as `"customerId"` and `"tenantId"`) to the root `SELECT` internally, fetches each relation in a single batched query using `fetchChildBatch`, recursively decodes child `SqlRow`s into `CustomerSummary` and `InvoiceRowSummary`, and attaches them to each parent struct.
 
-To inspect or print the exact root and nested split-query SQL (including DTO `select` columns and auto-added relation join columns) before running it, plan first with `q.planInto InvoiceSummary` and then execute with `pool.executePlan plan` or `tx.executePlan plan`:
+To inspect or print the exact root and nested split-query SQL (including DTO `select` columns and auto-added relation join columns) before running it, plan first with `q.planInto InvoiceSummary` and then execute with `db.executePlan plan`:
 
 ```lean
 let plan ← IO.ofExcept <| (q.planInto InvoiceSummary).mapError IO.userError
 IO.println plan
-let summaries ← pool.executePlan plan
+let summaries ← db.executePlan plan
 ```
 
 ## Compile-Time Checks and Runtime Guardrails

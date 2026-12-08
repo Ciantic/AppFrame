@@ -25,24 +25,24 @@ private meta def mkWithTxState (declNames : Array Lean.Name) : Lean.Elab.Command
           let selfFVar := xs.back!
           if fieldTy.containsFVar selfFVar.fvarId! then
             return false
-          Lean.Meta.isDefEq fieldTy (Lean.mkConst ``AppFrame.SQLx.TxNestable)
+          Lean.Meta.isDefEq fieldTy (Lean.mkConst ``AppFrame.SQLx.Db)
         if isTxField then
           txFields := txFields.push fieldName
     return txFields
   if txFields.size > 1 then
-    throwError "deriving AppFrame.State.WithTxState: `{declName}` has multiple `AppFrame.SQLx.TxNestable` fields"
+    throwError "deriving AppFrame.State.WithTxState: `{declName}` has multiple `AppFrame.SQLx.Db` fields"
   if txFields.isEmpty then
-    throwError "deriving AppFrame.State.WithTxState: `{declName}` has no `AppFrame.SQLx.TxNestable` field"
+    throwError "deriving AppFrame.State.WithTxState: `{declName}` has no `AppFrame.SQLx.Db` field"
   let declId := Lean.mkIdent declName
   let fieldId := Lean.mkIdent txFields[0]!
   let isPriv := Lean.isPrivateName declName
   let cmd ←
     if isPriv then
       `(instance : AppFrame.State.WithTxState $declId where
-          withTxIf s f := AppFrame.SQLx.TxNestable.withTxIf s.$fieldId fun activeTx => f { s with $fieldId:ident := activeTx })
+          withTxIf s f := AppFrame.SQLx.Db.withTxIf s.$fieldId fun activeTx => f { s with $fieldId:ident := activeTx })
     else
       `(public instance : AppFrame.State.WithTxState $declId where
-          withTxIf s f := AppFrame.SQLx.TxNestable.withTxIf s.$fieldId fun activeTx => f { s with $fieldId:ident := activeTx })
+          withTxIf s f := AppFrame.SQLx.Db.withTxIf s.$fieldId fun activeTx => f { s with $fieldId:ident := activeTx })
   Lean.Elab.Command.elabCommand cmd
   return true
 

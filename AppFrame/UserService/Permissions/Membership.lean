@@ -8,9 +8,9 @@ public import AppFrame.SQLx
 namespace AppFrame.UserService.Permissions
 
 /-- Query `memberships.permissions` for `(userId, tenantId)`. Returns `#[]` when no membership exists. -/
-public def getMembershipPermissions (pool : AppFrame.SQLx.Pool) (userId : AppFrame.UserService.UserId)
+public def getMembershipPermissions (db : AppFrame.SQLx.Db) (userId : AppFrame.UserService.UserId)
     (tenantId : AppFrame.UserService.TenantId) : IO (Array AppFrame.UserService.Permission) := do
-  let rows ← pool.query
+  let rows ← db.query
     "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
     #[userId, tenantId]
   let some row := rows[0]? | return #[]
@@ -20,9 +20,9 @@ public def getMembershipPermissions (pool : AppFrame.SQLx.Pool) (userId : AppFra
     throw <| IO.userError s!"AppFrame.UserService.Permissions.getMembershipPermissions: invalid 'permissions' column: {err}"
 
 /-- Construct a `AppFrame.UserService.Permissions.TenantChecker` backed by `memberships.permissions` in PostgreSQL. -/
-public def membershipTenantChecker (pool : AppFrame.SQLx.Pool) : TenantChecker :=
+public def membershipTenantChecker (db : AppFrame.SQLx.Db) : TenantChecker :=
   { hasPermission := fun principal tenantId perm => do
-      let perms ← getMembershipPermissions pool principal.userId tenantId
+      let perms ← getMembershipPermissions db principal.userId tenantId
       return perms.contains perm }
 
 end AppFrame.UserService.Permissions

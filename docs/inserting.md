@@ -57,10 +57,10 @@ public structure Invoice where
 
 ## Inserting in Lean (`SQLx` and `InsertPlan`)
 
-Use `pool.insert` / `tx.insert` to insert a batch and return primary keys, `insertOne` for a single record, or `insertReturning` / `insertOneReturning` to decode full `M` rows from `RETURNING`:
+Use `db.insert` to insert a batch and return primary keys, `insertOne` for a single record, or `insertReturning` / `insertOneReturning` to decode full `M` rows from `RETURNING`:
 
 ```lean
-let keys ← pool.insert (M := Invoice) #[
+let keys ← db.insert (M := Invoice) #[
   { tenantId := tid, number := some "INV-1", totalAmount := { amount := 100 } },
   { id := some clientId, tenantId := tid, totalAmount := { amount := 200 } }
 ]
@@ -71,10 +71,10 @@ To inspect the generated SQL and bound parameters without executing against Post
 ```lean
 let plan ← IO.ofExcept <| (planInsert (M := Invoice) batch).mapError (IO.userError ∘ toString)
 IO.println plan
-let res ← pool.executeInsertPlan plan
+let res ← db.executeInsertPlan plan
 ```
 
-`executeInsertPlan` runs inside `tx.withTxIf`, so a `23505` unique violation (`InsertError.conflict`) or `23503` foreign key violation (`InsertError.foreignKeyViolation`) rolls back the transaction or nested savepoint cleanly and returns `.error` instead of aborting an outer batch transaction.
+`executeInsertPlan` runs inside `db.withTxIf`, so a `23505` unique violation (`InsertError.conflict`) or `23503` foreign key violation (`InsertError.foreignKeyViolation`) rolls back the transaction or nested savepoint cleanly and returns `.error` instead of aborting an outer batch transaction.
 
 ## Deriving Optional HTTP Insert `Route`s
 

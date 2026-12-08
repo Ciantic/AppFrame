@@ -12,7 +12,7 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 - `regex_ffi` — ECMA-262 regular expression matching exposed as `AppFrame.FFI.RegEx`
 - `pgtest_server_ffi` — Podman-backed PostgreSQL 18 test server exposed as `AppFrame.FFI.PgtestServer`
 
-`SQLx.Pool` is an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `HTTP.Server.serve` marks route closures multi-threaded via `LeanShared`, so extracting `SQLx.Pool` from application state shares the pool across Tokio worker threads with no explicit clone FFI call.
+`SQLx.Db` wraps an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `HTTP.Server.serve` marks route closures multi-threaded via `LeanShared`, so extracting `SQLx.Db` from application state shares the pool across Tokio worker threads with no explicit clone FFI call.
 
 ## State and Dependency Injection (`AppFrame.State`)
 
@@ -24,26 +24,30 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 
 `deriving State.FromState` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates `FromState` instances for every non-dependent field whose type is **unique** in the structure. If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
 
-`deriving State.WithTxState` ([SQLx/State.lean](../AppFrame/SQLx/State.lean)) is an opt-in deriver for structures with a unique `SQLx.TxNestable` field, teaching `BatchExecutor` how to swap an active transaction into `AppState`. If you do not use `Router.withBatching`, `deriving State.FromState` alone is enough.
+`deriving State.WithTxState` ([SQLx/State.lean](../AppFrame/SQLx/State.lean)) is an opt-in deriver for structures with a unique `SQLx.Db` field, teaching `BatchExecutor` how to swap an active transaction into `AppState`. If you do not use `Router.withBatching`, `deriving State.FromState` alone is enough.
 
 ```lean
 private structure AppState where
-  db : SQLx.Pool
-  tx : SQLx.TxNestable
+  db : SQLx.Db
   deriving State.FromState, State.WithTxState
 ```
 
-## PostgreSQL Pools and Nestable Transactions (`AppFrame.SQLx`)
+## PostgreSQL Pools and Transactions (`AppFrame.SQLx`)
 
-[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.connect` and `SQLx.withPool` (which guarantees `pool.close` in a `finally` block), parameterized `query` / `execute` taking `Array AppFrame.Postgres.SqlValue`, and typed `Array AppFrame.Postgres.SqlRow` results.
+[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.withPool` (which opens a connection pool and closes it in a `finally` block), parameterized `query` / `execute` taking `Array AppFrame.Postgres.SqlValue`, and typed `Array AppFrame.Postgres.SqlRow` results.
 
 Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Postgres.ToSqlValue` (which coerces directly to `SqlValue` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Postgres.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Postgres.Column` (or `AppFrame.DbColumn`) generates both instances automatically.
 
-Rather than exposing raw `commit` and `rollback` methods that callers could forget on an error path, `SQLx.TxNestable` hides transaction lifecycle behind `tx.withTx`:
+`SQLx.Db` is one type for both roles: a pool-backed handle and an active transaction (or `SAVEPOINT`) on one of its connections. `query` and `execute` behave identically in both cases, so a handler that receives a `Db` does not need to know whether it was reached through `POST /api/batch`.
 
-- When initialized with `SQLx.TxNestable.fromPool pool`, queries run directly on the pool without starting a transaction until `withTx` is called.
-- The outermost `withTx` opens a PostgreSQL transaction, commits on normal return, and rolls back automatically on error.
-- Any nested `withTx` inside that scope uses `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT`, so handlers that call `tx.withTx` compose cleanly both standalone and inside `POST /api/batch` transactions.
+The representation is private, so both pool and transaction lifecycles are always scoped:
+
+- `SQLx.withPool` opens a PostgreSQL connection pool, hands the callback a pool-backed `Db`, and closes the pool on exit; handlers cannot close a borrowed `Db`. By default (`PoolConfig.connectLazy := true`), connections are established lazily on first use rather than at startup; set `connectLazy := false` to verify connectivity eagerly.
+- `Db.withTx` / `Db.withTxIf` on a pool-backed handle open a PostgreSQL transaction, commit (or roll back) on every exit path, and hand the callback a `Db` backed by that transaction.
+- Calling the same combinators on that transactional handle opens a nested `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT` instead.
+
+> [!WARNING]
+> Don't store a `Db` anywhere except the `AppState` field that `WithTxState` swaps. Take it as a handler or function argument instead. A `Db` captured in a closure or a service object built at startup stays on the pool during a batch transaction. Its reads miss the transaction's uncommitted writes, its writes commit even if the batch rolls back, and a write to a row the transaction has locked waits on that lock until a timeout fires. The types can't catch this, because both cases are `Db`. Permission checks are the one intentional exception (see [Permissions](permissions.md#practical-caveats)).
 
 ## Isolated Test Databases (`AppFrame.FFI.PgtestServer`)
 
@@ -51,6 +55,6 @@ Rather than exposing raw `commit` and `rollback` methods that callers could forg
 
 ## Runnable Examples
 
-- `lake exe example-sqlx-minimal` ([ExampleSQLxMinimal/Main.lean](../ExampleSQLxMinimal/Main.lean)) — connects via `PgtestServer.start` (or `DATABASE_URL`) and runs a parameterized `Pool.query`.
-- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — combines `HTTP`, `AppState`, `SQLx.Pool`, and `SQLx.TxNestable`.
+- `lake exe example-sqlx-minimal` ([ExampleSQLxMinimal/Main.lean](../ExampleSQLxMinimal/Main.lean)) — connects via `PgtestServer.start` (or `DATABASE_URL`) and runs a parameterized `Db.query`.
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — combines `HTTP`, `AppState`, and `SQLx.Db`.
 - See [http-server.md](http-server.md) for route definitions and [transactional-batching.md](transactional-batching.md) for `POST /api/batch`.

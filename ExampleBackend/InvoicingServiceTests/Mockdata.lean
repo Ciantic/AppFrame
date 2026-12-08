@@ -12,9 +12,9 @@ open AppFrame.Repository.Queryable
 open AppFrameTests.Harness
 open InvoicingService
 
-private def testSeed (pool : SQLx.Pool) : IO Unit := do
-  let ids ← ExampleBackend.Mockdata.setupDb pool
-  let invoices ← pool.queryModels (Invoice.query |>.filter (Invoice.cols.tenantId.eq ids.tenantId))
+private def testSeed (db : SQLx.Db) : IO Unit := do
+  let ids ← ExampleBackend.Mockdata.setupDb db
+  let invoices ← db.queryModels (Invoice.query |>.filter (Invoice.cols.tenantId.eq ids.tenantId))
   assertEq "invoice count" invoices.size 3
   let some invoice := invoices.find? (fun i => i.id == ids.invoice3Id)
     | throw <| IO.userError "missing archived invoice"
@@ -24,7 +24,7 @@ private def testSeed (pool : SQLx.Pool) : IO Unit := do
     (Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1764583200)
   assertEq "deleted timestamp" invoice.deletedAt.value
     (some (Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1767571200))
-  let rows ← pool.queryModels (InvoiceRow.query |>.filter (InvoiceRow.cols.tenantId.eq ids.tenantId))
+  let rows ← db.queryModels (InvoiceRow.query |>.filter (InvoiceRow.cols.tenantId.eq ids.tenantId))
   assertEq "invoice row count" rows.size 6
   let some row := rows.find? (fun r => r.description == some "Consulting hours")
     | throw <| IO.userError "missing consulting row"
@@ -32,11 +32,11 @@ private def testSeed (pool : SQLx.Pool) : IO Unit := do
   assertEq "row total" row.totalAmount.amount 200
   assertEq "row timestamp" row.createdAt.value
     (Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1768039200)
-  assertThrows "seeding existing IDs fails" (ExampleBackend.Mockdata.seedMockdata pool)
+  assertThrows "seeding existing IDs fails" (ExampleBackend.Mockdata.seedMockdata db)
 
-public def dbSuite (pool : SQLx.Pool) : TestSuite :=
+public def dbSuite (db : SQLx.Db) : TestSuite :=
   { name := "InvoicingService.Mockdata"
     isDb := true
-    cases := [{ name := "seed inserts", run := testSeed pool }] }
+    cases := [{ name := "seed inserts", run := testSeed db }] }
 
 end ExampleBackend.InvoicingServiceTests.Mockdata

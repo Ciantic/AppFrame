@@ -15,8 +15,7 @@ Import `AppFrame.UserService.Permissions` in services or executables that wire H
 
 ```lean
 private structure AppState where
-  db : SQLx.Pool
-  tx : SQLx.TxNestable
+  db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
   deriving State.FromState, State.WithTxState
@@ -44,7 +43,7 @@ let server := HTTP.Server.withState state
   |>.addEndpoints router.toEndpoints
 ```
 
-Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.FromState` satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker pool` queries `memberships.permissions` in PostgreSQL.
+Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.FromState` satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker db` queries `memberships.permissions` in PostgreSQL.
 
 ## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 
@@ -56,7 +55,7 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 ## Practical Caveats
 
 - If `OwnerTenantIds` extracts an empty `OwnerTenantSet` and the caller does not hold the permission globally, `@[tenant_permission]` returns `403 Forbidden`.
-- `membershipTenantChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) currently queries `SQLx.Pool` rather than `SQLx.TxNestable`, so uncommitted membership rows inserted earlier inside a `/api/batch` transaction are not visible to `@[tenant_permission]` checks in later steps of that transaction.
+- Permissions are checked against committed data, not the in-flight `/api/batch` transaction. `membershipTenantChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) is built once at startup with the pool-backed `SQLx.Db`, so a membership granted or revoked earlier in a transaction block does not affect `@[tenant_permission]` checks later in the same block. This is deliberate: what a batch may do is decided by what was true before it ran. Flows such as "create a tenant, then create resources in it" belong in a dedicated endpoint, or in separate root (non-transaction) batch entries, which commit one after another.
 
 ## Runnable Example
 

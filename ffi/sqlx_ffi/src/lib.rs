@@ -517,6 +517,7 @@ pub extern "C" fn sqlx_pg_connect(
     min_connections: u32,
     acquire_timeout_ms: u64,
     idle_timeout_ms: u64,
+    connect_lazy: u8,
 ) -> LeanIOResult<LeanOwned> {
     let url = database_url.as_str().to_owned();
     let result = block_on_sqlx(async move {
@@ -529,9 +530,14 @@ pub extern "C" fn sqlx_pg_connect(
         if idle_timeout_ms > 0 {
             opts = opts.idle_timeout(Some(Duration::from_millis(idle_timeout_ms)));
         }
-        opts.connect(&url)
-            .await
-            .map_err(|e| format!("Failed to connect to PostgreSQL: {e}"))
+        if connect_lazy != 0 {
+            opts.connect_lazy(&url)
+                .map_err(|e| format!("Failed to configure PostgreSQL pool: {e}"))
+        } else {
+            opts.connect(&url)
+                .await
+                .map_err(|e| format!("Failed to connect to PostgreSQL: {e}"))
+        }
     });
 
     match result {

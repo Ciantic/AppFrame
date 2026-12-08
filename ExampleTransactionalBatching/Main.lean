@@ -12,7 +12,7 @@ import AppFrame.FFI.PgtestServer
 open AppFrame
 
 private structure AppState where
-  tx : SQLx.TxNestable
+  db : SQLx.Db
   deriving State.FromState, State.WithTxState
 
 private structure CreateOrderInput where
@@ -67,27 +67,27 @@ private def health : String :=
   "ok"
 
 @[http_route get "/server-info", http_not_transactional]
-private def serverInfo (tx : SQLx.TxNestable) : IO Lean.Json := do
-  let rows ← tx.query "SELECT current_schema()::text AS schema"
+private def serverInfo (db : SQLx.Db) : IO Lean.Json := do
+  let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows
 
 @[http_route post "/orders"]
-private def createOrder (tx : SQLx.TxNestable) (input : CreateOrderInput) : IO OrderResponse := do
-  let _ ← tx.execute
+private def createOrder (db : SQLx.Db) (input : CreateOrderInput) : IO OrderResponse := do
+  let _ ← db.execute
     "INSERT INTO orders (id, customer, status) VALUES ($1, $2, 'DRAFT')"
     #[.text input.id, .text input.customer]
   pure { id := input.id, status := "DRAFT" }
 
 @[http_route post "/order-items"]
-private def addOrderItem (tx : SQLx.TxNestable) (input : AddOrderItemInput) : IO OrderItemResponse := do
-  let _ ← tx.execute
+private def addOrderItem (db : SQLx.Db) (input : AddOrderItemInput) : IO OrderItemResponse := do
+  let _ ← db.execute
     "INSERT INTO order_items (id, order_id, description, amount) VALUES ($1, $2, $3, $4)"
     #[.text input.id, .text input.orderId, .text input.description, .int32 (Int32.ofInt input.amount)]
   pure { id := input.id, orderId := input.orderId, description := input.description, amount := input.amount }
 
 @[http_route post "/orders/finalize"]
-private def finalizeOrder (tx : SQLx.TxNestable) (input : FinalizeOrderInput) : IO OrderResponse :=
-  tx.withTx fun inner => do
+private def finalizeOrder (db : SQLx.Db) (input : FinalizeOrderInput) : IO OrderResponse :=
+  db.withTx fun inner => do
     let affected ← inner.execute
       "UPDATE orders SET status = 'FINALIZED' WHERE id = $1"
       #[.text input.orderId]
@@ -96,8 +96,8 @@ private def finalizeOrder (tx : SQLx.TxNestable) (input : FinalizeOrderInput) : 
     pure { id := input.orderId, status := "FINALIZED" }
 
 @[http_route get "/orders"]
-private def listOrders (tx : SQLx.TxNestable) : IO Lean.Json := do
-  let rows ← tx.query
+private def listOrders (db : SQLx.Db) : IO Lean.Json := do
+  let rows ← db.query
     "SELECT o.id, o.customer, o.status,
             COALESCE(
               (SELECT json_agg(json_build_object('id', i.id, 'description', i.description, 'amount', i.amount) ORDER BY i.id)
@@ -108,14 +108,14 @@ private def listOrders (tx : SQLx.TxNestable) : IO Lean.Json := do
      ORDER BY o.id"
   return Lean.toJson rows
 
-private def ensureSchema (pool : SQLx.Pool) : IO Unit := do
-  let _ ← pool.execute
+private def ensureSchema (db : SQLx.Db) : IO Unit := do
+  let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS orders (
        id TEXT PRIMARY KEY,
        customer TEXT NOT NULL,
        status TEXT NOT NULL
      )"
-  let _ ← pool.execute
+  let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS order_items (
        id TEXT PRIMARY KEY,
        order_id TEXT NOT NULL REFERENCES orders(id),
@@ -129,7 +129,7 @@ public def main : IO Unit := do
     | none => FFI.PgtestServer.start
   SQLx.withPool url fun pool => do
     ensureSchema pool
-    let state : AppState := { tx := SQLx.TxNestable.fromPool pool }
+    let state : AppState := { db := pool }
     let addr := "127.0.0.1:3000"
     IO.println s!"Listening on http://{addr}"
     IO.println "Routes:"

@@ -13,8 +13,7 @@ import AppFrame.UserService.Permissions
 open AppFrame
 
 private structure AppState where
-  db : SQLx.Pool
-  tx : SQLx.TxNestable
+  db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
   deriving State.FromState, State.WithTxState
@@ -119,7 +118,6 @@ public def main : IO Unit := do
 
     let state : AppState := {
       db := pool
-      tx := SQLx.TxNestable.fromPool pool
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser
       checker := UserService.Permissions.membershipTenantChecker pool
     }

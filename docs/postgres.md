@@ -18,7 +18,7 @@ HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID
 
 - **`ToSqlValue α`** encodes Lean values into `SqlValue` for query parameters. A `CoeHead` instance lets any `ToSqlValue` value be passed directly inside parameter arrays, and `Option α` maps `none` to `.null`:
   ```lean
-  let rows ← pool.query
+  let rows ← db.query
     "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
     #[userId, tenantId]
   ```

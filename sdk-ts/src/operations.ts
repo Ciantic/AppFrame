@@ -106,7 +106,7 @@ export function batch<const TOps extends readonly [BatchChild, ...BatchChild[]]>
  * transactions) into a database transaction executed via `POST /api/batch`.
  *
  * Operations that are not transactional (`transactional: false`, e.g. routes
- * without `SQLx.TxNestable` or marked `@[http_not_transactional]`) and
+ * without a `SQLx.Db` handle or marked `@[http_not_transactional]`) and
  * non-batchable routes are rejected at compile time.
  */
 export function transaction<const TOps extends readonly [TransactionChild, ...TransactionChild[]]>(

@@ -12,7 +12,7 @@ withExtracted : S → Request → (α → IO Response) → IO Response
 
 Using continuation-passing style instead of returning `Except Response α` serves two purposes: scoped resources from `AppFrame.State.WithState S α` stay alive for the duration of the handler, and extractors can short-circuit early with `400`, `401`, or `422` without invoking the handler.
 
-- **`FromRequest S α`** provides `Request` and bridges any `[AppFrame.State.WithState S α]` (such as `SQLx.Pool`, `SQLx.TxNestable`, or config structs).
+- **`FromRequest S α`** provides `Request` and bridges any `[AppFrame.State.WithState S α]` (such as `SQLx.Db` or config structs).
 - **`FromRequestBody S α`** defaults (at `low` priority) to decoding `req.body` with `Lean.FromJson α` and validating via `AppFrame.Validation.Validatable α`.
 - **`FromRequestQuery S α`** defaults (at `low` priority) to decoding `req.queryParams` with `FromQuery α` and validating via `Validatable α`.
 
@@ -88,5 +88,5 @@ External modules like `AppFrame.UserService.Permissions` or `AppFrame.Batching` 
 ## Runnable Examples
 
 - `lake exe example-http-minimal` ([ExampleHttpMinimal/Main.lean](../ExampleHttpMinimal/Main.lean)) — stateless `Server.new`, `text`/`json` routes, query/body params, `Route.json`, and `Endpoint.getPure`.
-- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — `Server.withState` injecting `SQLx.Pool` and `SQLx.TxNestable`.
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — `Server.withState` injecting `SQLx.Db`.
 - See [permissions.md](permissions.md) for route guards and [transactional-batching.md](transactional-batching.md) for `POST /api/batch`.

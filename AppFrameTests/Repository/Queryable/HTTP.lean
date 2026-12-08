@@ -125,16 +125,16 @@ private query_route QPublicItem "/api/q-public-items" (auth := none)
 
 -- Verify compile-time minimal state requirements:
 private structure NoAuthState where
-  tx : AppFrame.SQLx.TxNestable
+  db : AppFrame.SQLx.Db
   deriving AppFrame.State.FromState
 
 private structure GlobalOnlyState where
-  tx : AppFrame.SQLx.TxNestable
+  db : AppFrame.SQLx.Db
   principal : Principal
   deriving AppFrame.State.FromState
 
 private structure FullAppState where
-  tx : AppFrame.SQLx.TxNestable
+  db : AppFrame.SQLx.Db
   auth : RequestAuthenticator
   checker : TenantChecker
   deriving AppFrame.State.FromState, AppFrame.State.WithTxState
@@ -296,15 +296,15 @@ private def findRouteHandler {S : Type} (router : AppFrame.HTTP.Router S) (metho
   | none => throw <| IO.userError s!"route not found: {method} {path}"
 
 @[http_route post "/api/q-public-items/create"]
-private def createPublicItem (tx : AppFrame.SQLx.TxNestable) (item : QPublicItem) : IO QPublicItem := do
-  let _ ← tx.execute
+private def createPublicItem (db : AppFrame.SQLx.Db) (item : QPublicItem) : IO QPublicItem := do
+  let _ ← db.execute
     "INSERT INTO \"q_public_items\" (\"id\", \"label\") VALUES ($1, $2)"
     #[item.id, item.label]
   pure item
 
 @[test db "Derived query routes end to end."]
-public def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
-  let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
+public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
+  let schemaRows ← db.query "SELECT current_schema()::text AS schema"
   let schema :=
     match schemaRows[0]? with
     | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
@@ -318,9 +318,9 @@ public def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
       Postgres.Table.schema QPublicItem
     ]).map fun t => { t with schemaName := schema }
   for stmt in Postgres.Ddl.emitSchemaStatements schemas do
-    let _ ← pool.execute stmt
+    let _ ← db.execute stmt
   for tbl in ["q_invoice_rows", "q_invoices", "q_customers", "q_global_items", "q_public_items", "memberships", "users", "tenants"] do
-    let _ ← pool.execute s!"DELETE FROM \"{tbl}\""
+    let _ ← db.execute s!"DELETE FROM \"{tbl}\""
 
   let t1 := mkTenantId "0001"
   let t2 := mkTenantId "0002"
@@ -331,22 +331,22 @@ public def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
   let gItem1 : QGlobalItemId := ⟨mkUuid "0031"⟩
   let pItem1 : QPublicItemId := ⟨mkUuid "0041"⟩
 
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"tenants\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
     #[t1, "Tenant One", t2, "Tenant Two"]
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"q_customers\" (\"id\", \"tenantId\", \"name\") VALUES ($1, $2, $3)"
     #[cust1, t1, "Acme Corp"]
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"q_invoices\" (\"id\", \"tenantId\", \"customerId\", \"number\", \"total\") VALUES ($1, $2, $3, $4, $5), ($6, $7, NULL, $8, $9)"
     #[inv1, t1, cust1, "INV-1", (100 : Int64), inv2, t2, "INV-2", (200 : Int64)]
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"q_invoice_rows\" (\"id\", \"tenantId\", \"invoiceId\", \"description\", \"amount\") VALUES ($1, $2, $3, $4, $5)"
     #[row1, t1, inv1, "Consulting", (100 : Int64)]
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"q_global_items\" (\"id\", \"code\") VALUES ($1, $2)"
     #[gItem1, "GLOBAL-1"]
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"q_public_items\" (\"id\", \"label\") VALUES ($1, $2)"
     #[pItem1, "PUBLIC-1"]
 
@@ -370,10 +370,10 @@ public def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
     userName := some "carol"
     permissions := #[]
   }
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4), ($5, $6)"
     #[admin.userId, "admin", tenantOnlyUser.userId, "bob", tenantWithRowsUser.userId, "carol"]
-  let _ ← pool.execute
+  let _ ← db.execute
     "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3), ($4, $5, $6)"
     #[tenantOnlyUser.userId, t1, #[pInv], tenantWithRowsUser.userId, t1, #[pInv, pRow]]
 
@@ -384,9 +384,9 @@ public def testQueryRoutesDb (pool : AppFrame.SQLx.Pool) : IO Unit := do
     | _ => pure none
 
   let state : FullAppState := {
-    tx := AppFrame.SQLx.TxNestable.fromPool pool
+    db := db
     auth := devHeaderAuthenticator lookupUser
-    checker := membershipTenantChecker pool
+    checker := membershipTenantChecker db
   }
 
   let authed := AppFrame.HTTP.Router.empty

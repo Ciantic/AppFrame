@@ -34,15 +34,15 @@ public def allSchemas : List TableSchema :=
   UserService.postgresSchema ++ InvoicingService.postgresSchema
 
 /-- Initialize all database tables, constraints, and indexes idempotently. -/
-public def initSchema (pool : Pool) : IO Unit := do
+public def initSchema (db : Db) : IO Unit := do
   let stmts := Postgres.Ddl.emitSchemaStatements allSchemas
-  pool.withTx fun tx => do
+  db.withTx fun db => do
     for stmt in stmts do
-      discard <| tx.execute stmt
+      discard <| db.execute stmt
 
 private def seedBatch {M : Type} [Insertable M]
-    (tx : TxNestable) (items : Array (Insertable.Insert M)) : IO Unit := do
-  match ← tx.insert (M := M) items with
+    (db : Db) (items : Array (Insertable.Insert M)) : IO Unit := do
+  match ← db.insert (M := M) items with
   | .ok _ => pure ()
   | .error err => throw <| IO.userError s!"Seed insert failed: {err}"
 
@@ -52,7 +52,7 @@ private def timestamp (value : String) : IO Std.Time.Timestamp := do
   | .error err => throw <| IO.userError s!"Invalid seed timestamp '{value}': {err}"
 
 /-- Insert deterministic mock data into a database without the seed IDs. -/
-public def seedMockdata (pool : Pool) : IO SeedIds := do
+public def seedMockdata (db : Db) : IO SeedIds := do
   let ids := defaultSeedIds
   let customerTime ← timestamp "2026-01-01T00:00:00Z"
   let invoice1Time ← timestamp "2026-01-10T10:00:00Z"
@@ -60,12 +60,12 @@ public def seedMockdata (pool : Pool) : IO SeedIds := do
   let invoice3Time ← timestamp "2025-12-01T10:00:00Z"
   let deletedTime ← timestamp "2026-01-05T00:00:00Z"
 
-  pool.withTx fun tx => do
+  db.withTx fun db => do
     let tenant : UserService.Tenant.Insert := {
       id := some ids.tenantId
       name := "Acme Corp"
     }
-    seedBatch (M := UserService.Tenant) tx #[tenant]
+    seedBatch (M := UserService.Tenant) db #[tenant]
     let customer : Customer.Insert := {
       id := some ids.customerId
       tenantId := ids.tenantId
@@ -76,7 +76,7 @@ public def seedMockdata (pool : Pool) : IO SeedIds := do
       createdAt := some ⟨customerTime⟩
       updatedAt := some ⟨customerTime⟩
     }
-    seedBatch (M := Customer) tx #[customer]
+    seedBatch (M := Customer) db #[customer]
 
     let invoices : Array Invoice.Insert := #[
       {
@@ -117,7 +117,7 @@ public def seedMockdata (pool : Pool) : IO SeedIds := do
         deletedAt := ⟨some deletedTime⟩
       }
     ]
-    seedBatch (M := Invoice) tx invoices
+    seedBatch (M := Invoice) db invoices
 
     let rows : Array InvoiceRow.Insert := #[
       {
@@ -205,13 +205,13 @@ public def seedMockdata (pool : Pool) : IO SeedIds := do
         updatedAt := some ⟨invoice3Time⟩
       }
     ]
-    seedBatch (M := InvoiceRow) tx rows
+    seedBatch (M := InvoiceRow) db rows
 
   return ids
 
 /-- Initialize schema and seed mock data in one step. -/
-public def setupDb (pool : Pool) : IO SeedIds := do
-  initSchema pool
-  seedMockdata pool
+public def setupDb (db : Db) : IO SeedIds := do
+  initSchema db
+  seedMockdata db
 
 end ExampleBackend.Mockdata

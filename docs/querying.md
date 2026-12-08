@@ -40,7 +40,7 @@ public structure Invoice where
 
 ## Building Queries in Lean
 
-Use `M.cols` to construct type-checked filters and `OrderTerm`s, then run `pool.queryModels` for full rows or `pool.queryProjections` for partial `select` and `include`:
+Use `M.cols` to construct type-checked filters and `OrderTerm`s, then run `db.queryModels` for full rows or `db.queryProjections` for partial `select` and `include`:
 
 ```lean
 let c := Invoice.cols
@@ -59,7 +59,7 @@ let q :=
     |>.limit 20
     |>.offset 0
 
-let projs ← pool.queryProjections q graph
+let projs ← db.queryProjections q graph
 ```
 
 Unselected columns stay `Present.absent` (omitted from `Lean.toJson`), while selected columns whose SQL value is `NULL` decode as `Present.present none` (serialized as explicit `null`).
@@ -71,10 +71,10 @@ When you want to inspect or print the rendered SQL and bound parameters before h
 ```lean
 let plan ← IO.ofExcept <| (q.planProjections (graph := graph)).mapError IO.userError
 IO.println plan -- prints root SQL, params, and all planned split-query include SQLs
-let projs ← pool.executePlan plan
+let projs ← db.executePlan plan
 ```
 
-All three execution modes have matching pure planning functions (`q.planModels`, `q.planProjections`, `q.planInto Dto`) returning `Except String (QueryPlan α)`, which can be executed on either a `Pool` or `TxNestable` via `executePlan`. `QueryPlan` exposes `plan.sql`, `plan.params`, `plan.includes` (each carrying its rendered `sql` and `params : Array (Option SqlValue)`, with `none` for unbound parent join-key params and `some v` for known filter/limit/offset params), `plan.allSql`, and a `ToString` instance. The `queryModels`, `queryProjections`, and `queryInto` methods remain as one-step shorthands.
+All three execution modes have matching pure planning functions (`q.planModels`, `q.planProjections`, `q.planInto Dto`) returning `Except String (QueryPlan α)`, which can be executed on a `Db` (pool-backed or transactional) via `executePlan`. `QueryPlan` exposes `plan.sql`, `plan.params`, `plan.includes` (each carrying its rendered `sql` and `params : Array (Option SqlValue)`, with `none` for unbound parent join-key params and `some v` for known filter/limit/offset params), `plan.allSql`, and a `ToString` instance. The `queryModels`, `queryProjections`, and `queryInto` methods remain as one-step shorthands.
 
 ## JSON Wire Format (`Query ↔ JSON`)
 
@@ -168,11 +168,11 @@ Authentication and permissions are enabled by default on `query_route` (using `{
 - **Non-tenant models** require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
 - **Overrides and opt-out**: pass `(permission := "billing:query")` to override the root permission, `(auth := global)` to require global permission on a tenant model, `(auth := none)` to opt out of authentication/permissions altogether, or `(name := customRoute)` / `(operationId := "...")` / `(graph := customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata.
 
-Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repository.Queryable.HTTP.queryRoute`, `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth`, and `AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.TxNestable` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
+Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repository.Queryable.HTTP.queryRoute`, `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth`, and `AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 
 ## Caveats and Current Scope
 
 - **Automatic primary key tie-breaker**: `renderSelect` appends `ORDER BY` primary key column(s) `ASC` when not already present so `limit`/`offset` pagination is deterministic.
-- **`queryModels` vs `queryProjections` vs `queryInto`**: `pool.queryModels` / `tx.queryModels` reject partial `select` and `include`; use `queryProjections` for dynamic/HTTP queries (`M.Projection` with `Present α`), or `queryInto` with `@[projection_of M]` for static Lean DTOs (see [Typed Query Projections](typed-query-projections.md)).
+- **`queryModels` vs `queryProjections` vs `queryInto`**: `db.queryModels` rejects partial `select` and `include`; use `queryProjections` for dynamic/HTTP queries (`M.Projection` with `Present α`), or `queryInto` with `@[projection_of M]` for static Lean DTOs (see [Typed Query Projections](typed-query-projections.md)).
 - **Safety bounds (`QueryLimits`)**: defaults are `defaultLimit = 50`, `maxLimit = 200`, `maxFilterDepth = 16`, `maxFilterNodes = 128`, `maxIncludeDepth = 3`.
 - **Typed SDK generation**: `query_route` automatically populates `RouteMeta.queryRoute`, `querySchema`, and `outputSchema` from the model's `QueryGraph`, so `AppFrame.SDK` emits typed `{Entity}Query` / `{Entity}Filter` / `{Entity}Projection` Zod v4 schemas and `select`/`include`-narrowed TypeScript operations.
