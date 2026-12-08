@@ -225,7 +225,7 @@ public def testSqlRendering : IO Unit := do
       |>.limit 3
       |>.offset 1).raw
   let batchRendered ← match renderChildBatchSelect
-      (table := Queryable.table TestOrderLine)
+      (source := Queryable.source TestOrderLine)
       (cols := Queryable.columns TestOrderLine)
       (joinColumns := [("id", "orderId")])
       (keyBatches := #[#[.uuid "01950000-0000-7000-8000-000000000001"]])
@@ -293,5 +293,95 @@ public def testFromJsonWithIncludes : IO Unit := do
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
+
+@[db_primary_key (orgId),
+  db_order (orderCount, totalSum),
+  db_query_ops orgId (eq, any),
+  db_query_ops orderCount (eq, gte),
+  db_query_ops totalSum (eq, gt, gte, lt, lte),
+  db_subquery r#"
+    SELECT o."orgId", COUNT(*) AS "orderCount", COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
+    FROM "test_orders" o
+    GROUP BY o."orgId";
+  "#]
+private structure OrgOrderTotals where
+  orgId : OrgId
+  orderCount : Int64 := 0
+  totalSum : Int64 := 0
+  deriving AppFrame.Payload, DbQueryable, BEq, Repr
+
+@[db_order (totalSum),
+  db_query_ops orgId (eq),
+  db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
+private structure OrgOrderTotalsNoPk where
+  orgId : OrgId
+  totalSum : Int64 := 0
+  deriving AppFrame.Payload, DbQueryable, BEq, Repr
+
+@[db_relation]
+private def orgOrderTotalsOrgRel : Relations.Relation OrgOrderTotals Org :=
+  { name := "org", cardinality := .one, includable := true,
+    joinColumns := [("orgId", "id")] }
+
+@[db_relation]
+private def orgTotalsRel : Relations.Relation Org OrgOrderTotals :=
+  { name := "totals", cardinality := .many, includable := true,
+    joinColumns := [("id", "orgId")] }
+
+@[test "Subquery Queryable SQL, primary key tie-breaker, relations, and wire round-trip."]
+public def testSubqueryQueryable : IO Unit := do
+  -- Trailing semicolon stripped and wrapped in __appframe_src
+  match Queryable.source OrgOrderTotals with
+  | .subquery name sql pk =>
+    assertTrue "source name is OrgOrderTotals" (name == "OrgOrderTotals")
+    assertTrue "trailing semicolon stripped" (!sql.endsWith ";")
+    assertTrue "pk from @[db_primary_key]" (pk == ["orgId"])
+  | .table _ => throw <| IO.userError "expected QuerySource.subquery"
+
+  let c := OrgOrderTotals.cols
+  let q :=
+    OrgOrderTotals.query
+      |>.filter (c.totalSum.gte 100)
+      |>.orderBy [c.totalSum.desc]
+      |>.limit 10
+  let rendered ← match q.renderSql with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"renderSql failed: {e}"
+  assertTrue "FROM wraps subquery as __appframe_src"
+    (rendered.sql.contains "FROM (SELECT o.\"orgId\", COUNT(*) AS \"orderCount\", COALESCE(SUM(o.\"total\"), 0)::BIGINT AS \"totalSum\"")
+  assertTrue "FROM alias is __appframe_src"
+    (rendered.sql.contains ") AS \"__appframe_src\" WHERE \"totalSum\" >= $1 ORDER BY \"totalSum\" DESC, \"orgId\" ASC LIMIT $2")
+
+  -- Model without id or @[db_primary_key] has no tie-breaker ORDER BY
+  let renderedNoPk ← match (OrgOrderTotalsNoPk.query |>.limit 5).renderSql with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"renderSql no-pk failed: {e}"
+  assertTrue "no-pk subquery has no ORDER BY" (!renderedNoPk.sql.contains "ORDER BY")
+
+  -- Relations both from and to a subquery model, including paged .many with ROW_NUMBER()
+  let graph ← match (do
+    let g := QueryGraph.empty
+    let g ← g.addRelation orgOrderTotalsOrgRel
+    g.addRelation orgTotalsRel) with
+    | .ok g => pure g
+    | .error e => throw <| IO.userError s!"subquery graph failed: {e}"
+
+  let plan ← match (Org.query
+      |>.includeMany orgTotalsRel (
+        OrgOrderTotals.query
+          |>.orderBy [c.totalSum.desc]
+          |>.limit 2
+      )) |>.planProjections (graph := graph) with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"planProjections failed: {e}"
+  assertTrue "table->subquery paged include uses __appframe_src inside __appframe_sub"
+    ((toString plan).contains "AS \"__appframe_src\"" && (toString plan).contains "AS \"__appframe_sub\"")
+
+  -- Wire JSON round-trip
+  let wireJson := Lean.toJson q
+  let decoded : Query OrgOrderTotals ← match Query.fromJson? wireJson graph with
+    | .ok dq => pure dq
+    | .error e => throw <| IO.userError s!"Query.fromJson? failed: {e}"
+  assertTrue "subquery Query wire round-trip" (decoded.toJson == wireJson)
 
 end AppFrameTests.Repository.Queryable

@@ -8,7 +8,7 @@ public import AppFrame.Repository.Queryable.Projection
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (SqlRow SqlValue TableSchema)
+open AppFrame.Postgres (SqlRow SqlValue)
 
 private def liftPlanExcept {α : Type} : Except String α → IO α
   | .ok v => pure v
@@ -26,7 +26,7 @@ private def collectJoinColsForIncludes (tableName : String) (graph : QueryGraph)
   return cols
 
 private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGraph)
-    (limits : QueryLimits) (depth : Nat) (parentTable : TableSchema)
+    (limits : QueryLimits) (depth : Nat) (parentSourceName : String)
     (parentRows : Array SqlRow) (incs : List (String × RawInclude)) :
     IO (Array (List (String × Lean.Json))) := do
   let mut perRowIncludes : Array (List (String × Lean.Json)) := Array.replicate parentRows.size []
@@ -36,18 +36,18 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
     throw <| IO.userError s!"include nesting exceeds maxIncludeDepth ({limits.maxIncludeDepth})"
 
   for (relName, incNode) in incs do
-    let some rel := graph.findRelation? parentTable.name relName
-      | throw <| IO.userError s!"unknown or non-includable relation '{relName}' on '{parentTable.name}'"
+    let some rel := graph.findRelation? parentSourceName relName
+      | throw <| IO.userError s!"unknown or non-includable relation '{relName}' on '{parentSourceName}'"
     let some dstTable := graph.findTable? rel.dstTable
       | throw <| IO.userError s!"target table '{rel.dstTable}' for relation '{relName}' is not registered in QueryGraph"
     let (childRawQuery, isMany) := match incNode with
       | .ref sel nested => (RawQuery.mk sel nested [] [] none none, false)
       | .many cq => (cq, true)
-    let childExtraCols ← liftPlanExcept <| collectJoinColsForIncludes dstTable.table.name graph childRawQuery.includes
+    let childExtraCols ← liftPlanExcept <| collectJoinColsForIncludes dstTable.source.name graph childRawQuery.includes
     let (rowKeys, childRows) ← fetchChildBatch
       (fetcher := fetcher)
       (limits := limits)
-      (dstTable := dstTable.table)
+      (dstSource := dstTable.source)
       (dstCols := dstTable.columns)
       (joinColumns := rel.joinColumns)
       (parentRows := parentRows)
@@ -61,16 +61,16 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
         | .optionalOne => pure Lean.Json.null
         | .one =>
           if rowKeys.any Option.isSome then
-            throw <| IO.userError s!"missing required related row for relation '{relName}' on '{parentTable.name}'"
+            throw <| IO.userError s!"missing required related row for relation '{relName}' on '{parentSourceName}'"
           else
-            throw <| IO.userError s!"missing non-null join key for required relation '{relName}' on '{parentTable.name}'"
+            throw <| IO.userError s!"missing non-null join key for required relation '{relName}' on '{parentSourceName}'"
       for i in [:parentRows.size] do
         perRowIncludes := perRowIncludes.modify i (· ++ [(relName, emptyVal)])
     else
       let targetJoinCols := rel.joinColumns.map (·.2)
       let childNestedIncludes ← loadIncludesForRows fetcher graph limits (depth + 1)
-        dstTable.table childRows childRawQuery.includes
-      let childSelected := childRawQuery.select.getD (dstTable.table.columns.map (·.name))
+        dstTable.source.name childRows childRawQuery.includes
+      let childSelected := childRawQuery.select.getD (dstTable.columns.map (·.name))
 
       let mut childPairs : Array (Option (Array SqlValue) × Lean.Json) := #[]
       for i in [:childRows.size] do
@@ -85,7 +85,7 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
             match rel.cardinality with
             | .many => pure (Lean.Json.arr #[])
             | .optionalOne => pure Lean.Json.null
-            | .one => throw <| IO.userError s!"missing non-null join key for required relation '{relName}' on '{parentTable.name}'"
+            | .one => throw <| IO.userError s!"missing non-null join key for required relation '{relName}' on '{parentSourceName}'"
           | some pKey =>
             let matched := childPairs.filterMap fun (ckeyOpt, cjson) =>
               match ckeyOpt with
@@ -97,7 +97,7 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
             | .one =>
               match matched[0]? with
               | some c => pure c
-              | none => throw <| IO.userError s!"missing required related row for relation '{relName}' on '{parentTable.name}'"
+              | none => throw <| IO.userError s!"missing required related row for relation '{relName}' on '{parentSourceName}'"
         perRowIncludes := perRowIncludes.modify pIdx (· ++ [(relName, attached)])
 
   return perRowIncludes
@@ -118,9 +118,9 @@ private partial def planIncludesForTable (graph : QueryGraph) (limits : QueryLim
     let (childRawQuery, isMany) := match incNode with
       | .ref sel nested => (RawQuery.mk sel nested [] [] none none, false)
       | .many cq => (cq, true)
-    let childExtraCols ← collectJoinColsForIncludes dstTable.table.name graph childRawQuery.includes
+    let childExtraCols ← collectJoinColsForIncludes dstTable.source.name graph childRawQuery.includes
     let planned ← renderChildBatchPlan
-      (table := dstTable.table)
+      (source := dstTable.source)
       (cols := dstTable.columns)
       (joinColumns := rel.joinColumns)
       (childQuery := childRawQuery)
@@ -128,8 +128,8 @@ private partial def planIncludesForTable (graph : QueryGraph) (limits : QueryLim
       (extraSelectCols := childExtraCols)
       (limits := limits)
     let path := parentPath ++ [relName]
-    let nestedPlans ← planIncludesForTable graph limits (depth + 1) path dstTable.table.name childRawQuery.includes
-    plans := plans ++ ({ path, tableName := dstTable.table.name, sql := planned.sql, params := planned.params } :: nestedPlans)
+    let nestedPlans ← planIncludesForTable graph limits (depth + 1) path dstTable.source.name childRawQuery.includes
+    plans := plans ++ ({ path, tableName := dstTable.source.name, sql := planned.sql, params := planned.params } :: nestedPlans)
   return plans
 
 /-- A validated, SQL-rendered query plan that can be inspected or printed before execution
@@ -222,16 +222,17 @@ batched split-query `include`s), validating includes and rendering the root and 
 public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
     Except String (QueryPlan (Queryable.Projection M)) := do
-  let schema := Queryable.table M
-  let extraCols ← collectJoinColsForIncludes schema.name graph q.raw.includes
+  let src := Queryable.source M
+  let cols := Queryable.columns M
+  let extraCols ← collectJoinColsForIncludes src.name graph q.raw.includes
   let rendered ← q.renderSql (extraSelectCols := extraCols) (limits := limits)
-  let includes ← planIncludesForTable graph limits 0 [] schema.name q.raw.includes
-  let requestedSelect := q.raw.select.getD (schema.columns.map (·.name))
+  let includes ← planIncludesForTable graph limits 0 [] src.name q.raw.includes
+  let requestedSelect := q.raw.select.getD (cols.map (·.name))
   return {
     rendered
     includes
     decodeRows := fun fetcher parentRows => do
-      let perRowIncludes ← loadIncludesForRows fetcher graph limits 0 schema parentRows q.raw.includes
+      let perRowIncludes ← loadIncludesForRows fetcher graph limits 0 src.name parentRows q.raw.includes
       let mut out : Array (Queryable.Projection M) := #[]
       for i in [:parentRows.size] do
         let proj ← liftPlanExcept <| @Queryable.decodeProjection M _ parentRows[i]! requestedSelect perRowIncludes[i]!
@@ -251,7 +252,7 @@ public def Query.planInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection
       .error s!"queryInto: include '{relName}' is not a relation field on DTO"
   let effRaw := q.raw.withSelect (some (QueryProjection.selectCols M Dto))
   let rendered ← renderSelect
-    (table := Queryable.table M)
+    (source := Queryable.source M)
     (cols := Queryable.columns M)
     (q := effRaw)
     (extraSelectCols := QueryProjection.extraJoinCols M Dto)

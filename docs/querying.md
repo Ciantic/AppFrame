@@ -170,6 +170,45 @@ Authentication and permissions are enabled by default on `query_route` (using `{
 
 Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repository.Queryable.HTTP.queryRoute`, `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth`, and `AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 
+## Subquery-Backed Queryables (`@[db_subquery]`)
+
+Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP BY` summaries, and multi-table reporting projections can derive `DbQueryable` directly from an inline SQL subquery using `@[db_subquery r#"..."#]`, without deriving `DbTable` or `DbInsertable`:
+
+```lean
+@[db_primary_key (tenantId, customerId),
+  db_order (invoiceCount, totalAmount),
+  db_query_ops tenantId (eq, any),
+  db_query_ops customerId (eq, any),
+  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
+  db_subquery r#"
+    SELECT
+      i."tenantId",
+      i."customerId",
+      COUNT(*) AS "invoiceCount",
+      COALESCE(SUM(i."totalAmount"), 0)::BIGINT AS "totalAmount"
+    FROM "invoices" i
+    WHERE i."deletedAt" IS NULL
+      AND i."customerId" IS NOT NULL
+    GROUP BY i."tenantId", i."customerId"
+  "#]
+public structure CustomerInvoiceSummary where
+  tenantId : UserService.TenantId
+  customerId : CustomerId
+  invoiceCount : Int64 := 0
+  totalAmount : Money := { amount := 0 }
+  deriving AppFrame.Payload, DbQueryable
+```
+
+At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `query_route`, tenant-scoped `Permissions`, and SDK schema generation.
+
+Practical caveats for `@[db_subquery]`:
+
+- **Double-quote camelCase aliases**: PostgreSQL folds unquoted identifiers to lowercase, so output columns with camelCase names must be quoted (e.g. `AS "totalAmount"`) to match `SchemaNaming` column names.
+- **Cast `SUM` / `COUNT` types when needed**: PostgreSQL `SUM(bigint)` returns `NUMERIC`, whereas `Int64` (and `Money`) decodes `BIGINT`. Cast explicitly with `::BIGINT` where appropriate.
+- **Parameterless SQL**: the subquery itself cannot contain `$1, $2` placeholders because outer `filters`, `limit`, and `offset` bind starting at `$1`.
+- **Tie-breaker `ORDER BY`**: use `@[db_primary_key (...)]` (or an `id` field) if you want deterministic pagination tie-breakers; structs with neither omit the extra `ORDER BY`.
+- **Mutually exclusive with `DbTable`**: `@[db_subquery]` cannot be combined with `DbTable` / `AppFrame.Postgres.Table`, so subquery models never emit `CREATE TABLE` DDL or `DbInsertable` routes.
+
 ## Caveats and Current Scope
 
 - **Automatic primary key tie-breaker**: `renderSelect` appends `ORDER BY` primary key column(s) `ASC` when not already present so `limit`/`offset` pagination is deterministic.

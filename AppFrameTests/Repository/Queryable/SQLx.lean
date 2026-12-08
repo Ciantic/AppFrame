@@ -398,4 +398,105 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     | throw <| IO.userError s!"expected 2 projections, got {projs.size}"
   assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent
 
+@[db_primary_key (orgId),
+  db_order (orderCount, totalSum),
+  db_query_ops orgId (eq, any),
+  db_query_ops orderCount (eq, gte),
+  db_query_ops totalSum (eq, gt, gte, lt, lte),
+  db_subquery r#"
+    SELECT
+      o."orgId" AS "orgId",
+      COUNT(*) AS "orderCount",
+      COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
+    FROM "q_orders" o
+    WHERE o."deletedAt" IS NULL
+      AND o."orgId" IS NOT NULL
+    GROUP BY o."orgId"
+  "#]
+private structure QOrgOrderTotals where
+  orgId : QOrgId
+  orderCount : Int64 := 0
+  totalSum : Int64 := 0
+  deriving AppFrame.Payload, DbQueryable, BEq, Repr
+
+@[db_relation]
+private def qOrgOrderTotalsOrgRel : Relations.Relation QOrgOrderTotals QOrg :=
+  { name := "org", cardinality := .optionalOne, includable := true,
+    joinColumns := [("orgId", "id")] }
+
+@[db_relation]
+private def qOrgTotalsRel : Relations.Relation QOrg QOrgOrderTotals :=
+  { name := "totals", cardinality := .optionalOne, includable := true,
+    joinColumns := [("id", "orgId")] }
+
+@[projection_of QOrgOrderTotals]
+private structure QOrgOrderTotalsDto where
+  orgId : QOrgId
+  orderCount : Int64
+  totalSum : Int64
+  org : Option QOrgSummary
+  deriving BEq, Repr
+
+@[test db "SQLx subquery-backed Queryable models, projections, DTOs, and relations."]
+public def testSqlxSubqueryQueryable (db : Db) : IO Unit := do
+  setupTables db
+  let acmeId : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000201"⟩⟩
+  let betaId : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000202"⟩⟩
+  let o1 : QOrderId := ⟨⟨"01950000-0000-7000-8000-000000000211"⟩⟩
+  let o2 : QOrderId := ⟨⟨"01950000-0000-7000-8000-000000000212"⟩⟩
+  let o3 : QOrderId := ⟨⟨"01950000-0000-7000-8000-000000000213"⟩⟩
+
+  discard <| db.execute "DELETE FROM \"q_order_lines\"" #[]
+  discard <| db.execute "DELETE FROM \"q_orders\"" #[]
+  discard <| db.execute "DELETE FROM \"q_orgs\"" #[]
+
+  discard <| db.execute "INSERT INTO \"q_orgs\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
+    #[Postgres.toSqlValue acmeId, .text "Acme", Postgres.toSqlValue betaId, .text "Beta"]
+  discard <| db.execute "INSERT INTO \"q_orders\" (\"id\", \"orgId\", \"number\", \"total\") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12)"
+    #[Postgres.toSqlValue o1, Postgres.toSqlValue acmeId, .text "ORD-1", .int64 300,
+      Postgres.toSqlValue o2, Postgres.toSqlValue acmeId, .text "ORD-2", .int64 200,
+      Postgres.toSqlValue o3, Postgres.toSqlValue betaId, .text "ORD-3", .int64 150]
+
+  -- 1. queryModels on subquery
+  let sc := QOrgOrderTotals.cols
+  let rows ← db.queryModels (
+    QOrgOrderTotals.query
+      |>.filter (sc.totalSum.gte 100)
+      |>.orderBy [sc.totalSum.desc]
+  )
+  let [r0, r1] := rows.toList
+    | throw <| IO.userError s!"expected 2 aggregated org rows, got {rows.size}"
+  assertTrue "first is Acme with totalSum 500 and count 2"
+    (r0 == { orgId := acmeId, orderCount := 2, totalSum := 500 })
+  assertTrue "second is Beta with totalSum 150 and count 1"
+    (r1 == { orgId := betaId, orderCount := 1, totalSum := 150 })
+
+  -- 2. queryInto with @[projection_of] + subquery->table relation
+  let dtos ← db.queryInto QOrgOrderTotalsDto (
+    QOrgOrderTotals.query
+      |>.filter (sc.orgId.eq acmeId)
+  )
+  let [d0] := dtos.toList
+    | throw <| IO.userError s!"expected 1 DTO row, got {dtos.size}"
+  assertTrue "DTO includes related org"
+    (d0 == { orgId := acmeId, orderCount := 2, totalSum := 500, org := some { id := acmeId, name := "Acme" } })
+
+  -- 3. table->subquery include via queryProjections
+  let graph ← IO.ofExcept <| (do
+    let g := QueryGraph.empty
+    let g ← g.addRelation qOrgOrderTotalsOrgRel
+    g.addRelation qOrgTotalsRel) |>.mapError IO.userError
+  let oc := QOrg.cols
+  let orgProjs ← db.queryProjections (
+    QOrg.query
+      |>.select [QOrg.Field.id, QOrg.Field.name]
+      |>.includeRef qOrgTotalsRel (select := some [QOrgOrderTotals.Field.orderCount, QOrgOrderTotals.Field.totalSum])
+      |>.orderBy [oc.name.asc]
+  ) (graph := graph)
+  let [op0, _] := orgProjs.toList
+    | throw <| IO.userError s!"expected 2 org projections, got {orgProjs.size}"
+  let acmeTotalsJson := (op0.included.find? (·.1 == "totals")).map (·.2)
+  assertTrue "Acme projection includes totals"
+    (acmeTotalsJson == some (Lean.Json.mkObj [("orderCount", Lean.toJson (2 : Int64)), ("totalSum", Lean.toJson (500 : Int64))]))
+
 end AppFrameTests.Repository.Queryable.SQLx

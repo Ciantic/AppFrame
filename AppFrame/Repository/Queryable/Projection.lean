@@ -12,7 +12,7 @@ public import AppFrame.Repository.Queryable.Sql
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (SqlRow SqlValue TableSchema)
+open AppFrame.Postgres (SqlRow SqlValue)
 
 /-- Callback executing a parameterized SQL query and returning `SqlRow`s.
 Decouples `AppFrame.Repository.Queryable.Projection` from `AppFrame.SQLx`. -/
@@ -44,7 +44,7 @@ public def dedupKeyTuples (tuples : Array (Array SqlValue)) : Array (Array SqlVa
 /-- Execute a batched split-query `SELECT` for child rows matching `parentRows` on `joinColumns`.
 Returns `(parentRowKeys, childRows)` where `parentRowKeys[i]` is the extracted local join key for `parentRows[i]`. -/
 public def fetchChildBatch (fetcher : RowFetcher) (limits : QueryLimits)
-    (dstTable : TableSchema) (dstCols : List ColMeta)
+    (dstSource : QuerySource) (dstCols : List ColMeta)
     (joinColumns : List (String × String)) (parentRows : Array SqlRow)
     (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := []) :
     IO (Array (Option (Array SqlValue)) × Array SqlRow) := do
@@ -54,7 +54,7 @@ public def fetchChildBatch (fetcher : RowFetcher) (limits : QueryLimits)
   if keyBatches.isEmpty then
     return (rowKeys, #[])
   let rendered ← liftProjectionExcept <| renderChildBatchSelect
-    (table := dstTable)
+    (source := dstSource)
     (cols := dstCols)
     (joinColumns := joinColumns)
     (keyBatches := keyBatches)
@@ -125,9 +125,9 @@ public def planProjectionRelation {Src Dst ChildDto : Type} [Queryable Dst] [Que
     .error s!"include nesting exceeds maxIncludeDepth ({limits.maxIncludeDepth})"
   let (childRaw, nestedIncludes) ← resolveChildQueryExcept (Dst := Dst) (ChildDto := ChildDto)
     rel.name isMany childIncludes
-  let dstTable := Queryable.table Dst
+  let dstSource := Queryable.source Dst
   let planned ← renderChildBatchPlan
-    (table := dstTable)
+    (source := dstSource)
     (cols := Queryable.columns Dst)
     (joinColumns := rel.joinColumns)
     (childQuery := childRaw)
@@ -137,7 +137,7 @@ public def planProjectionRelation {Src Dst ChildDto : Type} [Queryable Dst] [Que
   let path := parentPath ++ [rel.name]
   let nestedPlans ← QueryProjection.planIncludes (M := Dst) (Dto := ChildDto)
     limits (depth + 1) path nestedIncludes
-  return { path, tableName := dstTable.name, sql := planned.sql, params := planned.params } :: nestedPlans
+  return { path, tableName := dstSource.name, sql := planned.sql, params := planned.params } :: nestedPlans
 
 private def resolveChildQuery {Dst ChildDto : Type} [Queryable Dst] [QueryProjection Dst ChildDto]
     (relName : String) (isMany : Bool) (childIncludes : List (String × RawInclude)) :
@@ -157,7 +157,7 @@ private def loadChildMatches {Src Dst ChildDto : Type} [Queryable Dst] [QueryPro
   let (rowKeys, childRows) ← fetchChildBatch
     (fetcher := fetcher)
     (limits := limits)
-    (dstTable := Queryable.table Dst)
+    (dstSource := Queryable.source Dst)
     (dstCols := Queryable.columns Dst)
     (joinColumns := rel.joinColumns)
     (parentRows := parentRows)

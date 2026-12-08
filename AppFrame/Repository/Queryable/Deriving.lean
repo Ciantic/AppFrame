@@ -2,6 +2,7 @@ module
 
 public meta import Lean
 public import AppFrame.Postgres
+meta import AppFrame.Postgres.Attributes
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Attributes
 
@@ -117,6 +118,7 @@ private structure FieldGenInfo where
   ops : Array QueryOp
   orderable : Bool
   isId : Bool
+  isPk : Bool
   isOwnerTenant : Bool
   nullable : Bool
   deriving Inhabited
@@ -128,11 +130,16 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   if !Lean.isStructure env declName then
     throwError "DbQueryable can only be derived for a `structure` (`{declName}`)"
 
+  let subquery? := getDbSubquery env declName
+  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+
   let hasTable ← Lean.Elab.Command.liftTermElabM do
     let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
     pure inst.isSome
-  if !hasTable then
-    throwError "DbQueryable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable` or `AppFrame.Postgres.Table`)"
+  if subquery?.isSome && hasTable then
+    throwError "DbQueryable: `@[db_subquery]` cannot be combined with `AppFrame.Postgres.Table` (`deriving DbTable`) on `{declName}`"
+  if subquery?.isNone && !hasTable then
+    throwError "DbQueryable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable`, `AppFrame.Postgres.Table`, or `@[db_subquery \"...\"]`)"
 
   let fields := Lean.getStructureFields env declName
   let orderFields := getDbOrderFields env declName
@@ -170,6 +177,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
     if isId then hasId := true
+    let isPk := match pkOverride? with
+      | some pkFields => pkFields.contains fieldName
+      | none => isId
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     let ops := (queryOpsMap.find? (fun (f, _) => f == fieldName)).map (·.2) |>.getD #[]
     for op in ops do
@@ -184,6 +194,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       ops
       orderable
       isId
+      isPk
       isOwnerTenant
       nullable
     }
@@ -234,14 +245,16 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     fieldFromJsonAlts := fieldFromJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | Lean.Json.str $nameLit => Except.ok $fullCtorId))
   fieldFromJsonAlts := fieldFromJsonAlts.push (← `(Lean.Parser.Term.matchAltExpr| | other => Except.error ("unknown field: " ++ other.compress)))
 
+  let fieldToJsonInstId := Lean.mkIdent (relDeclName ++ `instToJsonField)
+  let fieldFromJsonInstId := Lean.mkIdent (relDeclName ++ `instFromJsonField)
   let fieldEnumCmd ← if isPriv then
     `(
       private inductive $fieldEnumId where
         $fieldCtors:ctor*
         deriving Repr, BEq, DecidableEq
-      private instance : Lean.ToJson $fieldEnumId where
+      private instance $fieldToJsonInstId:ident : Lean.ToJson $fieldEnumId where
         toJson x := match x with $fieldToJsonAlts:matchAlt*
-      private instance : Lean.FromJson $fieldEnumId where
+      private instance $fieldFromJsonInstId:ident : Lean.FromJson $fieldEnumId where
         fromJson? j := match j with $fieldFromJsonAlts:matchAlt*
     )
   else
@@ -249,31 +262,33 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       public inductive $fieldEnumId where
         $fieldCtors:ctor*
         deriving Repr, BEq, DecidableEq
-      public instance : Lean.ToJson $fieldEnumId where
+      public instance $fieldToJsonInstId:ident : Lean.ToJson $fieldEnumId where
         toJson x := match x with $fieldToJsonAlts:matchAlt*
-      public instance : Lean.FromJson $fieldEnumId where
+      public instance $fieldFromJsonInstId:ident : Lean.FromJson $fieldEnumId where
         fromJson? j := match j with $fieldFromJsonAlts:matchAlt*
     )
   Lean.Elab.Command.elabCommand fieldEnumCmd
 
   -- 2. OrderField enum
+  let orderToJsonInstId := Lean.mkIdent (relDeclName ++ `instToJsonOrderField)
+  let orderFromJsonInstId := Lean.mkIdent (relDeclName ++ `instFromJsonOrderField)
   let orderEnumCmd ← if orderFields.isEmpty then
     if isPriv then
       `(
         private inductive $orderEnumId where
           deriving Repr, BEq, DecidableEq
-        private instance : Lean.ToJson $orderEnumId where
+        private instance $orderToJsonInstId:ident : Lean.ToJson $orderEnumId where
           toJson x := nomatch x
-        private instance : Lean.FromJson $orderEnumId where
+        private instance $orderFromJsonInstId:ident : Lean.FromJson $orderEnumId where
           fromJson? _ := Except.error "model has no orderable fields"
       )
     else
       `(
         public inductive $orderEnumId where
           deriving Repr, BEq, DecidableEq
-        public instance : Lean.ToJson $orderEnumId where
+        public instance $orderToJsonInstId:ident : Lean.ToJson $orderEnumId where
           toJson x := nomatch x
-        public instance : Lean.FromJson $orderEnumId where
+        public instance $orderFromJsonInstId:ident : Lean.FromJson $orderEnumId where
           fromJson? _ := Except.error "model has no orderable fields"
       )
   else
@@ -294,9 +309,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         private inductive $orderEnumId where
           $orderCtors:ctor*
           deriving Repr, BEq, DecidableEq
-        private instance : Lean.ToJson $orderEnumId where
+        private instance $orderToJsonInstId:ident : Lean.ToJson $orderEnumId where
           toJson x := match x with $orderToJsonAlts:matchAlt*
-        private instance : Lean.FromJson $orderEnumId where
+        private instance $orderFromJsonInstId:ident : Lean.FromJson $orderEnumId where
           fromJson? j := match j with $orderFromJsonAlts:matchAlt*
       )
     else
@@ -304,9 +319,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         public inductive $orderEnumId where
           $orderCtors:ctor*
           deriving Repr, BEq, DecidableEq
-        public instance : Lean.ToJson $orderEnumId where
+        public instance $orderToJsonInstId:ident : Lean.ToJson $orderEnumId where
           toJson x := match x with $orderToJsonAlts:matchAlt*
-        public instance : Lean.FromJson $orderEnumId where
+        public instance $orderFromJsonInstId:ident : Lean.FromJson $orderEnumId where
           fromJson? j := match j with $orderFromJsonAlts:matchAlt*
       )
   Lean.Elab.Command.elabCommand orderEnumCmd
@@ -354,12 +369,13 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     (included : List (String × Lean.Json) := [])))
 
   let projToJsonHelperId := Lean.mkIdent (`_root_ ++ userDeclName ++ `_projectionToJson)
+  let projToJsonInstId := Lean.mkIdent (relDeclName ++ `instToJsonProjection)
   let projCmd ← if isPriv then
     `(
       private structure $projStructId where
         $projFields:structExplicitBinder*
         deriving BEq
-      private instance : Lean.ToJson $projStructId where
+      private instance $projToJsonInstId:ident : Lean.ToJson $projStructId where
         toJson p :=
           ((([$[$projKvTerms],*] : List (Option (String × Lean.Json))).filterMap id) ++ p.included)
             |> Lean.Json.mkObj
@@ -372,7 +388,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       public def $projToJsonHelperId (p : $projStructId) : Lean.Json :=
         ((([$[$projKvTerms],*] : List (Option (String × Lean.Json))).filterMap id) ++ p.included)
           |> Lean.Json.mkObj
-      public instance : Lean.ToJson $projStructId where
+      public instance $projToJsonInstId:ident : Lean.ToJson $projStructId where
         toJson := $projToJsonHelperId
     )
   Lean.Elab.Command.elabCommand projCmd
@@ -392,7 +408,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
     let opStxs ← f.ops.mapM queryOpToStx
     let ordIdent := Lean.mkIdent (if f.orderable then ``true else ``false)
-    let pkIdent := Lean.mkIdent (if f.isId then ``true else ``false)
+    let pkIdent := Lean.mkIdent (if f.isPk then ``true else ``false)
     let tenantIdent := Lean.mkIdent (if f.isOwnerTenant then ``true else ``false)
     let elemDecodeStx ← match f.elemTyStx? with
       | some elemTy =>
@@ -462,6 +478,18 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   else
     `(fun x : $orderEnumId => match x with $orderToNameFullAlts:matchAlt*)
 
+  let sourceStx ← match subquery? with
+    | some subSql =>
+      let pkColNames : Array String := match pkOverride? with
+        | some pkFields => pkFields.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString
+        | none => if hasId then #["id"] else #[]
+      let pkLits : Array (Lean.TSyntax `term) := pkColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
+      let subSqlLit := Lean.Syntax.mkStrLit subSql
+      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit $subSqlLit [$[$pkLits],*])
+    | none =>
+      `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId))
+
+  let queryableInstId := Lean.mkIdent (relDeclName ++ `instQueryable)
   let qCmd ← if isPriv then
     `(
       private def $fromSqlRowId ($rowId : AppFrame.Postgres.SqlRow) : Except String $declId :=
@@ -474,12 +502,12 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       private def $colMetasId : List AppFrame.Repository.Queryable.ColMeta :=
         [$[$colMetaStxs],*]
 
-      @[expose] private instance : AppFrame.Repository.Queryable.Queryable $declId where
+      @[expose] private instance $queryableInstId:ident : AppFrame.Repository.Queryable.Queryable $declId where
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        source := $sourceStx
         columns := $colMetasId
         fieldToName := $fieldToNameExpr
         orderFieldToName := $orderToNameExpr
@@ -501,12 +529,12 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       public def $colMetasId : List AppFrame.Repository.Queryable.ColMeta :=
         [$[$colMetaStxs],*]
 
-      @[expose] public instance : AppFrame.Repository.Queryable.Queryable $declId where
+      @[expose] public instance $queryableInstId:ident : AppFrame.Repository.Queryable.Queryable $declId where
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        source := $sourceStx
         columns := $colMetasId
         fieldToName := $fieldToNameExpr
         orderFieldToName := $orderToNameExpr

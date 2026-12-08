@@ -7,3 +7,4 @@ public import ExampleBackend.InvoicingService.Models.InvoiceRow
 public import ExampleBackend.InvoicingService.Models.InvoiceSent
 public import ExampleBackend.InvoicingService.Models.InvoiceRowSent
 public import ExampleBackend.InvoicingService.Models.Translation
+public import ExampleBackend.InvoicingService.Models.CustomerInvoiceSummary

@@ -7,13 +7,13 @@ public import AppFrame.Repository.Queryable.Core
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (SqlRow TableSchema)
+open AppFrame.Postgres (SqlRow)
 
 /-- Type-erased metadata for a `Queryable` model registered in a `QueryGraph`. -/
 public structure GraphTable where
   private mk ::
   entityName : String
-  table : TableSchema
+  source : QuerySource
   columns : List ColMeta
   decodeProjectionJson : SqlRow → List String → List (String × Lean.Json) → Except String Lean.Json
 
@@ -42,7 +42,7 @@ public instance : Inhabited QueryGraph where
   default := empty
 
 public def findTable? (g : QueryGraph) (tableName : String) : Option GraphTable :=
-  g.tables.find? fun t => t.table.name == tableName
+  g.tables.find? fun t => t.source.name == tableName
 
 public def findRelation? (g : QueryGraph) (srcTable relName : String) : Option GraphRelation :=
   g.relations.find? fun r => r.srcTable == srcTable && r.name == relName
@@ -52,13 +52,13 @@ public def relationsFrom (g : QueryGraph) (srcTable : String) : List GraphRelati
   g.relations.filter fun r => r.srcTable == srcTable
 
 private def addTableIfMissing (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
-  let schema := Queryable.table M
-  if (g.findTable? schema.name).isSome then
+  let src := Queryable.source M
+  if (g.findTable? src.name).isSome then
     g
   else
     let gt : GraphTable :=
       { entityName := Queryable.entityName M
-        table := schema
+        source := src
         columns := Queryable.columns M
         decodeProjectionJson := fun row sel inc => do
           let proj ← @Queryable.decodeProjection M _ row sel inc
@@ -73,34 +73,36 @@ public def addModel (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
 for compile-time-validated callers such as `deriving instance HasQueryGraph`. -/
 public def addEdge (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
     (rel : AppFrame.Relations.Relation Src Dst) : QueryGraph :=
-  let srcSchema := Queryable.table Src
-  let dstSchema := Queryable.table Dst
+  let srcSource := Queryable.source Src
+  let dstSource := Queryable.source Dst
   let g1 := g.addTableIfMissing Src |>.addTableIfMissing Dst
   let edge : GraphRelation :=
-    { srcTable := srcSchema.name
-      dstTable := dstSchema.name
+    { srcTable := srcSource.name
+      dstTable := dstSource.name
       name := rel.name
       cardinality := rel.cardinality
       joinColumns := rel.joinColumns }
   { g1 with relations := g1.relations ++ [edge] }
 
 /-- Register an includable `Relation Src Dst` in the graph, validating that `rel.includable`
-is true, `rel.joinColumns` is non-empty, and all referenced join columns exist on both tables. -/
+is true, `rel.joinColumns` is non-empty, and all referenced join columns exist on both sources. -/
 public def addRelation (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
     (rel : AppFrame.Relations.Relation Src Dst) : Except String QueryGraph := do
+  let srcSource := Queryable.source Src
+  let dstSource := Queryable.source Dst
+  let srcCols := Queryable.columns Src
+  let dstCols := Queryable.columns Dst
   if !rel.includable then
-    .error s!"relation '{rel.name}' on '{(Queryable.table Src).name}' is not marked includable"
+    .error s!"relation '{rel.name}' on '{srcSource.name}' is not marked includable"
   if rel.joinColumns.isEmpty then
-    .error s!"relation '{rel.name}' on '{(Queryable.table Src).name}' has no joinColumns"
-  let srcSchema := Queryable.table Src
-  let dstSchema := Queryable.table Dst
+    .error s!"relation '{rel.name}' on '{srcSource.name}' has no joinColumns"
   for (localCol, targetCol) in rel.joinColumns do
-    if !(srcSchema.columns.any fun c => c.name == localCol) then
-      .error s!"relation '{rel.name}': unknown local join column '{localCol}' on '{srcSchema.name}'"
-    if !(dstSchema.columns.any fun c => c.name == targetCol) then
-      .error s!"relation '{rel.name}': unknown target join column '{targetCol}' on '{dstSchema.name}'"
-  if (g.findRelation? srcSchema.name rel.name).isSome then
-    .error s!"duplicate relation '{rel.name}' on '{srcSchema.name}'"
+    if !(srcCols.any fun c => c.name == localCol) then
+      .error s!"relation '{rel.name}': unknown local join column '{localCol}' on '{srcSource.name}'"
+    if !(dstCols.any fun c => c.name == targetCol) then
+      .error s!"relation '{rel.name}': unknown target join column '{targetCol}' on '{dstSource.name}'"
+  if (g.findRelation? srcSource.name rel.name).isSome then
+    .error s!"duplicate relation '{rel.name}' on '{srcSource.name}'"
   .ok (g.addEdge rel)
 
 end QueryGraph

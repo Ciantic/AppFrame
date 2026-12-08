@@ -34,8 +34,8 @@ private partial def collectIncludePerms (graph : QueryGraph) (tableName : String
         let dstPerm := AppFrame.UserService.Permission.of dst.entityName.toLower "query"
         let perms1 := appendUniquePerm perms dstPerm
         match inc with
-        | .ref _ nested => collectIncludePerms graph dst.table.name nested perms1
-        | .many childQ => collectIncludePerms graph dst.table.name childQ.includes perms1
+        | .ref _ nested => collectIncludePerms graph dst.source.name nested perms1
+        | .many childQ => collectIncludePerms graph dst.source.name childQ.includes perms1
 
 /-- Collect all query permissions required for `q`: the root model's query permission
 (default `{entity}:query`) plus `{target}:query` for every active `include` branch. -/
@@ -43,7 +43,7 @@ public def collectRequiredQueryPermissions (M : Type) [Queryable M] (graph : Que
     (q : Query M) (rootPerm? : Option AppFrame.UserService.Permission := none) :
     List AppFrame.UserService.Permission :=
   let rootPerm := rootPerm?.getD (defaultQueryPermission M)
-  let rootTable := (Queryable.table M).name
+  let rootTable := (Queryable.source M).name
   collectIncludePerms graph rootTable q.raw.includes [rootPerm]
 
 private partial def collectTopLevelTenantIdsFromFilter (tenantColName : String)

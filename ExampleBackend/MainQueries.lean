@@ -234,3 +234,16 @@ public def main : IO Unit := do
     let fromWire ← ExampleBackend.MainQueries.runJsonInvoiceQuery pool wireInput
     IO.println s!"=== Live runJsonInvoiceQuery ({fromWire.size} rows) ==="
     IO.println (Lean.toJson fromWire |>.pretty)
+    IO.println ""
+
+    let custSummaryGraph := AppFrame.Repository.Queryable.HasQueryGraph.graph InvoicingService.CustomerInvoiceSummary
+    let sc := InvoicingService.CustomerInvoiceSummary.cols
+    let custSummaryQ :=
+      InvoicingService.CustomerInvoiceSummary.query
+        |>.filter (sc.tenantId.eq seed.tenantId)
+        |>.includeRef InvoicingService.CustomerInvoiceSummary.customerRel
+            (select := some [InvoicingService.Customer.Field.id, InvoicingService.Customer.Field.name])
+        |>.orderBy [sc.totalAmount.desc]
+    let custSummaries ← pool.queryProjections custSummaryQ (graph := custSummaryGraph)
+    IO.println s!"=== Live subquery: CustomerInvoiceSummary ({custSummaries.size} rows) ==="
+    IO.println (Lean.toJson custSummaries |>.pretty)

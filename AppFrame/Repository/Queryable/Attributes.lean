@@ -14,6 +14,9 @@ private initialize dbOrderExt : Lean.EnvExtension (Lean.NameMap (Array Lean.Name
 private initialize dbQueryOpsExt : Lean.EnvExtension (Lean.NameMap (Array (Lean.Name × Array QueryOp))) ←
   Lean.registerEnvExtension (pure {})
 
+private initialize dbSubqueryExt : Lean.EnvExtension (Lean.NameMap String) ←
+  Lean.registerEnvExtension (pure {})
+
 /-- Return the list of `@[db_order ...]` field names recorded for `declName`. -/
 public def getDbOrderFields (env : Lean.Environment) (declName : Lean.Name) : Array Lean.Name :=
   (dbOrderExt.getState env).find? declName |>.getD #[]
@@ -22,11 +25,16 @@ public def getDbOrderFields (env : Lean.Environment) (declName : Lean.Name) : Ar
 public def getDbQueryOps (env : Lean.Environment) (declName : Lean.Name) : Array (Lean.Name × Array QueryOp) :=
   (dbQueryOpsExt.getState env).find? declName |>.getD #[]
 
+/-- Return the normalized `@[db_subquery "..."]` SQL recorded for `declName`, if any. -/
+public def getDbSubquery (env : Lean.Environment) (declName : Lean.Name) : Option String :=
+  (dbSubqueryExt.getState env).find? declName
+
 end
 
 namespace Attr
 syntax (name := db_order) &"db_order" "(" ident,+ ")" : attr
 syntax (name := db_query_ops) &"db_query_ops" ident "(" ident,+ ")" : attr
+syntax (name := db_subquery) &"db_subquery" str : attr
 end Attr
 
 meta section
@@ -84,6 +92,69 @@ meta initialize Lean.registerBuiltinAttribute {
       ops := ops.push op
     Lean.modifyEnv fun env =>
       dbQueryOpsExt.modifyState env fun m => m.insert decl (existing.push (fieldName, ops))
+}
+
+private partial def skipSqlTrivia : List Char → List Char
+  | c :: cs =>
+    if c.isWhitespace then
+      skipSqlTrivia cs
+    else if c == '-' && cs.head? == some '-' then
+      skipLineComment cs.tail!
+    else if c == '/' && cs.head? == some '*' then
+      skipBlockComment cs.tail!
+    else
+      c :: cs
+  | [] => []
+where
+  skipLineComment : List Char → List Char
+    | '\n' :: rest => skipSqlTrivia rest
+    | _ :: rest => skipLineComment rest
+    | [] => []
+  skipBlockComment : List Char → List Char
+    | '*' :: '/' :: rest => skipSqlTrivia rest
+    | _ :: rest => skipBlockComment rest
+    | [] => []
+
+private def startsWithSqlKeyword (cs : List Char) (kw : String) : Bool :=
+  let kwChars := kw.toList
+  let rec go : List Char → List Char → Bool
+    | [], [] => true
+    | [], next :: _ => next.isWhitespace || next == '('
+    | k :: ks, c :: cs' => c.toUpper == k.toUpper && go ks cs'
+    | _ :: _, [] => false
+  go kwChars cs
+
+private def normalizeAndValidateSubquerySql (decl : Lean.Name) (raw : String) : Lean.CoreM String := do
+  let mut sql := raw.trimAscii.toString
+  if sql.endsWith ";" then
+    sql := (sql.dropEnd 1).toString.trimAscii.toString
+  if sql.isEmpty then
+    throwError "@[db_subquery] SQL on `{decl}` must not be empty"
+  let headChars := skipSqlTrivia sql.toList
+  let validStart :=
+    headChars.head? == some '(' ||
+    startsWithSqlKeyword headChars "SELECT" ||
+    startsWithSqlKeyword headChars "WITH" ||
+    startsWithSqlKeyword headChars "VALUES"
+  if !validStart then
+    throwError "@[db_subquery] SQL on `{decl}` must start with SELECT, WITH, VALUES, or '('"
+  return sql
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `db_subquery
+  descr := "Bind an inline SQL subquery as the FROM source for `deriving DbQueryable`"
+  applicationTime := .afterTypeChecking
+  add := fun decl stx _kind => do
+    let env ← Lean.getEnv
+    if !Lean.isStructure env decl then
+      throwError "@[db_subquery] can only be applied to a `structure` (`{decl}`)"
+    if (dbSubqueryExt.getState env).find? decl |>.isSome then
+      throwError "@[db_subquery] may appear at most once on `{decl}`"
+    let some rawSql := stx[1].isStrLit?
+      | throwError "@[db_subquery] expected a string literal on `{decl}`"
+    let sql ← normalizeAndValidateSubquerySql decl rawSql
+    Lean.modifyEnv fun env =>
+      dbSubqueryExt.modifyState env fun m => m.insert decl sql
 }
 
 end

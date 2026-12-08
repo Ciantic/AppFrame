@@ -65,7 +65,7 @@ private def graphTableToEntitySpec (graph : QueryGraph) (gt : GraphTable) : Quer
       nullable := c.nullable
       orderable := c.orderable
       allowedOps := c.allowedOps.toArray.map QueryOp.toWireName }
-  let relations := (graph.relationsFrom gt.table.name).toArray.filterMap fun r =>
+  let relations := (graph.relationsFrom gt.source.name).toArray.filterMap fun r =>
     (graph.findTable? r.dstTable).map fun dst =>
       { name := r.name
         targetEntity := dst.entityName
@@ -75,7 +75,7 @@ private def graphTableToEntitySpec (graph : QueryGraph) (gt : GraphTable) : Quer
 /-- Build a target-neutral `QueryRouteSpec` for root model `M` and its reachable `include` graph. -/
 public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
     QueryRouteSpec := Id.run do
-  let rootTableName := (Queryable.table M).name
+  let rootTableName := (Queryable.source M).name
   let rootEntity := Queryable.entityName M
   let effectiveGraph := graph.addModel M
   let mut queue : List String := [rootTableName]

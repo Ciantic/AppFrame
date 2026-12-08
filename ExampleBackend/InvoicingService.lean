@@ -24,12 +24,13 @@ public def postgresSchema : List Postgres.TableSchema := [
 ]
 
 -- Add each `DbQueryable` model whose `Query` is decoded via `Lean.fromJson?`.
-deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer, InvoiceRow
+deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer, InvoiceRow, CustomerInvoiceSummary
 
 -- Define HTTP query routes for the models
 query_route Invoice "/api/invoices"
 query_route Customer "/api/customers"
 query_route InvoiceRow "/api/invoice-rows"
+query_route CustomerInvoiceSummary "/api/customer-invoice-summaries"
 
 -- Define HTTP insert routes for the models
 insert_route Invoice "/api/invoices"

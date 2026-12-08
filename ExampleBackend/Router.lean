@@ -32,6 +32,7 @@ public def buildRouter : IO (HTTP.Router AppState) :=
     |>.addRoute Invoice.queryRoute
     |>.addRoute Customer.queryRoute
     |>.addRoute InvoiceRow.queryRoute
+    |>.addRoute CustomerInvoiceSummary.queryRoute
     |>.addRoute Invoice.insertRoute
     |>.addRoute Customer.insertRoute
     |>.addRoute InvoiceRow.insertRoute

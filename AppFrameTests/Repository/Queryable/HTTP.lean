@@ -580,4 +580,30 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
     | .error e => throw <| IO.userError s!"expected batch results: {e}"
   | other => throw <| IO.userError s!"expected batch array, got {other.compress}"
 
+@[db_primary_key (tenantId),
+  db_order (invoiceCount),
+  db_query_ops tenantId (eq, any),
+  db_query_ops invoiceCount (eq, gte),
+  db_subquery r#"
+    SELECT "tenantId", COUNT(*) AS "invoiceCount"
+    FROM "q_invoices"
+    GROUP BY "tenantId"
+  "#]
+private structure QSubquerySummary where
+  tenantId : AppFrame.UserService.TenantId
+  invoiceCount : Int64 := 0
+  deriving AppFrame.Payload, DbQueryable, BEq, Repr
+
+query_route QSubquerySummary "/api/q-subquery-summaries"
+
+@[test "Subquery query_route metadata and tenant auth."]
+public def testSubqueryQueryRoute : IO Unit := do
+  let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+    QSubquerySummary.queryRoute
+  assertEq "subquery route path" route.path "/api/q-subquery-summaries"
+  assertEq "subquery operationId" route.metadata.operationId (some "qSubquerySummaryQuery")
+  assertEq "subquery tenantPermissions" route.metadata.tenantPermissions ["qsubquerysummary:query"]
+  let spec := buildQueryRouteSpec QSubquerySummary (OptQueryGraph.graph QSubquerySummary)
+  assertEq "spec rootEntity" spec.rootEntity "QSubquerySummary"
+
 end AppFrameTests.Repository.Queryable.HTTP

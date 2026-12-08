@@ -23,6 +23,11 @@ private def quoteTable (table : TableSchema) : String :=
   else
     s!"{quoteIdent table.schemaName}.{quoteIdent table.name}"
 
+private def quoteSource (source : QuerySource) : String :=
+  match source with
+  | .table schema => quoteTable schema
+  | .subquery _ sql _ => s!"({sql}) AS {quoteIdent "__appframe_src"}"
+
 /-- Escape `\`, `%`, and `_` for use in `LIKE ... ESCAPE '\'`. -/
 public def escapeLikePattern (s : String) : String := Id.run do
   let mut out := ""
@@ -171,10 +176,10 @@ private def renderTopFilters (cols : List ColMeta) (fs : List RawFilter) (params
     curParams := nextParams
   return (some (String.intercalate " AND " parts), curParams)
 
-private def resolveSelectCols (table : TableSchema) (cols : List ColMeta)
+private def resolveSelectCols (cols : List ColMeta)
     (selectOpt : Option (List String)) (extraCols : List String) : Except String (List String) := do
   let base ← match selectOpt with
-    | none => pure (table.columns.map (·.name))
+    | none => pure (cols.map (·.name))
     | some sel =>
       if sel.isEmpty then
         .error "`select` cannot be an empty list"
@@ -187,7 +192,7 @@ private def resolveSelectCols (table : TableSchema) (cols : List ColMeta)
       .error s!"unknown extra select column '{extra}'"
   return dedupStrings (base ++ extraCols)
 
-private def renderOrderByClause (table : TableSchema) (cols : List ColMeta)
+private def renderOrderByClause (source : QuerySource) (cols : List ColMeta)
     (terms : List RawOrderTerm) : Except String String := do
   let mut resolved : List RawOrderTerm := []
   for t in terms do
@@ -196,7 +201,7 @@ private def renderOrderByClause (table : TableSchema) (cols : List ColMeta)
     if !col.orderable then
       .error s!"column '{t.field}' is not orderable"
     resolved := resolved ++ [t]
-  for pk in table.primaryKey do
+  for pk in source.primaryKey do
     if !(resolved.any fun t => t.field == pk) then
       resolved := resolved ++ [{ field := pk, dir := .asc }]
   if resolved.isEmpty then
@@ -204,17 +209,17 @@ private def renderOrderByClause (table : TableSchema) (cols : List ColMeta)
   let parts := resolved.map fun t => s!"{quoteIdent t.field} {t.dir.toSql}"
   return " ORDER BY " ++ String.intercalate ", " parts
 
-/-- Render a single-table `RawQuery` into a parameterized PostgreSQL `SELECT` statement. -/
-public def renderSelect (table : TableSchema) (cols : List ColMeta) (q : RawQuery)
+/-- Render a single-source `RawQuery` into a parameterized PostgreSQL `SELECT` statement. -/
+public def renderSelect (source : QuerySource) (cols : List ColMeta) (q : RawQuery)
     (extraSelectCols : List String := []) (limits : QueryLimits := {})
     (applyDefaultLimit : Bool := true) : Except String RenderedSql := do
-  let selectCols ← resolveSelectCols table cols q.select extraSelectCols
+  let selectCols ← resolveSelectCols cols q.select extraSelectCols
   let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
   let (whereOpt, p1) ← renderTopFilters cols q.filters #[]
   let whereSql := match whereOpt with
     | some w => s!" WHERE {w}"
     | none => ""
-  let orderSql ← renderOrderByClause table cols q.orderBy
+  let orderSql ← renderOrderByClause source cols q.orderBy
   let mut params := p1
   let mut limitSql := ""
   let effectiveLimit := if applyDefaultLimit then some (q.limit.getD limits.defaultLimit) else q.limit
@@ -229,14 +234,14 @@ public def renderSelect (table : TableSchema) (cols : List ColMeta) (q : RawQuer
     let (ph, pNext) := pushParam params (.int64 (Int64.ofNat off))
     params := pNext
     offsetSql := s!" OFFSET {ph}"
-  let sql := s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}{orderSql}{limitSql}{offsetSql}"
+  let sql := s!"SELECT {selectSql} FROM {quoteSource source}{whereSql}{orderSql}{limitSql}{offsetSql}"
   return { sql, params }
 
 /-- Render a typed `Query M` into a parameterized PostgreSQL `SELECT` statement. -/
 public def Query.renderSql {M : Type} [Queryable M] (q : Query M)
     (extraSelectCols : List String := []) (limits : QueryLimits := {})
     (applyDefaultLimit : Bool := true) : Except String RenderedSql :=
-  renderSelect (Queryable.table M) (Queryable.columns M) q.raw extraSelectCols limits applyDefaultLimit
+  renderSelect (Queryable.source M) (Queryable.columns M) q.raw extraSelectCols limits applyDefaultLimit
 
 /-- A planned child split-query `SELECT` whose SQL is rendered at plan time.
 `params` holds `none` for the leading unbound parent join-key parameters (`$1`, `$2`, ...)
@@ -289,13 +294,13 @@ private def renderParentKeyPredicateTemplate (cols : List ColMeta) (joinColumns 
 
 /-- Render a child split-query `SELECT` at plan time, with `none` for the leading unbound parent
 join-key parameters and `some v` for known filter/limit/offset parameters. -/
-public def renderChildBatchPlan (table : TableSchema) (cols : List ColMeta)
+public def renderChildBatchPlan (source : QuerySource) (cols : List ColMeta)
     (joinColumns : List (String × String))
     (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
     (limits : QueryLimits := {}) : Except String PlannedChildSql := do
   let targetJoinCols := joinColumns.map (·.2)
   let allExtra := dedupStrings (targetJoinCols ++ extraSelectCols)
-  let selectCols ← resolveSelectCols table cols childQuery.select allExtra
+  let selectCols ← resolveSelectCols cols childQuery.select allExtra
   let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
   let (parentPred, joinColTypes) ← renderParentKeyPredicateTemplate cols joinColumns
   let keyCount := joinColTypes.length
@@ -306,12 +311,12 @@ public def renderChildBatchPlan (table : TableSchema) (cols : List ColMeta)
     | none => s!" WHERE {parentPred}"
   let (sql, allParams) ←
     if !isMany then
-      pure (s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}", p2)
+      pure (s!"SELECT {selectSql} FROM {quoteSource source}{whereSql}", p2)
     else
-      let orderSql ← renderOrderByClause table cols childQuery.orderBy
+      let orderSql ← renderOrderByClause source cols childQuery.orderBy
       let hasPaging := childQuery.limit.isSome || childQuery.offset.isSome
       if !hasPaging then
-        pure (s!"SELECT {selectSql} FROM {quoteTable table}{whereSql}{orderSql}", p2)
+        pure (s!"SELECT {selectSql} FROM {quoteSource source}{whereSql}{orderSql}", p2)
       else
         let effLimit := childQuery.limit.getD limits.defaultLimit
         if effLimit < 1 || effLimit > limits.maxLimit then
@@ -324,7 +329,7 @@ public def renderChildBatchPlan (table : TableSchema) (cols : List ColMeta)
         let rnCol := quoteIdent "__appframe_rn"
         let subAlias := quoteIdent "__appframe_sub"
         let innerSql :=
-          s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {quoteTable table}{whereSql}"
+          s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {quoteSource source}{whereSql}"
         let outerSql :=
           s!"SELECT {selectSql} FROM ({innerSql}) AS {subAlias} WHERE {rnCol} > {phOff} AND {rnCol} <= {phEnd} ORDER BY {rnCol}"
         pure (outerSql, p4)
@@ -334,13 +339,13 @@ public def renderChildBatchPlan (table : TableSchema) (cols : List ColMeta)
 
 /-- Render a batched split-query `SELECT` for an `include` branch (either reference or `.many`),
 using `ROW_NUMBER() OVER (PARTITION BY ...)` when per-parent paging is active on `.many` includes. -/
-public def renderChildBatchSelect (table : TableSchema) (cols : List ColMeta)
+public def renderChildBatchSelect (source : QuerySource) (cols : List ColMeta)
     (joinColumns : List (String × String)) (keyBatches : Array (Array SqlValue))
     (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
     (limits : QueryLimits := {}) : Except String RenderedSql := do
   if keyBatches.isEmpty then
     .error "internal error: renderChildBatchSelect called with empty keyBatches"
-  let planned ← renderChildBatchPlan table cols joinColumns childQuery isMany extraSelectCols limits
+  let planned ← renderChildBatchPlan source cols joinColumns childQuery isMany extraSelectCols limits
   return { sql := planned.sql, params := planned.bindParams keyBatches }
 
 end AppFrame.Repository.Queryable

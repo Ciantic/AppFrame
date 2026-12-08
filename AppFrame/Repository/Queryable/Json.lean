@@ -6,7 +6,7 @@ public import AppFrame.Repository.Queryable.Graph
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (PgTypeKind SqlValue TableSchema)
+open AppFrame.Postgres (PgTypeKind SqlValue)
 
 private def filterLeafToKV (field : String) (op : QueryOp) (val : FilterValue) : String × Lean.Json :=
   match op, val with
@@ -265,7 +265,7 @@ private partial def parseFilterObjAux (cols : List ColMeta) (limits : QueryLimit
   return (out, count)
 
 mutual
-  private partial def parseIncludeMap (table : TableSchema) (graph : QueryGraph)
+  private partial def parseIncludeMap (sourceName : String) (graph : QueryGraph)
       (limits : QueryLimits) (includeDepth : Nat) (j : Lean.Json) :
       Except String (List (String × RawInclude)) := do
     if j.isNull then
@@ -279,8 +279,8 @@ mutual
       .error s!"include nesting exceeds maxIncludeDepth ({limits.maxIncludeDepth})"
     let mut out : List (String × RawInclude) := []
     for (relName, incJson) in obj.toArray do
-      let some rel := graph.findRelation? table.name relName
-        | .error s!"unknown or non-includable relation '{relName}' on '{table.name}'"
+      let some rel := graph.findRelation? sourceName relName
+        | .error s!"unknown or non-includable relation '{relName}' on '{sourceName}'"
       let some dst := graph.findTable? rel.dstTable
         | .error s!"target table '{rel.dstTable}' for relation '{relName}' is not registered in QueryGraph"
       match rel.cardinality with
@@ -293,15 +293,15 @@ mutual
         for (k, v) in incObj.toArray do
           match k with
           | "select" => sel ← parseSelectJson dst.columns v
-          | "include" => nested ← parseIncludeMap dst.table graph limits (includeDepth + 1) v
+          | "include" => nested ← parseIncludeMap dst.source.name graph limits (includeDepth + 1) v
           | other => .error s!"unexpected key '{other}' in reference include '{relName}' (only 'select' and 'include' are allowed)"
         out := out ++ [(relName, .ref sel nested)]
       | .many =>
-        let childQuery ← parseRawQueryAt dst.table dst.columns incJson graph limits (includeDepth + 1)
+        let childQuery ← parseRawQueryAt dst.source.name dst.columns incJson graph limits (includeDepth + 1)
         out := out ++ [(relName, .many childQuery)]
     return out
 
-  private partial def parseRawQueryAt (table : TableSchema) (cols : List ColMeta)
+  private partial def parseRawQueryAt (sourceName : String) (cols : List ColMeta)
       (j : Lean.Json) (graph : QueryGraph) (limits : QueryLimits) (includeDepth : Nat) :
       Except String RawQuery := do
     let obj ← match j with
@@ -316,7 +316,7 @@ mutual
     for (k, v) in obj.toArray do
       match k with
       | "select" => select ← parseSelectJson cols v
-      | "include" => includes ← parseIncludeMap table graph limits includeDepth v
+      | "include" => includes ← parseIncludeMap sourceName graph limits includeDepth v
       | "filters" =>
         if !v.isNull then
           let (fs, _) ← parseFilterObjAux cols limits 0 0 v
@@ -338,14 +338,14 @@ mutual
 end
 
 /-- Parse a wire-format `Lean.Json` into a validated `RawQuery`. -/
-public def RawQuery.fromJson? (table : TableSchema) (cols : List ColMeta) (j : Lean.Json)
+public def RawQuery.fromJson? (source : QuerySource) (cols : List ColMeta) (j : Lean.Json)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) : Except String RawQuery :=
-  parseRawQueryAt table cols j graph limits 0
+  parseRawQueryAt source.name cols j graph limits 0
 
 /-- Parse a wire-format `Lean.Json` into a typed `Query M`. -/
 public def Query.fromJson? {M : Type} [Queryable M] (j : Lean.Json)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) : Except String (Query M) := do
-  let raw ← RawQuery.fromJson? (Queryable.table M) (Queryable.columns M) j graph limits
+  let raw ← RawQuery.fromJson? (Queryable.source M) (Queryable.columns M) j graph limits
   return { raw }
 
 public instance {M : Type} [Queryable M] [HasQueryGraph M] : Lean.FromJson (Query M) where
