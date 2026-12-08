@@ -31,10 +31,12 @@ query_route Invoice "/api/invoices"
 query_route Customer "/api/customers"
 query_route InvoiceRow "/api/invoice-rows"
 query_route CustomerInvoiceSummary "/api/customer-invoice-summaries"
+query_route Translation "/api/translations"
 
 -- Define HTTP insert routes for the models
 insert_route Invoice "/api/invoices"
 insert_route Customer "/api/customers"
 insert_route InvoiceRow "/api/invoice-rows"
+insert_route Translation "/api/translations"
 
 end InvoicingService

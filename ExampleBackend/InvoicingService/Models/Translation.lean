@@ -4,6 +4,7 @@ public import AppFrame
 
 open AppFrame
 open AppFrame.Repository
+open AppFrame.Repository.Queryable
 open AppFrame.Repository.Insertable
 
 namespace InvoicingService
@@ -18,6 +19,6 @@ public structure Translation where
   language : Primitives.LanguageCode
   key : String
   value : String
-  deriving DbTable, DbKeys, DbInsertable
+  deriving DbTable, DbKeys, DbQueryable, DbInsertable
 
 end InvoicingService
