@@ -9,8 +9,8 @@ A full database model `M` includes server-managed columns such as `version`, `cr
 `deriving DbInsertable` derives `M.Insert` directly from the model's `Table` metadata and field types:
 
 - **`Primitives.Version`**: omitted from `M.Insert` and from the `INSERT` column list so PostgreSQL applies `DEFAULT 0`.
-- **UUID `id` primary keys, `Primitives.CreatedAt`, and `Primitives.UpdatedAt`**: become `Option T := none` on `M.Insert`. When omitted (or `null` in JSON), SQL emits `DEFAULT` in that cell (`uuidv7()` / `now()`); when supplied, the value is bound as a parameter.
-- **`Option T` and `Primitives.DeletedAt` columns**: keep their nullable type with default `none` / `{}`; JSON accepts either omission or explicit `null`.
+- **UUID `id` primary keys, `Primitives.CreatedAt`, and `Primitives.UpdatedAt`**: become `AppFrame.Repository.Present T := .absent` on `M.Insert` ([AppFrame/Repository/Present.lean](../AppFrame/Repository/Present.lean)). When omitted (or `null` in JSON), they decode as `.absent` and SQL emits `DEFAULT` in that cell (`uuidv7()` / `now()`); when supplied, `.present v` binds `$N`.
+- **`Option T` and `Primitives.DeletedAt` columns**: become `AppFrame.Repository.Present (Option T) := .absent` (`Present DeletedAt := .absent`) on `M.Insert`—the same `Present` wrapper used by `M.Projection` and future `M.Patch`. The three states preserve SQL semantics on the wire and in Lean: `.absent` (omitted in JSON) emits SQL `DEFAULT` (evaluating any PostgreSQL column default, or `NULL` if none exists), `.present none` / `.present {}` (explicit JSON `null`) binds SQL `NULL`, and `.present (some v)` binds `$N`. A `Coe α (Present α)` instance keeps Lean construction concise.
 - **Non-nullable columns with a Lean default** (such as `total : Int64 := 0` or `tags : List String := []`): keep their non-nullable type and Lean default on `M.Insert`. JSON callers may omit the field (falling back to the Lean default), while explicit `null` is rejected.
 - **Required non-nullable columns** (such as `tenantId`, non-defaulted or composite primary keys, and required scalars): remain required in both Lean and JSON.
 

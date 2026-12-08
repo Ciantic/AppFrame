@@ -3,6 +3,7 @@ module
 public meta import Lean
 public import AppFrame.Postgres
 public import AppFrame.Repository.Keys
+public import AppFrame.Repository.Present
 public import AppFrame.Repository.Insertable.Core
 public import AppFrame.Schema.Core
 public import AppFrame.Validation
@@ -249,13 +250,9 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let fTy := f.fieldTyStx
     let binder ← match f.kind with
-      | .dbDefaultOpt =>
-        `(Lean.Parser.Command.structExplicitBinder| ($fId : Option $fTy := none))
-      | .nullableOpt =>
-        if f.isDeletedAt then
-          `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := {}))
-        else
-          `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := none))
+      | .dbDefaultOpt | .nullableOpt =>
+        `(Lean.Parser.Command.structExplicitBinder|
+          ($fId : AppFrame.Repository.Present $fTy := .absent))
       | .defaultedRequired valStx =>
         `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := $valStx))
       | .required =>
@@ -292,25 +289,10 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     match f.kind with
-    | .dbDefaultOpt =>
+    | .dbDefaultOpt | .nullableOpt =>
       toJsonPairsStx ← `(
-        (match x.$fId with
-         | some v => [($colLit, Lean.toJson v)]
-         | none => []) ++ $toJsonPairsStx
+        AppFrame.Repository.Present.toJsonEntry $colLit x.$fId ++ $toJsonPairsStx
       )
-    | .nullableOpt =>
-      if f.isOption then
-        toJsonPairsStx ← `(
-          (match x.$fId with
-           | some v => [($colLit, Lean.toJson v)]
-           | none => []) ++ $toJsonPairsStx
-        )
-      else
-        toJsonPairsStx ← `(
-          (match x.$fId |>.value with
-           | some _ => [($colLit, Lean.toJson x.$fId)]
-           | none => []) ++ $toJsonPairsStx
-        )
     | .defaultedRequired _ | .required =>
       toJsonPairsStx ← `( ($colLit, Lean.toJson x.$fId) :: $toJsonPairsStx )
     | .excluded => pure ()
@@ -321,10 +303,11 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fTy := f.fieldTyStx
     let parseExpr ← match f.kind with
       | .dbDefaultOpt =>
-        `((AppFrame.Repository.Insertable.decodeDbDefaultOptField j $colLit : Except String (Option $fTy)))
+        `((AppFrame.Repository.Present.decodeDefaultableField j $colLit :
+            Except String (AppFrame.Repository.Present $fTy)))
       | .nullableOpt =>
-        let defExpr ← if f.isDeletedAt then `(({} : $fTy)) else `((none : $fTy))
-        `((AppFrame.Repository.Insertable.decodeNullableOptField j $colLit $defExpr : Except String $fTy))
+        `((AppFrame.Repository.Present.decodeField j $colLit :
+            Except String (AppFrame.Repository.Present $fTy)))
       | .defaultedRequired valStx =>
         `((AppFrame.Repository.Insertable.decodeDefaultedField j $colLit ($valStx : $fTy) : Except String $fTy))
       | .required =>
@@ -341,9 +324,9 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   for f in activeFields do
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    -- Mirror the JSON decoders: `decodeDbDefaultOptField`/`decodeNullableOptField` accept both
-    -- omission and `null`, while `decodeDefaultedField` rejects `null` and `decodeRequiredField`
-    -- rejects both.
+    -- Mirror the JSON decoders: `Present.decodeDefaultableField`/`Present.decodeField` accept
+    -- both omission and `null`, while `decodeDefaultedField` rejects `null` and
+    -- `decodeRequiredField` rejects both.
     let (schemaExprStx, isOptIdent) ← match f.kind with
       | .dbDefaultOpt | .nullableOpt =>
         pure (← `(AppFrame.Repository.Insertable.nullableInsertSchema (α := $fTy)),
@@ -393,7 +376,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let pkId := Lean.mkIdent pk.rawName
     extractArgs := extractArgs.push pkId
     if pk.kind == .dbDefaultOpt then
-      extractVals := extractVals.push (← `(x.$pkId))
+      extractVals := extractVals.push (← `(x.$pkId |>.toOption))
     else
       extractVals := extractVals.push (← `(some x.$pkId))
   let mut keyCtorBody : Lean.TSyntax `term ← `((⟨$[$extractArgs],*⟩ : $keyAbbrevId))
@@ -432,9 +415,9 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     insertColSpecs := insertColSpecs.push specStx
 
     let cellStx ← match f.kind with
-      | .dbDefaultOpt =>
-        `(Option.map AppFrame.Postgres.toSqlValue x.$fId)
-      | .nullableOpt | .defaultedRequired _ | .required =>
+      | .dbDefaultOpt | .nullableOpt =>
+        `(AppFrame.Repository.Present.toSqlCell x.$fId)
+      | .defaultedRequired _ | .required =>
         `(some (AppFrame.Postgres.toSqlValue x.$fId))
       | .excluded => unreachable!
     encodeCells := encodeCells.push cellStx

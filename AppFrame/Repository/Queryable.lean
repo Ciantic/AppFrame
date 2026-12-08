@@ -1,6 +1,6 @@
 module
 
-public import AppFrame.Repository.Queryable.Present
+public import AppFrame.Repository.Present
 public import AppFrame.Repository.Queryable.Schema
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Graph

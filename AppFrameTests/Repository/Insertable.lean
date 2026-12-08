@@ -69,7 +69,7 @@ public def testSinglePkInsertAndJson : IO Unit := do
   let ins : TOrder.Insert := { tenantId := tenant1 }
   assertTrue "default total is 0" (ins.total == 0)
   assertTrue "default tags is empty" (ins.tags == [])
-  assertTrue "default id is none" (ins.id == none)
+  assertTrue "default id is absent" (ins.id == .absent)
   assertTrue "extractKey? is none when id omitted" ((Insertable.extractKey? (M := TOrder) ins).isNone)
   assertTrue "extractOwnerTenantJson? present" (Insertable.extractOwnerTenantJson? (M := TOrder) ins == some (Lean.toJson tenant1))
 
@@ -80,7 +80,9 @@ public def testSinglePkInsertAndJson : IO Unit := do
     | .error e => throw <| IO.userError s!"minimal decode failed: {e}"
   assertEq "minimal decoded matches Lean default" decodedMinimal ins
 
-  -- Explicit `null` accepted on optional columns (id, number, createdAt, updatedAt, deletedAt)
+  -- Explicit `null` accepted on optional columns: DB-defaulted non-nullable columns (`id`,
+  -- `createdAt`, `updatedAt`) decode as `.absent` (`DEFAULT`), while nullable columns (`number`,
+  -- `deletedAt`) preserve `.present none` / `.present {}` (binding SQL `NULL` rather than `DEFAULT`).
   let explicitNullJson := Lean.Json.mkObj [
     ("id", .null),
     ("tenantId", Lean.toJson tenant1),
@@ -92,7 +94,19 @@ public def testSinglePkInsertAndJson : IO Unit := do
   let decodedNull ← match (Lean.fromJson? explicitNullJson : Except String TOrder.Insert) with
     | .ok v => pure v
     | .error e => throw <| IO.userError s!"explicit null decode failed: {e}"
-  assertEq "explicit null on optional cols matches default" decodedNull ins
+  let expectedNull : TOrder.Insert := {
+    tenantId := tenant1
+    number := .present none
+    deletedAt := .present {}
+  }
+  assertEq "explicit null preserves .present none/{} on nullable cols and .absent on DB-default cols"
+    decodedNull expectedNull
+  assertTrue "minimal leaves nullable cols absent" (ins.number == .absent && ins.deletedAt == .absent)
+  assertTrue "explicit null round-trips as JSON null"
+    (((Lean.toJson decodedNull).getObjVal? "number" |>.toOption) == some .null &&
+     ((Lean.toJson decodedNull).getObjVal? "deletedAt" |>.toOption) == some .null)
+  assertTrue "omitted nullable cols are absent from JSON"
+    ((Lean.toJson ins).getObjVal? "number" |>.toOption |>.isNone)
 
   -- Explicit `null` rejected on non-nullable defaulted fields (total, tags)
   let nullTotalJson := Lean.Json.mkObj [
@@ -162,17 +176,21 @@ public def testValidationAndSchema : IO Unit := do
 @[test "Batch insert SQL, bound parameters, and empty/oversized/duplicate preconditions."]
 public def testPlanInsertAndPreconditions : IO Unit := do
   let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42 }
-  let ins2 : TOrder.Insert := { id := some orderId1, tenantId := tenant1, total := 99 }
+  let ins2 : TOrder.Insert := { id := orderId1, tenantId := tenant1, total := 99 }
+  let insNull : TOrder.Insert := { tenantId := tenant1, number := .present none, total := 10 }
 
-  let plan ← match planInsert (M := TOrder) #[ins1, ins2] with
+  let plan ← match planInsert (M := TOrder) #[ins1, ins2, insNull] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsert failed: {e}"
   assertTrue "SQL contains INSERT INTO" (plan.sql.contains "INSERT INTO \"t_orders\"")
-  assertTrue "SQL contains DEFAULT for omitted id/timestamps" (plan.sql.contains "DEFAULT")
+  assertTrue "SQL contains DEFAULT for omitted id/timestamps/nullable cols" (plan.sql.contains "DEFAULT")
   assertTrue "SQL does not include version column" (!plan.sql.contains "\"version\"")
   assertTrue "SQL contains RETURNING \"id\"" (plan.sql.endsWith "RETURNING \"id\"")
-  -- Row 1 binds: tenantId, number, total, tags, deletedAt (5 params) + Row 2 binds: id, tenantId, number, total, tags, deletedAt (6 params) = 11 params
-  assertEq "bound param count" plan.params.size 11
+  -- Row 1 binds: tenantId, number, total, tags (4 params; id/createdAt/updatedAt/deletedAt -> DEFAULT)
+  -- Row 2 binds: id, tenantId, total, tags (4 params; number/createdAt/updatedAt/deletedAt -> DEFAULT)
+  -- Row 3 binds: tenantId, number (NULL), total, tags (4 params; id/createdAt/updatedAt/deletedAt -> DEFAULT)
+  assertEq "bound param count" plan.params.size 12
+  assertTrue "explicit .null binds SqlValue.null" (plan.params.contains AppFrame.Postgres.SqlValue.null)
 
   -- planInsertReturning returns all columns including version
   let retPlan ← match planInsertReturning (M := TOrder) #[ins1] with
@@ -215,7 +233,7 @@ public def testCompositePkAndNonTenant : IO Unit := do
   | .error e => throw <| IO.userError s!"expected composite duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected composite duplicateKey, got ok"
 
-  let g1 : TGlobalItem.Insert := { id := some ⟨⟨"44444444-4444-4444-8444-444444444444"⟩⟩, code := "G1" }
+  let g1 : TGlobalItem.Insert := { id := .present ⟨⟨"44444444-4444-4444-8444-444444444444"⟩⟩, code := "G1" }
   assertTrue "non-tenant extractOwnerTenantJson? is none"
     (Insertable.extractOwnerTenantJson? (M := TGlobalItem) g1 == none)
 
@@ -271,7 +289,7 @@ public def testDerivedKeys : IO Unit := do
   assertTrue "Keys.pkExtract?"
     (AppFrame.Repository.Keys.pkExtract? (M := TTranslation) t == some (⟨⟨"en"⟩, "greeting"⟩ : TTranslation.PK))
 
-  let ins : TOrder.Insert := { tenantId := tenant1, id := some orderId1 }
+  let ins : TOrder.Insert := { tenantId := tenant1, id := orderId1 }
   assertTrue "Insertable.Key is M.PK"
     (Insertable.extractKey? (M := TOrder) ins == some (⟨orderId1⟩ : TOrder.PK))
 

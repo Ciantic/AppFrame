@@ -355,11 +355,11 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fTy := f.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit f.colName
     projFields := projFields.push (← `(Lean.Parser.Command.structExplicitBinder|
-      ($fId : AppFrame.Repository.Queryable.Present $fTy := .absent)))
+      ($fId : AppFrame.Repository.Present $fTy := .absent)))
     projKvTerms := projKvTerms.push (← `(
       match p.$fId with
-      | AppFrame.Repository.Queryable.Present.absent => none
-      | AppFrame.Repository.Queryable.Present.present v => some ($colLit, Lean.toJson v)))
+      | AppFrame.Repository.Present.absent => none
+      | AppFrame.Repository.Present.present v => some ($colLit, Lean.toJson v)))
   projFields := projFields.push (← `(Lean.Parser.Command.structExplicitBinder|
     (included : List (String × Lean.Json) := [])))
 
@@ -448,9 +448,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     projBody ← `(
       Except.bind
         (if List.contains $selId $colLit then
-          AppFrame.Repository.Queryable.Present.present <$> (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy)
+          AppFrame.Repository.Present.present <$> (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy)
         else
-          Except.ok AppFrame.Repository.Queryable.Present.absent)
+          Except.ok AppFrame.Repository.Present.absent)
         fun $fId => $projBody
     )
 

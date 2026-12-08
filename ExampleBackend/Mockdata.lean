@@ -62,25 +62,25 @@ public def seedMockdata (db : Db) : IO SeedIds := do
 
   db.withTx fun db => do
     let tenant : UserService.Tenant.Insert := {
-      id := some ids.tenantId
+      id := ids.tenantId
       name := "Acme Corp"
     }
     seedBatch (M := UserService.Tenant) db #[tenant]
     let customer : Customer.Insert := {
-      id := some ids.customerId
+      id := ids.customerId
       tenantId := ids.tenantId
       name := "Nordic Widgets Oy"
       email := ⟨"billing@nordicwidgets.example"⟩
       address := "Mannerheimintie 1, Helsinki"
       businessId := "1234567-8"
-      createdAt := some ⟨customerTime⟩
-      updatedAt := some ⟨customerTime⟩
+      createdAt := .present ⟨customerTime⟩
+      updatedAt := .present ⟨customerTime⟩
     }
     seedBatch (M := Customer) db #[customer]
 
     let invoices : Array Invoice.Insert := #[
       {
-        id := some ids.invoice1Id
+        id := ids.invoice1Id
         tenantId := ids.tenantId
         number := some "INV-2026-001"
         customerId := some ids.customerId
@@ -88,11 +88,11 @@ public def seedMockdata (db : Db) : IO SeedIds := do
         taxAmount := ⟨70⟩
         totalAmount := ⟨350⟩
         notes := some "Standard widget order"
-        createdAt := some ⟨invoice1Time⟩
-        updatedAt := some ⟨invoice1Time⟩
+        createdAt := .present ⟨invoice1Time⟩
+        updatedAt := .present ⟨invoice1Time⟩
       },
       {
-        id := some ids.invoice2Id
+        id := ids.invoice2Id
         tenantId := ids.tenantId
         number := some "INV-2026-VIP"
         customerId := some ids.customerId
@@ -100,11 +100,11 @@ public def seedMockdata (db : Db) : IO SeedIds := do
         taxAmount := ⟨240⟩
         totalAmount := ⟨1200⟩
         notes := some "Priority VIP contract"
-        createdAt := some ⟨invoice2Time⟩
-        updatedAt := some ⟨invoice2Time⟩
+        createdAt := .present ⟨invoice2Time⟩
+        updatedAt := .present ⟨invoice2Time⟩
       },
       {
-        id := some ids.invoice3Id
+        id := ids.invoice3Id
         tenantId := ids.tenantId
         number := some "INV-2025-OLD"
         customerId := some ids.customerId
@@ -112,97 +112,97 @@ public def seedMockdata (db : Db) : IO SeedIds := do
         taxAmount := ⟨50⟩
         totalAmount := ⟨250⟩
         notes := some "Archived invoice"
-        createdAt := some ⟨invoice3Time⟩
-        updatedAt := some ⟨invoice3Time⟩
-        deletedAt := ⟨some deletedTime⟩
+        createdAt := .present ⟨invoice3Time⟩
+        updatedAt := .present ⟨invoice3Time⟩
+        deletedAt := .present ⟨some deletedTime⟩
       }
     ]
     seedBatch (M := Invoice) db invoices
 
     let rows : Array InvoiceRow.Insert := #[
       {
-        id := some ⟨⟨"01950000-0000-7000-8000-000000001001"⟩⟩
+        id := .present ⟨⟨"01950000-0000-7000-8000-000000001001"⟩⟩
         tenantId := ids.tenantId
         invoiceId := ids.invoice1Id
         description := some "Consulting hours"
         quantity := some 2.0
         unit := some "h"
-        unitPrice := some ⟨100⟩
+        unitPrice := .present (some ⟨100⟩)
         netAmount := ⟨160⟩
         taxAmount := ⟨40⟩
         totalAmount := ⟨200⟩
-        createdAt := some ⟨invoice1Time⟩
-        updatedAt := some ⟨invoice1Time⟩
+        createdAt := .present ⟨invoice1Time⟩
+        updatedAt := .present ⟨invoice1Time⟩
       },
       {
-        id := some ⟨⟨"01950000-0000-7000-8000-000000001002"⟩⟩
+        id := .present ⟨⟨"01950000-0000-7000-8000-000000001002"⟩⟩
         tenantId := ids.tenantId
         invoiceId := ids.invoice1Id
         description := some "Widget pack"
         quantity := some 1.0
         unit := some "pcs"
-        unitPrice := some ⟨100⟩
+        unitPrice := .present (some ⟨100⟩)
         netAmount := ⟨80⟩
         taxAmount := ⟨20⟩
         totalAmount := ⟨100⟩
-        createdAt := some ⟨invoice1Time⟩
-        updatedAt := some ⟨invoice1Time⟩
+        createdAt := .present ⟨invoice1Time⟩
+        updatedAt := .present ⟨invoice1Time⟩
       },
       {
-        id := some ⟨⟨"01950000-0000-7000-8000-000000001003"⟩⟩
+        id := .present ⟨⟨"01950000-0000-7000-8000-000000001003"⟩⟩
         tenantId := ids.tenantId
         invoiceId := ids.invoice1Id
         description := some "Shipping fee"
         quantity := some 1.0
         unit := some "pcs"
-        unitPrice := some ⟨50⟩
+        unitPrice := .present (some ⟨50⟩)
         netAmount := ⟨40⟩
         taxAmount := ⟨10⟩
         totalAmount := ⟨50⟩
-        createdAt := some ⟨invoice1Time⟩
-        updatedAt := some ⟨invoice1Time⟩
+        createdAt := .present ⟨invoice1Time⟩
+        updatedAt := .present ⟨invoice1Time⟩
       },
       {
-        id := some ⟨⟨"01950000-0000-7000-8000-000000001004"⟩⟩
+        id := .present ⟨⟨"01950000-0000-7000-8000-000000001004"⟩⟩
         tenantId := ids.tenantId
         invoiceId := ids.invoice2Id
         description := some "Annual enterprise license"
         quantity := some 1.0
         unit := some "yr"
-        unitPrice := some ⟨800⟩
+        unitPrice := .present (some ⟨800⟩)
         netAmount := ⟨640⟩
         taxAmount := ⟨160⟩
         totalAmount := ⟨800⟩
-        createdAt := some ⟨invoice2Time⟩
-        updatedAt := some ⟨invoice2Time⟩
+        createdAt := .present ⟨invoice2Time⟩
+        updatedAt := .present ⟨invoice2Time⟩
       },
       {
-        id := some ⟨⟨"01950000-0000-7000-8000-000000001005"⟩⟩
+        id := .present ⟨⟨"01950000-0000-7000-8000-000000001005"⟩⟩
         tenantId := ids.tenantId
         invoiceId := ids.invoice2Id
         description := some "Dedicated onboarding"
         quantity := some 4.0
         unit := some "h"
-        unitPrice := some ⟨100⟩
+        unitPrice := .present (some ⟨100⟩)
         netAmount := ⟨320⟩
         taxAmount := ⟨80⟩
         totalAmount := ⟨400⟩
-        createdAt := some ⟨invoice2Time⟩
-        updatedAt := some ⟨invoice2Time⟩
+        createdAt := .present ⟨invoice2Time⟩
+        updatedAt := .present ⟨invoice2Time⟩
       },
       {
-        id := some ⟨⟨"01950000-0000-7000-8000-000000001006"⟩⟩
+        id := .present ⟨⟨"01950000-0000-7000-8000-000000001006"⟩⟩
         tenantId := ids.tenantId
         invoiceId := ids.invoice3Id
         description := some "Legacy support"
         quantity := some 1.0
         unit := some "mo"
-        unitPrice := some ⟨250⟩
+        unitPrice := .present (some ⟨250⟩)
         netAmount := ⟨200⟩
         taxAmount := ⟨50⟩
         totalAmount := ⟨250⟩
-        createdAt := some ⟨invoice3Time⟩
-        updatedAt := some ⟨invoice3Time⟩
+        createdAt := .present ⟨invoice3Time⟩
+        updatedAt := .present ⟨invoice3Time⟩
       }
     ]
     seedBatch (M := InvoiceRow) db rows

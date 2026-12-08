@@ -4,7 +4,7 @@ public import Lean.Data.Json
 public import AppFrame.Postgres
 public import AppFrame.Relations
 public import AppFrame.Schema.Core
-public import AppFrame.Repository.Queryable.Present
+public import AppFrame.Repository.Present
 
 namespace AppFrame.Repository.Queryable
 

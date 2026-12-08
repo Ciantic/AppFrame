@@ -2,6 +2,7 @@ module
 
 public import Lean.Data.Json
 public import AppFrame.Postgres
+public import AppFrame.Repository.Present
 public import AppFrame.Schema.Core
 public import AppFrame.Validation.Core
 
@@ -158,8 +159,9 @@ public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.K
 public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
   Insertable.keyBeq
 
-/-- Schema for an insert column that accepts `null`: omission and `null` both mean "no value"
-(`none` for nullable optionals, `DEFAULT` for DB-defaulted columns).
+/-- Schema for an insert column that accepts `null`: omission emits SQL `DEFAULT`
+(and for nullable columns, explicit `null` binds SQL `NULL`; for DB-defaulted non-nullable
+columns, explicit `null` also emits `DEFAULT`).
 
 Unwraps a top-level `.exactOptional` / `.optional` / `.nullable` wrapper (such as `Option α`)
 before adding `.nullable`, so `Option α` renders as `T | null` rather than a nested optional or
@@ -169,24 +171,6 @@ public def nullableInsertSchema {α : Type} [AppFrame.Schema.Schema α] :
   match AppFrame.Schema.Schema.schema α with
   | .exactOptional inner | .optional inner | .nullable inner => .nullable inner
   | other => .nullable other
-
-/-- Decode a DB-defaulted optional field (`id`, `createdAt`, `updatedAt`) from JSON:
-omitted or `null` yields `none`; any other value decodes via `FromJson`. -/
-public def decodeDbDefaultOptField {α : Type} [Lean.FromJson α]
-    (j : Lean.Json) (key : String) : Except String (Option α) :=
-  match j.getObjVal? key with
-  | .error _ => .ok none
-  | .ok .null => .ok none
-  | .ok v => some <$> Lean.fromJson? v
-
-/-- Decode a nullable optional field (`Option T`, `DeletedAt`) from JSON:
-omitted or `null` yields `defaultVal`; any other value decodes via `FromJson`. -/
-public def decodeNullableOptField {α : Type} [Lean.FromJson α]
-    (j : Lean.Json) (key : String) (defaultVal : α) : Except String α :=
-  match j.getObjVal? key with
-  | .error _ => .ok defaultVal
-  | .ok .null => .ok defaultVal
-  | .ok v => Lean.fromJson? v
 
 /-- Decode a non-nullable field with a Lean default from JSON:
 omitted yields `defaultVal`; explicit `null` is rejected. -/

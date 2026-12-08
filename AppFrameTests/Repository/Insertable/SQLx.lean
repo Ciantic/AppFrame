@@ -106,7 +106,7 @@ public def testMixedBatchAndReturning (db : Db) : IO Unit := do
   let explicitOrderId : IDbOrderId := ⟨⟨"01950000-0000-7000-8000-000000000101"⟩⟩
   let batch : Array IDbOrder.Insert := #[
     { tenantId := tenant1, orgId := some org.id, number := some "INV-1", total := 100 },
-    { id := some explicitOrderId, tenantId := tenant1, orgId := some org.id, number := some "INV-2", total := 250 }
+    { id := explicitOrderId, tenantId := tenant1, orgId := some org.id, number := some "INV-2", total := 250 }
   ]
   let keys ← match ← db.insert (M := IDbOrder) batch with
     | .ok ks => pure ks
