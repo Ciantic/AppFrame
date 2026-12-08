@@ -1,5 +1,6 @@
 module
 
+import all Init.System.ST
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Graph
 public import AppFrame.Repository.Queryable.Sql
@@ -178,6 +179,28 @@ public def QueryPlan.map {α β : Type} (f : α → β) (plan : QueryPlan α) : 
 
 public instance : Functor QueryPlan where
   map := QueryPlan.map
+
+public instance : LawfulFunctor QueryPlan where
+  map_const := rfl
+  id_map plan := by
+    rcases plan with ⟨rendered, includes, decodeRows⟩
+    show QueryPlan.map id _ = _
+    unfold QueryPlan.map
+    congr 1
+    funext fetcher rows s
+    change EST.bind (decodeRows fetcher rows) (fun a => EST.pure (Array.map id a)) s = decodeRows fetcher rows s
+    unfold EST.bind EST.pure
+    cases decodeRows fetcher rows s <;> simp
+  comp_map g h plan := by
+    rcases plan with ⟨rendered, includes, decodeRows⟩
+    show QueryPlan.map (h ∘ g) _ = QueryPlan.map h (QueryPlan.map g _)
+    unfold QueryPlan.map
+    congr 1
+    funext fetcher rows s
+    change EST.bind (decodeRows fetcher rows) (fun a => EST.pure (Array.map (h ∘ g) a)) s =
+      EST.bind (EST.bind (decodeRows fetcher rows) (fun a => EST.pure (Array.map g a))) (fun a => EST.pure (Array.map h a)) s
+    unfold EST.bind EST.pure
+    cases decodeRows fetcher rows s <;> simp [Array.map_map]
 
 /-- Plan a `Query M` for full `M` row decoding, validating clauses and rendering its SQL without executing it.
 Rejects partial `select` or `include`. -/

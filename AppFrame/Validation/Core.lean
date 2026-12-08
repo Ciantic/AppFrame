@@ -81,6 +81,20 @@ public instance : Applicative Validate where
     | .errors errs, .ok _ => .errors errs
     | .errors errs1, .errors errs2 => .errors (errs1 ++ errs2)
 
+public instance : LawfulFunctor Validate where
+  map_const := rfl
+  id_map x := by cases x <;> rfl
+  comp_map g h x := by cases x <;> rfl
+
+public instance : LawfulApplicative Validate where
+  seqLeft_eq x y := by cases x <;> cases y <;> rfl
+  seqRight_eq x y := by cases x <;> cases y <;> rfl
+  pure_seq g x := by cases x <;> rfl
+  map_pure g x := rfl
+  seq_pure g x := by cases g <;> rfl
+  seq_assoc x g h := by
+    cases x <;> cases g <;> cases h <;> simp [Seq.seq, Functor.map, Array.append_assoc]
+
 public class Validatable (α : Type) where
   validate : α → Validate α
 

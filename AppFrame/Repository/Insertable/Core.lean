@@ -78,6 +78,28 @@ public def InsertPlan.map {α β : Type} (f : α → β) (plan : InsertPlan α) 
 public instance : Functor InsertPlan where
   map := InsertPlan.map
 
+public instance : LawfulFunctor InsertPlan where
+  map_const := rfl
+  id_map plan := by
+    cases plan
+    show InsertPlan.map id _ = _
+    unfold InsertPlan.map
+    congr 1
+    funext rows
+    change (Array.map id) <$> _ = _
+    simp
+  comp_map g h plan := by
+    cases plan
+    show InsertPlan.map (h ∘ g) _ = InsertPlan.map h (InsertPlan.map g _)
+    unfold InsertPlan.map
+    congr 1
+    funext rows
+    change (Array.map (h ∘ g)) <$> _ = (Array.map h) <$> ((Array.map g) <$> _)
+    rw [← comp_map]
+    congr 1
+    funext arr
+    simp [Array.map_map]
+
 /-- Metadata describing a column included in `INSERT` statements for a model. -/
 public structure InsertColumnSpec where
   name : String
