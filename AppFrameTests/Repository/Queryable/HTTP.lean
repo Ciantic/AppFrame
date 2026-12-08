@@ -117,7 +117,7 @@ private structure QPermChildId where
   db_query_ops id (eq, any),
   db_query_ops tenantId (eq, any),
   db_query_ops label (eq),
-  db_query_permission "billing:item"]
+  db_query_permission billing:item]
 private structure QPermParent where
   id : QPermParentId
   tenantId : AppFrame.UserService.TenantId
@@ -129,7 +129,7 @@ private structure QPermParent where
   db_query_ops tenantId (eq, any),
   db_query_ops parentId (eq, any),
   db_query_ops note (eq, iLike),
-  db_query_permission "billing:item-detail"]
+  db_query_permission billing:detail and billing:audit]
 private structure QPermChild where
   id : QPermChildId
   tenantId : AppFrame.UserService.TenantId
@@ -141,7 +141,8 @@ private structure QPermChild where
   db_query_ops id (eq, any),
   db_query_ops tenantId (eq, any),
   db_query_ops parentId (eq, any),
-  db_query_permission "billing:item"]
+  db_query_permission billing:item,
+  db_query_permission billing:summary]
 private structure QPermSameChild where
   id : QPermChildId
   tenantId : AppFrame.UserService.TenantId
@@ -184,6 +185,9 @@ private query_route QPermParent "/api/q-perm-parents"
 private query_route QPermParent "/api/q-perm-parents-override"
   (name := customPermParentQueryRoute)
   (permission := "billing:override")
+
+-- 7. Multiple `@[db_query_permission]` literals propagate to route metadata
+private query_route QPermChild "/api/q-perm-children"
 
 -- Verify compile-time minimal state requirements:
 private structure NoAuthState where
@@ -304,25 +308,40 @@ public def testCollectRequiredPermissions : IO Unit := do
 @[test "Model-level `@[db_query_permission]` overrides query permissions."]
 public def testModelQueryPermissionOverride : IO Unit := do
   assertEq "root permission from model attribute"
-    (defaultQueryPermission QPermParent) (AppFrame.UserService.Permission.mk "billing:item")
+    (defaultQueryPermissions QPermParent) [AppFrame.UserService.Permission.mk "billing:item"]
+  assertEq "multiple permissions from single attribute"
+    (defaultQueryPermissions QPermChild)
+    [AppFrame.UserService.Permission.mk "billing:detail",
+     AppFrame.UserService.Permission.mk "billing:audit"]
+  assertEq "multiple permissions from repeated attributes"
+    (defaultQueryPermissions QPermSameChild)
+    [AppFrame.UserService.Permission.mk "billing:item",
+     AppFrame.UserService.Permission.mk "billing:summary"]
   assertEq "model without attribute keeps default"
-    (defaultQueryPermission QInvoice) (AppFrame.UserService.Permission.of "qinvoice" "query")
+    (defaultQueryPermissions QInvoice) [AppFrame.UserService.Permission.of "qinvoice" "query"]
 
   let q := QPermParent.query |>.includeMany qPermParentChildrenRel QPermChild.query
-  assertEq "include permission from target model attribute"
+  assertEq "include permissions from target model attribute"
     (collectRequiredQueryPermissions QPermParent (HasQueryGraph.graph QPermParent) q)
     [AppFrame.UserService.Permission.mk "billing:item",
-     AppFrame.UserService.Permission.mk "billing:item-detail"]
+     AppFrame.UserService.Permission.mk "billing:detail",
+     AppFrame.UserService.Permission.mk "billing:audit"]
 
   let qSame := QPermParent.query |>.includeMany qPermParentSameChildrenRel QPermSameChild.query
   assertEq "shared model permission deduplicates across include"
     (collectRequiredQueryPermissions QPermParent (HasQueryGraph.graph QPermParent) qSame)
-    [AppFrame.UserService.Permission.mk "billing:item"]
+    [AppFrame.UserService.Permission.mk "billing:item",
+     AppFrame.UserService.Permission.mk "billing:summary"]
 
   let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     QPermParent.queryRoute
   assertEq "route metadata uses model attribute"
     route.metadata.tenantPermissions ["billing:item"]
+
+  let multiRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+    QPermChild.queryRoute
+  assertEq "route metadata includes all model permissions"
+    multiRoute.metadata.tenantPermissions ["billing:detail", "billing:audit"]
 
   let overrideRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     customPermParentQueryRoute

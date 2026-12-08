@@ -19,6 +19,7 @@ namespace InvoicingService
   db_query_ops netAmount (eq, gt, gte, lt, lte, between),
   db_query_ops taxAmount (eq, gt, gte, lt, lte, between),
   db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
+  db_query_permission invoice:query and customer:query,
   db_subquery r#"
     SELECT
       i."tenantId",

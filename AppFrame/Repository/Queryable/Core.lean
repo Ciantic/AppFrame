@@ -336,9 +336,10 @@ public class Queryable (M : Type) where
   OrderField : Type
   Projection : Type
   entityName : String
-  /-- Optional `scope:action` permission overriding the default `{entity}:query`
-  authorization requirement for this model. Set by `@[db_query_permission "..."]`. -/
-  queryPermission : Option String := none
+  /-- Optional `scope:action` permissions overriding the default `{entity}:query`
+  authorization requirement for this model. Empty means `{entity}:query`.
+  Set by `@[db_query_permission ...]`. -/
+  queryPermissions : List String := []
   source : QuerySource
   columns : List ColMeta
   fieldToName : Field → String

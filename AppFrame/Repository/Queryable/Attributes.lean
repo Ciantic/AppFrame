@@ -20,7 +20,7 @@ private initialize dbQueryOpsExt : Lean.EnvExtension (Lean.NameMap (Array (Lean.
 private initialize dbSubqueryExt : Lean.EnvExtension (Lean.NameMap String) ←
   Lean.registerEnvExtension (pure {})
 
-private initialize dbQueryPermissionExt : Lean.EnvExtension (Lean.NameMap String) ←
+private initialize dbQueryPermissionExt : Lean.EnvExtension (Lean.NameMap (Array String)) ←
   Lean.registerEnvExtension (pure {})
 
 /-- Return the list of `@[db_order ...]` field names recorded for `declName`. -/
@@ -39,9 +39,9 @@ public def getDbQueryOps (env : Lean.Environment) (declName : Lean.Name) : Array
 public def getDbSubquery (env : Lean.Environment) (declName : Lean.Name) : Option String :=
   (dbSubqueryExt.getState env).find? declName
 
-/-- Return the `@[db_query_permission "..."]` override recorded for `declName`, if any. -/
-public def getDbQueryPermission (env : Lean.Environment) (declName : Lean.Name) : Option String :=
-  (dbQueryPermissionExt.getState env).find? declName
+/-- Return the `@[db_query_permission ...]` overrides recorded for `declName`, if any. -/
+public def getDbQueryPermissions (env : Lean.Environment) (declName : Lean.Name) : Array String :=
+  (dbQueryPermissionExt.getState env).find? declName |>.getD #[]
 
 end
 
@@ -49,7 +49,7 @@ namespace Attr
 syntax (name := db_order) &"db_order" "(" ((&"tiebreaker" ":=" "[" ident,* "]") <|> ident),+ ")" : attr
 syntax (name := db_query_ops) &"db_query_ops" ident "(" ident,+ ")" : attr
 syntax (name := db_subquery) &"db_subquery" str : attr
-syntax (name := db_query_permission) &"db_query_permission" str : attr
+syntax (name := db_query_permission) &"db_query_permission" ident ":" ident (&"and" ident ":" ident)* : attr
 end Attr
 
 meta section
@@ -200,20 +200,25 @@ public def isValidPermissionLiteral (s : String) : Bool :=
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `db_query_permission
-  descr := "Override the default `{entity}:query` permission that `query_route` requires for this model, including when it is reached through an `include` relation"
+  descr := "Override the default `{entity}:query` permission that `query_route` requires for this model (e.g. `invoice:query and customer:query`), including when it is reached through an `include` relation"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv
     if !Lean.isStructure env decl then
       throwError "@[db_query_permission] can only be applied to a `structure` (`{decl}`)"
-    if (dbQueryPermissionExt.getState env).find? decl |>.isSome then
-      throwError "@[db_query_permission] may appear at most once on `{decl}`"
-    let some perm := stx[1].isStrLit?
-      | throwError "@[db_query_permission] expected a string literal on `{decl}`"
-    if !isValidPermissionLiteral perm then
-      throwError "@[db_query_permission] invalid permission `{perm}` on `{decl}`; expected lowercase `scope:action` with no whitespace"
+    let mut perms := (dbQueryPermissionExt.getState env).find? decl |>.getD #[]
+    let mut pairs : Array (String × String) := #[(stx[1].getId.toString, stx[3].getId.toString)]
+    for item in stx[4].getArgs do
+      pairs := pairs.push (item[1].getId.toString, item[3].getId.toString)
+    for (scope, action) in pairs do
+      let perm := s!"{scope}:{action}"
+      if !isValidPermissionLiteral perm then
+        throwError "@[db_query_permission] invalid permission `{perm}` on `{decl}`; expected lowercase `scope:action` with no whitespace"
+      if perms.contains perm then
+        throwError "@[db_query_permission] duplicate permission `{perm}` on `{decl}`"
+      perms := perms.push perm
     Lean.modifyEnv fun env =>
-      dbQueryPermissionExt.modifyState env fun m => m.insert decl perm
+      dbQueryPermissionExt.modifyState env fun m => m.insert decl perms
 }
 
 end

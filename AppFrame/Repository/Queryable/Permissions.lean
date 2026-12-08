@@ -13,20 +13,25 @@ namespace AppFrame.Repository.Queryable.Permissions
 open AppFrame.Repository.Queryable
 open AppFrame.UserService.Permissions
 
-private def resolveQueryPermission (entityName : String)
-    (override? : Option String) : AppFrame.UserService.Permission :=
-  match override? with
-  | some p => AppFrame.UserService.Permission.mk p
-  | none => AppFrame.UserService.Permission.of entityName.toLower "query"
+private def resolveQueryPermissions (entityName : String)
+    (overrides : List String) : List AppFrame.UserService.Permission :=
+  if overrides.isEmpty then
+    [AppFrame.UserService.Permission.of entityName.toLower "query"]
+  else
+    overrides.map AppFrame.UserService.Permission.mk
 
-/-- Default query permission for a `Queryable` model `M`: the `@[db_query_permission "..."]`
-override when present, otherwise `{entity}:query` (e.g. `InvoiceRow` → `invoicerow:query`). -/
-public def defaultQueryPermission (M : Type) [Queryable M] : AppFrame.UserService.Permission :=
-  resolveQueryPermission (Queryable.entityName M) (Queryable.queryPermission M)
+/-- Default query permissions for a `Queryable` model `M`: the `@[db_query_permission ...]`
+overrides when present, otherwise `[{entity}:query]` (e.g. `InvoiceRow` → `[invoicerow:query]`). -/
+public def defaultQueryPermissions (M : Type) [Queryable M] : List AppFrame.UserService.Permission :=
+  resolveQueryPermissions (Queryable.entityName M) (Queryable.queryPermissions M)
 
 private def appendUniquePerm (acc : List AppFrame.UserService.Permission)
     (p : AppFrame.UserService.Permission) : List AppFrame.UserService.Permission :=
   if acc.contains p then acc else acc ++ [p]
+
+private def appendUniquePerms (acc : List AppFrame.UserService.Permission)
+    (ps : List AppFrame.UserService.Permission) : List AppFrame.UserService.Permission :=
+  ps.foldl appendUniquePerm acc
 
 private partial def collectIncludePerms (graph : QueryGraph) (tableName : String)
     (includes : List (String × RawInclude))
@@ -38,21 +43,21 @@ private partial def collectIncludePerms (graph : QueryGraph) (tableName : String
       match graph.findTable? rel.dstTable with
       | none => perms
       | some dst =>
-        let dstPerm := resolveQueryPermission dst.entityName dst.queryPermission
-        let perms1 := appendUniquePerm perms dstPerm
+        let dstPerms := resolveQueryPermissions dst.entityName dst.queryPermissions
+        let perms1 := appendUniquePerms perms dstPerms
         match inc with
         | .ref _ nested => collectIncludePerms graph dst.source.name nested perms1
         | .many childQ => collectIncludePerms graph dst.source.name childQ.includes perms1
 
-/-- Collect all query permissions required for `q`: the root model's effective query permission
-(`rootPerm?`, `@[db_query_permission]`, or `{entity}:query`) plus each included target model's
-effective query permission (`@[db_query_permission]` or `{target}:query`). -/
+/-- Collect all query permissions required for `q`: the root model's effective query permissions
+(`rootPerms?`, `@[db_query_permission]`, or `[{entity}:query]`) plus each included target model's
+effective query permissions (`@[db_query_permission]` or `[{target}:query]`). -/
 public def collectRequiredQueryPermissions (M : Type) [Queryable M] (graph : QueryGraph)
-    (q : Query M) (rootPerm? : Option AppFrame.UserService.Permission := none) :
+    (q : Query M) (rootPerms? : Option (List AppFrame.UserService.Permission) := none) :
     List AppFrame.UserService.Permission :=
-  let rootPerm := rootPerm?.getD (defaultQueryPermission M)
+  let rootPerms := rootPerms?.getD (defaultQueryPermissions M) |> appendUniquePerms []
   let rootTable := (Queryable.source M).name
-  collectIncludePerms graph rootTable q.raw.includes [rootPerm]
+  collectIncludePerms graph rootTable q.raw.includes rootPerms
 
 private partial def collectTopLevelTenantIdsFromFilter (tenantColName : String)
     (f : RawFilter) (acc : OwnerTenantSet) : OwnerTenantSet :=
@@ -100,10 +105,18 @@ private def addTenantPermMeta (perm : AppFrame.UserService.Permission)
     else m.tenantPermissions ++ [perm.value]
   { m with tenantPermissions := perms }
 
+private def addPermsMeta (perms : List AppFrame.UserService.Permission)
+    (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
+  perms.foldl (fun acc p => addPermMeta p acc) m
+
+private def addTenantPermsMeta (perms : List AppFrame.UserService.Permission)
+    (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
+  perms.foldl (fun acc p => addTenantPermMeta p acc) m
+
 /-- Attach post-validation global query authorization to a `Query M` route.
-Requires the caller to hold the root model's effective query permission (`permission?`,
-`@[db_query_permission]`, or `{entity}:query`) and each included target model's effective
-query permission globally. -/
+Requires the caller to hold the root model's effective query permissions (`permission?`,
+`@[db_query_permission]`, or `[{entity}:query]`) and each included target model's effective
+query permissions globally. -/
 public def withGlobalQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     {S : Type} [AppFrame.State.FromState S Principal]
     (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S))
@@ -111,19 +124,21 @@ public def withGlobalQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     (permission? : Option AppFrame.UserService.Permission := none) :
     AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
   let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
-  let rootPerm := permission?.getD (defaultQueryPermission M)
+  let rootPerms := match permission? with
+    | some p => [p]
+    | none => defaultQueryPermissions M
   let mw :
       AppFrame.HTTP.Middleware
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S)
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
     AppFrame.HTTP.Middleware.ofFn (fun next w req => do
       let principal : Principal := AppFrame.State.FromState.fromState w.inner
-      let required := collectRequiredQueryPermissions M effectiveGraph w.ctx.val (some rootPerm)
+      let required := collectRequiredQueryPermissions M effectiveGraph w.ctx.val (some rootPerms)
       if principal.hasAllPermissions required then
         next w req
       else
         return forbiddenResponse)
-      |>.withMeta (addPermMeta rootPerm)
+      |>.withMeta (addPermsMeta rootPerms)
       |>.withErrors ForbiddenError
   route.withAfterValidation mw
 
@@ -139,7 +154,9 @@ public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     (permission? : Option AppFrame.UserService.Permission := none) :
     AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
   let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
-  let rootPerm := permission?.getD (defaultQueryPermission M)
+  let rootPerms := match permission? with
+    | some p => [p]
+    | none => defaultQueryPermissions M
   let mw :
       AppFrame.HTTP.Middleware
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S)
@@ -147,14 +164,14 @@ public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     AppFrame.HTTP.Middleware.ofFn (fun next w req => do
       let principal : Principal := AppFrame.State.FromState.fromState w.inner
       let q := w.ctx.val
-      let required := collectRequiredQueryPermissions M effectiveGraph q (some rootPerm)
+      let required := collectRequiredQueryPermissions M effectiveGraph q (some rootPerms)
       let tenants := extractTopLevelTenantIds M q
       let allowed ← checkTenantPermissions w.inner principal tenants required
       if allowed then
         next w req
       else
         return forbiddenResponse)
-      |>.withMeta (addTenantPermMeta rootPerm)
+      |>.withMeta (addTenantPermsMeta rootPerms)
       |>.withErrors ForbiddenError
   route.withAfterValidation mw
 

@@ -13,8 +13,8 @@ open AppFrame.Postgres (SqlRow)
 public structure GraphTable where
   private mk ::
   entityName : String
-  /-- `@[db_query_permission]` override of the default `{entity}:query` permission. -/
-  queryPermission : Option String := none
+  /-- `@[db_query_permission]` overrides of the default `{entity}:query` permission. -/
+  queryPermissions : List String := []
   source : QuerySource
   columns : List ColMeta
   decodeProjectionJson : SqlRow → List String → List (String × Lean.Json) → Except String Lean.Json
@@ -60,7 +60,7 @@ private def addTableIfMissing (g : QueryGraph) (M : Type) [Queryable M] : QueryG
   else
     let gt : GraphTable :=
       { entityName := Queryable.entityName M
-        queryPermission := Queryable.queryPermission M
+        queryPermissions := Queryable.queryPermissions M
         source := src
         columns := Queryable.columns M
         decodeProjectionJson := fun row sel inc => do
