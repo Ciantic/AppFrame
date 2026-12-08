@@ -101,6 +101,65 @@ private def defaultRouteUsesZod (r : RouteSpec) : Bool :=
   let errUses := r.metadata.errors.any (fun e => Zod.refUsesZod e.schema)
   queryUses || bodyUses || outUses || errUses
 
+/-- Escape text so it can be embedded inside a JSDoc block comment without closing it early. -/
+private def jsDocEscape (s : String) : String :=
+  s.replace "*/" "*\\/"
+
+private def jsDocList (items : List String) : String :=
+  items.map (fun item => s!"`{jsDocEscape item}`") |> String.intercalate ", "
+
+/-- Render the JSDoc block for a generated operation: method/path plus the authentication and
+permission requirements recorded in `RouteMeta`. Applied to default *and* extension-emitted
+operations, so the documentation stays accurate even when an extension generates the code. -/
+private def operationJsDoc (r : RouteSpec) : String := Id.run do
+  let route := s!"{r.method.toUpper} {r.path}"
+  let heading := s!"`{jsDocEscape route}`"
+  let mut sections : Array (Array String) := #[#[heading]]
+  let mut access : Array String := #[]
+  if r.metadata.requireAuth then
+    access := access.push "Requires authentication (`401` when unauthenticated)."
+  if !r.metadata.permissions.isEmpty then
+    access := access.push s!"Global permissions: {jsDocList r.metadata.permissions}."
+  if !r.metadata.tenantPermissions.isEmpty then
+    access := access.push
+      s!"Tenant permissions: {jsDocList r.metadata.tenantPermissions} (held globally or in every owner tenant)."
+  if !access.isEmpty then
+    sections := sections.push access
+  let content :=
+    sections.toList.map (fun ls => ls.toList |> String.intercalate "\n")
+      |> String.intercalate "\n\n"
+  let lines := content.splitOn "\n" |>.map (fun l => if l.isEmpty then " *" else s!" * {l}")
+  s!"/**\n{lines |> String.intercalate "\n"}\n */"
+
+/-- TypeScript descriptor fields mirroring `RouteMeta.requireAuth` and the permission metadata.
+Only non-default values are emitted to keep descriptors compact; the matching `HttpOperation`
+fields are optional. Shared by the default emitter and `TsExtension`s that emit their own
+operation object literals. -/
+public def permissionDescriptorFields (r : RouteSpec) : Array String := Id.run do
+  let mut fields : Array String := #[]
+  if r.metadata.requireAuth then
+    fields := fields.push "requireAuth: true,"
+  if !r.metadata.permissions.isEmpty then
+    let items := r.metadata.permissions.map jsonStr |> String.intercalate ", "
+    fields := fields.push s!"permissions: [{items}],"
+  if !r.metadata.tenantPermissions.isEmpty then
+    let items := r.metadata.tenantPermissions.map jsonStr |> String.intercalate ", "
+    fields := fields.push s!"tenantPermissions: [{items}],"
+  return fields
+
+/-- Insert `doc` immediately above the `export function <opId>` declaration in `code`, so the
+comment attaches to the operation function even when the code is preceded by local schema
+`const` declarations. -/
+private def insertOperationDoc (doc : String) (opId : String) (code : String) : String :=
+  let marker := s!"export function {opId}"
+  if code.startsWith marker then
+    s!"{doc}\n{code}"
+  else
+    let lineMarker := s!"\n{marker}"
+    match code.splitOn lineMarker with
+    | before :: after :: [] => s!"{before}\n{doc}{lineMarker}{after}"
+    | _ => s!"{doc}\n{code}"
+
 private structure ResolvedSchemaRef where
   schemaRef : String
   tsType : String
@@ -187,6 +246,8 @@ private def emitDefaultOperationFn (timestampTarget : Zod.TimestampTarget) (opId
     s!"    batchable: {batchableStr},",
     s!"    transactional: {transactionalStr},"
   ]
+  for line in permissionDescriptorFields r do
+    bodyLines := bodyLines.push s!"    {line}"
   for line in extraFields do
     bodyLines := bodyLines.push s!"    {line}"
   bodyLines := bodyLines.push s!"    responseSchema: {resSchema},"
@@ -232,9 +293,11 @@ private def emitOperationsModule (spec : ApiSpec) (opts : TsOptions)
     return (preamble.toList |> String.intercalate "\n") ++ "\n"
 
   let emitted : Array TsRouteEmit := routes.map fun (opId, r) =>
-    match extensions.findSome? (fun ext => ext.emitRoute? spec opts opId r) with
-    | some custom => custom
-    | none => emitDefaultOperationFn opts.zod.timestampTarget opId r
+    let emit :=
+      match extensions.findSome? (fun ext => ext.emitRoute? spec opts opId r) with
+      | some custom => custom
+      | none => emitDefaultOperationFn opts.zod.timestampTarget opId r
+    { emit with code := insertOperationDoc (operationJsDoc r) opId emit.code }
 
   let needsZod := emitted.any (·.usesZod)
   if needsZod then

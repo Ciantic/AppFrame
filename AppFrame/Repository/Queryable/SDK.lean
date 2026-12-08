@@ -9,7 +9,8 @@ namespace AppFrame.Repository.Queryable.SDK
 
 open AppFrame.Repository.Queryable (QueryEntitySpec QueryRouteSpec)
 open AppFrame.Schema (SchemaExpr)
-open AppFrame.SDK (ApiSpec RouteSpec TsExtension TsOptions TsRouteEmit TsTypesEmit)
+open AppFrame.SDK (ApiSpec RouteSpec TsExtension TsOptions TsRouteEmit TsTypesEmit
+  permissionDescriptorFields)
 
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
@@ -151,18 +152,22 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
         s!"{e}Selected<QueryShape<TSelect>>[]",
         s!"z.array(buildProjectionSchema<{e}Selected<QueryShape<TSelect>>>({e}FieldSchemas, query))" )
 
-  let bodyLines : Array String := #[
-    "    kind: \"request\",",
-    s!"    operationId: {jsonStr opId},",
-    s!"    method: {jsonStr r.method.toUpper},",
-    s!"    path: {jsonStr r.path},",
-    s!"    batchable: {batchableStr},",
-    s!"    transactional: {transactionalStr},",
-    s!"    query: encodeQueryJson(query, {e}QuerySchema),",
-    s!"    responseSchema: {projSchemaCall},",
-    s!"    errors: [{errSchemas}],",
-    "    ...(options?.id !== undefined ? { id: options.id } : {}),"
-  ]
+  let bodyLines : Array String :=
+    #[
+      "    kind: \"request\",",
+      s!"    operationId: {jsonStr opId},",
+      s!"    method: {jsonStr r.method.toUpper},",
+      s!"    path: {jsonStr r.path},",
+      s!"    batchable: {batchableStr},",
+      s!"    transactional: {transactionalStr},"
+    ] ++
+    (permissionDescriptorFields r |>.map (fun l => s!"    {l}")) ++
+    #[
+      s!"    query: encodeQueryJson(query, {e}QuerySchema),",
+      s!"    responseSchema: {projSchemaCall},",
+      s!"    errors: [{errSchemas}],",
+      "    ...(options?.id !== undefined ? { id: options.id } : {}),"
+    ]
   let returnType := s!"HttpOperation<{selectedType}, {errType}, {batchableStr}, {transactionalStr}>"
   let fieldsStr := bodyLines.toList |> String.intercalate "\n"
   let fnStr := s!"export function {opId}{typeParams}(\n  {queryParam},\n): {returnType} \{\n  return \{\n{fieldsStr}\n  };\n}"

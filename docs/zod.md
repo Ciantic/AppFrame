@@ -120,6 +120,36 @@ spec.writeTs "sdk-ts/src/generated" (opts := { zod := { emitWireTypes := true } 
 
 Each registered `NamedSchemaDef` emits an optional JSDoc comment (from its `description`), `export const <Name>Schema = ...;`, `export type <Name> = z.infer<typeof <Name>Schema>;`, and—when `emitWireTypes := true` and the schema emits a `z.codec`—`export type <Name>Wire = z.input<typeof <Name>Schema>;`. You can also register standalone types directly via `SchemaRegistry.registerType` or `ApiSpec.registerType`.
 
+### Permissions in Generated Operations
+
+`RouteMeta` already records authentication and authorization requirements while routes are assembled: `authenticate` sets `requireAuth`, and `@[global_permission]` / `@[tenant_permission]` (or `requirePerm` / `requirePerms`) append `scope:action` strings to `permissions` and `tenantPermissions`. The TypeScript emitter mirrors that metadata into `operations.ts` so a frontend can see what a call needs without reading the Lean sources:
+
+```ts
+/**
+ * `GET /api/invoices`
+ *
+ * Requires authentication (`401` when unauthenticated).
+ * Tenant permissions: `invoice:query` (held globally or in every owner tenant).
+ */
+export function invoiceQuery<...>(...): HttpOperation<...> {
+  return {
+    kind: "request",
+    operationId: "invoiceQuery",
+    method: "GET",
+    path: "/api/invoices",
+    batchable: true,
+    transactional: true,
+    requireAuth: true,
+    tenantPermissions: ["invoice:query"],
+    // ...
+  };
+}
+```
+
+The JSDoc block is emitted for every operation, including those produced by a `TsExtension` such as `AppFrame.Repository.Queryable.SDK`—the wrapper inserts it directly above the `export function` line, so it attaches to the function even when local schema `const`s come first. Descriptor fields (`requireAuth`, `permissions`, `tenantPermissions`) are emitted only when non-default, and the matching `HttpOperation` members are optional; that keeps public routes free of noise and lets hand-written descriptors in tests omit them.
+
+Treat these as documentation and UI hints, not as a security boundary: the server decides access, and permissions are checked against committed data (see [Permissions](permissions.md)). Extensions that emit their own object literals should call `AppFrame.SDK.permissionDescriptorFields` to stay consistent.
+
 ### How an SDK Client Uses the Emitted Schemas
 
 Generated client functions accept and return the decoded domain types (`z.infer`), using Zod v4's bidirectional `encode`/`decode` at the HTTP JSON boundary:

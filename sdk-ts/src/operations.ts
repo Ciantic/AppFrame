@@ -26,6 +26,9 @@ export type HttpOperation<
   readonly path: string;
   readonly batchable: TBatchable;
   readonly transactional: TTransactional;
+  readonly requireAuth?: boolean;
+  readonly permissions?: readonly string[];
+  readonly tenantPermissions?: readonly string[];
   readonly id?: string;
   readonly query?: string;
   readonly body?: unknown;

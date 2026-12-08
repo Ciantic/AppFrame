@@ -57,6 +57,10 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 - If `OwnerTenantIds` extracts an empty `OwnerTenantSet` and the caller does not hold the permission globally, `@[tenant_permission]` returns `403 Forbidden`.
 - Permissions are checked against committed data, not the in-flight `/api/batch` transaction. `membershipTenantChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) is built once at startup with the pool-backed `SQLx.Db`, so a membership granted or revoked earlier in a transaction block does not affect `@[tenant_permission]` checks later in the same block. This is deliberate: what a batch may do is decided by what was true before it ran. Flows such as "create a tenant, then create resources in it" belong in a dedicated endpoint, or in separate root (non-transaction) batch entries, which commit one after another.
 
+## Generated SDK Documentation
+
+Permission metadata lives on `RouteMeta`, so the TypeScript SDK emitter sees it automatically: each generated operation gets a JSDoc block (`Requires authentication`, `Global permissions: ...`, `Tenant permissions: ...`) plus optional `requireAuth` / `permissions` / `tenantPermissions` descriptor fields. This is documentation and UI gating only—enforcement stays on the server. See [Schemas & Zod / TypeScript SDK](zod.md#permissions-in-generated-operations).
+
 ## Runnable Example
 
 [ExampleUserService/Main.lean](../ExampleUserService/Main.lean) demonstrates unprotected routes, `Router.scope UserService.Permissions.authenticate`, `Principal` injection, `@[global_permission]`, `@[tenant_permission]`, and `requirePerm` middleware backed by PostgreSQL memberships:

@@ -4,6 +4,7 @@ import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
 import AppFrame.SDK
+import AppFrame.Repository.Queryable.SDK
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.SDK.TypeScript
@@ -219,9 +220,16 @@ public def testTsSdkEmission : IO Unit := do
     handle := fun _ _ => pure (AppFrame.HTTP.Response.text "ok")
     metadata := { operationId := some "batch", batchable := false, transactional := false }
   }
+  let permMw : AppFrame.HTTP.Middleware Unit Unit :=
+    (AppFrame.HTTP.Middleware.id (S := Unit)).withMeta fun m =>
+      { m with
+        requireAuth := true
+        permissions := ["invoice:query"]
+        tenantPermissions := ["invoice:query", "weird*/perm"] }
+  let permissiveListRoute := sdkListItems.route |>.withMiddleware permMw
   let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
     |>.addRoute guardedOrderRoute
-    |>.addRoute sdkListItems.route
+    |>.addRoute permissiveListRoute
     |>.addRoute sdkHealth.route
     |>.addRoute fakeBatchRoute
 
@@ -255,7 +263,46 @@ public def testTsSdkEmission : IO Unit := do
   assertTrue "non-batchable route signature"
     (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<z.infer<typeof sdkHealthResponseSchema>, never, false, false>")
   assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
+  assertTrue "operation jsdoc documents auth and permissions"
+    (ops.contains "/**\n * `GET /sdk/items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Global permissions: `invoice:query`.\n * Tenant permissions: `invoice:query`, `weird*\\/perm` (held globally or in every owner tenant).\n */\nexport function sdkListItems")
+  assertTrue "jsdoc escape keeps comment closed"
+    (!(ops.contains "`weird*/perm`"))
+  assertTrue "permission descriptor fields"
+    (ops.contains "    requireAuth: true,\n    permissions: [\"invoice:query\"],\n    tenantPermissions: [\"invoice:query\", \"weird*/perm\"],")
+  assertTrue "public route jsdoc has no permission section"
+    (ops.contains "/**\n * `GET /sdk/health`\n */\nexport function sdkHealth")
   assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")
   assertTrue "index exports operations" (files.indexTs.contains "export * from \"./operations.ts\";")
+
+@[test "TS SDK Queryable extension permission emission."]
+public def testQueryableSdkPermissionEmission : IO Unit := do
+  let entity : AppFrame.Repository.Queryable.QueryEntitySpec := {
+    entityName := "SdkItem"
+    fields := #[{ name := "id", scalarSchema := .string }]
+  }
+  let queryRoute : AppFrame.HTTP.Route Unit Unit := {
+    method := "GET"
+    path := "/sdk/query-items"
+    middleware := AppFrame.HTTP.Middleware.id
+    handle := fun _ _ => pure (AppFrame.HTTP.Response.text "[]")
+    metadata := {
+      operationId := some "sdkItemQuery"
+      requireAuth := true
+      tenantPermissions := ["sdk_item:query"]
+      queryRoute := some { rootEntity := "SdkItem", entities := #[entity] }
+    }
+  }
+  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+    |>.addRoute queryRoute
+  let files ←
+    match AppFrame.SDK.emitTs router
+        (extensions := #[AppFrame.Repository.Queryable.SDK.queryTsExtension]) with
+    | .ok f => pure f
+    | .error err => throw <| IO.userError s!"FAIL [emitTs queryable]: {err}"
+  let ops := files.operationsTs
+  assertTrue "queryable route jsdoc attaches to generic function"
+    (ops.contains "/**\n * `GET /sdk/query-items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Tenant permissions: `sdk_item:query` (held globally or in every owner tenant).\n */\nexport function sdkItemQuery<")
+  assertTrue "queryable route emits permission descriptor fields"
+    (ops.contains "    requireAuth: true,\n    tenantPermissions: [\"sdk_item:query\"],")
 
 end AppFrameTests.SDK.TypeScript
