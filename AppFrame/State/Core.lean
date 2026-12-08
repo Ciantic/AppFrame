@@ -9,13 +9,6 @@ public class FromState (S : Type) (D : Type) where
 public instance (priority := low) {S : Type} : FromState S S where
   fromState s := s
 
-/-- Typeclass for scoped acquisition of a dependency `D` from application state `S`. -/
-public class WithState (S : Type) (D : Type) where
-  withState : S → (D → IO β) → IO β
-
-public instance (priority := low) {S D : Type} [FromState S D] : WithState S D where
-  withState s k := FromState.fromState s |> k
-
 /-- Typeclass for pure replacement of a dependency `D` inside application state `S`. -/
 public class SetState (S : Type) (D : Type) where
   setState : S → D → S
@@ -41,8 +34,5 @@ public instance (priority := high) {E S : Type} : SetState (WithCtx E S) E where
 
 public instance (priority := low) {E S D : Type} [SetState S D] : SetState (WithCtx E S) D where
   setState w d := { w with inner := SetState.setState w.inner d }
-
-public instance (priority := 5) {E S D : Type} [WithState S D] : WithState (WithCtx E S) D where
-  withState w k := WithState.withState w.inner k
 
 end AppFrame.State

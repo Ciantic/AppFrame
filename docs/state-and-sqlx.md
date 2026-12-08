@@ -20,7 +20,7 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 
 - **`FromState S α`** ([State/Core.lean](../AppFrame/State/Core.lean)) extracts a dependency `α` from `S` purely (`fromState : S → α`).
 - **`SetState S α`** replaces a dependency `α` inside `S` purely (`setState : S → α → S`), used by [transactional batching](transactional-batching.md) to swap an active transactional `SQLx.Db` into `AppState` (including through `WithCtx`).
-- **`WithState S α`** acquires a scoped dependency `α` around a continuation (`withState : S → (α → IO β) → IO β`), with a `low`-priority fallback from `[FromState S α]`.
+- **`WithCtx E S`** layers a per-request (or per-invocation) context value `E` on top of `S`, serving `FromState` and `SetState` for `E` at high priority while delegating all other dependencies to `S`.
 
 `deriving State.FromState` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates both `FromState` and `SetState` instances for every non-dependent field whose type is **unique** in the structure. If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
 
@@ -29,6 +29,33 @@ private structure AppState where
   db : SQLx.Db
   deriving State.FromState
 ```
+
+### Scoped Resources, Per-Request State, and Future Entrypoints
+
+`AppFrame.State` stays intentionally pure (`S → α` and `S → α → S`) because effectful acquisition, cleanup, and failure handling belong to the boundary that knows the execution lifecycle:
+
+- **Shared per-request resources (push via `Middleware` + `WithCtx`)**: when a value needs to be created once per request and shared across middlewares, guards, and the handler—such as an authenticated `Principal`, a tracing span, or a per-request cache backed by `IO.Ref`—create it in a middleware (`Middleware.provideIO`, `Middleware.provideExcept`, or `Middleware.ofFn` with `try`/`finally` for cleanup) and attach it via `WithCtx`:
+
+  ```lean
+  structure RequestCache where
+    ref : IO.Ref (Std.HashMap String String)
+
+  def withRequestCache {S : Type} :
+      AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx RequestCache S) :=
+    AppFrame.HTTP.Middleware.provideIO fun _ _ => do
+      return { ref := ← IO.mkRef {} }
+  ```
+
+  Every downstream middleware, guard, and handler receives the same instance via `[FromState S RequestCache]`.
+- **Pull-based HTTP-scoped extraction (`FromRequest`)**: when a resource is only needed by individual handlers that ask for it as a parameter—and needs `try`/`finally` bracketing, access to `Request`, or typed HTTP error responses—implement `AppFrame.HTTP.FromRequest S α` directly (its CPS signature `S → Request → (α → IO Response) → IO Response` keeps the resource alive for the duration of the handler and can declare `errors : Array RouteErrorSpec`).
+- **Adding future non-HTTP DI entrypoints**: if you add another DI-driven runner (such as a background job worker, queue consumer, or CLI dispatcher), give it its own entrypoint-specific CPS extractor typeclass tailored to its context and result/error type (for example `FromJob S α` with `S → JobContext → (α → IO JobResult) → IO JobResult`) and bridge `FromState` at `low` priority in two lines:
+
+  ```lean
+  public instance (priority := low) {S α : Type} [AppFrame.State.FromState S α] : FromJob S α where
+    withExtracted s _ k := AppFrame.State.FromState.fromState s |> k
+  ```
+
+  Every `AppState` field and `WithCtx` layer then works across HTTP and the new entrypoint automatically, while each entrypoint keeps full control over its own context, cleanup, and error model.
 
 ## PostgreSQL Pools and Transactions (`AppFrame.SQLx`)
 

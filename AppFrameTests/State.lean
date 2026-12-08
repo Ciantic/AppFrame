@@ -13,12 +13,17 @@ private structure PureAppState where
   dupB : Nat
   deriving AppFrame.State.FromState
 
-@[test "`WithState` extracts a field and threads it through the action."]
-public def testWithState : IO Unit := do
+@[test "`FromState` extracts a unique field directly and through `WithCtx`."]
+public def testFromState : IO Unit := do
   let state : PureAppState := { label := "state-ok", dupA := 1, dupB := 2 }
-  let result ← AppFrame.State.WithState.withState state fun (label : String) => do
-    pure s!"got:{label}"
-  assertEq "WithState.withState" result "got:state-ok"
+  let label : String := AppFrame.State.FromState.fromState state
+  assertEq "FromState label" label "state-ok"
+
+  let wrapped : AppFrame.State.WithCtx Bool PureAppState := { ctx := true, inner := state }
+  let wrappedLabel : String := AppFrame.State.FromState.fromState wrapped
+  let wrappedCtx : Bool := AppFrame.State.FromState.fromState wrapped
+  assertEq "WithCtx FromState inner" wrappedLabel "state-ok"
+  assertEq "WithCtx FromState ctx" wrappedCtx true
 
 @[test "`SetState` replaces a unique field directly and through `WithCtx`."]
 public def testSetState : IO Unit := do

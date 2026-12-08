@@ -81,7 +81,7 @@ AppFrameTests/
 ├── Postgres.lean              -- Pure ToSqlValue / FromSqlValue / SqlRow (no DB)
 ├── FFI/
 │   └── RegEx.lean             -- RegEx FFI + Validation.pattern (no DB)
-├── State.lean                 -- FromState / WithState (no DB)
+├── State.lean                 -- FromState / SetState / WithCtx (no DB)
 ├── HTTP.lean                  -- In-process @[http_route] / Route / query & body tests (no DB)
 ├── Repository/
 │   ├── Queryable.lean         -- Queryable builders, wire format, SQL rendering (no DB)

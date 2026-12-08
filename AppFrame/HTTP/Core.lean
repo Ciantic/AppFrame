@@ -50,8 +50,8 @@ public class FromRequest (S : Type) (I : Type) where
 public instance {S : Type} : FromRequest S Request where
   withExtracted _ req k := k req
 
-public instance (priority := low) {S I : Type} [AppFrame.State.WithState S I] : FromRequest S I where
-  withExtracted s _ k := AppFrame.State.WithState.withState s k
+public instance (priority := low) {S I : Type} [AppFrame.State.FromState S I] : FromRequest S I where
+  withExtracted s _ k := AppFrame.State.FromState.fromState s |> k
 
 /-- Typeclass for scoped extraction of a request body handler parameter `I`. -/
 public class FromRequestBody (S : Type) (I : Type) where

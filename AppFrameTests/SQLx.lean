@@ -239,9 +239,9 @@ public def testHttpStateDi (db : AppFrame.SQLx.Db) : IO Unit := do
     | .error err => throw <| IO.userError s!"FAIL [http di db json]: missing schema: {err}"
     | .ok s => assertTrue "http di db json schema" (s.startsWith "test_")
 
-  let directRows ← AppFrame.State.WithState.withState appState fun (db : AppFrame.SQLx.Db) => do
-    db.query "SELECT current_schema()::text AS schema"
-  assertEq "WithState Db direct" directRows.size 1
+  let directDb : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState appState
+  let directRows ← directDb.query "SELECT current_schema()::text AS schema"
+  assertEq "FromState Db direct" directRows.size 1
 
 @[test db "Nested Db transactions direct and HTTP."]
 public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do

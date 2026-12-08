@@ -10,9 +10,9 @@ Every parameter of a typed route is resolved by one of three scoped CPS typeclas
 withExtracted : S → Request → (α → IO Response) → IO Response
 ```
 
-Using continuation-passing style instead of returning `Except Response α` serves two purposes: scoped resources from `AppFrame.State.WithState S α` stay alive for the duration of the handler, and extractors can short-circuit early with `400`, `401`, or `422` without invoking the handler.
+Using continuation-passing style instead of returning `Except Response α` serves two purposes: custom `FromRequest` extractors can bracket scoped resources (`try`/`finally`) around the handler call, and extractors can short-circuit early with `400`, `401`, or `422` without invoking the handler.
 
-- **`FromRequest S α`** provides `Request` and bridges any `[AppFrame.State.WithState S α]` (such as `SQLx.Db` or config structs).
+- **`FromRequest S α`** provides `Request` and bridges any `[AppFrame.State.FromState S α]` (such as `SQLx.Db`, config structs, or `WithCtx` middleware values).
 - **`FromRequestBody S α`** defaults (at `low` priority) to decoding `req.body` with `Lean.FromJson α` and validating via `AppFrame.Validation.Validatable α`.
 - **`FromRequestQuery S α`** defaults (at `low` priority) to decoding `req.queryParams` with `FromQuery α` and validating via `Validatable α`.
 
@@ -63,7 +63,7 @@ The HTTP layer separates **route composition** (`Route` and `Router`) from **ser
 - **`Router S`** ([HTTP/Router.lean](../AppFrame/HTTP/Router.lean)) groups sealed routes (`Route S S`), applies group-wide middlewares via `Router.use` and state-enriching middleware scopes via `Router.scope`, and hosts `Router.withBatching`.
 - **`Endpoint S`** and **`Server S`** ([HTTP/Core.lean](../AppFrame/HTTP/Core.lean)) form the minimal serving layer: an `Endpoint S` carries only `method`, `path`, and `handler : Handler S`. Lower routes via `Route.toEndpoint` or `Router.toEndpoints` and pass them to `Server.addEndpoint` / `Server.addEndpoints` before calling `server.serve`.
 
-Because `Middleware SOut SIn` can change the state type, middlewares can enrich `S` with per-request values via `AppFrame.State.WithCtx E S` ([State/Core.lean](../AppFrame/State/Core.lean)) without recomputing them downstream. `WithCtx E S` provides `FromState (WithCtx E S) E` and `SetState (WithCtx E S) E` at high priority while delegating all other `FromState`, `SetState`, and `WithState` dependencies to `S`.
+Because `Middleware SOut SIn` can change the state type, middlewares can enrich `S` with per-request values via `AppFrame.State.WithCtx E S` ([State/Core.lean](../AppFrame/State/Core.lean)) without recomputing them downstream. `WithCtx E S` provides `FromState (WithCtx E S) E` and `SetState (WithCtx E S) E` at high priority while delegating all other `FromState` and `SetState` dependencies to `S`.
 
 Compose middlewares left-to-right with `Middleware.andThen`, mount route groups with `Router.scope`, and lower to `Server`:
 
