@@ -19,17 +19,15 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 `AppFrame.State` ([AppFrame/State.lean](../AppFrame/State.lean)) separates how an application stores resources (`AppState`) from what each handler asks for:
 
 - **`FromState S α`** ([State/Core.lean](../AppFrame/State/Core.lean)) extracts a dependency `α` from `S` purely (`fromState : S → α`).
+- **`SetState S α`** replaces a dependency `α` inside `S` purely (`setState : S → α → S`), used by [transactional batching](transactional-batching.md) to swap an active transactional `SQLx.Db` into `AppState` (including through `WithCtx`).
 - **`WithState S α`** acquires a scoped dependency `α` around a continuation (`withState : S → (α → IO β) → IO β`), with a `low`-priority fallback from `[FromState S α]`.
-- **`WithTxState S`** runs an action inside a transaction or savepoint with an updated `S` (`withTxIf : S → (S → IO (Bool × α)) → IO α`), used by [transactional batching](transactional-batching.md).
 
-`deriving State.FromState` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates `FromState` instances for every non-dependent field whose type is **unique** in the structure. If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
-
-`deriving State.WithTxState` ([SQLx/State.lean](../AppFrame/SQLx/State.lean)) is an opt-in deriver for structures with a unique `SQLx.Db` field, teaching `BatchExecutor` how to swap an active transaction into `AppState`. If you do not use `Router.withBatching`, `deriving State.FromState` alone is enough.
+`deriving State.FromState` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates both `FromState` and `SetState` instances for every non-dependent field whose type is **unique** in the structure. If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
 
 ```lean
 private structure AppState where
   db : SQLx.Db
-  deriving State.FromState, State.WithTxState
+  deriving State.FromState
 ```
 
 ## PostgreSQL Pools and Transactions (`AppFrame.SQLx`)
@@ -47,7 +45,7 @@ The representation is private, so both pool and transaction lifecycles are alway
 - Calling the same combinators on that transactional handle opens a nested `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT` instead.
 
 > [!WARNING]
-> Don't store a `Db` anywhere except the `AppState` field that `WithTxState` swaps. Take it as a handler or function argument instead. A `Db` captured in a closure or a service object built at startup stays on the pool during a batch transaction. Its reads miss the transaction's uncommitted writes, its writes commit even if the batch rolls back, and a write to a row the transaction has locked waits on that lock until a timeout fires. The types can't catch this, because both cases are `Db`. Permission checks are the one intentional exception (see [Permissions](permissions.md#practical-caveats)).
+> Don't store a `Db` anywhere except the `AppState` field that `SetState` swaps. Take it as a handler or function argument instead. A `Db` captured in a closure or a service object built at startup stays on the pool during a batch transaction. Its reads miss the transaction's uncommitted writes, its writes commit even if the batch rolls back, and a write to a row the transaction has locked waits on that lock until a timeout fires. The types can't catch this, because both cases are `Db`. Permission checks are the one intentional exception (see [Permissions](permissions.md#practical-caveats)).
 
 ## Isolated Test Databases (`AppFrame.FFI.PgtestServer`)
 

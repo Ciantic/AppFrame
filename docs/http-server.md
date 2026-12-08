@@ -63,7 +63,7 @@ The HTTP layer separates **route composition** (`Route` and `Router`) from **ser
 - **`Router S`** ([HTTP/Router.lean](../AppFrame/HTTP/Router.lean)) groups sealed routes (`Route S S`), applies group-wide middlewares via `Router.use` and state-enriching middleware scopes via `Router.scope`, and hosts `Router.withBatching`.
 - **`Endpoint S`** and **`Server S`** ([HTTP/Core.lean](../AppFrame/HTTP/Core.lean)) form the minimal serving layer: an `Endpoint S` carries only `method`, `path`, and `handler : Handler S`. Lower routes via `Route.toEndpoint` or `Router.toEndpoints` and pass them to `Server.addEndpoint` / `Server.addEndpoints` before calling `server.serve`.
 
-Because `Middleware SOut SIn` can change the state type, middlewares can enrich `S` with per-request values via `AppFrame.State.WithCtx E S` ([State/Core.lean](../AppFrame/State/Core.lean)) without recomputing them downstream. `WithCtx E S` provides `FromState (WithCtx E S) E` at high priority while delegating all other `FromState`, `WithState`, and `WithTxState` dependencies to `S`.
+Because `Middleware SOut SIn` can change the state type, middlewares can enrich `S` with per-request values via `AppFrame.State.WithCtx E S` ([State/Core.lean](../AppFrame/State/Core.lean)) without recomputing them downstream. `WithCtx E S` provides `FromState (WithCtx E S) E` and `SetState (WithCtx E S) E` at high priority while delegating all other `FromState`, `SetState`, and `WithState` dependencies to `S`.
 
 Compose middlewares left-to-right with `Middleware.andThen`, mount route groups with `Router.scope`, and lower to `Server`:
 

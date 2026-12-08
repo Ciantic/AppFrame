@@ -16,11 +16,12 @@ public class WithState (S : Type) (D : Type) where
 public instance (priority := low) {S D : Type} [FromState S D] : WithState S D where
   withState s k := FromState.fromState s |> k
 
-/-- Typeclass for running an action inside a transaction/savepoint with an updated state `S`. -/
-public class WithTxState (S : Type) where
-  /-- Run an action returning `(commit, result)` of type `Bool × α`; commits when `commit` is `true`
-  and rolls back when `false`, returning the `α` result. -/
-  withTxIf : {α : Type} → S → (S → IO (Bool × α)) → IO α
+/-- Typeclass for pure replacement of a dependency `D` inside application state `S`. -/
+public class SetState (S : Type) (D : Type) where
+  setState : S → D → S
+
+public instance (priority := low) {S : Type} : SetState S S where
+  setState _ s := s
 
 /-- Extend an application state `S` with a per-request context value of type `E`.
 Middlewares can wrap `S` into `WithCtx E S` so downstream middlewares, guards, and
@@ -35,10 +36,13 @@ public instance (priority := high) {E S : Type} : FromState (WithCtx E S) E wher
 public instance (priority := low) {E S D : Type} [FromState S D] : FromState (WithCtx E S) D where
   fromState w := FromState.fromState w.inner
 
+public instance (priority := high) {E S : Type} : SetState (WithCtx E S) E where
+  setState w e := { w with ctx := e }
+
+public instance (priority := low) {E S D : Type} [SetState S D] : SetState (WithCtx E S) D where
+  setState w d := { w with inner := SetState.setState w.inner d }
+
 public instance (priority := 5) {E S D : Type} [WithState S D] : WithState (WithCtx E S) D where
   withState w k := WithState.withState w.inner k
-
-public instance {E S : Type} [WithTxState S] : WithTxState (WithCtx E S) where
-  withTxIf w f := WithTxState.withTxIf w.inner fun inner' => f { w with inner := inner' }
 
 end AppFrame.State

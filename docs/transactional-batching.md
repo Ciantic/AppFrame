@@ -4,14 +4,14 @@
 
 Instead of re-implementing Axum's URL path router in Lean, batch entries dispatch in-process by `operationId`. Each sub-request still runs through the route's full compiled `Handler S` — including `middleware`, JSON/query parsing, `Validatable` checks, and `afterValidation` permission checks — so endpoints behave the same way whether called directly or inside a batch.
 
-## How `Db` and `State.WithTxState` Work Together
+## How `Db` and `State.SetState` Work Together
 
 For an application that uses batch transactions, the application state holds a `SQLx.Db` field, seeded with the connection pool at startup:
 
 ```lean
 private structure AppState where
   db : SQLx.Db
-  deriving State.FromState, State.WithTxState
+  deriving State.FromState
 ```
 
 ```lean
@@ -27,18 +27,13 @@ SQLx.withPool url fun pool => do
   server.serve addr
 ```
 
-Two deriving clauses do different jobs here:
-
-- **`deriving State.FromState`** lets handlers extract `SQLx.Db` from `AppState` on normal requests. A pool-backed `Db` runs queries directly on the pool.
-- **`deriving State.WithTxState`** is only needed if you call `.withBatching`. It teaches `BatchExecutor` how to swap an active transaction or savepoint into `AppState` (`{ s with db := activeTx }`) for the duration of a transaction block, so every sub-request inside that block shares the same database transaction.
-
-If you do not use `Router.withBatching`, `State.WithTxState` is optional and `deriving State.FromState` alone is enough.
+`deriving State.FromState` generates both `FromState AppState SQLx.Db` (so handlers extract `db` on normal requests) and `SetState AppState SQLx.Db` (so `BatchExecutor` can swap an active transaction or savepoint into `AppState` via `{ s with db := activeTx }` for the duration of a transaction block, even when wrapped in `State.WithCtx`). Every sub-request inside that block then shares the same database transaction.
 
 ## Compile-Time Safety and Opt-Outs
 
 `AppFrame.HTTP` has no dependency on `AppFrame.SQLx`. Instead, `AppFrame.Batching` registers a compile-time check via `HTTP.registerTransactionalCheck` so `@[http_route ...]` can record whether each route is safe to run inside a database transaction.
 
-A route is marked `transactional := true` when its handler takes a `SQLx.Db`. Inside a `transaction` block, the batch executor swaps the active transaction into the `AppState` field derived by `WithTxState`, so the `Db` the handler receives runs in that transaction. Handlers with no database handle at all (like a health check) are rejected with `400 Bad Request` if someone puts them inside a `transaction` block.
+A route is marked `transactional := true` when its handler takes a `SQLx.Db`. Inside a `transaction` block, the batch executor swaps the active transaction into `AppState` via `SetState`, so the `Db` the handler receives runs in that transaction. Handlers with no database handle at all (like a health check) are rejected with `400 Bad Request` if someone puts them inside a `transaction` block.
 
 Only that one field is swapped. A `Db` captured anywhere else, such as in a closure or a service object built at startup, keeps talking to the pool and bypasses the transaction (see [State, SQLx, and Native FFI](state-and-sqlx.md#postgresql-pools-and-transactions-appframesqlx)).
 

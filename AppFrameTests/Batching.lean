@@ -16,7 +16,7 @@ open AppFrameTests.DbHarness
 
 private structure TestBatchState where
   db : AppFrame.SQLx.Db
-  deriving AppFrame.State.FromState, AppFrame.State.WithTxState
+  deriving AppFrame.State.FromState
 
 private structure TestQueryInput where
   q : String

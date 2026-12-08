@@ -21,7 +21,7 @@ public structure AppState where
   db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
-  deriving State.FromState, State.WithTxState
+  deriving State.FromState
 
 @[http_route text get "/health", http_not_batchable]
 public def health : String :=

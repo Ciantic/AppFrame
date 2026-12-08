@@ -18,7 +18,7 @@ private structure AppState where
   db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
-  deriving State.FromState, State.WithTxState
+  deriving State.FromState
 
 private structure FooInput where
   tenantId : UserService.TenantId

@@ -137,7 +137,7 @@ private structure FullAppState where
   db : AppFrame.SQLx.Db
   auth : RequestAuthenticator
   checker : TenantChecker
-  deriving AppFrame.State.FromState, AppFrame.State.WithTxState
+  deriving AppFrame.State.FromState
 
 private def _checkNoAuthRouteCompiles :
     AppFrame.HTTP.Route NoAuthState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QPublicItem)) NoAuthState) :=

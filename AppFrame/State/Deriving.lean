@@ -34,6 +34,8 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
   let env ← Lean.getEnv
   if !Lean.isStructure env declName then return false
   let fieldNames := Lean.getStructureFields env declName
+  let ctorInfo := Lean.getStructureCtor env declName
+  let canBuildSetter := ctorInfo.numFields == fieldNames.size
   Lean.Elab.Command.liftTermElabM do
     let mut fields : Array (Lean.Name × Lean.ConstantInfo) := #[]
     for fieldName in fieldNames do
@@ -44,6 +46,7 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
     for idx in [:fields.size] do
       let (fieldName, projInfo) := fields[idx]!
       let projName := declName ++ fieldName
+      let lvls := projInfo.levelParams.map Lean.Level.param
       let maybeDecl ← Lean.Meta.forallTelescope projInfo.type fun xs fieldTy => do
         if xs.isEmpty then
           return none
@@ -60,12 +63,34 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
           return none
         if !(← hasUniqueFieldType fields idx params fieldTy) then
           return none
-        let projExpr := Lean.mkAppN (Lean.mkConst projName (projInfo.levelParams.map Lean.Level.param)) params
+        let projExpr := Lean.mkAppN (Lean.mkConst projName lvls) params
         let instType ← Lean.Meta.mkForallFVars params (Lean.mkApp2 (Lean.mkConst ``FromState) selfTy fieldTy)
         let instValBody := Lean.mkApp3 (Lean.mkConst ``FromState.mk) selfTy fieldTy projExpr
         let instVal ← Lean.Meta.mkLambdaFVars params instValBody
-        return some (← Lean.instantiateMVars instType, ← Lean.instantiateMVars instVal)
-      if let some (instType, instVal) := maybeDecl then
+        let maybeSet ←
+          if canBuildSetter && fields.size == ctorInfo.numFields then
+            Lean.Meta.withLocalDeclD `s selfTy fun sFVar =>
+              Lean.Meta.withLocalDeclD `v fieldTy fun vFVar => do
+                let mut ctorArgs := params
+                for j in [:fields.size] do
+                  if j == idx then
+                    ctorArgs := ctorArgs.push vFVar
+                  else
+                    let (otherField, otherInfo) := fields[j]!
+                    let otherProj := Lean.mkAppN
+                      (Lean.mkConst (declName ++ otherField) (otherInfo.levelParams.map Lean.Level.param))
+                      params
+                    ctorArgs := ctorArgs.push (Lean.mkApp otherProj sFVar)
+                let ctorApp := Lean.mkAppN (Lean.mkConst ctorInfo.name lvls) ctorArgs
+                let setter ← Lean.Meta.mkLambdaFVars #[sFVar, vFVar] ctorApp
+                let setType ← Lean.Meta.mkForallFVars params (Lean.mkApp2 (Lean.mkConst ``SetState) selfTy fieldTy)
+                let setBody := Lean.mkApp3 (Lean.mkConst ``SetState.mk) selfTy fieldTy setter
+                let setVal ← Lean.Meta.mkLambdaFVars params setBody
+                return some (← Lean.instantiateMVars setType, ← Lean.instantiateMVars setVal)
+          else
+            return none
+        return some (← Lean.instantiateMVars instType, ← Lean.instantiateMVars instVal, maybeSet)
+      if let some (instType, instVal, maybeSet) := maybeDecl then
         let instName := declName ++ `instFromState ++ fieldName
         Lean.addAndCompile <| .defnDecl {
           name := instName
@@ -77,6 +102,18 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
         }
         Lean.setReducibilityStatus instName .reducible
         Lean.Meta.addInstance instName .global 1000
+        if let some (setType, setVal) := maybeSet then
+          let setInstName := declName ++ `instSetState ++ fieldName
+          Lean.addAndCompile <| .defnDecl {
+            name := setInstName
+            levelParams := projInfo.levelParams
+            type := setType
+            value := setVal
+            hints := .regular 0
+            safety := .safe
+          }
+          Lean.setReducibilityStatus setInstName .reducible
+          Lean.Meta.addInstance setInstName .global 1000
   return true
 
 end

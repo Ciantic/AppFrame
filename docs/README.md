@@ -10,10 +10,10 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.Repository` — repository layer: `AppFrame.Repository.Keys` (`DbKeys` deriving: nominal `M.PK` / `M.PKV` key structures), `AppFrame.Repository.Queryable` (type-safe query builder, `DbQueryable` deriving, `Query ↔ JSON` wire format, `QueryGraph`, and typed projections) and `AppFrame.Repository.Insertable` (`DbInsertable` deriving, multi-row `INSERT ... RETURNING`, constraint classification, and `insert_route`)
 - `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Postgres.Column`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
-- `AppFrame.State` — `FromState`, `WithState`, `WithTxState` dependency injection and transaction abstractions
+- `AppFrame.State` — `FromState`, `SetState`, and `WithState` dependency injection abstractions
 - `AppFrame.HTTP` — Axum-backed HTTP server, `@[http_route]`, and CPS request extraction
 - `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 (`AppFrame.SDK.Zod`), Draft 2020-12 JSON Schema (`AppFrame.SDK.JsonSchema`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
-- `AppFrame.SQLx` — `sqlx`-backed PostgreSQL `Db` handle (pool or transaction), and `WithTxState` deriving
+- `AppFrame.SQLx` — `sqlx`-backed PostgreSQL `Db` handle (pool or transaction)
 - `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `HTTP`, `SQLx`, and `State`
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
 - `ExampleBackend.InvoicingService` — an independently removable example service; core libraries and their tests do not depend on it
@@ -30,7 +30,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Querying, Wire Format, and Includes](querying.md) — `deriving DbQueryable`, `M.cols`, `Query ↔ JSON` wire format, `QueryGraph`, and batched split-query `include` execution.
 - [Inserting, Batch Validation, and HTTP Insert Routes](inserting.md) — `deriving DbKeys` (`M.PK` / `M.PKV`), `deriving DbInsertable`, `M.Insert`, `planInsert`, PostgreSQL constraint classification, and `insert_route`.
 - [Typed Query Projections](typed-query-projections.md) — `@[projection_of M]`, `@[db_relation]`, `QueryProjection`, and `db.queryInto` for static scalar and nested DTO projections without `Present`.
-- [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `WithState`, `WithTxState`), `SQLx.Db`, and `FFI.PgtestServer`.
+- [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `SetState`, `WithState`), `SQLx.Db`, and `FFI.PgtestServer`.
 - [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Route`/`Router`/`Endpoint` lifecycle, and custom parsers.
 - [Typed HTTP Error Handling](error-handling.md) — `HttpError`, `@[http_error]`, `deriving HttpError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `Db` savepoints, and permissions behavior.

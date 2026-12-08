@@ -19,11 +19,11 @@ private structure TestAppState where
   label : String
   dupA : Nat
   dupB : Nat
-  deriving AppFrame.State.FromState, AppFrame.State.WithTxState
+  deriving AppFrame.State.FromState
 
 private structure TestBatchState where
   db : AppFrame.SQLx.Db
-  deriving AppFrame.State.FromState, AppFrame.State.WithTxState
+  deriving AppFrame.State.FromState
 
 private structure TestDbPayload where
   label : String
