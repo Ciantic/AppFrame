@@ -70,7 +70,11 @@ public def main (args : List String) : IO Unit := do
       IO.eprintln s!"Schema extraction failed: {err}"
       IO.Process.exit 1
     | .ok spec =>
-      IO.println spec.emitZodTs
+      let files := spec.emitTs
+      IO.println "// --- types.ts ---"
+      IO.println files.typesTs
+      IO.println "// --- schemas.ts ---"
+      IO.println files.schemasTs
       IO.println "// --- Route error metadata ---"
       for r in spec.routes do
         let op := r.metadata.operationId.getD "<anonymous>"

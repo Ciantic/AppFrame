@@ -9,7 +9,7 @@ namespace AppFrame.Repository.Queryable.SDK
 
 open AppFrame.Repository.Queryable (QueryEntitySpec QueryRouteSpec)
 open AppFrame.Schema (SchemaExpr)
-open AppFrame.SDK (ApiSpec RouteSpec TsExtension TsOptions TsRouteEmit TsTypesEmit
+open AppFrame.SDK (ApiSpec RouteSpec TsExtension TsOptions TsRouteEmit TsSchemasEmit TsTypesEmit
   permissionDescriptorFields)
 
 private def jsonStr (s : String) : String :=
@@ -33,19 +33,18 @@ private def rootNamed? : SchemaExpr → Option String
   | .named name _ _ => some name
   | _ => none
 
-private def emitQueryEntityHelpers (timestampTarget : AppFrame.SDK.Zod.TimestampTarget)
-    (allEntities : Array QueryEntitySpec) (entity : QueryEntitySpec) : String := Id.run do
+private def emitQueryEntityTypes (timestampTarget : AppFrame.SDK.Zod.TimestampTarget)
+    (entity : QueryEntitySpec) : String := Id.run do
   let e := entity.entityName
   let hasRelations := !entity.relations.isEmpty
   let mut blocks : Array String := #[]
 
-  let fieldSchemaLines := entity.fields.toList.map fun f =>
+  let fieldTypeLines := entity.fields.toList.map fun f =>
     let fieldExpr := QueryEntitySpec.projectionFieldSchema f
-    let schemaStr := AppFrame.SDK.Zod.renderRef fieldExpr (timestampTarget := timestampTarget)
-    s!"  {formatKey f.name}: {schemaStr},"
-  let fieldSchemasBody := String.intercalate "\n" fieldSchemaLines
-  blocks := blocks.push s!"export const {e}FieldSchemas = \{\n{fieldSchemasBody}\n} as const satisfies Readonly<Record<{e}Field, z.core.SomeType>>;"
-  blocks := blocks.push s!"export type {e}Fields = \{\n  [K in keyof typeof {e}FieldSchemas]: z.infer<(typeof {e}FieldSchemas)[K]>;\n};"
+    let typeStr := AppFrame.SDK.renderTsType fieldExpr (timestampTarget := timestampTarget)
+    s!"  {formatKey f.name}: {typeStr};"
+  let fieldsBody := String.intercalate "\n" fieldTypeLines
+  blocks := blocks.push s!"export type {e}Fields = \{\n{fieldsBody}\n};"
 
   if hasRelations then
     let incTerms := entity.relations.toList.map fun r =>
@@ -63,6 +62,26 @@ private def emitQueryEntityHelpers (timestampTarget : AppFrame.SDK.Zod.Timestamp
     let incIntersection := String.intercalate " & " incTerms
     blocks := blocks.push s!"export type {e}Included<TInclude extends {e}Include | null | undefined> = {incIntersection};"
 
+    blocks := blocks.push s!"export type {e}Selected<\n  TQuery extends \{\n    readonly select?: readonly {e}Field[] | null | undefined;\n    readonly include?: {e}Include | null | undefined;\n  } | undefined = undefined,\n> =\n  SelectedFields<\n    {e}Fields,\n    TQuery extends \{ readonly select: infer S extends readonly {e}Field[] | null | undefined }\n      ? S\n      : TQuery extends \{ readonly select?: infer S extends readonly {e}Field[] | null | undefined }\n        ? (S extends readonly (infer K)[] ? ({e}Field extends K ? S : undefined) : undefined)\n        : undefined\n  > & (TQuery extends \{ readonly include: infer I extends {e}Include }\n    ? {e}Included<I>\n    : TQuery extends \{ readonly include?: infer I extends {e}Include | null | undefined }\n      ? ({e}Include extends NonNullable<I> ? {e}Included<NonNullable<I>> : unknown)\n      : unknown);"
+  else
+    blocks := blocks.push s!"export type {e}Selected<\n  TQuery extends \{\n    readonly select?: readonly {e}Field[] | null | undefined;\n  } | undefined = undefined,\n> =\n  SelectedFields<\n    {e}Fields,\n    TQuery extends \{ readonly select: infer S extends readonly {e}Field[] | null | undefined }\n      ? S\n      : TQuery extends \{ readonly select?: infer S extends readonly {e}Field[] | null | undefined }\n        ? (S extends readonly (infer K)[] ? ({e}Field extends K ? S : undefined) : undefined)\n        : undefined\n  >;"
+
+  return blocks.toList |> String.intercalate "\n\n"
+
+private def emitQueryEntitySchemas (timestampTarget : AppFrame.SDK.Zod.TimestampTarget)
+    (allEntities : Array QueryEntitySpec) (entity : QueryEntitySpec) : String := Id.run do
+  let e := entity.entityName
+  let hasRelations := !entity.relations.isEmpty
+  let mut blocks : Array String := #[]
+
+  let fieldSchemaLines := entity.fields.toList.map fun f =>
+    let fieldExpr := QueryEntitySpec.projectionFieldSchema f
+    let schemaStr := AppFrame.SDK.Zod.renderRef fieldExpr (timestampTarget := timestampTarget)
+    s!"  {formatKey f.name}: {schemaStr},"
+  let fieldSchemasBody := String.intercalate "\n" fieldSchemaLines
+  blocks := blocks.push s!"export const {e}FieldSchemas = \{\n{fieldSchemasBody}\n} as const satisfies FieldSchemas<{e}Fields>;"
+
+  if hasRelations then
     let incSchemaLines := entity.relations.toList.map fun r =>
       let targetHasRels :=
         (allEntities.find? (·.entityName == r.targetEntity)).map (fun t => !t.relations.isEmpty) |>.getD false
@@ -79,10 +98,6 @@ private def emitQueryEntityHelpers (timestampTarget : AppFrame.SDK.Zod.Timestamp
     let incSchemasBody := String.intercalate "\n" incSchemaLines
     blocks := blocks.push s!"export const {e}IncludeSchemas = \{\n{incSchemasBody}\n};"
 
-    blocks := blocks.push s!"export type {e}Selected<\n  TQuery extends \{\n    readonly select?: readonly {e}Field[] | null | undefined;\n    readonly include?: {e}Include | null | undefined;\n  } | undefined = undefined,\n> =\n  SelectedFields<\n    {e}Fields,\n    TQuery extends \{ readonly select: infer S extends readonly {e}Field[] | null | undefined }\n      ? S\n      : TQuery extends \{ readonly select?: infer S extends readonly {e}Field[] | null | undefined }\n        ? (S extends readonly (infer K)[] ? ({e}Field extends K ? S : undefined) : undefined)\n        : undefined\n  > & (TQuery extends \{ readonly include: infer I extends {e}Include }\n    ? {e}Included<I>\n    : TQuery extends \{ readonly include?: infer I extends {e}Include | null | undefined }\n      ? ({e}Include extends NonNullable<I> ? {e}Included<NonNullable<I>> : unknown)\n      : unknown);"
-  else
-    blocks := blocks.push s!"export type {e}Selected<\n  TQuery extends \{\n    readonly select?: readonly {e}Field[] | null | undefined;\n  } | undefined = undefined,\n> =\n  SelectedFields<\n    {e}Fields,\n    TQuery extends \{ readonly select: infer S extends readonly {e}Field[] | null | undefined }\n      ? S\n      : TQuery extends \{ readonly select?: infer S extends readonly {e}Field[] | null | undefined }\n        ? (S extends readonly (infer K)[] ? ({e}Field extends K ? S : undefined) : undefined)\n        : undefined\n  >;"
-
   return blocks.toList |> String.intercalate "\n\n"
 
 private def collectAllQueryEntities (spec : ApiSpec) : Array QueryEntitySpec := Id.run do
@@ -98,12 +113,21 @@ private def emitQueryTypes (spec : ApiSpec) (opts : TsOptions) : TsTypesEmit := 
   let entities := collectAllQueryEntities spec
   if entities.isEmpty then
     return {}
+  let sdkTypeImports : Array String := #["SelectedFields"]
+  let blocks := entities.map (emitQueryEntityTypes opts.zod.timestampTarget)
+  return { sdkTypeImports, blocks }
+
+private def emitQuerySchemas (spec : ApiSpec) (opts : TsOptions) : TsSchemasEmit := Id.run do
+  let entities := collectAllQueryEntities spec
+  if entities.isEmpty then
+    return {}
   let needsBuildProj := entities.any fun e => !e.relations.isEmpty
-  let sdkImports : Array String :=
-    (if needsBuildProj then #["buildProjectionSchema"] else #[]) ++
-    #["type SelectedFields"]
-  let blocks := entities.map (emitQueryEntityHelpers opts.zod.timestampTarget entities)
-  return { sdkImports, blocks }
+  let sdkValueImports : Array String :=
+    if needsBuildProj then #["buildProjectionSchema"] else #[]
+  let sdkTypeImports : Array String := #["FieldSchemas"]
+  let typeImports := entities.map (fun e => s!"{e.entityName}Fields")
+  let blocks := entities.map (emitQueryEntitySchemas opts.zod.timestampTarget entities)
+  return { sdkValueImports, sdkTypeImports, typeImports, blocks }
 
 private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
     (r : RouteSpec) : Option TsRouteEmit := do
@@ -122,8 +146,8 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
   for i in [:r.metadata.errors.size] do
     if let some err := r.metadata.errors[i]? then
       valueImports := appendUnique valueImports (err.schema.collectDirectRefs.map fun n => s!"{n}Schema")
+      typeImports := appendUnique typeImports err.schema.collectDirectRefs
       if let some name := rootNamed? err.schema then
-        typeImports := appendUnique typeImports #[name]
         errSchemaRefs := errSchemaRefs.push s!"{name}Schema"
         errTypes := errTypes.push name
       else
@@ -131,7 +155,7 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
         let rendered := AppFrame.SDK.Zod.renderRef err.schema (timestampTarget := opts.zod.timestampTarget)
         localDecls := localDecls.push s!"const {localName} = {rendered};"
         errSchemaRefs := errSchemaRefs.push localName
-        errTypes := errTypes.push s!"z.infer<typeof {localName}>"
+        errTypes := errTypes.push (AppFrame.SDK.renderTsType err.schema (timestampTarget := opts.zod.timestampTarget))
 
   let errType :=
     if errTypes.isEmpty then "never"
@@ -180,7 +204,7 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
   return {
     usesZod := true
     sdkImports := #["buildProjectionSchema", "encodeQueryJson", "type QueryShape"]
-    typeValueImports := valueImports
+    schemaImports := valueImports
     typeImports
     code
   }
@@ -189,6 +213,7 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
 public def queryTsExtension : TsExtension := {
   name := "AppFrame.Repository.Queryable"
   emitTypes := emitQueryTypes
+  emitSchemas := emitQuerySchemas
   emitRoute? := emitQueryRoute?
 }
 

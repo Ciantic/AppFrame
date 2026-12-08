@@ -3,7 +3,6 @@ module
 public import AppFrame.HTTP.Route
 public import AppFrame.HTTP.Router
 public import AppFrame.Schema.Registry
-public import AppFrame.SDK.Zod
 
 namespace AppFrame.SDK
 
@@ -136,15 +135,6 @@ public def merge (a b : ApiSpec) : Except ApiSpecError ApiSpec := do
   | .ok registry => pure { acc with registry }
   | .error err => throw (.schemaConflict err)
 
-/-- Emit all registered named schemas as a TypeScript Zod v4 module string. -/
-public def emitZodTs (acc : ApiSpec) (opts : Zod.EmitOptions := {}) : String :=
-  Zod.emitModule (opts := opts) acc.registry
-
 end ApiSpec
-
-/-- Extract an `ApiSpec` from `router` and emit its schemas as a TypeScript Zod v4 module string. -/
-public def emitZodTs {S : Type} (router : Router S)
-    (opts : Zod.EmitOptions := {}) : Except ApiSpecError String :=
-  ApiSpec.fromRouter router |>.map (·.emitZodTs (opts := opts))
 
 end AppFrame.SDK

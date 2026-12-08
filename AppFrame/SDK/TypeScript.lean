@@ -7,19 +7,21 @@ public import AppFrame.SDK.Zod
 namespace AppFrame.SDK
 
 open AppFrame.HTTP (Router)
-open AppFrame.Schema (SchemaExpr)
+open AppFrame.Schema (NamedSchemaDef SchemaExpr SchemaRegistry)
 
-/-- Configuration options for emitting TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`). -/
+/-- Configuration options for emitting TypeScript SDK files (`types.ts`, `schemas.ts`, `operations.ts`, `index.ts`). -/
 public structure TsOptions where
   zod : Zod.EmitOptions := {}
   sdkImport : String := "../operations.ts"
   typesImport : String := "./types.ts"
+  schemasImport : String := "./schemas.ts"
   excludeOperationIds : Array String := #["batch"]
   deriving Repr, BEq
 
 /-- Generated TypeScript SDK file contents for a `Router` or `ApiSpec`. -/
 public structure TsFiles where
   typesTs : String
+  schemasTs : String
   operationsTs : String
   indexTs : String
   deriving Repr, BEq
@@ -28,23 +30,32 @@ public structure TsFiles where
 public structure TsRouteEmit where
   usesZod : Bool := false
   sdkImports : Array String := #[]
-  typeValueImports : Array String := #[]
+  schemaImports : Array String := #[]
   typeImports : Array String := #[]
   code : String
   deriving Repr, BEq
 
-/-- Output produced by a `TsExtension` when emitting extra declarations in `types.ts`. -/
+/-- Output produced by a `TsExtension` when emitting extra type declarations in `types.ts`. -/
 public structure TsTypesEmit where
-  sdkImports : Array String := #[]
+  sdkTypeImports : Array String := #[]
+  blocks : Array String := #[]
+  deriving Repr, BEq
+
+/-- Output produced by a `TsExtension` when emitting extra schema declarations in `schemas.ts`. -/
+public structure TsSchemasEmit where
+  sdkValueImports : Array String := #[]
+  sdkTypeImports : Array String := #[]
+  typeImports : Array String := #[]
   blocks : Array String := #[]
   deriving Repr, BEq
 
 /-- Pluggable TypeScript SDK emitter extension registered by downstream modules (such as
-`AppFrame.Repository.Queryable.SDK`) to customize `types.ts` and `operations.ts` without coupling `AppFrame.SDK`
-to feature-specific route metadata. -/
+`AppFrame.Repository.Queryable.SDK`) to customize `types.ts`, `schemas.ts`, and `operations.ts`
+without coupling `AppFrame.SDK` to feature-specific route metadata. -/
 public structure TsExtension where
   name : String
   emitTypes : ApiSpec → TsOptions → TsTypesEmit := fun _ _ => {}
+  emitSchemas : ApiSpec → TsOptions → TsSchemasEmit := fun _ _ => {}
   emitRoute? : ApiSpec → TsOptions → String → RouteSpec → Option TsRouteEmit := fun _ _ _ _ => none
 
 private initialize tsExtensionsRef : IO.Ref (Array TsExtension) ← IO.mkRef #[]
@@ -61,6 +72,218 @@ public def getTsExtensions : IO (Array TsExtension) :=
 private def jsonStr (s : String) : String :=
   Lean.Json.str s |>.compress
 
+private def isJsIdent (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | c :: cs =>
+    let isStart := c.isAlpha || c == '_' || c == '$'
+    let isRest (ch : Char) := ch.isAlphanum || ch == '_' || ch == '$'
+    isStart && cs.all isRest
+
+private def formatKey (k : String) : String :=
+  if isJsIdent k then k else jsonStr k
+
+private def indentStr (level : Nat) : String :=
+  String.ofList (List.replicate (level * 2) ' ')
+
+private def formatJsDoc (desc : String) : String :=
+  let escaped := desc.replace "*/" "*\\/"
+  let lines := escaped.splitOn "\n"
+  match lines with
+  | [single] => s!"/** {single} */"
+  | _ =>
+    let body := lines.map (fun l => if l.isEmpty then " *" else s!" * {l}") |> String.intercalate "\n"
+    s!"/**\n{body}\n */"
+
+private partial def usesCodecInRegistryAux (reg : SchemaRegistry) (target : Zod.TimestampTarget)
+    (visited : Array String) (e : SchemaExpr) : Bool :=
+  match e with
+  | .bigIntString _ _ => true
+  | .isoDatetime true => target != .isoString
+  | .regex inner _ _ | .min inner _ | .max inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .brand inner _ | .named _ inner _ =>
+    usesCodecInRegistryAux reg target visited inner
+  | .recursiveRef name =>
+    if visited.contains name then
+      false
+    else
+      match reg.find? name with
+      | some defn => usesCodecInRegistryAux reg target (visited.push name) defn.definition
+      | none => false
+  | .record k v =>
+    usesCodecInRegistryAux reg target visited k || usesCodecInRegistryAux reg target visited v
+  | .tuple elems | .union elems | .discriminatedUnion _ elems =>
+    elems.any (usesCodecInRegistryAux reg target visited)
+  | .object fields catchall =>
+    fields.any (fun (_, el, _) => usesCodecInRegistryAux reg target visited el) ||
+      (match catchall with | none => false | some ca => usesCodecInRegistryAux reg target visited ca)
+  | _ => false
+
+private partial def exprHasBrand : SchemaExpr → Bool
+  | .brand _ _ => true
+  | .regex inner _ _ | .min inner _ | .max inner _
+  | .nullable inner | .optional inner | .exactOptional inner | .array inner
+  | .named _ inner _ =>
+    exprHasBrand inner
+  | .record k v => exprHasBrand k || exprHasBrand v
+  | .tuple elems | .union elems | .discriminatedUnion _ elems =>
+    elems.any exprHasBrand
+  | .object fields catchall =>
+    fields.any (fun (_, el, _) => exprHasBrand el) ||
+      (match catchall with | none => false | some ca => exprHasBrand ca)
+  | _ => false
+
+private def registryHasBrand (reg : SchemaRegistry) : Bool :=
+  reg.defs.any (fun d => exprHasBrand d.definition)
+
+private partial def renderTsTypeAux (target : Zod.TimestampTarget) (indent : Nat) : SchemaExpr → String
+  | .string | .email | .uuid | .isoDate | .isoTime => "string"
+  | .isoDatetime true =>
+    match target with
+    | .date => "Date"
+    | .temporalInstant => "Temporal.Instant"
+    | .isoString => "string"
+  | .isoDatetime false => "string"
+  | .number | .int => "number"
+  | .bigIntString _ _ => "bigint"
+  | .boolean => "boolean"
+  | .null => "null"
+  | .unknown => "unknown"
+  | .literal v => jsonStr v
+  | .enum vals => vals.toList.map jsonStr |> String.intercalate " | "
+  | .regex inner _ _ | .min inner _ | .max inner _ =>
+    renderTsTypeAux target indent inner
+  | .brand inner name =>
+    let s := renderTsTypeAux target indent inner
+    if s.contains '|' then s!"({s}) & $brand<{jsonStr name}>" else s!"{s} & $brand<{jsonStr name}>"
+  | .nullable inner =>
+    let s := renderTsTypeAux target indent inner
+    s!"{s} | null"
+  | .optional inner =>
+    let s := renderTsTypeAux target indent inner
+    s!"{s} | undefined"
+  | .exactOptional inner =>
+    renderTsTypeAux target indent inner
+  | .array elem =>
+    let s := renderTsTypeAux target indent elem
+    if s.contains '|' || s.contains '&' || s.contains ' ' then s!"({s})[]" else s!"{s}[]"
+  | .record k v =>
+    s!"Record<{renderTsTypeAux target indent k}, {renderTsTypeAux target indent v}>"
+  | .tuple elems =>
+    let items := elems.toList.map (renderTsTypeAux target indent) |> String.intercalate ", "
+    s!"[{items}]"
+  | .object fields catchall =>
+    let childIndent := indent + 1
+    let prefixStr := indentStr childIndent
+    let fieldLines := fields.toList.map fun (k, expr, isOpt) =>
+      match expr with
+      | .exactOptional inner =>
+        s!"{prefixStr}{formatKey k}?: {renderTsTypeAux target childIndent inner};"
+      | .optional inner =>
+        s!"{prefixStr}{formatKey k}?: {renderTsTypeAux target childIndent inner} | undefined;"
+      | other =>
+        let optMark := if isOpt then "?" else ""
+        s!"{prefixStr}{formatKey k}{optMark}: {renderTsTypeAux target childIndent other};"
+    let lines := match catchall with
+      | some ca => fieldLines ++ [s!"{prefixStr}[key: string]: {renderTsTypeAux target childIndent ca};"]
+      | none => fieldLines
+    if lines.isEmpty then "{}"
+    else
+      let body := String.intercalate "\n" lines
+      s!"\{\n{body}\n{indentStr indent}}"
+  | .union members | .discriminatedUnion _ members =>
+    members.toList.map (renderTsTypeAux target indent) |> String.intercalate " | "
+  | .named name _ _ | .recursiveRef name => name
+
+/-- Render a `SchemaExpr` as a pure TypeScript type expression. -/
+public def renderTsType (e : SchemaExpr) (timestampTarget : Zod.TimestampTarget := .date) : String :=
+  renderTsTypeAux timestampTarget 0 e
+
+private partial def renderTsWireTypeAux (reg : SchemaRegistry) (target : Zod.TimestampTarget)
+    (indent : Nat) : SchemaExpr → String
+  | .string | .email | .uuid | .isoDate | .isoTime | .isoDatetime _ | .bigIntString _ _ => "string"
+  | .number | .int => "number"
+  | .boolean => "boolean"
+  | .null => "null"
+  | .unknown => "unknown"
+  | .literal v => jsonStr v
+  | .enum vals => vals.toList.map jsonStr |> String.intercalate " | "
+  | .regex inner _ _ | .min inner _ | .max inner _ | .brand inner _ =>
+    renderTsWireTypeAux reg target indent inner
+  | .nullable inner =>
+    s!"{renderTsWireTypeAux reg target indent inner} | null"
+  | .optional inner =>
+    s!"{renderTsWireTypeAux reg target indent inner} | undefined"
+  | .exactOptional inner =>
+    renderTsWireTypeAux reg target indent inner
+  | .array elem =>
+    let s := renderTsWireTypeAux reg target indent elem
+    if s.contains '|' || s.contains '&' || s.contains ' ' then s!"({s})[]" else s!"{s}[]"
+  | .record k v =>
+    s!"Record<{renderTsWireTypeAux reg target indent k}, {renderTsWireTypeAux reg target indent v}>"
+  | .tuple elems =>
+    let items := elems.toList.map (renderTsWireTypeAux reg target indent) |> String.intercalate ", "
+    s!"[{items}]"
+  | .object fields catchall =>
+    let childIndent := indent + 1
+    let prefixStr := indentStr childIndent
+    let fieldLines := fields.toList.map fun (k, expr, isOpt) =>
+      match expr with
+      | .exactOptional inner =>
+        s!"{prefixStr}{formatKey k}?: {renderTsWireTypeAux reg target childIndent inner};"
+      | .optional inner =>
+        s!"{prefixStr}{formatKey k}?: {renderTsWireTypeAux reg target childIndent inner} | undefined;"
+      | other =>
+        let optMark := if isOpt then "?" else ""
+        s!"{prefixStr}{formatKey k}{optMark}: {renderTsWireTypeAux reg target childIndent other};"
+    let lines := match catchall with
+      | some ca => fieldLines ++ [s!"{prefixStr}[key: string]: {renderTsWireTypeAux reg target childIndent ca};"]
+      | none => fieldLines
+    if lines.isEmpty then "{}"
+    else
+      let body := String.intercalate "\n" lines
+      s!"\{\n{body}\n{indentStr indent}}"
+  | .union members | .discriminatedUnion _ members =>
+    members.toList.map (renderTsWireTypeAux reg target indent) |> String.intercalate " | "
+  | .named name _ _ | .recursiveRef name =>
+    match reg.find? name with
+    | some defn =>
+      if usesCodecInRegistryAux reg target #[name] defn.definition then s!"{name}Wire" else name
+    | none => name
+
+private def emitTypeDef (opts : Zod.EmitOptions) (reg : SchemaRegistry) (hasCodec : Bool)
+    (d : NamedSchemaDef) : String := Id.run do
+  let mut lines : Array String := #[]
+  if opts.emitJsDoc then
+    if let some desc := d.description then
+      lines := lines.push (formatJsDoc desc)
+  let tsType := renderTsTypeAux opts.timestampTarget 0 d.definition
+  lines := lines.push s!"export type {d.name} = {tsType};"
+  if opts.emitWireTypes && hasCodec then
+    let wireType := renderTsWireTypeAux reg opts.timestampTarget 0 d.definition
+    lines := lines.push s!"export type {d.name}Wire = {wireType};"
+  lines.toList |> String.intercalate "\n"
+
+/-- Emit a pure TypeScript module containing type definitions for all named schemas in `reg`. -/
+public def emitTsTypesModule (opts : Zod.EmitOptions := {}) (reg : SchemaRegistry) : String := Id.run do
+  let mut preamble : Array String := #[]
+  if let some h := opts.header then
+    preamble := preamble.push h
+  if registryHasBrand reg then
+    let importLit := Lean.Json.str opts.zodImport |>.compress
+    preamble := preamble.push s!"import type \{ $brand } from {importLit};"
+  if reg.isEmpty then
+    if preamble.isEmpty then
+      return "export {};\n"
+    let head := preamble.toList |> String.intercalate "\n"
+    return s!"{head}\n"
+  let head := preamble.toList |> String.intercalate "\n"
+  let body := reg.defs.toList.map (fun d =>
+    let hasCodec := usesCodecInRegistryAux reg opts.timestampTarget #[d.name] d.definition
+    emitTypeDef opts reg hasCodec d) |> String.intercalate "\n\n"
+  return s!"{head}\n\n{body}\n"
+
 private def appendUnique (acc : Array String) (items : Array String) : Array String :=
   items.foldl (fun a x => if a.contains x then a else a.push x) acc
 
@@ -68,7 +291,7 @@ private def rootNamed? : SchemaExpr → Option String
   | .named name _ _ => some name
   | _ => none
 
-private def collectDefaultRouteValueImports (r : RouteSpec) : Array String := Id.run do
+private def collectDefaultRouteSchemaImports (r : RouteSpec) : Array String := Id.run do
   let mut imports : Array String := #[]
   if let some q := r.metadata.querySchema then
     imports := appendUnique imports (q.collectDirectRefs.map fun n => s!"{n}Schema")
@@ -82,16 +305,14 @@ private def collectDefaultRouteValueImports (r : RouteSpec) : Array String := Id
 
 private def collectDefaultRouteTypeImports (r : RouteSpec) : Array String := Id.run do
   let mut refs : Array String := #[]
-  let pushOpt (acc : Array String) (e? : Option SchemaExpr) : Array String :=
-    match e?.bind rootNamed? with
-    | some name => appendUnique acc #[name]
-    | none => acc
-  refs := pushOpt refs r.metadata.querySchema
-  refs := pushOpt refs r.metadata.bodySchema
-  refs := pushOpt refs r.metadata.outputSchema
+  if let some q := r.metadata.querySchema then
+    refs := appendUnique refs q.collectDirectRefs
+  if let some b := r.metadata.bodySchema then
+    refs := appendUnique refs b.collectDirectRefs
+  if let some o := r.metadata.outputSchema then
+    refs := appendUnique refs o.collectDirectRefs
   for err in r.metadata.errors do
-    if let some name := rootNamed? err.schema then
-      refs := appendUnique refs #[name]
+    refs := appendUnique refs err.schema.collectDirectRefs
   return refs
 
 private def defaultRouteUsesZod (r : RouteSpec) : Bool :=
@@ -173,7 +394,7 @@ private def resolveSchemaRef (timestampTarget : Zod.TimestampTarget) (localName 
       tsType := name }
   | other =>
     { schemaRef := localName
-      tsType := s!"z.infer<typeof {localName}>"
+      tsType := renderTsType other (timestampTarget := timestampTarget)
       localDecl? := some s!"const {localName} = {Zod.renderRef other (timestampTarget := timestampTarget)};" }
 
 private def emitDefaultOperationFn (timestampTarget : Zod.TimestampTarget) (opId : String)
@@ -270,7 +491,7 @@ private def emitDefaultOperationFn (timestampTarget : Zod.TimestampTarget) (opId
   return {
     usesZod := defaultRouteUsesZod r
     sdkImports := if r.metadata.querySchema.isSome then #["encodeQueryParams"] else #[]
-    typeValueImports := collectDefaultRouteValueImports r
+    schemaImports := collectDefaultRouteSchemaImports r
     typeImports := collectDefaultRouteTypeImports r
     code
   }
@@ -315,51 +536,95 @@ private def emitOperationsModule (spec : ApiSpec) (opts : TsOptions)
   let sdkSpecLines := sdkSpecifiers.toList.map (fun s => s!"  {s},") |> String.intercalate "\n"
   preamble := preamble.push s!"import \{\n{sdkSpecLines}\n} from {jsonStr opts.sdkImport};"
 
-  let mut valueImports : Array String := #[]
+  let mut schemaRefs : Array String := #[]
   let mut typeRefs : Array String := #[]
   for e in emitted do
-    valueImports := appendUnique valueImports e.typeValueImports
+    schemaRefs := appendUnique schemaRefs e.schemaImports
     typeRefs := appendUnique typeRefs e.typeImports
-  let sortedValues := valueImports.qsort (· < ·)
+  let sortedSchemas := schemaRefs.qsort (· < ·)
   let sortedTypes := typeRefs.qsort (· < ·)
 
-  if !sortedValues.isEmpty || !sortedTypes.isEmpty then
-    let valueLines := sortedValues.toList.map (fun n => s!"  {n},")
-    let typeLines := sortedTypes.toList.map (fun n => s!"  type {n},")
-    let allImports := (valueLines ++ typeLines) |> String.intercalate "\n"
-    preamble := preamble.push s!"import \{\n{allImports}\n} from {jsonStr opts.typesImport};"
+  if !sortedSchemas.isEmpty then
+    let schemaLines := sortedSchemas.toList.map (fun n => s!"  {n},") |> String.intercalate "\n"
+    preamble := preamble.push s!"import \{\n{schemaLines}\n} from {jsonStr opts.schemasImport};"
+
+  if !sortedTypes.isEmpty then
+    let typeLines := sortedTypes.toList.map (fun n => s!"  {n},") |> String.intercalate "\n"
+    preamble := preamble.push s!"import type \{\n{typeLines}\n} from {jsonStr opts.typesImport};"
 
   let fns := emitted.toList.map (·.code) |> String.intercalate "\n\n"
   let head := preamble.toList |> String.intercalate "\n"
   return s!"{head}\n\n{fns}\n"
 
+private def insertAfterPreamble (base : String) (extraLine : String) : String :=
+  if base == "export {};\n" then
+    s!"{extraLine}\n"
+  else
+    match base.splitOn "\n\n" with
+    | head :: rest =>
+      if rest.isEmpty then
+        s!"{base.trimAsciiEnd}\n{extraLine}\n"
+      else
+        let restStr := String.intercalate "\n\n" rest
+        s!"{head}\n{extraLine}\n\n{restStr}"
+    | [] => s!"{extraLine}\n"
+
 private def emitTypesModule (spec : ApiSpec) (opts : TsOptions)
     (extensions : Array TsExtension) : String := Id.run do
-  let baseZod := spec.emitZodTs (opts := opts.zod)
-  let mut sdkValueImports : Array String := #[]
+  let baseTypes := emitTsTypesModule (opts := opts.zod) spec.registry
   let mut sdkTypeImports : Array String := #[]
   let mut extraBlocks : Array String := #[]
   for ext in extensions do
     let res := ext.emitTypes spec opts
-    for imp in res.sdkImports do
-      if imp.startsWith "type " then
-        sdkTypeImports := appendUnique sdkTypeImports #[imp]
-      else
-        sdkValueImports := appendUnique sdkValueImports #[imp]
+    sdkTypeImports := appendUnique sdkTypeImports res.sdkTypeImports
     extraBlocks := extraBlocks ++ res.blocks
 
+  if extraBlocks.isEmpty && sdkTypeImports.isEmpty then
+    return baseTypes
+
+  let withImport :=
+    if sdkTypeImports.isEmpty then
+      baseTypes
+    else
+      let specLines := (sdkTypeImports.qsort (· < ·)).toList.map (fun s => s!"  {s},") |> String.intercalate "\n"
+      let sdkImportBlock := s!"import type \{\n{specLines}\n} from {jsonStr opts.sdkImport};"
+      insertAfterPreamble baseTypes sdkImportBlock
+  if extraBlocks.isEmpty then
+    return withImport
+  let blocksStr := extraBlocks.toList |> String.intercalate "\n\n"
+  return s!"{withImport.trimAsciiEnd}\n\n{blocksStr}\n"
+
+private def emitSchemasModule (spec : ApiSpec) (opts : TsOptions)
+    (extensions : Array TsExtension) : String := Id.run do
+  let mut sdkValueImports : Array String := #[]
+  let mut sdkTypeImports : Array String := #[]
+  let mut extTypeImports : Array String := #[]
+  let mut extraBlocks : Array String := #[]
+  for ext in extensions do
+    let res := ext.emitSchemas spec opts
+    sdkValueImports := appendUnique sdkValueImports res.sdkValueImports
+    sdkTypeImports := appendUnique sdkTypeImports (res.sdkTypeImports.map (fun s => s!"type {s}"))
+    extTypeImports := appendUnique extTypeImports res.typeImports
+    extraBlocks := extraBlocks ++ res.blocks
+
+  let baseSchemas :=
+    Zod.emitSchemasModule (opts := opts.zod) (typesImport := opts.typesImport)
+      (reg := spec.registry) (extraTypeImports := extTypeImports)
+
   if extraBlocks.isEmpty && sdkValueImports.isEmpty && sdkTypeImports.isEmpty then
-    return baseZod
+    return baseSchemas
 
   let sdkSpecifiers := (sdkValueImports.qsort (· < ·)) ++ (sdkTypeImports.qsort (· < ·))
   let withImport :=
     if sdkSpecifiers.isEmpty then
-      baseZod
+      baseSchemas
     else
       let sdkSpecLines := sdkSpecifiers.toList.map (fun s => s!"  {s},") |> String.intercalate "\n"
       let sdkImportBlock := s!"import \{\n{sdkSpecLines}\n} from {jsonStr opts.sdkImport};"
       let zodImportLine := s!"import \{ z } from {jsonStr opts.zod.zodImport};"
-      baseZod.replace zodImportLine s!"{zodImportLine}\n{sdkImportBlock}"
+      baseSchemas.replace zodImportLine s!"{zodImportLine}\n{sdkImportBlock}"
+  if extraBlocks.isEmpty then
+    return withImport
   let blocksStr := extraBlocks.toList |> String.intercalate "\n\n"
   return s!"{withImport.trimAsciiEnd}\n\n{blocksStr}\n"
 
@@ -368,6 +633,7 @@ private def emitIndexModule (opts : TsOptions) : String := Id.run do
   if let some h := opts.zod.header then
     lines := lines.push h
   lines := lines.push s!"export * from {jsonStr opts.typesImport};"
+  lines := lines.push s!"export * from {jsonStr opts.schemasImport};"
   lines := lines.push "export * from \"./operations.ts\";"
   return (lines.toList |> String.intercalate "\n") ++ "\n"
 
@@ -378,14 +644,15 @@ public def emitTsOperations (spec : ApiSpec) (opts : TsOptions := {})
     (extensions : Array TsExtension := #[]) : String :=
   emitOperationsModule spec opts extensions
 
-/-- Emit all TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`) for `spec`. -/
+/-- Emit all TypeScript SDK files (`types.ts`, `schemas.ts`, `operations.ts`, `index.ts`) for `spec`. -/
 public def emitTs (spec : ApiSpec) (opts : TsOptions := {})
     (extensions : Array TsExtension := #[]) : TsFiles :=
   { typesTs := emitTypesModule spec opts extensions
+    schemasTs := emitSchemasModule spec opts extensions
     operationsTs := emitOperationsModule spec opts extensions
     indexTs := emitIndexModule opts }
 
-/-- Write generated TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`) into `outDir`,
+/-- Write generated TypeScript SDK files (`types.ts`, `schemas.ts`, `operations.ts`, `index.ts`) into `outDir`,
 automatically applying all registered `TsExtension`s. -/
 public def writeTs (spec : ApiSpec) (outDir : System.FilePath)
     (opts : TsOptions := {}) (extensions : Option (Array TsExtension) := none) : IO Unit := do
@@ -395,6 +662,7 @@ public def writeTs (spec : ApiSpec) (outDir : System.FilePath)
   let files := spec.emitTs (opts := opts) (extensions := exts)
   IO.FS.createDirAll outDir
   IO.FS.writeFile (outDir / "types.ts") files.typesTs
+  IO.FS.writeFile (outDir / "schemas.ts") files.schemasTs
   IO.FS.writeFile (outDir / "operations.ts") files.operationsTs
   IO.FS.writeFile (outDir / "index.ts") files.indexTs
 

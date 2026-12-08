@@ -87,13 +87,15 @@ public def testApiSpecExtraction : IO Unit := do
   assertEq "multi-router schema names" combined.registry.names
     #["EmailAddress", "CreateContactInput", "ContactDto", "InvalidJsonError", "ValidationError", "ValidationFailedError", "SearchQueryInput", "SearchBodyInput", "SearchOutput", "InvalidQueryError"]
 
-  let ts := combined.emitZodTs
-  assertTrue "emitted TS defines EmailAddressSchema"
-    (ts.contains "export const EmailAddressSchema = z.email().brand<\"EmailAddress\">();")
-  assertTrue "emitted TS references EmailAddressSchema in CreateContactInputSchema"
-    (ts.contains "email: EmailAddressSchema,")
-  assertTrue "emitted TS defines SearchOutputSchema"
-    (ts.contains "export const SearchOutputSchema = z.object({")
+  let files := combined.emitTs
+  assertTrue "emitted schemas defines EmailAddressSchema"
+    (files.schemasTs.contains "export const EmailAddressSchema = z.email().brand<\"EmailAddress\">() satisfies z.core.$ZodType<EmailAddress, unknown>;")
+  assertTrue "emitted schemas references EmailAddressSchema in CreateContactInputSchema"
+    (files.schemasTs.contains "email: EmailAddressSchema,")
+  assertTrue "emitted schemas defines SearchOutputSchema"
+    (files.schemasTs.contains "export const SearchOutputSchema = z.object({")
+  assertTrue "emitted types defines EmailAddress with $brand"
+    (files.typesTs.contains "export type EmailAddress = string & $brand<\"EmailAddress\">;")
 
   -- JSON Schema emission from the same ApiSpec
   let jsonSchemaStr := combined.emitJsonSchema
@@ -190,13 +192,13 @@ public def testErrorSchemasAndConflicts : IO Unit := do
     | .error err => throw <| IO.userError s!"FAIL [error schemas]: {err}"
   assertEq "error schema registry names" extracted.registry.names
     #["OrderRequest", "OrderDto", "InvalidJsonError", "ValidationError", "ValidationFailedError", "EmailAddress", "OrderError", "RateLimitError"]
-  let ts := extracted.emitZodTs
-  assertTrue "emitted TS has OrderErrorSchema"
-    (ts.contains "export const OrderErrorSchema = z.discriminatedUnion(\"error\", [")
-  assertTrue "emitted TS has EmailAddressSchema ref in OrderErrorSchema"
-    (ts.contains "contact: EmailAddressSchema,")
-  assertTrue "emitted TS has ValidationFailedErrorSchema"
-    (ts.contains "export const ValidationFailedErrorSchema = z.object({")
+  let files := extracted.emitTs
+  assertTrue "emitted schemas has OrderErrorSchema"
+    (files.schemasTs.contains "export const OrderErrorSchema = z.discriminatedUnion(\"error\", [")
+  assertTrue "emitted schemas has EmailAddressSchema ref in OrderErrorSchema"
+    (files.schemasTs.contains "contact: EmailAddressSchema,")
+  assertTrue "emitted schemas has ValidationFailedErrorSchema"
+    (files.schemasTs.contains "export const ValidationFailedErrorSchema = z.object({")
 
   -- Duplicate error code on the same route is rejected by ApiSpec
   let collidingRoute := route |>.withErrors CollidingError
@@ -240,8 +242,12 @@ public def testTsSdkEmission : IO Unit := do
 
   let ops := files.operationsTs
   assertTrue "excludes batch operationId" (!(ops.contains "export function batch("))
+  assertTrue "imports OrderErrorSchema from schemas"
+    (ops.contains "import {\n  InvalidJsonErrorSchema,")
   assertTrue "imports OrderErrorSchema" (ops.contains "  OrderErrorSchema,")
-  assertTrue "imports type OrderError" (ops.contains "  type OrderError,")
+  assertTrue "imports OrderError type from types"
+    (ops.contains "} from \"./types.ts\";")
+  assertTrue "imports OrderError" (ops.contains "  OrderError,")
   assertTrue "does not import transitive EmailAddress" (!(ops.contains "EmailAddress"))
   assertTrue "imports encodeQueryParams" (ops.contains "  encodeQueryParams,")
   assertTrue "imports z for array/string output" (ops.contains "import { z } from \"zod\";")
@@ -253,7 +259,7 @@ public def testTsSdkEmission : IO Unit := do
   assertTrue "local array response schema"
     (ops.contains "const sdkListItemsResponseSchema = z.array(OrderDtoSchema);")
   assertTrue "optional query route signature"
-    (ops.contains "export function sdkListItems(\n  query?: SdkOptQuery,\n  options?: OperationOptions,\n): HttpOperation<z.infer<typeof sdkListItemsResponseSchema>, InvalidQueryError | ValidationFailedError, true, false>")
+    (ops.contains "export function sdkListItems(\n  query?: SdkOptQuery,\n  options?: OperationOptions,\n): HttpOperation<OrderDto[], InvalidQueryError | ValidationFailedError, true, false>")
   assertTrue "optional query encoding"
     (ops.contains "    query: encodeQueryParams(query, SdkOptQuerySchema),")
   assertTrue "array response schema ref"
@@ -261,7 +267,7 @@ public def testTsSdkEmission : IO Unit := do
   assertTrue "local string response schema"
     (ops.contains "const sdkHealthResponseSchema = z.string();")
   assertTrue "non-batchable route signature"
-    (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<z.infer<typeof sdkHealthResponseSchema>, never, false, false>")
+    (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<string, never, false, false>")
   assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
   assertTrue "operation jsdoc documents auth and permissions"
     (ops.contains "/**\n * `GET /sdk/items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Global permissions: `invoice:query`.\n * Tenant permissions: `invoice:query`, `weird*\\/perm` (held globally or in every owner tenant).\n */\nexport function sdkListItems")
@@ -272,6 +278,7 @@ public def testTsSdkEmission : IO Unit := do
   assertTrue "public route jsdoc has no permission section"
     (ops.contains "/**\n * `GET /sdk/health`\n */\nexport function sdkHealth")
   assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")
+  assertTrue "index exports schemas" (files.indexTs.contains "export * from \"./schemas.ts\";")
   assertTrue "index exports operations" (files.indexTs.contains "export * from \"./operations.ts\";")
 
 @[test "TS SDK Queryable extension permission emission."]
@@ -300,6 +307,12 @@ public def testQueryableSdkPermissionEmission : IO Unit := do
     | .ok f => pure f
     | .error err => throw <| IO.userError s!"FAIL [emitTs queryable]: {err}"
   let ops := files.operationsTs
+  assertTrue "queryable types defines SdkItemFields"
+    (files.typesTs.contains "export type SdkItemFields = {\n  id: string;\n};")
+  assertTrue "queryable types imports SelectedFields"
+    (files.typesTs.contains "import type {\n  SelectedFields,\n} from \"../operations.ts\";")
+  assertTrue "queryable schemas checks FieldSchemas<SdkItemFields>"
+    (files.schemasTs.contains "} as const satisfies FieldSchemas<SdkItemFields>;")
   assertTrue "queryable route jsdoc attaches to generic function"
     (ops.contains "/**\n * `GET /sdk/query-items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Tenant permissions: `sdk_item:query` (held globally or in every owner tenant).\n */\nexport function sdkItemQuery<")
   assertTrue "queryable route emits permission descriptor fields"

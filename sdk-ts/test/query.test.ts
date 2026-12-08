@@ -6,11 +6,46 @@ import {
   customerQuery,
   invoiceQuery,
   invoiceRowQuery,
+  CreatedAtSchema,
+  DeletedAtSchema,
+  InsertHttpErrorSchema,
+  InvoiceFieldSchema,
+  InvoiceFilterSchema,
+  InvoiceIdSchema,
+  InvoiceInsertSchema,
+  InvoiceProjectionSchema,
+  MoneySchema,
   type CreatedAt,
+  type DeletedAt,
+  type InsertHttpError,
+  type InvoiceField,
+  type InvoiceFilter,
   type InvoiceId,
+  type InvoiceInsert,
+  type InvoiceProjection,
   type Money,
   type TenantId,
 } from "../src/generated/index.ts";
+
+type AssertExact<TActual, TExpected> =
+  (<T>() => T extends TActual ? 1 : 2) extends (<T>() => T extends TExpected ? 1 : 2)
+    ? true
+    : never;
+
+// Compile-time check that types.ts and schemas.ts agree bidirectionally.
+const _schemaTypeChecks: [
+  AssertExact<z.output<typeof InvoiceIdSchema>, InvoiceId>,
+  AssertExact<z.output<typeof MoneySchema>, Money>,
+  AssertExact<z.input<typeof MoneySchema>, string>,
+  AssertExact<z.output<typeof CreatedAtSchema>, CreatedAt>,
+  AssertExact<z.output<typeof DeletedAtSchema>, DeletedAt>,
+  AssertExact<z.output<typeof InvoiceFieldSchema>, InvoiceField>,
+  AssertExact<z.output<typeof InvoiceInsertSchema>, InvoiceInsert>,
+  AssertExact<z.output<typeof InvoiceProjectionSchema>, InvoiceProjection>,
+  AssertExact<z.output<typeof InvoiceFilterSchema>, InvoiceFilter>,
+  AssertExact<z.output<typeof InsertHttpErrorSchema>, InsertHttpError>,
+] = [true, true, true, true, true, true, true, true, true, true];
+void _schemaTypeChecks;
 
 // Compile-time type checks for query narrowing and excess property rejection.
 export async function verifyQueryTypes(

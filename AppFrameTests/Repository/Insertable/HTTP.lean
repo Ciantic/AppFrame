@@ -144,9 +144,9 @@ public def testRouteMetaAndSdk : IO Unit := do
   let spec ← match AppFrame.SDK.ApiSpec.fromRouter router with
     | .ok s => pure s
     | .error e => throw <| IO.userError s!"ApiSpec failed: {e}"
-  let zod := AppFrame.SDK.Zod.emitModule {} spec.registry
-  assertTrue "Zod emits IHOrderInsert" (zod.contains "IHOrderInsert")
-  assertTrue "Zod emits IHMembershipPK" (zod.contains "IHMembershipPK")
+  let zod := AppFrame.SDK.Zod.emitSchemasModule (reg := spec.registry)
+  assertTrue "Zod emits IHOrderInsert" (zod.contains "IHOrderInsertSchema")
+  assertTrue "Zod emits IHMembershipPK" (zod.contains "IHMembershipPKSchema")
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
   discard <| db.execute "DROP TABLE IF EXISTS \"ih_orders\" CASCADE"

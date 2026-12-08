@@ -4,10 +4,10 @@ AppFrame separates **target-neutral schema definitions** from **client emitters*
 
 - **`AppFrame.Schema`** ([AppFrame/Schema.lean](../AppFrame/Schema.lean)) defines a target-neutral `SchemaExpr` AST ([AppFrame/Schema/Core.lean](../AppFrame/Schema/Core.lean)), the `Schema` / `OptSchema` typeclasses, automatic deriving ([AppFrame/Schema/Deriving.lean](../AppFrame/Schema/Deriving.lean)), and the deduplicated `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)). Core models, primitives, and `AppFrame.HTTP` depend only on `AppFrame.Schema`—never on any target emitter—so additional targets like JSON Schema or OpenAPI can be added alongside Zod without touching domain types or HTTP routes.
 - **`AppFrame.SDK`** ([AppFrame/SDK.lean](../AppFrame/SDK.lean)) contains the target emitters and HTTP route extraction:
-  - **`AppFrame.SDK.Zod`** ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) renders `SchemaExpr` and `SchemaRegistry` to **Zod v4** TypeScript schemas.
+  - **`AppFrame.SDK.Zod`** ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) renders `SchemaExpr` and `SchemaRegistry` to **Zod v4** runtime schemas (`schemas.ts`).
   - **`AppFrame.SDK.JsonSchema`** ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)) compiles `SchemaExpr`, `SchemaRegistry`, and `ApiSpec` directly to Draft 2020-12 **JSON Schema** (`Lean.Json`).
   - **`AppFrame.SDK.Spec`** ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)) extracts a state-erased `ApiSpec` (`SchemaRegistry` + `RouteSpec`s) from one or more `HTTP.Router`s.
-  - **`AppFrame.SDK.TypeScript`** ([AppFrame/SDK/TypeScript.lean](../AppFrame/SDK/TypeScript.lean)) emits typed TypeScript SDK files (`types.ts`, `operations.ts`, `index.ts`).
+  - **`AppFrame.SDK.TypeScript`** ([AppFrame/SDK/TypeScript.lean](../AppFrame/SDK/TypeScript.lean)) renders pure TypeScript types (`types.ts`) and emits typed TypeScript SDK files (`types.ts`, `schemas.ts`, `operations.ts`, `index.ts`).
 
 Lean-side validation lives in `AppFrame.Validation`, and JSON wire encoding/decoding lives in `Lean.ToJson` / `Lean.FromJson` (with wire helpers in [AppFrame/Json.lean](../AppFrame/Json.lean)).
 
@@ -16,7 +16,7 @@ Lean-side validation lives in `AppFrame.Validation`, and JSON wire encoding/deco
 A `Schema` instance returns a `SchemaExpr` rather than an opaque `String`. Keeping the schema structured lets the same definition serve multiple purposes:
 
 - **Immediate Zod inspection** via `AppFrame.SDK.Zod.toZodString α` (a self-contained inline Zod expression), `AppFrame.SDK.Zod.toZodRefString α` (a top-level definition referencing nested `<Name>Schema` symbols), or `AppFrame.SDK.Zod.renderRef` (a reference expression such as `UserSchema` or `z.array(UserSchema)`).
-- **Schema registry and multi-target emission** via `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)), `SDK.Zod.emitModule` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)), `SDK.JsonSchema` ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)), and `ApiSpec` extraction ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)).
+- **Schema registry and multi-target emission** via `SchemaRegistry` ([AppFrame/Schema/Registry.lean](../AppFrame/Schema/Registry.lean)), `SDK.emitTsTypesModule` ([AppFrame/SDK/TypeScript.lean](../AppFrame/SDK/TypeScript.lean)), `SDK.Zod.emitSchemasModule` ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)), `SDK.JsonSchema` ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)), and `ApiSpec` extraction ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)).
 
 ## Primitives: Orthogonal Concerns
 
@@ -97,8 +97,10 @@ Because `RouteMeta` stores `SchemaExpr` ASTs rather than pre-rendered strings, e
 ### Single Router
 
 ```lean
-match SDK.emitZodTs appRouter with
-| .ok ts => IO.println ts
+match SDK.emitTs appRouter with
+| .ok files =>
+  IO.println files.typesTs
+  IO.println files.schemasTs
 | .error err => IO.eprintln s!"Schema generation failed: {err}"
 ```
 
@@ -113,14 +115,19 @@ let spec ←
   | .ok s => pure s
   | .error err => throw <| IO.userError (toString err)
 
-let ts := spec.emitZodTs (opts := { emitWireTypes := true })
 -- Emit Draft 2020-12 JSON Schema ($defs + $ref):
 let jsonSchema := spec.emitJsonSchema
--- Or emit the full TypeScript SDK (types.ts, operations.ts, index.ts):
+-- Emit the full TypeScript SDK (types.ts, schemas.ts, operations.ts, index.ts):
 spec.writeTs "sdk-ts/src/generated" (opts := { zod := { emitWireTypes := true } })
 ```
 
-Each registered `NamedSchemaDef` emits an optional JSDoc comment (from its `description`), `export const <Name>Schema = ...;`, `export type <Name> = z.infer<typeof <Name>Schema>;`, and—when `emitWireTypes := true` and the schema emits a `z.codec`—`export type <Name>Wire = z.input<typeof <Name>Schema>;`. You can also register standalone types directly via `SchemaRegistry.registerType` or `ApiSpec.registerType`.
+### Split `types.ts` and `schemas.ts`
+
+Generated TypeScript definitions are split across two modules so type-only consumers can import `./types.ts` with zero runtime `zod` dependency:
+
+- **`types.ts`** contains pure TypeScript type aliases, optional JSDoc comments (from `description`), and—when `emitWireTypes := true` and a schema uses a `z.codec`—`<Name>Wire` types. Branded primitives use `import type { $brand } from "zod"`, which is erased at runtime and matches Zod's `.brand<"...">()` output type exactly.
+- **`schemas.ts`** imports `z` from `"zod"` and `import type { ... } from "./types.ts"`, emitting `export const <Name>Schema = ... satisfies z.core.$ZodType<<Name>, unknown>;` for non-cyclic schemas (preserving concrete Zod types and `z.input` codec types) and `export const <Name>Schema: z.ZodType<<Name>, unknown> = ...;` with `z.lazy(...)` for self-recursive or mutually cyclic schemas.
+- **`index.ts`** re-exports `./types.ts`, `./schemas.ts`, and `./operations.ts`. You can also register standalone types directly via `SchemaRegistry.registerType` or `ApiSpec.registerType`.
 
 ### Permissions in Generated Operations
 
