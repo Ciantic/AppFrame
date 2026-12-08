@@ -313,8 +313,9 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   let afterOuterAbort ← db.query "SELECT id FROM nest_test"
   assertEq "http tx batch after outer abort" afterOuterAbort.size 0
 
-@[test "Isolated pools keep separate transactions and connections."]
-public def testIsolatedPools : IO Unit := do
+-- Uses `@[test db]` so `--unit` skips PgtestServer startup; `_db` is unused because this test opens two isolated pools.
+@[test db "Isolated pools keep separate transactions and connections."]
+public def testIsolatedPools (_db : AppFrame.SQLx.Db) : IO Unit := do
   let urlA ← AppFrame.FFI.PgtestServer.start
   let urlB ← AppFrame.FFI.PgtestServer.start
   AppFrame.SQLx.withPool urlA fun poolA =>
