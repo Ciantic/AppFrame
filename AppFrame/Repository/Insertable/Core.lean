@@ -129,6 +129,7 @@ public class Insertable (M : Type) where
   keySchema : AppFrame.Schema.Schema Key
   keyBeq : BEq Key
   keyToString : Key → String
+  toInsert : M → Insert
   extractKey? : Insert → Option Key
   extractOwnerTenantJson? : Insert → Option Lean.Json
   encodeRow : Insert → Array (Option SqlValue)
@@ -159,6 +160,9 @@ public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.K
 public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
   Insertable.keyBeq
 
+public instance (priority := low) {M : Type} [Insertable M] : Coe M (Insertable.Insert M) where
+  coe := Insertable.toInsert
+
 /-- Schema for an insert column that accepts `null`: omission emits SQL `DEFAULT`
 (and for nullable columns, explicit `null` binds SQL `NULL`; for DB-defaulted non-nullable
 columns, explicit `null` also emits `DEFAULT`).
@@ -171,6 +175,15 @@ public def nullableInsertSchema {α : Type} [AppFrame.Schema.Schema α] :
   match AppFrame.Schema.Schema.schema α with
   | .exactOptional inner | .optional inner | .nullable inner => .nullable inner
   | other => .nullable other
+
+/-- Decode a nullable optional field without a PostgreSQL `DEFAULT` (`Option T`, `DeletedAt`)
+from JSON: omitted or `null` yields `defaultVal`; any other value decodes via `FromJson`. -/
+public def decodeNullableOptField {α : Type} [Lean.FromJson α]
+    (j : Lean.Json) (key : String) (defaultVal : α) : Except String α :=
+  match j.getObjVal? key with
+  | .error _ => .ok defaultVal
+  | .ok .null => .ok defaultVal
+  | .ok v => Lean.fromJson? v
 
 /-- Decode a non-nullable field with a Lean default from JSON:
 omitted yields `defaultVal`; explicit `null` is rejected. -/

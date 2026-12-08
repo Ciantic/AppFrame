@@ -74,14 +74,13 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
       idCols := idCols.push colName
       fkInfos := fkInfos.push (colName, n, isOwnerTenant)
 
-    let defaultSqlStx ← match innerConstName with
-      | some n =>
-        let short := n.getString!
-        if short == "CreatedAt" || short == "UpdatedAt" then
-          `(some "now()")
-        else if short == "Version" then
-          `(some "0")
-        else if innerTy.isAppOfArity ``List 1 || innerTy.isAppOfArity ``Array 1 then
+    let defaultSqlStx ←
+      match resolveDbDefaultSql env declName fieldName innerConstName with
+      | some sql =>
+        let sqlLit := Lean.Syntax.mkStrLit sql
+        `(some $sqlLit)
+      | none =>
+        if innerTy.isAppOfArity ``List 1 || innerTy.isAppOfArity ``Array 1 then
           `(match AppFrame.Postgres.PgType.pgType $fieldTyStx with
             | AppFrame.Postgres.PgTypeKind.array elem => some ("'{}'::" ++ elem.toSql ++ "[]")
             | _ => some "'[]'::jsonb")
@@ -89,7 +88,6 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
           `(if AppFrame.Postgres.PgType.pgType $fieldTyStx == AppFrame.Postgres.PgTypeKind.uuid then some "uuidv7()" else none)
         else
           `(none)
-      | none => `(none)
 
     let colNameLit := Lean.Syntax.mkStrLit colName
     let isPkColIdent := Lean.mkIdent (if isPkCol then ``true else ``false)

@@ -80,9 +80,8 @@ public def testSinglePkInsertAndJson : IO Unit := do
     | .error e => throw <| IO.userError s!"minimal decode failed: {e}"
   assertEq "minimal decoded matches Lean default" decodedMinimal ins
 
-  -- Explicit `null` accepted on optional columns: DB-defaulted non-nullable columns (`id`,
-  -- `createdAt`, `updatedAt`) decode as `.absent` (`DEFAULT`), while nullable columns (`number`,
-  -- `deletedAt`) preserve `.present none` / `.present {}` (binding SQL `NULL` rather than `DEFAULT`).
+  -- Explicit `null` accepted on optional columns (id, number, createdAt, updatedAt, deletedAt).
+  -- Without `@[db_default]`, plain nullable columns (`number`, `deletedAt`) use `Option T` / `DeletedAt`.
   let explicitNullJson := Lean.Json.mkObj [
     ("id", .null),
     ("tenantId", Lean.toJson tenant1),
@@ -94,19 +93,8 @@ public def testSinglePkInsertAndJson : IO Unit := do
   let decodedNull ← match (Lean.fromJson? explicitNullJson : Except String TOrder.Insert) with
     | .ok v => pure v
     | .error e => throw <| IO.userError s!"explicit null decode failed: {e}"
-  let expectedNull : TOrder.Insert := {
-    tenantId := tenant1
-    number := .present none
-    deletedAt := .present {}
-  }
-  assertEq "explicit null preserves .present none/{} on nullable cols and .absent on DB-default cols"
-    decodedNull expectedNull
-  assertTrue "minimal leaves nullable cols absent" (ins.number == .absent && ins.deletedAt == .absent)
-  assertTrue "explicit null round-trips as JSON null"
-    (((Lean.toJson decodedNull).getObjVal? "number" |>.toOption) == some .null &&
-     ((Lean.toJson decodedNull).getObjVal? "deletedAt" |>.toOption) == some .null)
-  assertTrue "omitted nullable cols are absent from JSON"
-    ((Lean.toJson ins).getObjVal? "number" |>.toOption |>.isNone)
+  assertEq "explicit null on optional cols matches default" decodedNull ins
+  assertTrue "plain nullable cols default to none/{}" (ins.number == none && ins.deletedAt == {})
 
   -- Explicit `null` rejected on non-nullable defaulted fields (total, tags)
   let nullTotalJson := Lean.Json.mkObj [
@@ -177,20 +165,16 @@ public def testValidationAndSchema : IO Unit := do
 public def testPlanInsertAndPreconditions : IO Unit := do
   let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42 }
   let ins2 : TOrder.Insert := { id := orderId1, tenantId := tenant1, total := 99 }
-  let insNull : TOrder.Insert := { tenantId := tenant1, number := .present none, total := 10 }
 
-  let plan ← match planInsert (M := TOrder) #[ins1, ins2, insNull] with
+  let plan ← match planInsert (M := TOrder) #[ins1, ins2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsert failed: {e}"
   assertTrue "SQL contains INSERT INTO" (plan.sql.contains "INSERT INTO \"t_orders\"")
-  assertTrue "SQL contains DEFAULT for omitted id/timestamps/nullable cols" (plan.sql.contains "DEFAULT")
+  assertTrue "SQL contains DEFAULT for omitted id/timestamps" (plan.sql.contains "DEFAULT")
   assertTrue "SQL does not include version column" (!plan.sql.contains "\"version\"")
   assertTrue "SQL contains RETURNING \"id\"" (plan.sql.endsWith "RETURNING \"id\"")
-  -- Row 1 binds: tenantId, number, total, tags (4 params; id/createdAt/updatedAt/deletedAt -> DEFAULT)
-  -- Row 2 binds: id, tenantId, total, tags (4 params; number/createdAt/updatedAt/deletedAt -> DEFAULT)
-  -- Row 3 binds: tenantId, number (NULL), total, tags (4 params; id/createdAt/updatedAt/deletedAt -> DEFAULT)
-  assertEq "bound param count" plan.params.size 12
-  assertTrue "explicit .null binds SqlValue.null" (plan.params.contains AppFrame.Postgres.SqlValue.null)
+  -- Row 1 binds: tenantId, number, total, tags, deletedAt (5 params) + Row 2 binds: id, tenantId, number, total, tags, deletedAt (6 params) = 11 params
+  assertEq "bound param count" plan.params.size 11
 
   -- planInsertReturning returns all columns including version
   let retPlan ← match planInsertReturning (M := TOrder) #[ins1] with
@@ -292,6 +276,91 @@ public def testDerivedKeys : IO Unit := do
   let ins : TOrder.Insert := { tenantId := tenant1, id := orderId1 }
   assertTrue "Insertable.Key is M.PK"
     (Insertable.extractKey? (M := TOrder) ins == some (⟨orderId1⟩ : TOrder.PK))
+
+  -- Full model converts via `M.toInsert` and coerces directly to `M.Insert` (dropping `version`).
+  let ts : Std.Time.Timestamp := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1700000000
+  let fullOrder : TOrder := {
+    id := orderId1
+    tenantId := tenant1
+    number := some "ORD-FULL"
+    total := 77
+    tags := ["vip"]
+    createdAt := ⟨ts⟩
+    updatedAt := ⟨ts⟩
+    deletedAt := {}
+    version := ⟨5⟩
+  }
+  let coercedIns : TOrder.Insert := fullOrder
+  assertEq "Coe matches toInsert" coercedIns fullOrder.toInsert
+  assertEq "toInsert preserves id" coercedIns.id (.present orderId1)
+  assertEq "toInsert preserves number" coercedIns.number (some "ORD-FULL")
+  assertEq "toInsert preserves deletedAt" coercedIns.deletedAt {}
+  let fullPlan ← match planInsert (M := TOrder) #[fullOrder] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"planInsert on coerced model failed: {e}"
+  assertTrue "coerced model binds all 8 insertable columns (no DEFAULT)" (!fullPlan.sql.contains "DEFAULT")
+  assertEq "coerced model bound param count" fullPlan.params.size 8
+
+@[db_default "'auto-tag'"]
+private structure TAutoTag where
+  value : String
+  deriving DbColumn, BEq, DecidableEq
+
+@[db_default (status := "'draft'", note := "'auto-note'")]
+private structure TDefaultedItem where
+  id : TGlobalItemId
+  status : String
+  note : Option String := none
+  autoTag : TAutoTag
+  plainNote : Option String := none
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
+
+@[test "`@[db_default]` drives DbTable defaults and wraps only PG-defaulted fields in `Present`."]
+public def testDbDefaultAttribute : IO Unit := do
+  -- `DbTable` picks up both field-level and type-level `@[db_default]`.
+  let table := AppFrame.Postgres.Table.schema TDefaultedItem
+  let colDefault (name : String) : Option String :=
+    (table.columns.find? (·.name == name)).bind (·.defaultSql)
+  assertEq "status defaultSql" (colDefault "status") (some "'draft'")
+  assertEq "note defaultSql" (colDefault "note") (some "'auto-note'")
+  assertEq "autoTag defaultSql" (colDefault "autoTag") (some "'auto-tag'")
+  assertEq "plainNote has no defaultSql" (colDefault "plainNote") none
+
+  -- Omitted JSON -> `.absent` on all PG-defaulted columns (`status`, `note`, `autoTag`).
+  let minimalJson := Lean.Json.mkObj []
+  let decodedMin ← match (Lean.fromJson? minimalJson : Except String TDefaultedItem.Insert) with
+    | .ok v => pure v
+    | .error e => throw <| IO.userError s!"minimal decode failed: {e}"
+  assertTrue "status defaults to .absent" (decodedMin.status == .absent)
+  assertTrue "note defaults to .absent" (decodedMin.note == .absent)
+  assertTrue "autoTag defaults to .absent" (decodedMin.autoTag == .absent)
+  assertTrue "plainNote is plain none" (decodedMin.plainNote == none)
+  assertTrue "omitted note is absent from JSON"
+    ((Lean.toJson decodedMin).getObjVal? "note" |>.toOption |>.isNone)
+
+  -- Explicit `null` on nullable DB-defaulted `note` -> `.present none` (binds SQL `NULL`),
+  -- while explicit `null` on non-nullable DB-defaulted `status` -> `.absent` (SQL `DEFAULT`).
+  let nullJson := Lean.Json.mkObj [("status", .null), ("note", .null)]
+  let decodedNull ← match (Lean.fromJson? nullJson : Except String TDefaultedItem.Insert) with
+    | .ok v => pure v
+    | .error e => throw <| IO.userError s!"null decode failed: {e}"
+  assertTrue "status null -> .absent" (decodedNull.status == .absent)
+  assertTrue "note null -> .present none" (decodedNull.note == .present none)
+  assertTrue "explicit null on note round-trips as JSON null"
+    (((Lean.toJson decodedNull).getObjVal? "note" |>.toOption) == some .null)
+
+  -- SQL planning: omitted `note` emits DEFAULT (only `plainNote` bound -> 1 param),
+  -- explicit `.present none` binds SqlValue.null (`note` + `plainNote` -> 2 params).
+  let minPlan ← match planInsert (M := TDefaultedItem) #[decodedMin] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"minPlan failed: {e}"
+  assertEq "omitted DB-defaulted cols emit DEFAULT (only plainNote bound)" minPlan.params.size 1
+
+  let nullPlan ← match planInsert (M := TDefaultedItem) #[decodedNull] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"nullPlan failed: {e}"
+  assertEq "explicit null on nullable DB-defaulted col binds SqlValue.null" nullPlan.params.size 2
+  assertTrue "bound params contain SqlValue.null" (nullPlan.params.contains AppFrame.Postgres.SqlValue.null)
 
   -- `PKV` embeds the primary key plus the `version` column.
   assertEq "versionColumn"

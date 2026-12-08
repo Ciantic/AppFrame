@@ -80,6 +80,7 @@ private def isUuidType (env : Lean.Environment) (ty : Lean.Expr) (fuel : Nat := 
 private inductive InsertFieldKind where
   | excluded
   | dbDefaultOpt
+  | nullableDbDefault
   | nullableOpt
   | defaultedRequired (defaultVal : Lean.TSyntax `term)
   | required
@@ -88,6 +89,7 @@ private inductive InsertFieldKind where
 private def beqInsertFieldKind : InsertFieldKind → InsertFieldKind → Bool
   | .excluded, .excluded => true
   | .dbDefaultOpt, .dbDefaultOpt => true
+  | .nullableDbDefault, .nullableDbDefault => true
   | .nullableOpt, .nullableOpt => true
   | .defaultedRequired _, .defaultedRequired _ => true
   | .required, .required => true
@@ -143,15 +145,16 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, innerShortName?, isUuid, isOpt, isTenantKey) ←
+    let (fieldTyStx, innerConstName?, innerShortName?, isUuid, isOpt, isTenantKey) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
           let (innerTy, isOpt) := unwrapOptionExpr body
-          let innerShort? := innerTy.getAppFn.constName?.map (·.getString!)
+          let innerConstName? := innerTy.getAppFn.constName?
+          let innerShort? := innerConstName?.map (·.getString!)
           let tenantInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
           let isUuid ← isUuidType env innerTy
-          return (fieldStx, innerShort?, isUuid, isOpt, tenantInst.isSome)
+          return (fieldStx, innerConstName?, innerShort?, isUuid, isOpt, tenantInst.isSome)
 
     let rawStr := fieldName.toString
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
@@ -166,10 +169,11 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         throwError "DbInsertable: owner-tenant column `{declName}.{fieldName}` must be non-nullable"
 
     let isVersion := innerShortName? == some "Version"
-    let isCreatedAt := innerShortName? == some "CreatedAt"
-    let isUpdatedAt := innerShortName? == some "UpdatedAt"
     let isDeletedAt := innerShortName? == some "DeletedAt"
     let isUuidDefaultPk := isId && isUuid
+    let hasDbDefault :=
+      isUuidDefaultPk ||
+      (AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?).isSome
 
     let defaultValStx? : Option (Lean.TSyntax `term) ←
       match Lean.getDefaultFnForField? env declName fieldName with
@@ -189,10 +193,10 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let kind : InsertFieldKind :=
       if isVersion then
         .excluded
-      else if isUuidDefaultPk || isCreatedAt || isUpdatedAt then
-        if isOpt then .nullableOpt else .dbDefaultOpt
       else if isOpt || isDeletedAt then
-        .nullableOpt
+        if hasDbDefault then .nullableDbDefault else .nullableOpt
+      else if hasDbDefault then
+        .dbDefaultOpt
       else if !isPk && !isOwnerTenant then
         match defaultValStx? with
         | some stx => .defaultedRequired stx
@@ -241,6 +245,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let insertStructName := Lean.Name.mkSimple (nameToFlatString relDeclName ++ "Insert")
   let insertStructId := Lean.mkIdent insertStructName
   let insertAbbrevId := Lean.mkIdent (relDeclName ++ `Insert)
+  let toInsertId := Lean.mkIdent (relDeclName ++ `toInsert)
 
   let activeFields := fieldInfos.filter (·.kind != .excluded)
 
@@ -250,9 +255,14 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let fTy := f.fieldTyStx
     let binder ← match f.kind with
-      | .dbDefaultOpt | .nullableOpt =>
+      | .dbDefaultOpt | .nullableDbDefault =>
         `(Lean.Parser.Command.structExplicitBinder|
           ($fId : AppFrame.Repository.Present $fTy := .absent))
+      | .nullableOpt =>
+        if f.isDeletedAt then
+          `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := {}))
+        else
+          `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := none))
       | .defaultedRequired valStx =>
         `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := $valStx))
       | .required =>
@@ -289,10 +299,23 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     match f.kind with
-    | .dbDefaultOpt | .nullableOpt =>
+    | .dbDefaultOpt | .nullableDbDefault =>
       toJsonPairsStx ← `(
         AppFrame.Repository.Present.toJsonEntry $colLit x.$fId ++ $toJsonPairsStx
       )
+    | .nullableOpt =>
+      if f.isOption then
+        toJsonPairsStx ← `(
+          (match x.$fId with
+           | some v => [($colLit, Lean.toJson v)]
+           | none => []) ++ $toJsonPairsStx
+        )
+      else
+        toJsonPairsStx ← `(
+          (match x.$fId |>.value with
+           | some _ => [($colLit, Lean.toJson x.$fId)]
+           | none => []) ++ $toJsonPairsStx
+        )
     | .defaultedRequired _ | .required =>
       toJsonPairsStx ← `( ($colLit, Lean.toJson x.$fId) :: $toJsonPairsStx )
     | .excluded => pure ()
@@ -305,9 +328,12 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       | .dbDefaultOpt =>
         `((AppFrame.Repository.Present.decodeDefaultableField j $colLit :
             Except String (AppFrame.Repository.Present $fTy)))
-      | .nullableOpt =>
+      | .nullableDbDefault =>
         `((AppFrame.Repository.Present.decodeField j $colLit :
             Except String (AppFrame.Repository.Present $fTy)))
+      | .nullableOpt =>
+        let defExpr ← if f.isDeletedAt then `(({} : $fTy)) else `((none : $fTy))
+        `((AppFrame.Repository.Insertable.decodeNullableOptField j $colLit $defExpr : Except String $fTy))
       | .defaultedRequired valStx =>
         `((AppFrame.Repository.Insertable.decodeDefaultedField j $colLit ($valStx : $fTy) : Except String $fTy))
       | .required =>
@@ -328,7 +354,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     -- both omission and `null`, while `decodeDefaultedField` rejects `null` and
     -- `decodeRequiredField` rejects both.
     let (schemaExprStx, isOptIdent) ← match f.kind with
-      | .dbDefaultOpt | .nullableOpt =>
+      | .dbDefaultOpt | .nullableDbDefault | .nullableOpt =>
         pure (← `(AppFrame.Repository.Insertable.nullableInsertSchema (α := $fTy)),
           Lean.mkIdent ``true)
       | .defaultedRequired _ =>
@@ -366,7 +392,37 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     )
   Lean.Elab.Command.elabCommand insertInstancesCmd
 
-  -- 3. Reuse the nominal primary-key type generated by `deriving DbKeys`
+  -- 3. `M.toInsert` + `Coe M M.Insert` (drops `Version`, wraps `Present` fields in `.present`)
+  let mId := Lean.mkIdent `m
+  let mut toInsertArgs : Array (Lean.TSyntax `term) := #[]
+  for f in activeFields do
+    let fId := Lean.mkIdent f.rawName
+    let valStx ← match f.kind with
+      | .dbDefaultOpt | .nullableDbDefault =>
+        `(AppFrame.Repository.Present.present $mId.$fId)
+      | .nullableOpt | .defaultedRequired _ | .required =>
+        `($mId.$fId)
+      | .excluded => unreachable!
+    toInsertArgs := toInsertArgs.push valStx
+  let toInsertCmd ← if isPriv then
+    `(
+      private def $toInsertId ($mId : $declId) : $insertAbbrevId :=
+        $insertCtorId $toInsertArgs*
+
+      private instance : Coe $declId $insertStructId where
+        coe := $toInsertId
+    )
+  else
+    `(
+      public def $toInsertId ($mId : $declId) : $insertAbbrevId :=
+        $insertCtorId $toInsertArgs*
+
+      public instance : Coe $declId $insertStructId where
+        coe := $toInsertId
+    )
+  Lean.Elab.Command.elabCommand toInsertCmd
+
+  -- 4. Reuse the nominal primary-key type generated by `deriving DbKeys`
   let keyAbbrevId := Lean.mkIdent (relDeclName ++ `PK)
 
   -- 4. Build `extractKey?`, `extractOwnerTenantJson?`, `encodeRow`, `decodeKey`, `decodeRow`
@@ -403,7 +459,8 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let colLit := Lean.Syntax.mkStrLit f.colName
     let pkIdent := Lean.mkIdent (if f.isPk then ``true else ``false)
     let tenantIdent := Lean.mkIdent (if f.isOwnerTenant then ``true else ``false)
-    let hasDefIdent := Lean.mkIdent (if f.kind == .dbDefaultOpt then ``true else ``false)
+    let hasDefIdent := Lean.mkIdent
+      (if f.kind == .dbDefaultOpt || f.kind == .nullableDbDefault then ``true else ``false)
     let specStx ← `(
       { name := $colLit
         pgType := AppFrame.Postgres.PgType.pgType $fTy
@@ -415,9 +472,9 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     insertColSpecs := insertColSpecs.push specStx
 
     let cellStx ← match f.kind with
-      | .dbDefaultOpt | .nullableOpt =>
+      | .dbDefaultOpt | .nullableDbDefault =>
         `(AppFrame.Repository.Present.toSqlCell x.$fId)
-      | .defaultedRequired _ | .required =>
+      | .nullableOpt | .defaultedRequired _ | .required =>
         `(some (AppFrame.Postgres.toSqlValue x.$fId))
       | .excluded => unreachable!
     encodeCells := encodeCells.push cellStx
@@ -452,6 +509,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         keySchema := AppFrame.Repository.Keys.pkSchema (M := $declId)
         keyBeq := AppFrame.Repository.Keys.pkBeq (M := $declId)
         keyToString k := (Lean.toJson k).compress
+        toInsert := $toInsertId
         extractKey? := $extractKeyExpr
         extractOwnerTenantJson? := $extractTenantExpr
         encodeRow x := #[$[$encodeCells],*]
@@ -475,6 +533,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         keySchema := AppFrame.Repository.Keys.pkSchema (M := $declId)
         keyBeq := AppFrame.Repository.Keys.pkBeq (M := $declId)
         keyToString k := (Lean.toJson k).compress
+        toInsert := $toInsertId
         extractKey? := $extractKeyExpr
         extractOwnerTenantJson? := $extractTenantExpr
         encodeRow x := #[$[$encodeCells],*]
