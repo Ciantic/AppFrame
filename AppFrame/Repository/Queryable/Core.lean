@@ -312,19 +312,20 @@ public structure ColMeta where
 /-- The SQL `FROM` source of a `Queryable` model: either a physical PostgreSQL table
 or an inline SQL subquery (`@[db_subquery "..."]`). -/
 public inductive QuerySource where
-  | table (schema : TableSchema)
-  | subquery (name : String) (sql : String) (primaryKey : List String := [])
+  | table (schema : TableSchema) (tiebreakerOverride : Option (List String) := none)
+  | subquery (name : String) (sql : String) (tiebreaker : List String := [])
   deriving Repr, BEq
 
 namespace QuerySource
 
 public def name : QuerySource → String
-  | .table s => s.name
+  | .table s _ => s.name
   | .subquery n _ _ => n
 
-public def primaryKey : QuerySource → List String
-  | .table s => s.primaryKey
-  | .subquery _ _ pk => pk
+public def tiebreaker : QuerySource → List String
+  | .table s none => s.primaryKey
+  | .table _ (some tb) => tb
+  | .subquery _ _ tb => tb
 
 end QuerySource
 

@@ -12,8 +12,7 @@ open AppFrame.Repository.Queryable
 namespace InvoicingService
 
 /-- Read-only aggregated invoice totals per `(tenantId, customerId)` backed by an inline SQL subquery. -/
-@[db_primary_key (tenantId, customerId),
-  db_order (invoiceCount, totalAmount),
+@[db_order (invoiceCount, totalAmount, tiebreaker := [tenantId, customerId]),
   db_query_ops tenantId (eq, any),
   db_query_ops customerId (eq, any),
   db_query_ops invoiceCount (eq, gt, gte, lt, lte),

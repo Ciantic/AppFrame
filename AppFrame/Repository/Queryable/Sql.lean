@@ -25,7 +25,7 @@ private def quoteTable (table : TableSchema) : String :=
 
 private def quoteSource (source : QuerySource) : String :=
   match source with
-  | .table schema => quoteTable schema
+  | .table schema _ => quoteTable schema
   | .subquery _ sql _ => s!"({sql}) AS {quoteIdent "__appframe_src"}"
 
 /-- Escape `\`, `%`, and `_` for use in `LIKE ... ESCAPE '\'`. -/
@@ -201,9 +201,9 @@ private def renderOrderByClause (source : QuerySource) (cols : List ColMeta)
     if !col.orderable then
       .error s!"column '{t.field}' is not orderable"
     resolved := resolved ++ [t]
-  for pk in source.primaryKey do
-    if !(resolved.any fun t => t.field == pk) then
-      resolved := resolved ++ [{ field := pk, dir := .asc }]
+  for tb in source.tiebreaker do
+    if !(resolved.any fun t => t.field == tb) then
+      resolved := resolved ++ [{ field := tb, dir := .asc }]
   if resolved.isEmpty then
     return ""
   let parts := resolved.map fun t => s!"{quoteIdent t.field} {t.dir.toSql}"

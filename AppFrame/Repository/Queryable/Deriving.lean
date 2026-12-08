@@ -2,7 +2,6 @@ module
 
 public meta import Lean
 public import AppFrame.Postgres
-meta import AppFrame.Postgres.Attributes
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Attributes
 
@@ -118,7 +117,6 @@ private structure FieldGenInfo where
   ops : Array QueryOp
   orderable : Bool
   isId : Bool
-  isPk : Bool
   isOwnerTenant : Bool
   nullable : Bool
   deriving Inhabited
@@ -131,7 +129,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     throwError "DbQueryable can only be derived for a `structure` (`{declName}`)"
 
   let subquery? := getDbSubquery env declName
-  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+  let tiebreaker? := getDbOrderTiebreaker env declName
 
   let hasTable ← Lean.Elab.Command.liftTermElabM do
     let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
@@ -177,9 +175,6 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
     if isId then hasId := true
-    let isPk := match pkOverride? with
-      | some pkFields => pkFields.contains fieldName
-      | none => isId
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     let ops := (queryOpsMap.find? (fun (f, _) => f == fieldName)).map (·.2) |>.getD #[]
     for op in ops do
@@ -194,7 +189,6 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       ops
       orderable
       isId
-      isPk
       isOwnerTenant
       nullable
     }
@@ -408,7 +402,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
     let opStxs ← f.ops.mapM queryOpToStx
     let ordIdent := Lean.mkIdent (if f.orderable then ``true else ``false)
-    let pkIdent := Lean.mkIdent (if f.isPk then ``true else ``false)
+    let pkIdent := Lean.mkIdent (if f.isId then ``true else ``false)
     let tenantIdent := Lean.mkIdent (if f.isOwnerTenant then ``true else ``false)
     let elemDecodeStx ← match f.elemTyStx? with
       | some elemTy =>
@@ -480,14 +474,20 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
   let sourceStx ← match subquery? with
     | some subSql =>
-      let pkColNames : Array String := match pkOverride? with
-        | some pkFields => pkFields.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString
+      let tbColNames : Array String := match tiebreaker? with
+        | some tbFields => tbFields.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString
         | none => if hasId then #["id"] else #[]
-      let pkLits : Array (Lean.TSyntax `term) := pkColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
+      let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
       let subSqlLit := Lean.Syntax.mkStrLit subSql
-      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit $subSqlLit [$[$pkLits],*])
+      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit $subSqlLit [$[$tbLits],*])
     | none =>
-      `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId))
+      match tiebreaker? with
+      | some tbFields =>
+        let tbColNames := tbFields.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString
+        let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
+        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId) (some [$[$tbLits],*]))
+      | none =>
+        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId))
 
   let queryableInstId := Lean.mkIdent (relDeclName ++ `instQueryable)
   let qCmd ← if isPriv then

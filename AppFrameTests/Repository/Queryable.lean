@@ -294,8 +294,7 @@ public def testFromJsonWithIncludes : IO Unit := do
     | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
 
-@[db_primary_key (orgId),
-  db_order (orderCount, totalSum),
+@[db_order (orderCount, totalSum, tiebreaker := [orgId]),
   db_query_ops orgId (eq, any),
   db_query_ops orderCount (eq, gte),
   db_query_ops totalSum (eq, gt, gte, lt, lte),
@@ -310,10 +309,18 @@ private structure OrgOrderTotals where
   totalSum : Int64 := 0
   deriving AppFrame.Payload, DbQueryable, BEq, Repr
 
-@[db_order (totalSum),
+@[db_order (tiebreaker := [orgId]),
   db_query_ops orgId (eq),
   db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
-private structure OrgOrderTotalsNoPk where
+private structure OrgOrderTotalsTiebreakerOnly where
+  orgId : OrgId
+  totalSum : Int64 := 0
+  deriving AppFrame.Payload, DbQueryable, BEq, Repr
+
+@[db_order (totalSum, tiebreaker := []),
+  db_query_ops orgId (eq),
+  db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
+private structure OrgOrderTotalsNoTb where
   orgId : OrgId
   totalSum : Int64 := 0
   deriving AppFrame.Payload, DbQueryable, BEq, Repr
@@ -332,11 +339,11 @@ private def orgTotalsRel : Relations.Relation Org OrgOrderTotals :=
 public def testSubqueryQueryable : IO Unit := do
   -- Trailing semicolon stripped and wrapped in __appframe_src
   match Queryable.source OrgOrderTotals with
-  | .subquery name sql pk =>
+  | .subquery name sql tb =>
     assertTrue "source name is OrgOrderTotals" (name == "OrgOrderTotals")
     assertTrue "trailing semicolon stripped" (!sql.endsWith ";")
-    assertTrue "pk from @[db_primary_key]" (pk == ["orgId"])
-  | .table _ => throw <| IO.userError "expected QuerySource.subquery"
+    assertTrue "tiebreaker from @[db_order]" (tb == ["orgId"])
+  | .table _ _ => throw <| IO.userError "expected QuerySource.subquery"
 
   let c := OrgOrderTotals.cols
   let q :=
@@ -352,11 +359,18 @@ public def testSubqueryQueryable : IO Unit := do
   assertTrue "FROM alias is __appframe_src"
     (rendered.sql.contains ") AS \"__appframe_src\" WHERE \"totalSum\" >= $1 ORDER BY \"totalSum\" DESC, \"orgId\" ASC LIMIT $2")
 
-  -- Model without id or @[db_primary_key] has no tie-breaker ORDER BY
-  let renderedNoPk ← match (OrgOrderTotalsNoPk.query |>.limit 5).renderSql with
+  -- Model with tiebreaker := [] has no tie-breaker ORDER BY
+  let renderedNoTb ← match (OrgOrderTotalsNoTb.query |>.limit 5).renderSql with
     | .ok r => pure r
-    | .error e => throw <| IO.userError s!"renderSql no-pk failed: {e}"
-  assertTrue "no-pk subquery has no ORDER BY" (!renderedNoPk.sql.contains "ORDER BY")
+    | .error e => throw <| IO.userError s!"renderSql no-tb failed: {e}"
+  assertTrue "tiebreaker := [] subquery has no ORDER BY" (!renderedNoTb.sql.contains "ORDER BY")
+
+  -- Model with tiebreaker-only @[db_order (tiebreaker := [orgId])] appends ORDER BY "orgId" ASC
+  let renderedTbOnly ← match (OrgOrderTotalsTiebreakerOnly.query |>.limit 5).renderSql with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"renderSql tb-only failed: {e}"
+  assertTrue "tiebreaker-only subquery appends ORDER BY orgId ASC"
+    (renderedTbOnly.sql.contains "ORDER BY \"orgId\" ASC LIMIT $1")
 
   -- Relations both from and to a subquery model, including paged .many with ROW_NUMBER()
   let graph ← match (do

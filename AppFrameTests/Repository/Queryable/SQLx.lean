@@ -398,8 +398,7 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     | throw <| IO.userError s!"expected 2 projections, got {projs.size}"
   assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent
 
-@[db_primary_key (orgId),
-  db_order (orderCount, totalSum),
+@[db_order (orderCount, totalSum, tiebreaker := [orgId]),
   db_query_ops orgId (eq, any),
   db_query_ops orderCount (eq, gte),
   db_query_ops totalSum (eq, gt, gte, lt, lte),

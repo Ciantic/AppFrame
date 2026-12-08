@@ -11,6 +11,9 @@ meta section
 private initialize dbOrderExt : Lean.EnvExtension (Lean.NameMap (Array Lean.Name)) ←
   Lean.registerEnvExtension (pure {})
 
+private initialize dbOrderTiebreakerExt : Lean.EnvExtension (Lean.NameMap (Array Lean.Name)) ←
+  Lean.registerEnvExtension (pure {})
+
 private initialize dbQueryOpsExt : Lean.EnvExtension (Lean.NameMap (Array (Lean.Name × Array QueryOp))) ←
   Lean.registerEnvExtension (pure {})
 
@@ -20,6 +23,10 @@ private initialize dbSubqueryExt : Lean.EnvExtension (Lean.NameMap String) ←
 /-- Return the list of `@[db_order ...]` field names recorded for `declName`. -/
 public def getDbOrderFields (env : Lean.Environment) (declName : Lean.Name) : Array Lean.Name :=
   (dbOrderExt.getState env).find? declName |>.getD #[]
+
+/-- Return the optional `tiebreaker := [...]` field names recorded in `@[db_order ...]` for `declName`. -/
+public def getDbOrderTiebreaker (env : Lean.Environment) (declName : Lean.Name) : Option (Array Lean.Name) :=
+  (dbOrderTiebreakerExt.getState env).find? declName
 
 /-- Return the per-field `@[db_query_ops ...]` operator lists recorded for `declName`. -/
 public def getDbQueryOps (env : Lean.Environment) (declName : Lean.Name) : Array (Lean.Name × Array QueryOp) :=
@@ -32,7 +39,7 @@ public def getDbSubquery (env : Lean.Environment) (declName : Lean.Name) : Optio
 end
 
 namespace Attr
-syntax (name := db_order) &"db_order" "(" ident,+ ")" : attr
+syntax (name := db_order) &"db_order" "(" ((&"tiebreaker" ":=" "[" ident,* "]") <|> ident),+ ")" : attr
 syntax (name := db_query_ops) &"db_query_ops" ident "(" ident,+ ")" : attr
 syntax (name := db_subquery) &"db_subquery" str : attr
 end Attr
@@ -49,23 +56,40 @@ private def ensureStructField (env : Lean.Environment) (decl : Lean.Name)
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `db_order
-  descr := "Mark fields of a `structure` as allowed in `orderBy` for `deriving DbQueryable`"
+  descr := "Mark fields of a `structure` as allowed in `orderBy` (and optional `tiebreaker := [...]`) for `deriving DbQueryable`"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv
-    let existing := (dbOrderExt.getState env).find? decl |>.getD #[]
-    if !existing.isEmpty then
+    if ((dbOrderExt.getState env).find? decl).isSome ||
+       ((dbOrderTiebreakerExt.getState env).find? decl).isSome then
       throwError "@[db_order] may appear at most once on `{decl}`"
     let argStxs := stx[2].getSepArgs
     let mut parsed : Array Lean.Name := #[]
-    for arg in argStxs do
-      let fname := arg.getId
-      ensureStructField env decl "db_order" fname
-      if parsed.contains fname then
-        throwError "@[db_order] duplicate field `{fname}` on `{decl}`"
-      parsed := parsed.push fname
+    let mut tiebreaker? : Option (Array Lean.Name) := none
+    for item in argStxs do
+      if item.isIdent then
+        let fname := item.getId
+        ensureStructField env decl "db_order" fname
+        if parsed.contains fname then
+          throwError "@[db_order] duplicate field `{fname}` on `{decl}`"
+        parsed := parsed.push fname
+      else
+        if tiebreaker?.isSome then
+          throwError "@[db_order] duplicate `tiebreaker := [...]` on `{decl}`"
+        let tbArgStxs := item[3].getSepArgs
+        let mut tbParsed : Array Lean.Name := #[]
+        for tbArg in tbArgStxs do
+          let fname := tbArg.getId
+          ensureStructField env decl "db_order" fname
+          if tbParsed.contains fname then
+            throwError "@[db_order] duplicate tiebreaker field `{fname}` on `{decl}`"
+          tbParsed := tbParsed.push fname
+        tiebreaker? := some tbParsed
     Lean.modifyEnv fun env =>
-      dbOrderExt.modifyState env fun m => m.insert decl parsed
+      let env1 := dbOrderExt.modifyState env fun m => m.insert decl parsed
+      match tiebreaker? with
+      | some tb => dbOrderTiebreakerExt.modifyState env1 fun m => m.insert decl tb
+      | none => env1
 }
 
 meta initialize Lean.registerBuiltinAttribute {

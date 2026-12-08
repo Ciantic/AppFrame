@@ -175,8 +175,7 @@ Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repo
 Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP BY` summaries, and multi-table reporting projections can derive `DbQueryable` directly from an inline SQL subquery using `@[db_subquery r#"..."#]`, without deriving `DbTable` or `DbInsertable`:
 
 ```lean
-@[db_primary_key (tenantId, customerId),
-  db_order (invoiceCount, totalAmount),
+@[db_order (invoiceCount, totalAmount, tiebreaker := [tenantId, customerId]),
   db_query_ops tenantId (eq, any),
   db_query_ops customerId (eq, any),
   db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
@@ -206,7 +205,7 @@ Practical caveats for `@[db_subquery]`:
 - **Double-quote camelCase aliases**: PostgreSQL folds unquoted identifiers to lowercase, so output columns with camelCase names must be quoted (e.g. `AS "totalAmount"`) to match `SchemaNaming` column names.
 - **Cast `SUM` / `COUNT` types when needed**: PostgreSQL `SUM(bigint)` returns `NUMERIC`, whereas `Int64` (and `Money`) decodes `BIGINT`. Cast explicitly with `::BIGINT` where appropriate.
 - **Parameterless SQL**: the subquery itself cannot contain `$1, $2` placeholders because outer `filters`, `limit`, and `offset` bind starting at `$1`.
-- **Tie-breaker `ORDER BY`**: use `@[db_primary_key (...)]` (or an `id` field) if you want deterministic pagination tie-breakers; structs with neither omit the extra `ORDER BY`.
+- **Tie-breaker `ORDER BY`**: use `tiebreaker := [...]` inside `@[db_order ...]` (for example `@[db_order (totalAmount, tiebreaker := [tenantId, customerId])]`, or `@[db_order (tiebreaker := [tenantId, customerId])]` when no columns are user-sortable, or `tiebreaker := []` to disable tie-breaking). When omitted, tables default to their primary key and subqueries default to `["id"]` if an `id` field is present (otherwise `[]`).
 - **Mutually exclusive with `DbTable`**: `@[db_subquery]` cannot be combined with `DbTable` / `AppFrame.Postgres.Table`, so subquery models never emit `CREATE TABLE` DDL or `DbInsertable` routes.
 
 ## Caveats and Current Scope

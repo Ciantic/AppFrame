@@ -580,8 +580,7 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
     | .error e => throw <| IO.userError s!"expected batch results: {e}"
   | other => throw <| IO.userError s!"expected batch array, got {other.compress}"
 
-@[db_primary_key (tenantId),
-  db_order (invoiceCount),
+@[db_order (invoiceCount, tiebreaker := [tenantId]),
   db_query_ops tenantId (eq, any),
   db_query_ops invoiceCount (eq, gte),
   db_subquery r#"
