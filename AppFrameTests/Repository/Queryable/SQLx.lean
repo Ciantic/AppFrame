@@ -335,6 +335,13 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     | throw <| IO.userError s!"expected 1 model row, got {modelRows.size}"
   assertTrue "modelsPlan row is ORD-100" (m0.number == some "ORD-100")
 
+  let mappedModelsPlan : QueryPlan (Option String) := (fun m => m.number) <$> modelsPlan
+  assertTrue "Functor preserves QueryPlan sql" (mappedModelsPlan.sql == modelsPlan.sql)
+  assertTrue "Functor preserves QueryPlan params" (mappedModelsPlan.params == modelsPlan.params)
+  assertTrue "Functor preserves QueryPlan includes" (mappedModelsPlan.includes.length == modelsPlan.includes.length)
+  let mappedNumbers ← db.executePlan mappedModelsPlan
+  assertTrue "Functor maps executed QueryPlan rows" (mappedNumbers == #[some "ORD-100"])
+
   -- 3. Plan nested DTO, inspect SQL includes join col `orgId`, then execute inside a Db transaction
   let dtoPlan ← IO.ofExcept <|
     ((QOrder.query

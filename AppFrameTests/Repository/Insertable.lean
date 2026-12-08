@@ -233,6 +233,13 @@ public def testExplicitPrimaryKey : IO Unit := do
   | .ok rows => assertTrue "returning decodes the full row" (rows == #[expectedRow])
   | .error e => throw <| IO.userError s!"returning decode failed: {e}"
 
+  let mappedPlan : InsertPlan String := (fun (t : TTranslation) => s!"{t.language.value}:{t.key}={t.value}") <$> retPlan
+  assertEq "Functor preserves InsertPlan sql" mappedPlan.sql retPlan.sql
+  assertTrue "Functor preserves InsertPlan params" (mappedPlan.params == retPlan.params)
+  match mappedPlan.decodeRows #[row] with
+  | .ok rows => assertTrue "Functor maps decoded rows" (rows == #["en:greeting=Hello"])
+  | .error e => throw <| IO.userError s!"mapped InsertPlan decode failed: {e}"
+
 @[test "`DbKeys` derives nominal keys and `PKV` decodes the key plus version."]
 public def testDerivedKeys : IO Unit := do
   -- `DbKeys` generates a nominal `TTranslationPK` and a `TOrderPK` even for a single PK column.

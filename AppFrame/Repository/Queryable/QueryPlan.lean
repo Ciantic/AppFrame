@@ -170,6 +170,15 @@ public def QueryPlan.format {α : Type} (plan : QueryPlan α) : String := Id.run
 public instance {α : Type} : ToString (QueryPlan α) where
   toString := QueryPlan.format
 
+public def QueryPlan.map {α β : Type} (f : α → β) (plan : QueryPlan α) : QueryPlan β := {
+  rendered := plan.rendered
+  includes := plan.includes
+  decodeRows := fun fetcher rows => (·.map f) <$> plan.decodeRows fetcher rows
+}
+
+public instance : Functor QueryPlan where
+  map := QueryPlan.map
+
 /-- Plan a `Query M` for full `M` row decoding, validating clauses and rendering its SQL without executing it.
 Rejects partial `select` or `include`. -/
 public def Query.planModels {M : Type} [Queryable M] (q : Query M)

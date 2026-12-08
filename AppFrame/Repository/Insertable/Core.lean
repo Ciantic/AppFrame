@@ -70,6 +70,14 @@ public def InsertPlan.format {α : Type} (plan : InsertPlan α) : String :=
 public instance {α : Type} : ToString (InsertPlan α) where
   toString := InsertPlan.format
 
+public def InsertPlan.map {α β : Type} (f : α → β) (plan : InsertPlan α) : InsertPlan β := {
+  rendered := plan.rendered
+  decodeRows := fun rows => (·.map f) <$> plan.decodeRows rows
+}
+
+public instance : Functor InsertPlan where
+  map := InsertPlan.map
+
 /-- Metadata describing a column included in `INSERT` statements for a model. -/
 public structure InsertColumnSpec where
   name : String
