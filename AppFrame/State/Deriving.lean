@@ -6,6 +6,10 @@ public import AppFrame.State.Core
 
 namespace AppFrame.State
 
+/-- Marker for deriving both `FromState` and `SetState` instances for every
+unique-typed field of an application state structure. -/
+public def Stateful : Unit := ()
+
 meta section
 
 private def hasUniqueFieldType (fields : Array (Lean.Name × Lean.ConstantInfo))
@@ -28,7 +32,8 @@ private def hasUniqueFieldType (fields : Array (Lean.Name × Lean.ConstantInfo))
         matchesCount := matchesCount + 1
   return matchesCount == 1
 
-private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private def deriveStateInstances (deriveFrom deriveSet : Bool)
+    (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
@@ -63,12 +68,17 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
           return none
         if !(← hasUniqueFieldType fields idx params fieldTy) then
           return none
-        let projExpr := Lean.mkAppN (Lean.mkConst projName lvls) params
-        let instType ← Lean.Meta.mkForallFVars params (Lean.mkApp2 (Lean.mkConst ``FromState) selfTy fieldTy)
-        let instValBody := Lean.mkApp3 (Lean.mkConst ``FromState.mk) selfTy fieldTy projExpr
-        let instVal ← Lean.Meta.mkLambdaFVars params instValBody
+        let maybeFrom ←
+          if deriveFrom then
+            let projExpr := Lean.mkAppN (Lean.mkConst projName lvls) params
+            let instType ← Lean.Meta.mkForallFVars params (Lean.mkApp2 (Lean.mkConst ``FromState) selfTy fieldTy)
+            let instValBody := Lean.mkApp3 (Lean.mkConst ``FromState.mk) selfTy fieldTy projExpr
+            let instVal ← Lean.Meta.mkLambdaFVars params instValBody
+            pure <| some (← Lean.instantiateMVars instType, ← Lean.instantiateMVars instVal)
+          else
+            pure none
         let maybeSet ←
-          if canBuildSetter && fields.size == ctorInfo.numFields then
+          if deriveSet && canBuildSetter && fields.size == ctorInfo.numFields then
             Lean.Meta.withLocalDeclD `s selfTy fun sFVar =>
               Lean.Meta.withLocalDeclD `v fieldTy fun vFVar => do
                 let mut ctorArgs := params
@@ -86,22 +96,23 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
                 let setType ← Lean.Meta.mkForallFVars params (Lean.mkApp2 (Lean.mkConst ``SetState) selfTy fieldTy)
                 let setBody := Lean.mkApp3 (Lean.mkConst ``SetState.mk) selfTy fieldTy setter
                 let setVal ← Lean.Meta.mkLambdaFVars params setBody
-                return some (← Lean.instantiateMVars setType, ← Lean.instantiateMVars setVal)
+                pure <| some (← Lean.instantiateMVars setType, ← Lean.instantiateMVars setVal)
           else
-            return none
-        return some (← Lean.instantiateMVars instType, ← Lean.instantiateMVars instVal, maybeSet)
-      if let some (instType, instVal, maybeSet) := maybeDecl then
-        let instName := declName ++ `instFromState ++ fieldName
-        Lean.addAndCompile <| .defnDecl {
-          name := instName
-          levelParams := projInfo.levelParams
-          type := instType
-          value := instVal
-          hints := .regular 0
-          safety := .safe
-        }
-        Lean.setReducibilityStatus instName .reducible
-        Lean.Meta.addInstance instName .global 1000
+            pure none
+        return some (maybeFrom, maybeSet)
+      if let some (maybeFrom, maybeSet) := maybeDecl then
+        if let some (instType, instVal) := maybeFrom then
+          let instName := declName ++ `instFromState ++ fieldName
+          Lean.addAndCompile <| .defnDecl {
+            name := instName
+            levelParams := projInfo.levelParams
+            type := instType
+            value := instVal
+            hints := .regular 0
+            safety := .safe
+          }
+          Lean.setReducibilityStatus instName .reducible
+          Lean.Meta.addInstance instName .global 1000
         if let some (setType, setVal) := maybeSet then
           let setInstName := declName ++ `instSetState ++ fieldName
           Lean.addAndCompile <| .defnDecl {
@@ -116,9 +127,20 @@ private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
           Lean.Meta.addInstance setInstName .global 1000
   return true
 
+private def mkFromState (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool :=
+  deriveStateInstances (deriveFrom := true) (deriveSet := false) declNames
+
+private def mkSetState (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool :=
+  deriveStateInstances (deriveFrom := false) (deriveSet := true) declNames
+
+private def mkStateful (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool :=
+  deriveStateInstances (deriveFrom := true) (deriveSet := true) declNames
+
 end
 
 meta initialize
   Lean.Elab.registerDerivingHandler ``FromState mkFromState
+  Lean.Elab.registerDerivingHandler ``SetState mkSetState
+  Lean.Elab.registerDerivingHandler ``Stateful mkStateful
 
 end AppFrame.State

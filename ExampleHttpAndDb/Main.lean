@@ -10,7 +10,7 @@ open AppFrame
 
 structure AppState where
   db : SQLx.Db
-  deriving State.FromState
+  deriving State.Stateful
 
 structure DbInfo where
   greeting : String

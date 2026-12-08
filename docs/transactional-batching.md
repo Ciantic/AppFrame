@@ -11,7 +11,7 @@ For an application that uses batch transactions, the application state holds a `
 ```lean
 private structure AppState where
   db : SQLx.Db
-  deriving State.FromState
+  deriving State.Stateful
 ```
 
 ```lean
@@ -27,7 +27,7 @@ SQLx.withPool url fun pool => do
   server.serve addr
 ```
 
-`deriving State.FromState` generates both `FromState AppState SQLx.Db` (so handlers extract `db` on normal requests) and `SetState AppState SQLx.Db` (so `BatchExecutor` can swap an active transaction or savepoint into `AppState` via `{ s with db := activeTx }` for the duration of a transaction block, even when wrapped in `State.WithCtx`). Every sub-request inside that block then shares the same database transaction.
+`deriving State.Stateful` generates both `FromState AppState SQLx.Db` (so handlers extract `db` on normal requests) and `SetState AppState SQLx.Db` (so `BatchExecutor` can swap an active transaction or savepoint into `AppState` via `{ s with db := activeTx }` for the duration of a transaction block, even when wrapped in `State.WithCtx`). Every sub-request inside that block then shares the same database transaction.
 
 ## Compile-Time Safety and Opt-Outs
 

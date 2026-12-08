@@ -18,7 +18,7 @@ private structure AppState where
   db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.TenantChecker
-  deriving State.FromState
+  deriving State.Stateful
 
 private structure FooInput where
   tenantId : UserService.TenantId
@@ -43,7 +43,7 @@ let server := HTTP.Server.withState state
   |>.addEndpoints router.toEndpoints
 ```
 
-Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.FromState` satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker db` queries `memberships.permissions` in PostgreSQL.
+Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.Stateful` (or `State.FromState`) satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker db` queries `memberships.permissions` in PostgreSQL.
 
 ## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 

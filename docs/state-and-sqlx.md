@@ -22,12 +22,12 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 - **`SetState S α`** replaces a dependency `α` inside `S` purely (`setState : S → α → S`), used by [transactional batching](transactional-batching.md) to swap an active transactional `SQLx.Db` into `AppState` (including through `WithCtx`).
 - **`WithCtx E S`** layers a per-request (or per-invocation) context value `E` on top of `S`, serving `FromState` and `SetState` for `E` at high priority while delegating all other dependencies to `S`.
 
-`deriving State.FromState` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates both `FromState` and `SetState` instances for every non-dependent field whose type is **unique** in the structure. If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
+`deriving State.Stateful` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates both `FromState` and `SetState` instances for every non-dependent field whose type is **unique** in the structure (you can also derive `State.FromState` or `State.SetState` individually when you only want one direction). If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
 
 ```lean
 private structure AppState where
   db : SQLx.Db
-  deriving State.FromState
+  deriving State.Stateful
 ```
 
 ### Scoped Resources, Per-Request State, and Future Entrypoints

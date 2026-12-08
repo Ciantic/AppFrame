@@ -13,7 +13,7 @@ open AppFrame
 
 private structure AppState where
   db : SQLx.Db
-  deriving State.FromState
+  deriving State.Stateful
 
 private structure CreateOrderInput where
   id : String
