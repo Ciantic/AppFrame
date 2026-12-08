@@ -205,6 +205,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     | .str _ s => s
     | other => other.toString
   let entityNameLit := Lean.Syntax.mkStrLit entityNameStr
+  let queryPermStx ← match getDbQueryPermission env declName with
+    | some p => `(some $(Lean.Syntax.mkStrLit p))
+    | none => `(none)
   let relDeclName :=
     if currNs.isPrefixOf userDeclName then
       userDeclName.replacePrefix currNs .anonymous
@@ -507,6 +510,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         OrderField := $orderEnumId
         Projection := $projStructId
         entityName := $entityNameLit
+        queryPermission := $queryPermStx
         source := $sourceStx
         columns := $colMetasId
         fieldToName := $fieldToNameExpr
@@ -534,6 +538,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         OrderField := $orderEnumId
         Projection := $projStructId
         entityName := $entityNameLit
+        queryPermission := $queryPermStx
         source := $sourceStx
         columns := $colMetasId
         fieldToName := $fieldToNameExpr

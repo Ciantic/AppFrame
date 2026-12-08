@@ -167,6 +167,18 @@ Authentication and permissions are enabled by default on `query_route` (using `{
 - **Tenant-scoped models** (structures with an owner-tenant `tenantId` or `ownerTenantId` column) require `[FromState S Principal]` and `[TenantPermissionChecker S]`. Callers with global `{entity}:query` (and global `{target}:query` for every active `include`) can query across tenants; otherwise top-level (`AND`-level) `filters` must constrain `tenantId` (`eq` or `any`), and every missing permission is checked against every referenced tenant (`403 Forbidden` if omitted or placed inside `or`).
 - **Non-tenant models** require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
 - **Overrides and opt-out**: pass `(permission := "billing:query")` to override the root permission, `(auth := global)` to require global permission on a tenant model, `(auth := none)` to opt out of authentication/permissions altogether, or `(name := customRoute)` / `(operationId := "...")` / `(graph := customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata.
+- **Model-level override**: `@[db_query_permission "billing:query"]` on the structure replaces `{entity}:query` for that model everywhere — its own route *and* every `include` relation that targets it. Use this when a summary or join model logically belongs to another permission scope, since a route-level `(permission := ...)` only renames that one endpoint:
+
+  ```lean
+  @[db_query_permission "billing:item",
+    db_query_ops tenantId (eq, any),
+    db_subquery r#"SELECT ..."#]
+  public structure CustomerItemSummary where
+    tenantId : UserService.TenantId
+    ...
+  ```
+
+  With that, `GET /api/customer-item-summaries` and `GET /api/customers?q={"include":{"itemSummary":{}}}` both require `billing:item` (plus `customer:query` on the second path, from the root model). The literal is validated at compile time as lowercase `scope:action`; an explicit `(permission := ...)` on a route still wins over the model attribute.
 
 Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repository.Queryable.HTTP.queryRoute`, `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth`, and `AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 

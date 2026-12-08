@@ -105,7 +105,61 @@ private def qInvoiceRowsRel : Relations.Relation QInvoice QInvoiceRow :=
   { name := "rows", cardinality := .many, includable := true,
     joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }
 
-deriving instance Repository.Queryable.HasQueryGraph for QInvoice
+private structure QPermParentId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+private structure QPermChildId where
+  value : Primitives.Uuid
+  deriving DbColumn, BEq, DecidableEq
+
+@[db_order (label),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq, any),
+  db_query_ops label (eq),
+  db_query_permission "billing:item"]
+private structure QPermParent where
+  id : QPermParentId
+  tenantId : AppFrame.UserService.TenantId
+  label : String
+  deriving DbTable, DbQueryable, BEq, Repr
+
+@[db_order (note),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq, any),
+  db_query_ops parentId (eq, any),
+  db_query_ops note (eq, iLike),
+  db_query_permission "billing:item-detail"]
+private structure QPermChild where
+  id : QPermChildId
+  tenantId : AppFrame.UserService.TenantId
+  parentId : QPermParentId
+  note : String
+  deriving DbTable, DbQueryable, BEq, Repr
+
+@[db_order (label),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq, any),
+  db_query_ops parentId (eq, any),
+  db_query_permission "billing:item"]
+private structure QPermSameChild where
+  id : QPermChildId
+  tenantId : AppFrame.UserService.TenantId
+  parentId : QPermParentId
+  label : String
+  deriving DbTable, DbQueryable, BEq, Repr
+
+@[db_relation]
+private def qPermParentChildrenRel : Relations.Relation QPermParent QPermChild :=
+  { name := "children", cardinality := .many, includable := true,
+    joinColumns := [("tenantId", "tenantId"), ("id", "parentId")] }
+
+@[db_relation]
+private def qPermParentSameChildrenRel : Relations.Relation QPermParent QPermSameChild :=
+  { name := "sameChildren", cardinality := .many, includable := true,
+    joinColumns := [("tenantId", "tenantId"), ("id", "parentId")] }
+
+deriving instance Repository.Queryable.HasQueryGraph for QInvoice, QPermParent
 
 -- 1. Default auth (tenant-scoped, auto-detected from `tenantId`)
 private query_route QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25)
@@ -122,6 +176,14 @@ private query_route QGlobalItem "/api/q-global-items"
 
 -- 4. Explicit opt-out from auth (no `Principal` or `TenantPermissionChecker` required)
 private query_route QPublicItem "/api/q-public-items" (auth := none)
+
+-- 5. Model-level `@[db_query_permission]` replaces the default `{entity}:query`
+private query_route QPermParent "/api/q-perm-parents"
+
+-- 6. Route-level `(permission := ...)` still wins over `@[db_query_permission]`
+private query_route QPermParent "/api/q-perm-parents-override"
+  (name := customPermParentQueryRoute)
+  (permission := "billing:override")
 
 -- Verify compile-time minimal state requirements:
 private structure NoAuthState where
@@ -238,6 +300,34 @@ public def testCollectRequiredPermissions : IO Unit := do
     [AppFrame.UserService.Permission.of "qinvoice" "query",
      AppFrame.UserService.Permission.of "qcustomer" "query",
      AppFrame.UserService.Permission.of "qinvoicerow" "query"]
+
+@[test "Model-level `@[db_query_permission]` overrides query permissions."]
+public def testModelQueryPermissionOverride : IO Unit := do
+  assertEq "root permission from model attribute"
+    (defaultQueryPermission QPermParent) (AppFrame.UserService.Permission.mk "billing:item")
+  assertEq "model without attribute keeps default"
+    (defaultQueryPermission QInvoice) (AppFrame.UserService.Permission.of "qinvoice" "query")
+
+  let q := QPermParent.query |>.includeMany qPermParentChildrenRel QPermChild.query
+  assertEq "include permission from target model attribute"
+    (collectRequiredQueryPermissions QPermParent (HasQueryGraph.graph QPermParent) q)
+    [AppFrame.UserService.Permission.mk "billing:item",
+     AppFrame.UserService.Permission.mk "billing:item-detail"]
+
+  let qSame := QPermParent.query |>.includeMany qPermParentSameChildrenRel QPermSameChild.query
+  assertEq "shared model permission deduplicates across include"
+    (collectRequiredQueryPermissions QPermParent (HasQueryGraph.graph QPermParent) qSame)
+    [AppFrame.UserService.Permission.mk "billing:item"]
+
+  let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+    QPermParent.queryRoute
+  assertEq "route metadata uses model attribute"
+    route.metadata.tenantPermissions ["billing:item"]
+
+  let overrideRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+    customPermParentQueryRoute
+  assertEq "route-level permission wins over model attribute"
+    overrideRoute.metadata.tenantPermissions ["billing:override"]
 
 @[test "Decode request query wire format and limits."]
 public def testDecodeRequestQuery : IO Unit := do
