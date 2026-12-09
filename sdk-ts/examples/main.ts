@@ -1,3 +1,14 @@
+/**
+ * Example usage of the AppFrame TypeScript SDK.
+ *
+ * This file does not work without ExampleBackend, first generate the TypeScript
+ * SDK with:
+ *
+ * ```
+ * lake exe example-backend-generator
+ * ```
+ */
+
 import { ApiClient, ApiError, batch, transaction } from "../src/index.ts";
 import {
   InvoiceIdSchema,

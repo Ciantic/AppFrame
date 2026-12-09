@@ -1,3 +1,14 @@
+/**
+ * Query typing tests, not exhaustive but covering key scenarios.
+ *
+ * This file does not work without ExampleBackend, first generate the TypeScript
+ * SDK with:
+ *
+ * ```
+ * lake exe example-backend-generator
+ * ```
+ */
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
