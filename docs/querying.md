@@ -137,36 +137,57 @@ When executing `queryProjections`, `AppFrame.Repository.Queryable.SQLx` uses **b
 - For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
 - When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.
 
-## Deriving Optional HTTP Query `Route`s
+## Optional HTTP Query `Route`s
 
-Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.HTTP`, `AppFrame.SQLx`, and `AppFrame.Repository.Queryable.Permissions`. When you want a `GET <path>?q=...` route for a model, opt in at the service/HTTP layer (after `deriving instance Repository.Queryable.HasQueryGraph` if the model has includable relations) using `AppFrame.Repository.Queryable.HTTP` and `AppFrame.Repository.Queryable.Permissions`:
+Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.HTTP`, `AppFrame.SQLx`, and `AppFrame.Repository.Queryable.Permissions`. When you want a `GET <path>?q=...` route for a model, call `queryRoute` at the service/HTTP layer (after `deriving instance Repository.Queryable.HasQueryGraph` if the model has includable relations) using `AppFrame.Repository.Queryable.Permissions`:
 
 ```lean
-import AppFrame.Repository.Queryable.HTTP
 import AppFrame.Repository.Queryable.Permissions
 
-query_route Invoice "/api/invoices"
-query_route Customer "/api/customers" (defaultLimit := 25) (maxLimit := 100)
+open AppFrame.Repository.Queryable.Permissions (queryRoute)
+
+public def buildRouter : IO (HTTP.Router AppState) :=
+  (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
+    |>.addRoute (queryRoute Invoice "/api/invoices")
+    |>.addRoute (queryRoute Customer "/api/customers" (defaultLimit := 25) (maxLimit := 100))
+    |>.withMiddleware UserService.Permissions.authenticate
 ```
 
-`query_route` validates at compile time that the model implements `Queryable`, that the path starts with `/`, that `defaultLimit`/`maxLimit` bounds are valid, and that tenant-scoped models allow `eq` or `any` on their owner-tenant column. It emits `M.queryRoute` (a composable `HTTP.Route` polymorphic in application state `S`), which mounts directly into a `Router`:
+`queryRoute` is a plain Lean function, not a macro. The route's state type `S` and the instances it needs are resolved from the expected type at the use site, so it composes straight into a router pipeline and the same model can be exposed on several routers — or twice in the same one — without clashes.
+
+`queryRoute` checks at compile time that the model implements `Queryable`, that literal `path`s start with `/` and literal `defaultLimit`/`maxLimit` bounds satisfy `1 ≤ defaultLimit ≤ maxLimit` (via `by decide`), and that tenant-scoped models emit `TenantFilterable` (meaning their owner-tenant column allows `eq` or `any`).
+
+When you *do* want a reusable named route, bind the result in your own `def`: the signature supplies `S` and the instances, and `queryRoute` resolves against that expected type.
 
 ```lean
+public def invoiceQueryRoute {S : Type}
+    [State.FromState S SQLx.Db]
+    [State.FromState S UserService.Permissions.Principal]
+    [UserService.Permissions.TenantPermissionChecker S] :
+    HTTP.Route S (State.WithCtx (HTTP.Validated (Query Invoice)) S) :=
+  queryRoute Invoice "/api/invoices"
+
 let authed := HTTP.Router.empty
-  |>.addRoute Invoice.queryRoute
-  |>.addRoute Customer.queryRoute
+  |>.addRoute invoiceQueryRoute
+  |>.addRoute customerQueryRoute
 
 let router := HTTP.Router.empty
   |>.scope UserService.Permissions.authenticate authed
 ```
 
-### Authorization Defaults and Opt-Out
+The binders are exactly the ones the route requires (see the authorization rules below): `[FromState S Db]` always, plus `[FromState S Principal]` when auth is enabled, plus `[TenantPermissionChecker S]` for tenant-scoped models.
 
-Authentication and permissions are enabled by default on `query_route` (using `{entity}:query`, e.g. `invoice:query`, `invoicerow:query`):
+### Authorization Defaults and Explicit Modes
 
-- **Tenant-scoped models** (structures with an owner-tenant `tenantId` or `ownerTenantId` column) require `[FromState S Principal]` and `[TenantPermissionChecker S]`. Callers with global `{entity}:query` (and global `{target}:query` for every active `include`) can query across tenants; otherwise top-level (`AND`-level) `filters` must constrain `tenantId` (`eq` or `any`), and every missing permission is checked against every referenced tenant (`403 Forbidden` if omitted or placed inside `or`).
-- **Non-tenant models** require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
-- **Overrides and opt-out**: pass `(permission := "billing:query")` to override the root permission, `(auth := global)` to require global permission on a tenant model, `(auth := none)` to opt out of authentication/permissions altogether, or `(name := customRoute)` / `(operationId := "...")` / `(graph := customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata.
+Authentication and permissions are enabled by default on `queryRoute` (using `{entity}:query`, e.g. `invoice:query`, `invoicerow:query`), dispatched via `QueryOwnership M scope` emitted by `deriving DbQueryable`:
+
+- **Tenant-scoped models** (`QueryOwnership M .tenant`, structures with an owner-tenant `tenantId` or `ownerTenantId` column) require `[FromState S Principal]`, `[TenantPermissionChecker S]`, and `[TenantFilterable M]`. Callers with global `{entity}:query` (and global `{target}:query` for every active `include`) can query across tenants; otherwise top-level (`AND`-level) `filters` must constrain `tenantId` (`eq` or `any`), and every missing permission is checked against every referenced tenant (`403 Forbidden` if omitted or placed inside `or`).
+- **Non-tenant models** (`QueryOwnership M .global`) require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
+- **Explicit modes and opt-out**:
+  - `globalQueryRoute` (`AppFrame.Repository.Queryable.Permissions`) forces global `{entity}:query` authorization even on a tenant-scoped model (only `[FromState S Principal]` is required).
+  - `tenantQueryRoute` (`AppFrame.Repository.Queryable.Permissions`) explicitly requires a tenant-scoped `TenantFilterable` model.
+  - `publicQueryRoute` (`AppFrame.Repository.Queryable.HTTP`) creates an unauthenticated route (requires only `[FromState S SQLx.Db]`).
+- **Options**: pass `(permission := some (Permission.of "billing" "query"))` to override the root permission on authenticated routes, or `(operationId := some "...")` / `(graph := some customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata.
 - **Model-level override**: `@[db_query_permission billing:query]` on the structure replaces `{entity}:query` for that model everywhere — its own route *and* every `include` relation that targets it. You can combine multiple permissions with `and` (or repeated `@[db_query_permission ...]` attributes) when a summary or join model spans multiple domains, since a route-level `(permission := ...)` only renames that one endpoint:
 
   ```lean
@@ -180,7 +201,7 @@ Authentication and permissions are enabled by default on `query_route` (using `{
 
   With that, `GET /api/customer-invoice-summaries` and `GET /api/customers?q={"include":{"invoiceSummary":{}}}` both require `customer:query` and `invoice:query` (deduplicated when the root and included model share a permission). Each permission is validated at compile time as lowercase `scope:action` with no duplicates; an explicit `(permission := ...)` on a route still wins over the model attribute.
 
-Under the hood, `query_route` elaborates to the plain combinators `AppFrame.Repository.Queryable.HTTP.queryRoute`, `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth`, and `AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth`, which you can also call directly. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
+Under the hood, `queryRoute`, `globalQueryRoute`, and `tenantQueryRoute` compose `AppFrame.Repository.Queryable.HTTP.publicQueryRoute` with `AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth` and `withGlobalQueryAuth`. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 
 ## Subquery-Backed Queryables (`@[db_subquery]`)
 
@@ -210,7 +231,7 @@ public structure CustomerInvoiceSummary where
   deriving AppFrame.Payload, DbQueryable
 ```
 
-At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `query_route`, tenant-scoped `Permissions`, and SDK schema generation.
+At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `queryRoute`, tenant-scoped `Permissions`, and SDK schema generation.
 
 Practical caveats for `@[db_subquery]`:
 
@@ -225,4 +246,4 @@ Practical caveats for `@[db_subquery]`:
 - **Automatic primary key tie-breaker**: `renderSelect` appends `ORDER BY` primary key column(s) `ASC` when not already present so `limit`/`offset` pagination is deterministic.
 - **`queryModels` vs `queryProjections` vs `queryInto`**: `db.queryModels` rejects partial `select` and `include`; use `queryProjections` for dynamic/HTTP queries (`M.Projection` with `Present α`), or `queryInto` with `@[projection_of M]` for static Lean DTOs (see [Typed Query Projections](typed-query-projections.md)).
 - **Safety bounds (`QueryLimits`)**: defaults are `defaultLimit = 50`, `maxLimit = 200`, `maxFilterDepth = 16`, `maxFilterNodes = 128`, `maxIncludeDepth = 3`.
-- **Typed SDK generation**: `query_route` automatically populates `RouteMeta.queryRoute`, `querySchema`, and `outputSchema` from the model's `QueryGraph`, so `AppFrame.SDK` emits typed `{Entity}Query` / `{Entity}Filter` / `{Entity}Projection` Zod v4 schemas and `select`/`include`-narrowed TypeScript operations.
+- **Typed SDK generation**: `queryRoute` / `publicQueryRoute` automatically populate `RouteMeta.queryRoute`, `querySchema`, and `outputSchema` from the model's `QueryGraph`, so `AppFrame.SDK` emits typed `{Entity}Query` / `{Entity}Filter` / `{Entity}Projection` Zod v4 schemas and `select`/`include`-narrowed TypeScript operations.

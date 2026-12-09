@@ -7,6 +7,8 @@ public import AppFrame.SQLx
 public import AppFrame.Batching
 public import AppFrame.UserService
 public import AppFrame.UserService.Permissions
+public import AppFrame.Repository.Queryable.Permissions
+public import AppFrame.Repository.Insertable.Permissions
 public import ExampleBackend.InvoicingService.Operations
 public import ExampleBackend.InvoicingService
 
@@ -16,6 +18,8 @@ namespace ExampleBackend
 
 open InvoicingService
 open InvoicingService.Operations
+open AppFrame.Repository.Queryable.Permissions (queryRoute)
+open AppFrame.Repository.Insertable.Permissions (insertRoute)
 
 public structure AppState where
   db : SQLx.Db
@@ -27,17 +31,19 @@ public structure AppState where
 public def health : String :=
   "ok"
 
+
+
 public def buildRouter : IO (HTTP.Router AppState) :=
   (HTTP.Router.empty : HTTP.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState))
-    |>.addRoute Invoice.queryRoute
-    |>.addRoute Customer.queryRoute
-    |>.addRoute InvoiceRow.queryRoute
-    |>.addRoute CustomerInvoiceSummary.queryRoute
-    |>.addRoute Translation.queryRoute
-    |>.addRoute Invoice.insertRoute
-    |>.addRoute Customer.insertRoute
-    |>.addRoute InvoiceRow.insertRoute
-    |>.addRoute Translation.insertRoute
+    |>.addRoute (queryRoute Invoice "/api/invoices")
+    |>.addRoute (queryRoute Customer "/api/customers")
+    |>.addRoute (queryRoute InvoiceRow "/api/invoice-rows")
+    |>.addRoute (queryRoute CustomerInvoiceSummary "/api/customer-invoice-summaries")
+    |>.addRoute (queryRoute Translation "/api/translations")
+    |>.addRoute (insertRoute Invoice "/api/invoices")
+    |>.addRoute (insertRoute Customer "/api/customers")
+    |>.addRoute (insertRoute InvoiceRow "/api/invoice-rows")
+    |>.addRoute (insertRoute Translation "/api/translations")
     |>.addRoute sendInvoices.route
     |>.withMiddleware UserService.Permissions.authenticate
     |>.addRoute health.route

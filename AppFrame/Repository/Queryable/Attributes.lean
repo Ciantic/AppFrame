@@ -200,7 +200,7 @@ public def isValidPermissionLiteral (s : String) : Bool :=
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `db_query_permission
-  descr := "Override the default `{entity}:query` permission that `query_route` requires for this model (e.g. `invoice:query and customer:query`), including when it is reached through an `include` relation"
+  descr := "Override the default `{entity}:query` permission that `queryRoute` requires for this model (e.g. `invoice:query and customer:query`), including when it is reached through an `include` relation"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv

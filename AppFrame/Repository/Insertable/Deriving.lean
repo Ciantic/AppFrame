@@ -541,6 +541,12 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
+  let ownershipScopeIdent := Lean.mkIdent (if ownerTenantField?.isSome then ``AppFrame.Repository.Insertable.InsertOwnershipScope.tenant else ``AppFrame.Repository.Insertable.InsertOwnershipScope.global)
+  let ownershipCmd ← if isPriv then
+    `(@[expose] private instance : AppFrame.Repository.Insertable.InsertOwnership $declId $ownershipScopeIdent := {})
+  else
+    `(@[expose] public instance : AppFrame.Repository.Insertable.InsertOwnership $declId $ownershipScopeIdent := {})
+  Lean.Elab.Command.elabCommand ownershipCmd
   return true
 
 end

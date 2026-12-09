@@ -160,6 +160,15 @@ public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.K
 public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
   Insertable.keyBeq
 
+/-- Whether an `Insertable` model has an owner-tenant column (`tenantId` or `ownerTenantId` with `PgTenantKey`). -/
+public inductive InsertOwnershipScope where
+  | global
+  | tenant
+  deriving Repr, BEq, DecidableEq
+
+/-- Type-level ownership scope of an `Insertable` model, emitted by `deriving DbInsertable`. -/
+public class InsertOwnership (M : Type) (scope : outParam InsertOwnershipScope) where
+
 public instance (priority := low) {M : Type} [Insertable M] : Coe M (Insertable.Insert M) where
   coe := Insertable.toInsert
 

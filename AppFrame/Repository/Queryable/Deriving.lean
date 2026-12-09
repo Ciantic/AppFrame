@@ -490,6 +490,14 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       | none =>
         `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId))
 
+  let ownerTenantField? := fieldInfos.find? (·.isOwnerTenant)
+  let ownershipScopeIdent := Lean.mkIdent (if ownerTenantField?.isSome then ``AppFrame.Repository.Queryable.QueryOwnershipScope.tenant else ``AppFrame.Repository.Queryable.QueryOwnershipScope.global)
+  let allowsTenantEqOrAny := match ownerTenantField? with
+    | some f => f.ops.contains .eq || f.ops.contains .any
+    | none => false
+  let ownershipInstId := Lean.mkIdent (relDeclName ++ `instQueryOwnership)
+  let tenantFilterableInstId := Lean.mkIdent (relDeclName ++ `instTenantFilterable)
+
   let queryableInstId := Lean.mkIdent (relDeclName ++ `instQueryable)
   let qCmd ← if isPriv then
     `(
@@ -516,6 +524,8 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         decodeRow := $fromSqlRowId
         decodeProjection := $decodeProjId
         projectionToJson := Lean.toJson
+
+      @[expose] private instance $ownershipInstId:ident : AppFrame.Repository.Queryable.QueryOwnership $declId $ownershipScopeIdent := {}
 
       private def $queryDefId : AppFrame.Repository.Queryable.Query $declId := {}
     )
@@ -545,9 +555,17 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         decodeProjection := $decodeProjId
         projectionToJson := Lean.toJson
 
+      @[expose] public instance $ownershipInstId:ident : AppFrame.Repository.Queryable.QueryOwnership $declId $ownershipScopeIdent := {}
+
       public def $queryDefId : AppFrame.Repository.Queryable.Query $declId := {}
     )
   Lean.Elab.Command.elabCommand qCmd
+  if allowsTenantEqOrAny then
+    let tfCmd ← if isPriv then
+      `(@[expose] private instance $tenantFilterableInstId:ident : AppFrame.Repository.Queryable.TenantFilterable $declId := {})
+    else
+      `(@[expose] public instance $tenantFilterableInstId:ident : AppFrame.Repository.Queryable.TenantFilterable $declId := {})
+    Lean.Elab.Command.elabCommand tfCmd
   return true
 
 meta initialize

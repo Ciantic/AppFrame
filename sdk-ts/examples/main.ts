@@ -3,10 +3,10 @@ import {
   InvoiceIdSchema,
   MoneySchema,
   TenantIdSchema,
-  customerQuery,
+  queryCustomer,
   health,
-  invoiceQuery,
-  invoiceRowQuery,
+  queryInvoice,
+  queryInvoiceRow,
   sendInvoices,
 } from "../src/generated/index.ts";
 
@@ -41,7 +41,7 @@ console.log(`GET ${baseUrl}/health ->`, await alice.exec(health()));
 // 2. Nested includes. `select` narrows the response type at compile time, and
 //    `include` embeds related rows decoded with their own schemas.
 const invoices = await alice.exec(
-  invoiceQuery({
+  queryInvoice({
     select: ["id", "number", "totalAmount"],
     include: {
       customer: { select: ["id", "name", "email"] },
@@ -67,7 +67,7 @@ console.log(pretty(invoices));
 
 // 3. Reverse include: customers with their invoices.
 const customers = await alice.exec(
-  customerQuery({
+  queryCustomer({
     select: ["id", "name"],
     include: { invoices: { select: ["number", "totalAmount"], orderBy: ["totalAmount desc"] } },
     filters: { name__iLike: "%widgets%" },
@@ -79,9 +79,9 @@ console.log(pretty(customers));
 // 4. Batch: three independent queries in one POST /api/batch round trip.
 const [batchInvoices, batchCustomers, batchRows] = await alice.exec(
   batch([
-    invoiceQuery({ select: ["id", "number", "totalAmount"] }),
-    customerQuery({ select: ["id", "name"] }),
-    invoiceRowQuery({
+    queryInvoice({ select: ["id", "number", "totalAmount"] }),
+    queryCustomer({ select: ["id", "name"] }),
+    queryInvoiceRow({
       select: ["id", "description", "totalAmount"],
       filters: { invoiceId__any: invoiceIds },
       orderBy: ["totalAmount desc"],
@@ -98,7 +98,7 @@ console.log(
 const sent = await alice.exec(
   transaction([
     sendInvoices(invoiceIds),
-    invoiceRowQuery({
+    queryInvoiceRow({
       select: ["description", "totalAmount"],
       filters: { invoiceId: firstInvoiceId },
       orderBy: ["totalAmount desc"],
@@ -112,20 +112,20 @@ console.log("invoice rows ->", pretty(sent.results[1]));
 // 6. Errors: `safeExec` returns a typed result instead of throwing; `exec`
 //    throws the same `ApiError`, narrowable by `code`.
 const anonymous = new ApiClient({ baseUrl });
-const unauthenticated = await anonymous.safeExec(invoiceQuery({ select: ["id"] }));
+const unauthenticated = await anonymous.safeExec(queryInvoice({ select: ["id"] }));
 if (!unauthenticated.ok && unauthenticated.error instanceof ApiError) {
   console.log(
     `\nanonymous -> HTTP ${unauthenticated.status} ${unauthenticated.error.code}: ${unauthenticated.error.message}`,
   );
 }
 
-const forbidden = await clientFor("bob").safeExec(invoiceQuery({ select: ["id"] }));
+const forbidden = await clientFor("bob").safeExec(queryInvoice({ select: ["id"] }));
 if (!forbidden.ok && forbidden.error instanceof ApiError) {
   console.log(`bob -> HTTP ${forbidden.status} ${forbidden.error.code}: ${forbidden.error.message}`);
 }
 
 try {
-  await anonymous.exec(invoiceQuery());
+  await anonymous.exec(queryInvoice());
 } catch (error) {
   if (error instanceof ApiError) {
     console.log(`exec threw ${error.code} (HTTP ${error.status}): ${error.message}`);

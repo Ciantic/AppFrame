@@ -1,9 +1,7 @@
 module
 
-public meta import Lean
 public import AppFrame.Repository.Insertable
 public import AppFrame.Repository.Insertable.HTTP
-public meta import AppFrame.Repository.Insertable.HTTP
 public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.HTTP
@@ -87,48 +85,98 @@ public def withTenantInsertAuth (M : Type) [Insertable M]
       |>.withErrors ForbiddenError
   route.withAfterValidation mw
 
-meta section
+/-- Typeclass dispatching automatic insert route authorization based on `InsertOwnership M scope`:
+`.global` requires `[FromState S Principal]`, while `.tenant` also requires `[TenantPermissionChecker S]`. -/
+public class AutoInsertAuth (M : Type) [Insertable M] (S : Type) (scope : InsertOwnershipScope) where
+  wrap :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) →
+    Option AppFrame.UserService.Permission →
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S)
 
-private def isValidInsertPermLiteral (s : String) : Bool :=
-  !s.any Char.isWhitespace &&
-  s == s.toLower &&
-  match s.splitOn ":" with
-  | [scope, action] => !scope.isEmpty && !action.isEmpty
-  | _ => false
+public instance {M S : Type} [Insertable M]
+    [AppFrame.State.FromState S Principal] :
+    AutoInsertAuth M S .global where
+  wrap route permission? :=
+    withGlobalInsertAuth M route (permission? := permission?)
 
-private def insertRouteAuthHook : AppFrame.Repository.Insertable.HTTP.InsertRouteAuthHook := fun input => do
-  let permOptTerm ← match input.permOverride? with
-    | some p =>
-      if !isValidInsertPermLiteral p then
-        throwError "insert_route: invalid `permission` `{p}`; expected lowercase `scope:action` with no whitespace"
-      `(some (AppFrame.UserService.Permission.mk $(Lean.Syntax.mkStrLit p)))
-    | none => `(none)
-  let useTenant :=
-    input.authMode == .tenant || (input.authMode == .auto && input.hasOwnerTenant)
-  let modelId := input.modelId
-  let baseRoute := input.baseRouteTerm
-  if useTenant then
-    let bPrincipal ← `(Lean.Parser.Term.instBinder|
-      [AppFrame.State.FromState S AppFrame.UserService.Permissions.Principal])
-    let bChecker ← `(Lean.Parser.Term.instBinder|
-      [AppFrame.UserService.Permissions.TenantPermissionChecker S])
-    let wrapped ← `(
-      AppFrame.Repository.Insertable.Permissions.withTenantInsertAuth $modelId $baseRoute
-        (permission? := $permOptTerm)
-    )
-    return { extraBinders := #[bPrincipal, bChecker], wrappedRoute := wrapped }
-  else
-    let bPrincipal ← `(Lean.Parser.Term.instBinder|
-      [AppFrame.State.FromState S AppFrame.UserService.Permissions.Principal])
-    let wrapped ← `(
-      AppFrame.Repository.Insertable.Permissions.withGlobalInsertAuth $modelId $baseRoute
-        (permission? := $permOptTerm)
-    )
-    return { extraBinders := #[bPrincipal], wrappedRoute := wrapped }
+public instance {M S : Type} [Insertable M]
+    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    AutoInsertAuth M S .tenant where
+  wrap route permission? :=
+    withTenantInsertAuth M route (permission? := permission?)
 
-meta initialize
-  AppFrame.Repository.Insertable.HTTP.registerInsertRouteAuthHook insertRouteAuthHook
+/-- Build an authenticated composable `POST` `HTTP.Route` for an `Insertable` model `M`,
+automatically choosing tenant-scoped or global authorization from `InsertOwnership M scope`.
+For explicit auth mode selection, see `globalInsertRoute`, `tenantInsertRoute`, or
+`AppFrame.Repository.Insertable.HTTP.publicInsertRoute`. -/
+public def insertRoute (M : Type) (path : String)
+    {S : Type} {scope : InsertOwnershipScope}
+    [Insertable M] [InsertOwnership M scope]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AutoInsertAuth M S scope]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (permission : Option AppFrame.UserService.Permission := none)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+  let base := AppFrame.Repository.Insertable.HTTP.publicInsertRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  AutoInsertAuth.wrap (M := M) (S := S) (scope := scope) base permission
 
-end
+/-- Build a globally-authenticated composable `POST` `HTTP.Route` for an `Insertable` model `M`
+(requires `[FromState S Principal]` and global `{entity}:insert`, even on tenant-scoped models). -/
+public def globalInsertRoute (M : Type) (path : String)
+    {S : Type} [Insertable M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S Principal]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (permission : Option AppFrame.UserService.Permission := none)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+  let base := AppFrame.Repository.Insertable.HTTP.publicInsertRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  withGlobalInsertAuth M base (permission? := permission)
+
+/-- Build a tenant-scoped composable `POST` `HTTP.Route` for a tenant-owned `Insertable` model `M`.
+Requires `InsertOwnership M .tenant`, `[FromState S Principal]`, and `[TenantPermissionChecker S]`. -/
+public def tenantInsertRoute (M : Type) (path : String)
+    {S : Type} [Insertable M]
+    [InsertOwnership M .tenant]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S Principal]
+    [TenantPermissionChecker S]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (permission : Option AppFrame.UserService.Permission := none)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+  let base := AppFrame.Repository.Insertable.HTTP.publicInsertRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  withTenantInsertAuth M base (permission? := permission)
 
 end AppFrame.Repository.Insertable.Permissions

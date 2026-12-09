@@ -140,10 +140,10 @@ Generated TypeScript definitions are split across two modules so type-only consu
  * Requires authentication (`401` when unauthenticated).
  * Tenant permissions: `invoice:query` (held globally or in every owner tenant).
  */
-export function invoiceQuery<...>(...): HttpOperation<...> {
+export function queryInvoice<...>(...): HttpOperation<...> {
   return {
     kind: "request",
-    operationId: "invoiceQuery",
+    operationId: "queryInvoice",
     method: "GET",
     path: "/api/invoices",
     batchable: true,

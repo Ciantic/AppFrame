@@ -1,9 +1,7 @@
 module
 
-public meta import Lean
 public import AppFrame.Repository.Queryable
 public import AppFrame.Repository.Queryable.HTTP
-public meta import AppFrame.Repository.Queryable.HTTP
 public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.UserService.Permissions.HTTP
@@ -175,44 +173,131 @@ public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
       |>.withErrors ForbiddenError
   route.withAfterValidation mw
 
-meta section
+/-- Typeclass dispatching automatic query route authorization based on `QueryOwnership M scope`:
+`.global` requires `[FromState S Principal]`, while `.tenant` also requires
+`[TenantPermissionChecker S]` and `[TenantFilterable M]`. -/
+public class AutoQueryAuth (M : Type) (S : Type) (scope : QueryOwnershipScope) where
+  wrap :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) →
+    Option QueryGraph →
+    Option AppFrame.UserService.Permission →
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S)
 
-private def queryRouteAuthHook : AppFrame.Repository.Queryable.HTTP.QueryRouteAuthHook := fun input => do
-  let permOptTerm ← match input.permOverride? with
-    | some p =>
-      if !isValidPermissionLiteral p then
-        throwError "query_route: invalid `permission` `{p}`; expected lowercase `scope:action` with no whitespace"
-      `(some (AppFrame.UserService.Permission.mk $(Lean.Syntax.mkStrLit p)))
-    | none => `(none)
-  let graphOptTerm ← match input.graphTerm? with
-    | some g => `(some $g)
-    | none => `(none)
-  let useTenant :=
-    input.authMode == .tenant || (input.authMode == .auto && input.hasOwnerTenant)
-  let modelId := input.modelId
-  let baseRoute := input.baseRouteTerm
-  if useTenant then
-    let bPrincipal ← `(Lean.Parser.Term.instBinder|
-      [AppFrame.State.FromState S AppFrame.UserService.Permissions.Principal])
-    let bChecker ← `(Lean.Parser.Term.instBinder|
-      [AppFrame.UserService.Permissions.TenantPermissionChecker S])
-    let wrapped ← `(
-      AppFrame.Repository.Queryable.Permissions.withTenantQueryAuth $modelId $baseRoute
-        (graph? := $graphOptTerm) (permission? := $permOptTerm)
-    )
-    return { extraBinders := #[bPrincipal, bChecker], wrappedRoute := wrapped }
-  else
-    let bPrincipal ← `(Lean.Parser.Term.instBinder|
-      [AppFrame.State.FromState S AppFrame.UserService.Permissions.Principal])
-    let wrapped ← `(
-      AppFrame.Repository.Queryable.Permissions.withGlobalQueryAuth $modelId $baseRoute
-        (graph? := $graphOptTerm) (permission? := $permOptTerm)
-    )
-    return { extraBinders := #[bPrincipal], wrappedRoute := wrapped }
+public instance {M S : Type} [Queryable M] [OptQueryGraph M]
+    [AppFrame.State.FromState S Principal] :
+    AutoQueryAuth M S .global where
+  wrap route graph? permission? :=
+    withGlobalQueryAuth M route (graph? := graph?) (permission? := permission?)
 
-meta initialize
-  AppFrame.Repository.Queryable.HTTP.registerQueryRouteAuthHook queryRouteAuthHook
+public instance {M S : Type} [Queryable M] [OptQueryGraph M] [TenantFilterable M]
+    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    AutoQueryAuth M S .tenant where
+  wrap route graph? permission? :=
+    withTenantQueryAuth M route (graph? := graph?) (permission? := permission?)
 
-end
+/-- Build an authenticated composable `GET` `HTTP.Route` for a `Queryable` model `M`,
+automatically choosing tenant-scoped or global authorization from `QueryOwnership M scope`.
+For explicit auth mode selection, see `globalQueryRoute`, `tenantQueryRoute`, or
+`AppFrame.Repository.Queryable.HTTP.publicQueryRoute`. -/
+public def queryRoute (M : Type) (path : String)
+    {S : Type} {scope : QueryOwnershipScope}
+    [Queryable M] [OptQueryGraph M] [QueryOwnership M scope]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AutoQueryAuth M S scope]
+    (operationId : Option String := none)
+    (defaultLimit : Nat := 50)
+    (maxLimit : Nat := 200)
+    (maxFilterDepth : Nat := 16)
+    (maxFilterNodes : Nat := 128)
+    (maxIncludeDepth : Nat := 3)
+    (graph : Option QueryGraph := none)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (permission : Option AppFrame.UserService.Permission := none)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+  let base := AppFrame.Repository.Queryable.HTTP.publicQueryRoute M path
+    (operationId := operationId)
+    (defaultLimit := defaultLimit)
+    (maxLimit := maxLimit)
+    (maxFilterDepth := maxFilterDepth)
+    (maxFilterNodes := maxFilterNodes)
+    (maxIncludeDepth := maxIncludeDepth)
+    (graph := graph)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hLimits := hLimits)
+  AutoQueryAuth.wrap (M := M) (S := S) (scope := scope) base graph permission
+
+/-- Build a globally-authenticated composable `GET` `HTTP.Route` for a `Queryable` model `M`
+(requires `[FromState S Principal]` and global `{entity}:query`, even on tenant-scoped models). -/
+public def globalQueryRoute (M : Type) (path : String)
+    {S : Type} [Queryable M] [OptQueryGraph M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S Principal]
+    (operationId : Option String := none)
+    (defaultLimit : Nat := 50)
+    (maxLimit : Nat := 200)
+    (maxFilterDepth : Nat := 16)
+    (maxFilterNodes : Nat := 128)
+    (maxIncludeDepth : Nat := 3)
+    (graph : Option QueryGraph := none)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (permission : Option AppFrame.UserService.Permission := none)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+  let base := AppFrame.Repository.Queryable.HTTP.publicQueryRoute M path
+    (operationId := operationId)
+    (defaultLimit := defaultLimit)
+    (maxLimit := maxLimit)
+    (maxFilterDepth := maxFilterDepth)
+    (maxFilterNodes := maxFilterNodes)
+    (maxIncludeDepth := maxIncludeDepth)
+    (graph := graph)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hLimits := hLimits)
+  withGlobalQueryAuth M base (graph? := graph) (permission? := permission)
+
+/-- Build a tenant-scoped composable `GET` `HTTP.Route` for a tenant-owned `Queryable` model `M`.
+Requires `QueryOwnership M .tenant`, `TenantFilterable M` (owner-tenant column allows `eq` or `any`),
+`[FromState S Principal]`, and `[TenantPermissionChecker S]`. -/
+public def tenantQueryRoute (M : Type) (path : String)
+    {S : Type} [Queryable M] [OptQueryGraph M]
+    [QueryOwnership M .tenant] [TenantFilterable M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S Principal]
+    [TenantPermissionChecker S]
+    (operationId : Option String := none)
+    (defaultLimit : Nat := 50)
+    (maxLimit : Nat := 200)
+    (maxFilterDepth : Nat := 16)
+    (maxFilterNodes : Nat := 128)
+    (maxIncludeDepth : Nat := 3)
+    (graph : Option QueryGraph := none)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (permission : Option AppFrame.UserService.Permission := none)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+  let base := AppFrame.Repository.Queryable.HTTP.publicQueryRoute M path
+    (operationId := operationId)
+    (defaultLimit := defaultLimit)
+    (maxLimit := maxLimit)
+    (maxFilterDepth := maxFilterDepth)
+    (maxFilterNodes := maxFilterNodes)
+    (maxIncludeDepth := maxIncludeDepth)
+    (graph := graph)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hLimits := hLimits)
+  withTenantQueryAuth M base (graph? := graph) (permission? := permission)
 
 end AppFrame.Repository.Queryable.Permissions

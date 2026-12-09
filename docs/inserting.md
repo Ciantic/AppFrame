@@ -1,6 +1,6 @@
 # Inserting, Batch Validation, and HTTP Insert Routes
 
-`AppFrame.Repository.Insertable` derives typed insert contracts (`M.Insert`) from `DbTable` models, plans parameterized multi-row `INSERT ... RETURNING` statements with per-cell `DEFAULT` support, classifies PostgreSQL constraint errors (`23505` / `23503`), and optionally generates authenticated `POST` routes via `insert_route`.
+`AppFrame.Repository.Insertable` derives typed insert contracts (`M.Insert`) from `DbTable` models, plans parameterized multi-row `INSERT ... RETURNING` statements with per-cell `DEFAULT` support, classifies PostgreSQL constraint errors (`23505` / `23503`), and optionally builds authenticated `POST` routes via `insertRoute`.
 
 ## Why Derive `M.Insert` Instead of Using `M` Directly
 
@@ -37,7 +37,7 @@ public structure Translation where
   deriving DbTable, DbKeys, DbInsertable
 ```
 
-This generates `TranslationPK { language, key }` with the `Translation.PK` alias; versioned models such as `Invoice` additionally get `InvoicePKV` / `Invoice.PKV`. Because keys are always structures, insert responses and `insert_route` payloads are JSON objects keyed by column name — a single-`id` key serializes as `[{"id": "..."}]` rather than a bare UUID.
+This generates `TranslationPK { language, key }` with the `Translation.PK` alias; versioned models such as `Invoice` additionally get `InvoicePKV` / `Invoice.PKV`. Because keys are always structures, insert responses and `insertRoute` payloads are JSON objects keyed by column name — a single-`id` key serializes as `[{"id": "..."}]` rather than a bare UUID.
 
 When the primary-key columns do not follow the `id` / `*Id` naming convention, declare them with `@[db_primary_key (...)]` so `DbTable`, `DbKeys`, and `DbInsertable` agree on the key.
 
@@ -81,23 +81,40 @@ let res ← db.executeInsertPlan plan
 
 `executeInsertPlan` runs inside `db.withTxIf`, so a `23505` unique violation (`InsertError.conflict`) or `23503` foreign key violation (`InsertError.foreignKeyViolation`) rolls back the transaction or nested savepoint cleanly and returns `.error` instead of aborting an outer batch transaction.
 
-## Deriving Optional HTTP Insert `Route`s
+## Optional HTTP Insert `Route`s
 
-Just like `query_route`, `insert_route` stays decoupled from pure model modules and is declared at the service/HTTP layer:
+Just like `queryRoute`, `insertRoute` stays decoupled from pure model modules and is called at the service/HTTP layer:
 
 ```lean
-import AppFrame.Repository.Insertable.HTTP
 import AppFrame.Repository.Insertable.Permissions
 
-insert_route Invoice "/api/invoices"
-insert_route Customer "/api/customers" (maxBatchSize := 500)
+open AppFrame.Repository.Insertable.Permissions (insertRoute)
+
+public def buildRouter : IO (HTTP.Router AppState) :=
+  (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
+    |>.addRoute (insertRoute Invoice "/api/invoices")
+    |>.addRoute (insertRoute Customer "/api/customers" (maxBatchSize := 500))
+    |>.withMiddleware UserService.Permissions.authenticate
 ```
 
-`insert_route` creates a `POST` route accepting `Array M.Insert` and returning `201 Created` with `Array (Insertable.Key M)`:
+`insertRoute` is a plain Lean function that creates a `POST` route accepting `Array M.Insert` and returning `201 Created` with `Array (Insertable.Key M)`. Like `queryRoute`, the state type and instances are resolved from the expected type at the use site, so the same model can be mounted on several routers without clashes.
+
+To give a route a name, bind the result in your own `def`; the signature supplies `S` and the instances:
+
+```lean
+public def invoiceInsertRoute {S : Type}
+    [State.FromState S SQLx.Db]
+    [State.FromState S UserService.Permissions.Principal]
+    [UserService.Permissions.TenantPermissionChecker S] :
+    HTTP.Route S (State.WithCtx (HTTP.Validated (Array (Insertable.Insert Invoice))) S) :=
+  insertRoute Invoice "/api/invoices"
+```
+
+The route then provides:
 
 - **Validation & preconditions**: invalid JSON returns `400` (`invalidJson`), field validation failures return `422` (`validationFailed`), and empty batches, oversized batches, or duplicate keys within the request return `400` (`emptyBatch`, `batchTooLarge`, `duplicateKey`).
 - **Constraint conflicts**: PostgreSQL `23505` and `23503` errors return `409 Conflict` (`conflict` and `foreignKeyViolation`).
-- **Authorization**: enabled by default using `{entity}:insert` (for example `invoice:insert`). Tenant-scoped models check every `tenantId` present in the batch via `TenantPermissionChecker` (callers with global `{entity}:insert` can insert across tenants); non-tenant models check global `{entity}:insert`. Pass `(permission := "...")`, `(auth := global)`, `(auth := tenant)`, `(auth := none)`, `(maxBatchSize := ...)`, `(operationId := "...")`, `(batchable := false)`, `(transactional := false)`, or `(name := ...)` to customize.
+- **Authorization**: enabled by default using `{entity}:insert` (for example `invoice:insert`), dispatched via `InsertOwnership M scope` emitted by `deriving DbInsertable`. Tenant-scoped models check every `tenantId` present in the batch via `TenantPermissionChecker` (callers with global `{entity}:insert` can insert across tenants); non-tenant models check global `{entity}:insert`. Use `globalInsertRoute` to force global authorization on a tenant model, `tenantInsertRoute` to require a tenant-scoped model, or `AppFrame.Repository.Insertable.HTTP.publicInsertRoute` for an unauthenticated route. Pass `(permission := some ...)`, `(maxBatchSize := ...)`, `(operationId := some "...")`, `(batchable := false)`, `(transactional := false)` to customize.
 - **SDK generation**: `RouteMeta` populates `bodySchema`, `outputSchema`, and all `HttpError` variants automatically, so `AppFrame.SDK` emits `{Entity}Insert` (and `{Entity}Key` for composite keys) Zod v4 schemas and typed TypeScript client methods.
 
 ## Caveats and Current Scope

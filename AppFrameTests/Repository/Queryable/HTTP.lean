@@ -162,33 +162,6 @@ private def qPermParentSameChildrenRel : Relations.Relation QPermParent QPermSam
 
 deriving instance Repository.Queryable.HasQueryGraph for QInvoice, QPermParent
 
--- 1. Default auth (tenant-scoped, auto-detected from `tenantId`)
-private query_route QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25)
-
--- 2. Custom name, operationId, and permission override
-private query_route QInvoice "/api/billing/invoices"
-  (name := customInvoiceQueryRoute)
-  (operationId := "listBillingInvoices")
-  (permission := "billing:query")
-  (batchable := false)
-
--- 3. Default auth on non-tenant model (global permission, no `TenantPermissionChecker` required)
-private query_route QGlobalItem "/api/q-global-items"
-
--- 4. Explicit opt-out from auth (no `Principal` or `TenantPermissionChecker` required)
-private query_route QPublicItem "/api/q-public-items" (auth := none)
-
--- 5. Model-level `@[db_query_permission]` replaces the default `{entity}:query`
-private query_route QPermParent "/api/q-perm-parents"
-
--- 6. Route-level `(permission := ...)` still wins over `@[db_query_permission]`
-private query_route QPermParent "/api/q-perm-parents-override"
-  (name := customPermParentQueryRoute)
-  (permission := "billing:override")
-
--- 7. Multiple `@[db_query_permission]` literals propagate to route metadata
-private query_route QPermChild "/api/q-perm-children"
-
 -- Verify compile-time minimal state requirements:
 private structure NoAuthState where
   db : AppFrame.SQLx.Db
@@ -207,11 +180,20 @@ private structure FullAppState where
 
 private def _checkNoAuthRouteCompiles :
     AppFrame.HTTP.Route NoAuthState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QPublicItem)) NoAuthState) :=
-  QPublicItem.queryRoute
+  publicQueryRoute QPublicItem "/api/q-public-items"
 
 private def _checkGlobalRouteCompiles :
     AppFrame.HTTP.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QGlobalItem)) GlobalOnlyState) :=
-  QGlobalItem.queryRoute
+  queryRoute QGlobalItem "/api/q-global-items"
+
+private def _checkExplicitGlobalOnTenantCompiles :
+    AppFrame.HTTP.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QInvoice)) GlobalOnlyState) :=
+  globalQueryRoute QInvoice "/api/global-invoices"
+
+private def _checkExplicitTenantRouteCompiles :
+    AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState)
+      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QInvoice)) (AppFrame.State.WithCtx Principal FullAppState)) :=
+  tenantQueryRoute QInvoice "/api/tenant-invoices"
 
 private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
@@ -226,10 +208,10 @@ private def mkUuid (suffix : String) : Primitives.Uuid :=
 public def testRouteMetadata : IO Unit := do
   let invRoute :
       AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    QInvoice.queryRoute
+    queryRoute QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25)
   assertEq "invoice method" invRoute.method "GET"
   assertEq "invoice path" invRoute.path "/api/q-invoices"
-  assertEq "invoice operationId" invRoute.metadata.operationId (some "qInvoiceQuery")
+  assertEq "invoice operationId" invRoute.metadata.operationId (some "queryQInvoice")
   assertEq "invoice batchable" invRoute.metadata.batchable true
   assertEq "invoice transactional" invRoute.metadata.transactional true
   assertEq "invoice tenantPermissions" invRoute.metadata.tenantPermissions ["qinvoice:query"]
@@ -241,7 +223,10 @@ public def testRouteMetadata : IO Unit := do
 
   let customRoute :
       AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    customInvoiceQueryRoute
+    queryRoute QInvoice "/api/billing/invoices"
+      (operationId := some "listBillingInvoices")
+      (batchable := false)
+      (permission := some (AppFrame.UserService.Permission.of "billing" "query"))
   assertEq "custom path" customRoute.path "/api/billing/invoices"
   assertEq "custom operationId" customRoute.metadata.operationId (some "listBillingInvoices")
   assertEq "custom batchable" customRoute.metadata.batchable false
@@ -249,15 +234,15 @@ public def testRouteMetadata : IO Unit := do
 
   let globalRoute :
       AppFrame.HTTP.Route GlobalOnlyState _ :=
-    QGlobalItem.queryRoute
-  assertEq "global operationId" globalRoute.metadata.operationId (some "qGlobalItemQuery")
+    queryRoute QGlobalItem "/api/q-global-items"
+  assertEq "global operationId" globalRoute.metadata.operationId (some "queryQGlobalItem")
   assertEq "global permissions" globalRoute.metadata.permissions ["qglobalitem:query"]
   assertEq "global tenantPermissions" globalRoute.metadata.tenantPermissions []
 
   let publicRoute :
       AppFrame.HTTP.Route NoAuthState _ :=
-    QPublicItem.queryRoute
-  assertEq "public operationId" publicRoute.metadata.operationId (some "qPublicItemQuery")
+    publicQueryRoute QPublicItem "/api/q-public-items"
+  assertEq "public operationId" publicRoute.metadata.operationId (some "queryQPublicItem")
   assertEq "public permissions" publicRoute.metadata.permissions []
   assertEq "public tenantPermissions" publicRoute.metadata.tenantPermissions []
   assertTrue "public errors exclude forbidden"
@@ -334,17 +319,18 @@ public def testModelQueryPermissionOverride : IO Unit := do
      AppFrame.UserService.Permission.mk "billing:summary"]
 
   let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    QPermParent.queryRoute
+    queryRoute QPermParent "/api/q-perm-parents"
   assertEq "route metadata uses model attribute"
     route.metadata.tenantPermissions ["billing:item"]
 
   let multiRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    QPermChild.queryRoute
+    queryRoute QPermChild "/api/q-perm-children"
   assertEq "route metadata includes all model permissions"
     multiRoute.metadata.tenantPermissions ["billing:detail", "billing:audit"]
 
   let overrideRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    customPermParentQueryRoute
+    queryRoute QPermParent "/api/q-perm-parents-override"
+      (permission := some (AppFrame.UserService.Permission.of "billing" "override"))
   assertEq "route-level permission wins over model attribute"
     overrideRoute.metadata.tenantPermissions ["billing:override"]
 
@@ -499,11 +485,11 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
   }
 
   let authed := AppFrame.HTTP.Router.empty
-    |>.addRoute QInvoice.queryRoute
-    |>.addRoute QGlobalItem.queryRoute
+    |>.addRoute (queryRoute QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25))
+    |>.addRoute (queryRoute QGlobalItem "/api/q-global-items")
 
   let router := AppFrame.HTTP.Router.empty
-    |>.addRoute QPublicItem.queryRoute
+    |>.addRoute (publicQueryRoute QPublicItem "/api/q-public-items")
     |>.addRoute createPublicItem.route
     |>.scope authenticate authed
 
@@ -659,7 +645,7 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
         Lean.Json.mkObj [
           ("kind", Lean.Json.str "request"),
           ("id", Lean.Json.str "qry"),
-          ("operationId", Lean.Json.str "qPublicItemQuery"),
+          ("operationId", Lean.Json.str "queryQPublicItem"),
           ("query", Lean.Json.str "q={\"filters\":{\"label\":\"BATCH-ITEM\"}}")
         ]
       ])
@@ -702,14 +688,12 @@ private structure QSubquerySummary where
   invoiceCount : Int64 := 0
   deriving AppFrame.Payload, DbQueryable, BEq, Repr
 
-query_route QSubquerySummary "/api/q-subquery-summaries"
-
-@[test "Subquery query_route metadata and tenant auth."]
+@[test "Subquery queryRoute metadata and tenant auth."]
 public def testSubqueryQueryRoute : IO Unit := do
   let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    QSubquerySummary.queryRoute
+    queryRoute QSubquerySummary "/api/q-subquery-summaries"
   assertEq "subquery route path" route.path "/api/q-subquery-summaries"
-  assertEq "subquery operationId" route.metadata.operationId (some "qSubquerySummaryQuery")
+  assertEq "subquery operationId" route.metadata.operationId (some "queryQSubquerySummary")
   assertEq "subquery tenantPermissions" route.metadata.tenantPermissions ["qsubquerysummary:query"]
   let spec := buildQueryRouteSpec QSubquerySummary (OptQueryGraph.graph QSubquerySummary)
   assertEq "spec rootEntity" spec.rootEntity "QSubquerySummary"

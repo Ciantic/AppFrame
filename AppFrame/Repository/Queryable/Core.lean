@@ -351,6 +351,19 @@ public class Queryable (M : Type) where
 public instance {M : Type} [Queryable M] : Lean.ToJson (Queryable.Projection M) where
   toJson := Queryable.projectionToJson
 
+/-- Whether a `Queryable` model has an owner-tenant column (`tenantId` or `ownerTenantId` with `PgTenantKey`). -/
+public inductive QueryOwnershipScope where
+  | global
+  | tenant
+  deriving Repr, BEq, DecidableEq
+
+/-- Type-level ownership scope of a `Queryable` model, emitted by `deriving DbQueryable`. -/
+public class QueryOwnership (M : Type) (scope : outParam QueryOwnershipScope) where
+
+/-- Marker class emitted by `deriving DbQueryable` when a tenant-scoped model's
+owner-tenant column allows `eq` or `any` filtering (required for tenant-scoped query routes). -/
+public class TenantFilterable (M : Type) where
+
 /-- Typed filter expression for model `M`. -/
 public structure Filter (M : Type) where
   private mk ::

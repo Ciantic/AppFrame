@@ -3,9 +3,9 @@ import test from "node:test";
 import { z } from "zod";
 import { ApiClient, batch, transaction } from "../src/index.ts";
 import {
-  customerQuery,
-  invoiceQuery,
-  invoiceRowQuery,
+  queryCustomer,
+  queryInvoice,
+  queryInvoiceRow,
   CreatedAtSchema,
   DeletedAtSchema,
   InsertHttpErrorSchema,
@@ -55,7 +55,7 @@ export async function verifyQueryTypes(
   since: CreatedAt,
 ): Promise<void> {
   // 1. No query => all InvoiceFields, no includes.
-  const allInvoices = await client.exec(invoiceQuery());
+  const allInvoices = await client.exec(queryInvoice());
   const first = allInvoices[0];
   if (first) {
     const _id: InvoiceId = first.id;
@@ -69,7 +69,7 @@ export async function verifyQueryTypes(
 
   // 2. Literal select narrows returned object keys.
   const projected = await client.exec(
-    invoiceQuery({
+    queryInvoice({
       select: ["id", "number"],
       filters: {
         tenantId,
@@ -91,7 +91,7 @@ export async function verifyQueryTypes(
 
   // 3. Literal select + include narrows both root and nested relations.
   const withIncludes = await client.exec(
-    invoiceQuery({
+    queryInvoice({
       select: ["id"],
       include: {
         customer: { select: ["name"] },
@@ -113,7 +113,7 @@ export async function verifyQueryTypes(
 
   // 4. Customer query with nested invoices include.
   const customers = await client.exec(
-    customerQuery({
+    queryCustomer({
       select: ["id", "name"],
       include: {
         invoices: { select: ["number"] },
@@ -128,8 +128,8 @@ export async function verifyQueryTypes(
   // 5. Leaf query (no relations) in batch and transaction.
   const [rows, tx] = await client.exec(
     batch([
-      invoiceRowQuery({ select: ["id", "totalAmount"] }),
-      transaction([invoiceQuery({ select: ["id"] })]),
+      queryInvoiceRow({ select: ["id", "totalAmount"] }),
+      transaction([queryInvoice({ select: ["id"] })]),
     ]),
   );
   void rows[0]?.totalAmount;
@@ -137,22 +137,22 @@ export async function verifyQueryTypes(
 
   // 6. Negative compile-time checks: mistyped keys, unknown fields, disallowed filter ops.
   // @ts-expect-error mistyped 'filter' instead of 'filters'
-  void invoiceQuery({ filter: { tenantId } });
+  void queryInvoice({ filter: { tenantId } });
 
   // @ts-expect-error unknown column in select
-  void invoiceQuery({ select: ["nonExistent"] });
+  void queryInvoice({ select: ["nonExistent"] });
 
   // @ts-expect-error notes does not allow eq (only iLike, contains, isNull)
-  void invoiceQuery({ filters: { notes: "hello" } });
+  void queryInvoice({ filters: { notes: "hello" } });
 }
 
-test("invoiceQuery encodes Zod v4 codecs into q=<JSON> and decodes projected response", async () => {
+test("queryInvoice encodes Zod v4 codecs into q=<JSON> and decodes projected response", async () => {
   const tenantId = "11111111-1111-4111-8111-111111111111" as TenantId;
   const invoiceId = "22222222-2222-4222-8222-222222222222" as InvoiceId;
   const since = new Date("2026-01-15T10:30:00.000Z") as CreatedAt;
   const minAmount = 1250n as Money;
 
-  const op = invoiceQuery({
+  const op = queryInvoice({
     select: ["id", "number", "totalAmount", "createdAt"],
     include: {
       customer: { select: ["name"] },
