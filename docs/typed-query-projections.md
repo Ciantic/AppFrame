@@ -129,7 +129,7 @@ let summaries ← db.executePlan plan
 
 ## Runnable Example
 
-See [ExampleBackend/MainQueries.lean](../ExampleBackend/MainQueries.lean) for live PostgreSQL examples comparing `queryModels`, scalar `queryInto` (`InvoiceBrief`), nested `queryInto` (`InvoiceSummary`), and runtime `queryProjections` / `runJsonInvoiceQuery`. Run it with:
+See [ExampleBackend/MainQueries.lean](../ExampleBackend/MainQueries.lean) for a live PostgreSQL example that loads one invoice together with its `customer` and `rows` relations via nested `queryInto` and prints the result. Run it with:
 
 ```bash
 lake exe example-backend-queries
