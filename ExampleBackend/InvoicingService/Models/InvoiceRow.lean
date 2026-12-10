@@ -44,11 +44,25 @@ public structure InvoiceRow where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable
+
+@[db_relation, expose]
+public def InvoiceRow.tenantRel : Relations.Relation InvoiceRow UserService.Tenant :=
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
+
+@[db_relation, expose]
+public def InvoiceRow.invoiceRel : Relations.Relation InvoiceRow Invoice :=
+  { name := "invoice"
+    cardinality := .one
+    joinColumns := [("tenantId", "tenantId"), ("invoiceId", "id")]
+    foreignKey := some { onDelete := .cascade } }
 
 @[db_relation, expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=
-  { name := "rows", cardinality := .many, includable := true,
-    joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }
+  InvoiceRow.invoiceRel.inverse (name := "rows") (cardinality := .many) (includable := true)
+
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable for InvoiceRow
 
 end InvoicingService

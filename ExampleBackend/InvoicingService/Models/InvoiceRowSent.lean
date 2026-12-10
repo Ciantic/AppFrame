@@ -25,10 +25,25 @@ public structure InvoiceRowSent where
   netAmount : Money := { amount := 0 }
   taxAmount : Money := { amount := 0 }
   totalAmount : Money := { amount := 0 }
-  deriving DbTable
 
-@[expose]
+@[db_relation, expose]
+public def InvoiceRowSent.tenantRel : Relations.Relation InvoiceRowSent UserService.Tenant :=
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
+
+@[db_relation, expose]
+public def InvoiceRowSent.invoiceSentRel : Relations.Relation InvoiceRowSent InvoiceSent :=
+  { name := "invoiceSent"
+    cardinality := .one
+    joinColumns := [("tenantId", "tenantId"), ("invoiceSentId", "id")]
+    foreignKey := some { onDelete := .cascade } }
+
+@[db_relation, expose]
 public def InvoiceSent.rowsRel : Relations.Relation InvoiceSent InvoiceRowSent :=
-  { name := "rows", cardinality := .many, includable := true }
+  InvoiceRowSent.invoiceSentRel.inverse (name := "rows") (cardinality := .many) (includable := true)
+
+deriving instance DbTable for InvoiceRowSent
 
 end InvoicingService

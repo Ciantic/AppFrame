@@ -32,6 +32,14 @@ public structure Customer where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable
+
+@[db_relation, expose]
+public def Customer.tenantRel : Relations.Relation Customer UserService.Tenant :=
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
+
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable for Customer
 
 end InvoicingService

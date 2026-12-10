@@ -1,6 +1,7 @@
 module
 
 public meta import Lean
+public meta import AppFrame.Relations
 public import AppFrame.Postgres
 public import AppFrame.Repository.Keys
 public import AppFrame.Repository.Present
@@ -91,6 +92,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     if fieldName.toString == "id" then
       hasId := true
 
+  let fkRelCols := AppFrame.Relations.getForeignKeyColumns env declName
   let mut fieldInfos : Array InsertFieldInfo := #[]
   let mut tenantCount : Nat := 0
 
@@ -122,7 +124,8 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
 
     let isVersion := innerShortName? == some "Version"
     let isDeletedAt := innerShortName? == some "DeletedAt"
-    let isFk := (innerConstName?.map AppFrame.Postgres.isIdTypeName).getD false && !isId
+    let isFk := fkRelCols.contains colName ||
+      ((innerConstName?.map AppFrame.Postgres.isIdTypeName).getD false && !isId)
     let hasDbDefault :=
       (AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?
         (isForeignKey := isFk)).isSome

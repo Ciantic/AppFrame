@@ -42,20 +42,26 @@ At compile time, `@[projection_of Invoice]` verifies that each field on `Invoice
 To include related records in a DTO without manual `QueryGraph` setup, mark the `AppFrame.Relations.Relation Src Dst` definitions with `@[db_relation]`:
 
 ```lean
--- In Invoice.lean (with Customer imported)
+-- In Invoice.lean (with Customer imported; deriving instance DbTable, ... follows the relations)
 @[db_relation, expose]
 public def Invoice.customerRel : Relations.Relation Invoice Customer :=
   { name := "customer", cardinality := .optionalOne, includable := true,
-    joinColumns := [("tenantId", "tenantId"), ("customerId", "id")] }
+    joinColumns := [("tenantId", "tenantId"), ("customerId", "id")],
+    foreignKey := some {} }
 
 -- In InvoiceRow.lean (with Invoice imported)
 @[db_relation, expose]
+public def InvoiceRow.invoiceRel : Relations.Relation InvoiceRow Invoice :=
+  { name := "invoice", cardinality := .one,
+    joinColumns := [("tenantId", "tenantId"), ("invoiceId", "id")],
+    foreignKey := some { onDelete := .cascade } }
+
+@[db_relation, expose]
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=
-  { name := "rows", cardinality := .many, includable := true,
-    joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }
+  InvoiceRow.invoiceRel.inverse (name := "rows") (cardinality := .many) (includable := true)
 ```
 
-`@[db_relation]` records the relation in a persistent environment extension keyed by `(Src, relationName)`. Because model modules remain acyclic (`InvoiceRow` imports `Invoice`, not vice versa), any module defining a DTO that references `InvoiceRowSummary` already imports `InvoiceRow` and sees `Invoice.rowsRel` automatically.
+`@[db_relation]` (defined in [AppFrame/Relations/Attributes.lean](../AppFrame/Relations/Attributes.lean)) records the relation in a persistent environment extension keyed by `(Src, relationName)`, shared by `DbTable` foreign-key generation, `@[projection_of M]`, and `HasQueryGraph`. Because model modules remain acyclic (`InvoiceRow` imports `Invoice`, not vice versa), any module defining a DTO that references `InvoiceRowSummary` already imports `InvoiceRow` and sees `Invoice.rowsRel` automatically.
 
 Each relation field on the parent DTO must match `Relation.name` and `Relation.cardinality`, and its child DTO must itself have `@[projection_of Dst]`:
 

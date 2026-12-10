@@ -52,25 +52,33 @@ public structure Invoice where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable
 
-@[expose]
+@[db_relation, expose]
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=
-  { name := "tenant", cardinality := .one, joinColumns := [("tenantId", "id")] }
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
 
 @[db_relation, expose]
 public def Invoice.customerRel : Relations.Relation Invoice Customer :=
-  { name := "customer", cardinality := .optionalOne, includable := true,
-    joinColumns := [("tenantId", "tenantId"), ("customerId", "id")] }
+  { name := "customer"
+    cardinality := .optionalOne
+    includable := true
+    joinColumns := [("tenantId", "tenantId"), ("customerId", "id")]
+    foreignKey := some {} }
 
 @[db_relation, expose]
 public def Customer.invoicesRel : Relations.Relation Customer Invoice :=
-  { name := "invoices", cardinality := .many, includable := true,
-    joinColumns := [("tenantId", "tenantId"), ("id", "customerId")] }
+  Invoice.customerRel.inverse (name := "invoices") (cardinality := .many) (includable := true)
 
-@[expose]
+@[db_relation, expose]
 public def Invoice.sellerRel : Relations.Relation Invoice Seller :=
-  { name := "seller", cardinality := .optionalOne,
-    joinColumns := [("tenantId", "tenantId"), ("sellerId", "id")] }
+  { name := "seller"
+    cardinality := .optionalOne
+    joinColumns := [("tenantId", "tenantId"), ("sellerId", "id")]
+    foreignKey := some {} }
+
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable for Invoice
 
 end InvoicingService

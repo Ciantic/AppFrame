@@ -1,31 +1,12 @@
 module
 
 public import AppFrame.Postgres.Column
+public import AppFrame.Relations.Core
 
 namespace AppFrame.Postgres
 
 /-- Referential action for foreign keys. -/
-public inductive OnDeleteAction where
-  | noAction
-  | restrict
-  | cascade
-  | setNull
-  | setDefault
-  deriving Repr, BEq, DecidableEq
-
-namespace OnDeleteAction
-
-public def toSql : OnDeleteAction → String
-  | .noAction => "NO ACTION"
-  | .restrict => "RESTRICT"
-  | .cascade => "CASCADE"
-  | .setNull => "SET NULL"
-  | .setDefault => "SET DEFAULT"
-
-public instance : ToString OnDeleteAction where
-  toString := toSql
-
-end OnDeleteAction
+public abbrev OnDeleteAction := AppFrame.Relations.OnDeleteAction
 
 /-- Foreign key constraint on a PostgreSQL table. -/
 public structure ForeignKey where

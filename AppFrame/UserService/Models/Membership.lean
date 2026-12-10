@@ -11,18 +11,25 @@ public structure Membership where
   userId : UserId
   tenantId : TenantId
   permissions : List Permission := []
-  deriving AppFrame.DbTable
 
-@[expose]
+@[db_relation, expose]
 public def Membership.userRel : AppFrame.Relations.Relation Membership User :=
-  { name := "user", cardinality := .one }
+  { name := "user"
+    cardinality := .one
+    joinColumns := [("userId", "id")]
+    foreignKey := some {} }
 
-@[expose]
+@[db_relation, expose]
 public def Membership.tenantRel : AppFrame.Relations.Relation Membership Tenant :=
-  { name := "tenant", cardinality := .one }
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
 
-@[expose]
+@[db_relation, expose]
 public def User.membershipsRel : AppFrame.Relations.Relation User Membership :=
-  { name := "memberships", cardinality := .many }
+  Membership.userRel.inverse (name := "memberships") (cardinality := .many)
+
+deriving instance AppFrame.DbTable for Membership
 
 end AppFrame.UserService

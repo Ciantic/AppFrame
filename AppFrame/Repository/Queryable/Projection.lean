@@ -240,83 +240,10 @@ public def loadProjectionManyListBatch {Src Dst ChildDto : Type} [Queryable Dst]
   return arrs.map Array.toList
 
 namespace Attr
-syntax (name := db_relation) &"db_relation" : attr
 syntax (name := projection_of) &"projection_of" ident : attr
 end Attr
 
 meta section
-
-/-- Compile-time metadata recorded by `@[db_relation]` for `@[projection_of M]` lookup. -/
-public structure DbRelationEntry where
-  srcType : Lean.Name
-  dstType : Lean.Name
-  relName : String
-  cardinality : AppFrame.Relations.Cardinality
-  constName : Lean.Name
-  deriving BEq
-
-public instance : Inhabited DbRelationEntry where
-  default :=
-    { srcType := .anonymous
-      dstType := .anonymous
-      relName := ""
-      cardinality := .one
-      constName := .anonymous }
-
-private initialize dbRelationExt :
-    Lean.SimplePersistentEnvExtension DbRelationEntry (Array DbRelationEntry) ←
-  Lean.registerSimplePersistentEnvExtension {
-    addImportedFn := fun entries => entries.foldl (· ++ ·) #[]
-    addEntryFn := fun arr e => arr.push e
-  }
-
-/-- Look up a `@[db_relation]` entry by source model type and relation `name`. -/
-public def findDbRelation? (env : Lean.Environment) (srcType : Lean.Name) (relName : String) :
-    Option DbRelationEntry :=
-  (dbRelationExt.getState env).find? fun e => e.srcType == srcType && e.relName == relName
-
-private def parseStringLitExpr? (e : Lean.Expr) : Option String :=
-  match e with
-  | .lit (.strVal s) => some s
-  | _ => none
-
-private def parseCardinalityExpr? (e : Lean.Expr) : Option AppFrame.Relations.Cardinality :=
-  match e.getAppFn.constName? with
-  | some ``AppFrame.Relations.Cardinality.one => some .one
-  | some ``AppFrame.Relations.Cardinality.optionalOne => some .optionalOne
-  | some ``AppFrame.Relations.Cardinality.many => some .many
-  | _ => none
-
-meta initialize Lean.registerBuiltinAttribute {
-  name := `db_relation
-  descr := "Register an `AppFrame.Relations.Relation` for compile-time DTO `@[projection_of M]` resolution"
-  applicationTime := .afterTypeChecking
-  add := fun decl _stx _kind => do
-    let info ← Lean.getConstInfo decl
-    let (srcType, dstType, relName, cardinality) ← Lean.Meta.MetaM.run' do
-      let ty ← Lean.Meta.whnf info.type
-      if !ty.isAppOfArity ``AppFrame.Relations.Relation 2 then
-        throwError "@[db_relation] `{decl}` must have type `AppFrame.Relations.Relation Src Dst`"
-      let srcExpr ← Lean.Meta.whnf ty.appFn!.appArg!
-      let dstExpr ← Lean.Meta.whnf ty.appArg!
-      let some srcType := srcExpr.getAppFn.constName?
-        | throwError "@[db_relation] `{decl}` has non-constant source model `{srcExpr}`"
-      let some dstType := dstExpr.getAppFn.constName?
-        | throwError "@[db_relation] `{decl}` has non-constant target model `{dstExpr}`"
-      let declExpr := Lean.mkConst decl (info.levelParams.map Lean.Level.param)
-      let nameExpr ← Lean.Meta.whnf (← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.name #[declExpr])
-      let some relName := parseStringLitExpr? nameExpr
-        | throwError "@[db_relation] `{decl}.name` must reduce to a string literal (add `@[expose]` if needed)"
-      let cardExpr ← Lean.Meta.whnf (← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.cardinality #[declExpr])
-      let some cardinality := parseCardinalityExpr? cardExpr
-        | throwError "@[db_relation] `{decl}.cardinality` must reduce to `.one`, `.optionalOne`, or `.many`"
-      return (srcType, dstType, relName, cardinality)
-    let env ← Lean.getEnv
-    if (findDbRelation? env srcType relName).isSome then
-      throwError "@[db_relation] duplicate relation `{relName}` on `{srcType}`"
-    Lean.modifyEnv fun env =>
-      dbRelationExt.addEntry env { srcType, dstType, relName, cardinality, constName := decl }
-}
 
 private inductive ProjFieldKind where
   | scalar (rawName : Lean.Name) (colName : String) (fieldTyStx : Lean.TSyntax `term)
@@ -378,7 +305,7 @@ meta initialize Lean.registerBuiltinAttribute {
           pFields := pFields.push (.scalar fieldName colName fTyStx)
         else
           let relKey := fieldName.toString
-          let some relEntry := findDbRelation? env modelName relKey
+          let some relEntry := AppFrame.Relations.findDbRelation? env modelName relKey
             | throwError "@[projection_of] field `{fieldName}` on `{decl}` is neither a column on `{modelName}` nor a `@[db_relation]` on `{modelName}`"
 
           let (childDtoTy, helperConst, isMany) ← match relEntry.cardinality with
@@ -403,19 +330,7 @@ meta initialize Lean.registerBuiltinAttribute {
           if qpInst?.isNone then
             throwError "@[projection_of] relation field `{fieldName}` target DTO `{childDtoTy}` must have `@[projection_of {relEntry.dstType}]`"
 
-          -- Extract join columns from `rel.joinColumns` at compile time
-          let relInfo ← Lean.getConstInfo relEntry.constName
-          let relExpr := Lean.mkConst relEntry.constName (relInfo.levelParams.map Lean.Level.param)
-          let joinColsExpr ← Lean.Meta.reduce
-            (← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.joinColumns #[relExpr])
-          let mut cur := joinColsExpr
-          while cur.isAppOfArity ``List.cons 3 do
-            let pairExpr ← Lean.Meta.whnf cur.appFn!.appArg!
-            if pairExpr.isAppOfArity ``Prod.mk 4 then
-              let localColExpr ← Lean.Meta.whnf pairExpr.appFn!.appArg!
-              if let some localCol := parseStringLitExpr? localColExpr then
-                jCols := jCols ++ [localCol]
-            cur := cur.appArg!
+          jCols := jCols ++ relEntry.joinColumns.map (·.1)
 
           let dstStx ← Lean.PrettyPrinter.delab dstExpr
           let childDtoStx ← Lean.PrettyPrinter.delab childDtoTy
@@ -521,47 +436,13 @@ meta initialize Lean.registerBuiltinAttribute {
     Lean.Meta.MetaM.run' <| Lean.Meta.addInstance instName .global 1000
 }
 
-private def parseBoolExpr? (e : Lean.Expr) : Option Bool :=
-  match e.getAppFn.constName? with
-  | some ``Bool.true => some true
-  | some ``Bool.false => some false
-  | _ => none
-
-private partial def parseJoinColumnsExpr? (e : Lean.Expr) :
-    Lean.Meta.MetaM (Option (List (String × String))) := do
-  let cur ← Lean.Meta.whnf e
-  if cur.isAppOfArity ``List.nil 1 then
-    return some []
-  if cur.isAppOfArity ``List.cons 3 then
-    let head ← Lean.Meta.whnf cur.appFn!.appArg!
-    let tail := cur.appArg!
-    if head.isAppOfArity ``Prod.mk 4 then
-      let localColExpr ← Lean.Meta.whnf head.appFn!.appArg!
-      let targetColExpr ← Lean.Meta.whnf head.appArg!
-      match parseStringLitExpr? localColExpr, parseStringLitExpr? targetColExpr with
-      | some localCol, some targetCol =>
-        let some rest ← parseJoinColumnsExpr? tail | return none
-        return some ((localCol, targetCol) :: rest)
-      | _, _ => return none
-    else
-      return none
-  return none
-
 private def declIdent (name : Lean.Name) : Lean.Ident :=
   Lean.mkIdent (if Lean.isPrivateName name then Lean.privateToUserName name else name)
-
-private def modelColNames (env : Lean.Environment) (decl : Lean.Name) : Option (List String) :=
-  if Lean.isStructure env decl then
-    let naming : AppFrame.Postgres.SchemaNaming := {}
-    let fields := Lean.getStructureFields env decl
-    some (fields.toList.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString)
-  else
-    none
 
 private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.isEmpty then return false
   let env ← Lean.getEnv
-  let allEntries := dbRelationExt.getState env
+  let allEntries := AppFrame.Relations.getAllDbRelations env
 
   let ensureQueryable (tyName : Lean.Name) : Lean.Elab.Command.CommandElabM Unit := do
     let ok ← Lean.Elab.Command.liftTermElabM do
@@ -587,35 +468,12 @@ private def mkHasQueryGraph (declNames : Array Lean.Name) : Lean.Elab.Command.Co
       let curr := queue.head!
       queue := queue.tail!
       for entry in allEntries do
-        if entry.srcType == curr then
-          let info ← Lean.getConstInfo entry.constName
-          let declExpr := Lean.mkConst entry.constName (info.levelParams.map Lean.Level.param)
-          let (includable?, joinCols?) ← Lean.Elab.Command.liftTermElabM do
-            let incExpr ← Lean.Meta.whnf (← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.includable #[declExpr])
-            let incBool := parseBoolExpr? incExpr
-            let jcExpr ← Lean.Meta.mkAppM ``AppFrame.Relations.Relation.joinColumns #[declExpr]
-            let jc ← parseJoinColumnsExpr? jcExpr
-            return (incBool, jc)
-          let some includable := includable?
-            | throwError "HasQueryGraph: `{entry.constName}.includable` must reduce to a boolean (add `@[expose]` if needed)"
-          if includable then
-            ensureQueryable entry.dstType
-            let some joinCols := joinCols?
-              | throwError "HasQueryGraph: `{entry.constName}.joinColumns` must reduce to a list of string pairs (add `@[expose]` if needed)"
-            if joinCols.isEmpty then
-              throwError "HasQueryGraph: `{entry.constName}` has empty `joinColumns`"
-            if let some srcCols := modelColNames env entry.srcType then
-              for (localCol, _) in joinCols do
-                if !srcCols.contains localCol then
-                  throwError "HasQueryGraph: `{entry.constName}` references unknown local join column '{localCol}' on `{entry.srcType}`"
-            if let some dstCols := modelColNames env entry.dstType then
-              for (_, targetCol) in joinCols do
-                if !dstCols.contains targetCol then
-                  throwError "HasQueryGraph: `{entry.constName}` references unknown target join column '{targetCol}' on `{entry.dstType}`"
-            edges := edges.push entry.constName
-            if !visited.contains entry.dstType then
-              visited := visited.push entry.dstType
-              queue := queue ++ [entry.dstType]
+        if entry.srcType == curr && entry.includable then
+          ensureQueryable entry.dstType
+          edges := edges.push entry.constName
+          if !visited.contains entry.dstType then
+            visited := visited.push entry.dstType
+            queue := queue ++ [entry.dstType]
 
     if (env.getModuleIdxFor? rootDecl).isNone && edges.isEmpty then
       throwError "HasQueryGraph: `{rootDecl}` is defined in the current module and has no `@[db_relation]` edges yet; do not put `HasQueryGraph` in `structure ... deriving` — use `deriving instance AppFrame.Repository.Queryable.HasQueryGraph for {rootDecl}` in a downstream service module (or after declaring its `@[db_relation]`s)"

@@ -19,14 +19,18 @@ public structure UserSession where
   revokedAt : Option Std.Time.Timestamp := none
   createdAt : AppFrame.Primitives.CreatedAt
   updatedAt : AppFrame.Primitives.UpdatedAt
-  deriving AppFrame.DbTable
 
-@[expose]
+@[db_relation, expose]
 public def UserSession.userRel : AppFrame.Relations.Relation UserSession User :=
-  { name := "user", cardinality := .one }
+  { name := "user"
+    cardinality := .one
+    joinColumns := [("userId", "id")]
+    foreignKey := some {} }
 
-@[expose]
+@[db_relation, expose]
 public def User.sessionsRel : AppFrame.Relations.Relation User UserSession :=
-  { name := "sessions", cardinality := .many }
+  UserSession.userRel.inverse (name := "sessions") (cardinality := .many)
+
+deriving instance AppFrame.DbTable for UserSession
 
 end AppFrame.UserService

@@ -31,7 +31,8 @@ private def testTableSchemasAndDdl : IO Unit := do
   let hasTenantScopedInvoiceFk := rowSchema.foreignKeys.any fun fk =>
     fk.columns == ["tenantId", "invoiceId"] &&
     fk.refTable == "invoices" &&
-    fk.refColumns == ["tenantId", "id"]
+    fk.refColumns == ["tenantId", "id"] &&
+    fk.onDelete == .cascade
   assertTrue "InvoicingService.InvoiceRow Table"
     (rowSchema.name == "invoice_rows" && hasTenantScopedInvoiceFk)
 
@@ -40,13 +41,24 @@ private def testTableSchemasAndDdl : IO Unit := do
     (invoiceDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoices\"" &&
      invoiceDdl.contains "\"id\" uuid NOT NULL DEFAULT uuidv7()" &&
      invoiceDdl.contains "FOREIGN KEY (\"tenantId\", \"customerId\") REFERENCES \"public\".\"customers\" (\"tenantId\", \"id\")" &&
-     invoiceDdl.contains "CREATE INDEX IF NOT EXISTS \"ix_invoices_customerId\"")
+     invoiceDdl.contains "CREATE INDEX IF NOT EXISTS \"ix_invoices_tenantId_customerId\"")
 
-  let sentDdl :=
-    AppFrame.Postgres.Table.schema InvoicingService.InvoiceSent
-      |> AppFrame.Postgres.Ddl.emitCreateTable
+  let sentSchema := AppFrame.Postgres.Table.schema InvoicingService.InvoiceSent
+  let sentDdl := AppFrame.Postgres.Ddl.emitCreateTable sentSchema
   assertTrue "Postgres.Ddl InvoiceSent"
-    (sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"")
+    (sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"" &&
+     sentSchema.foreignKeys.length == 4)
+
+  let rowSentSchema := AppFrame.Postgres.Table.schema InvoicingService.InvoiceRowSent
+  let hasRowSentCascadeFk := rowSentSchema.foreignKeys.any fun fk =>
+    fk.columns == ["tenantId", "invoiceSentId"] &&
+    fk.refTable == "invoice_sents" &&
+    fk.refColumns == ["tenantId", "id"] &&
+    fk.onDelete == .cascade
+  assertTrue "InvoicingService.InvoiceRowSent Table"
+    (rowSentSchema.name == "invoice_row_sents" &&
+     rowSentSchema.foreignKeys.length == 2 &&
+     hasRowSentCascadeFk)
 
 public def suite : TestSuite := {
   name := "InvoicingService.Postgres"

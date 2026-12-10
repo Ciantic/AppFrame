@@ -22,6 +22,14 @@ public structure Seller where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable
+
+@[db_relation, expose]
+public def Seller.tenantRel : Relations.Relation Seller UserService.Tenant :=
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
+
+deriving instance DbTable for Seller
 
 end InvoicingService

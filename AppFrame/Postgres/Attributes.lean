@@ -7,6 +7,30 @@ namespace AppFrame.Postgres
 
 meta section
 
+/-- Persistent compile-time metadata recorded by `deriving AppFrame.Postgres.Table`. -/
+public structure DbTableMeta where
+  tableName : String
+  primaryKey : List String
+  ownerTenantColumn : Option String
+  uniqueConstraints : List (List String)
+  fkColumns : List String
+  deriving Repr, BEq
+
+private initialize dbTableMetaExt :
+    Lean.SimplePersistentEnvExtension (Lean.Name × DbTableMeta) (Lean.NameMap DbTableMeta) ←
+  Lean.registerSimplePersistentEnvExtension {
+    addImportedFn := fun entries =>
+      entries.foldl (fun m arr => arr.foldl (fun m' (n, tblMeta) => m'.insert n tblMeta) m) {}
+    addEntryFn := fun m (n, tblMeta) => m.insert n tblMeta
+  }
+
+public def getDbTableMeta (env : Lean.Environment) (declName : Lean.Name) : Option DbTableMeta :=
+  (dbTableMetaExt.getState env).find? declName
+
+public def registerDbTableMeta (env : Lean.Environment) (declName : Lean.Name)
+    (tblMeta : DbTableMeta) : Lean.Environment :=
+  dbTableMetaExt.addEntry env (declName, tblMeta)
+
 private initialize dbPrimaryKeyExt : Lean.EnvExtension (Lean.NameMap (Array Lean.Name)) ←
   Lean.registerEnvExtension (pure {})
 

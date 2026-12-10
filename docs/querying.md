@@ -130,7 +130,7 @@ To use `Lean.fromJson?` (and generic JSON/HTTP extractors) on `Query M` with `in
 deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer
 ```
 
-`deriving instance Repository.Queryable.HasQueryGraph` walks all reachable `@[db_relation]` edges from each model at compile time, validates `includable` and `joinColumns`, and emits `HasQueryGraph`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
+`deriving instance Repository.Queryable.HasQueryGraph` walks all reachable `@[db_relation]` edges (from `AppFrame.Relations`) at compile time, using their already-validated `includable` and `joinColumns` metadata, and emits `HasQueryGraph`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
 
 When executing `queryProjections`, `AppFrame.Repository.Queryable.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
 - It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).

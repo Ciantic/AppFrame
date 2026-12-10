@@ -107,4 +107,104 @@ public def testStructDbColumn : IO Unit := do
   assertTrue "CustomerWithAddress address col jsonb" (cols.any fun c => c.name == "address" && c.pgType == .jsonb)
   assertTrue "CustomerWithAddress note col jsonb" (cols.any fun c => c.name == "note" && c.pgType == .jsonb)
 
+private structure FkTenantId where
+  value : AppFrame.Primitives.Uuid
+  deriving AppFrame.DbColumn
+
+private instance : AppFrame.Postgres.PgTenantKey FkTenantId where
+
+private structure FkTenant where
+  id : FkTenantId
+  name : String
+  deriving AppFrame.DbTable
+
+private structure FkCategoryId where
+  value : AppFrame.Primitives.Uuid
+  deriving AppFrame.DbColumn
+
+private structure FkCategory where
+  id : FkCategoryId
+  tenantId : FkTenantId
+  parentId : Option FkCategoryId := none
+  externalRefId : Option FkCategoryId := none
+  label : String
+
+@[db_relation, expose]
+private def fkCategoryTenantRel : AppFrame.Relations.Relation FkCategory FkTenant :=
+  { name := "tenant"
+    cardinality := .one
+    joinColumns := [("tenantId", "id")]
+    foreignKey := some {} }
+
+@[db_relation, expose]
+private def fkCategoryParentRel : AppFrame.Relations.Relation FkCategory FkCategory :=
+  { name := "parent"
+    cardinality := .optionalOne
+    joinColumns := [("tenantId", "tenantId"), ("parentId", "id")]
+    foreignKey := some { onDelete := .setNull, name := some "fk_cat_parent" } }
+
+@[db_relation, expose]
+private def fkCategoryChildrenRel : AppFrame.Relations.Relation FkCategory FkCategory :=
+  fkCategoryParentRel.inverse (name := "children") (cardinality := .many)
+
+deriving instance AppFrame.DbTable for FkCategory
+
+private structure FkItemId where
+  value : AppFrame.Primitives.Uuid
+  deriving AppFrame.DbColumn
+
+private structure FkItem where
+  id : FkItemId
+  categoryId : FkCategoryId
+  title : String
+
+@[db_relation, expose]
+private def fkItemCategoryRel : AppFrame.Relations.Relation FkItem FkCategory :=
+  { name := "category"
+    cardinality := .one
+    joinColumns := [("categoryId", "id")]
+    foreignKey := some { onDelete := .restrict, index := false } }
+
+deriving instance AppFrame.DbTable for FkItem
+
+@[test "Relation-driven foreign keys, onDelete, self-ref, inverse, and index deduplication."]
+public def testRelationForeignKeys : IO Unit := do
+  let catSchema := AppFrame.Postgres.Table.schema (α := FkCategory)
+  assertEq "FkCategory fk count" catSchema.foreignKeys.length 2
+
+  let tenantFk? := catSchema.foreignKeys.find? (·.refTable == "fk_tenants")
+  assertTrue "FkCategory tenant FK"
+    (tenantFk?.map (fun fk => (fk.columns, fk.refColumns, fk.onDelete)) ==
+      some (["tenantId"], ["id"], .noAction))
+
+  let parentFk? := catSchema.foreignKeys.find? (·.name == some "fk_cat_parent")
+  assertTrue "FkCategory self-ref parent FK"
+    (parentFk?.map (fun fk => (fk.columns, fk.refTable, fk.refColumns, fk.onDelete)) ==
+      some (["tenantId", "parentId"], "fk_categories", ["tenantId", "id"], .setNull))
+
+  -- `tenantId` index is skipped because `UNIQUE ("tenantId", "id")` already covers `tenantId` prefix;
+  -- only the composite `("tenantId", "parentId")` index is emitted.
+  assertEq "FkCategory index count" catSchema.indexes.length 1
+  assertTrue "FkCategory composite parent index"
+    (catSchema.indexes.any fun idx => idx.columns == ["tenantId", "parentId"])
+
+  -- `externalRefId` has no FK relation and no DEFAULT uuidv7().
+  let extCol? := catSchema.columns.find? (·.name == "externalRefId")
+  assertTrue "externalRefId has no default" (extCol?.bind (·.defaultSql) == none)
+
+  -- `Relation.inverse` swaps joinColumns and clears foreignKey.
+  assertEq "fkCategoryChildrenRel joinColumns"
+    fkCategoryChildrenRel.joinColumns [("tenantId", "tenantId"), ("id", "parentId")]
+  assertTrue "fkCategoryChildrenRel has no foreignKey" fkCategoryChildrenRel.foreignKey.isNone
+
+  let itemSchema := AppFrame.Postgres.Table.schema (α := FkItem)
+  assertEq "FkItem fk count" itemSchema.foreignKeys.length 1
+  assertTrue "FkItem category FK restrict"
+    (itemSchema.foreignKeys.any fun fk =>
+      fk.columns == ["categoryId"] &&
+      fk.refTable == "fk_categories" &&
+      fk.refColumns == ["id"] &&
+      fk.onDelete == .restrict)
+  assertEq "FkItem index := false" itemSchema.indexes.length 0
+
 end AppFrameTests.Postgres
