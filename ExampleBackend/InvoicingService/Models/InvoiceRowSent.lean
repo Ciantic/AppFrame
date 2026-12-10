@@ -10,7 +10,7 @@ open AppFrame
 namespace InvoicingService
 
 public structure InvoiceRowSentId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn
 
 public structure InvoiceRowSent where

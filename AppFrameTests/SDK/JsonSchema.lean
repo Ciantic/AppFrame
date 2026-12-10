@@ -54,6 +54,10 @@ public def testTypesAndPrimitives : IO Unit := do
     (AppFrame.SDK.JsonSchema.ofType Nat |>.compress)
     "{\"minimum\":0,\"type\":\"integer\"}"
 
+  assertEq "UuidV7 JsonSchema"
+    (AppFrame.SDK.JsonSchema.ofType AppFrame.Primitives.UuidV7 |>.compress)
+    "{\"format\":\"uuid\",\"pattern\":\"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$\",\"type\":\"string\"}"
+
 @[test "Document emission."]
 public def testDocumentEmission : IO Unit := do
   let docStr := AppFrame.SDK.JsonSchema.documentOfType ContactModel |>.compress

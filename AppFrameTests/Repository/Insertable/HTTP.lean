@@ -24,23 +24,23 @@ open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
 private structure IHCustomerId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure IHOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure IHUserId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure IHGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure IHPublicItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure IHCustomer where

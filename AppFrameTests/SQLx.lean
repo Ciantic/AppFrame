@@ -117,7 +117,7 @@ public def testTypedBindsAndExecute (db : AppFrame.SQLx.Db) : IO Unit := do
     )"
   let _ ← db.execute "DELETE FROM sqlx_runner_test"
 
-  let sampleUuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let sampleUuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let sampleTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1796040000
   let sampleCreatedAt : AppFrame.Primitives.CreatedAt := ⟨sampleTs⟩
   let sampleDate := Std.Time.PlainDate.ofYearMonthDayClip 2026 11 30

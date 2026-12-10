@@ -109,8 +109,8 @@ public def testUserSession : IO Unit := do
 public def testZodAndValidation : IO Unit := do
   let userId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩
   let sessionToken : AppFrame.UserService.SessionToken := { value := "sha256-session-token-hash" }
-  assertEq "TenantId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.TenantId) "z.uuid().brand<\"TenantId\">()"
-  assertEq "UserId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.UserId) "z.uuid().brand<\"UserId\">()"
+  assertEq "TenantId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.TenantId) "z.uuidv7().brand<\"TenantId\">()"
+  assertEq "UserId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.UserId) "z.uuidv7().brand<\"UserId\">()"
   assertEq "Permission Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.Permission)
     "z.string().regex(new RegExp(\"^[^\\\\sA-Z:]+:[^\\\\sA-Z:]+$\")).brand<\"Permission\">()"
   assertEq "SessionToken Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.SessionToken)

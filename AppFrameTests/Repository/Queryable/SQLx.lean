@@ -13,15 +13,15 @@ open AppFrame.SQLx
 open AppFrameTests.Harness
 
 private structure QOrgId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QOrderLineId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 @[db_order (name),

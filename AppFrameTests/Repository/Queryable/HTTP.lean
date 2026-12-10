@@ -23,23 +23,23 @@ open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
 private structure QCustomerId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QInvoiceId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QInvoiceRowId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QPublicItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 @[db_order (name),
@@ -106,11 +106,11 @@ private def qInvoiceRowsRel : Relations.Relation QInvoice QInvoiceRow :=
     joinColumns := [("tenantId", "tenantId"), ("id", "invoiceId")] }
 
 private structure QPermParentId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure QPermChildId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 @[db_order (label),
@@ -201,7 +201,7 @@ private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
 private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
-private def mkUuid (suffix : String) : Primitives.Uuid :=
+private def mkUuid (suffix : String) : Primitives.UuidV7 :=
   ⟨s!"01950000-0000-7000-8000-00000001{suffix}"⟩
 
 @[test "Route metadata and options."]

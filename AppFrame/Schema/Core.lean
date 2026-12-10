@@ -12,6 +12,7 @@ public inductive SchemaExpr where
   | string
   | email
   | uuid
+  | uuidv7
   | isoDatetime (offset : Bool := true)
   | isoDate
   | isoTime
@@ -70,6 +71,7 @@ public partial def beqSchemaExpr (a b : SchemaExpr) : Bool :=
   | .string, .string => true
   | .email, .email => true
   | .uuid, .uuid => true
+  | .uuidv7, .uuidv7 => true
   | .isoDatetime o1, .isoDatetime o2 => o1 == o2
   | .isoDate, .isoDate => true
   | .isoTime, .isoTime => true
@@ -145,6 +147,7 @@ public partial def describe : SchemaExpr → String
   | .string => "string"
   | .email => "email"
   | .uuid => "uuid"
+  | .uuidv7 => "uuidv7"
   | .isoDatetime true => "isoDatetime(offset)"
   | .isoDatetime false => "isoDatetime"
   | .isoDate => "isoDate"

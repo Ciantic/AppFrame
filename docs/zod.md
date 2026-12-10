@@ -35,7 +35,7 @@ public instance : AppFrame.Schema.Schema Version where
   schema := .min .int 0 |>.branded "Version"
 ```
 
-When a wrapper has no extra constraints (such as `UserId` wrapping `Uuid`), `AppFrame.Transparent` automatically derives `Schema` at `low` priority via `SchemaExpr.brandPrimitive`—stripping any outer `.named` or `.brand` from the inner field so `UserId` renders as `z.uuid().brand<"UserId">()` rather than double-branding `Uuid`—and forwards `Validatable` from `Uuid`.
+When a wrapper has no extra constraints (such as `UserId` wrapping `UuidV7`), `AppFrame.Transparent` automatically derives `Schema` at `low` priority via `SchemaExpr.brandPrimitive`—stripping any outer `.named` or `.brand` from the inner field so `UserId` renders as `z.uuidv7().brand<"UserId">()` rather than double-branding `UuidV7`—and forwards `Validatable` from `UuidV7`.
 
 ## Wire-Encoded Integers & Timestamps (Zod Codecs)
 

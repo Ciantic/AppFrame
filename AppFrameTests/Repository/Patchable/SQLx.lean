@@ -19,11 +19,11 @@ open AppFrame.Postgres (toSqlValue)
 open AppFrameTests.Harness
 
 private structure PDbOrgId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PDbOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PDbOrg where
@@ -77,13 +77,13 @@ private def setupTables (db : Db) : IO Unit := do
     )"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
-  ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+  ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
 
 private def tenant2 : AppFrame.UserService.TenantId :=
-  ⟨⟨"99999999-9999-4999-8999-999999999999"⟩⟩
+  ⟨⟨"99999999-9999-7999-8999-999999999999"⟩⟩
 
 private def missingOrderId : PDbOrderId :=
-  ⟨⟨"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"⟩⟩
+  ⟨⟨"aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"⟩⟩
 
 @[test db "Single-row patch updates only present fields, increments version, and returns PKV."]
 public def testSinglePatchAndVersionBump (db : Db) : IO Unit := do
@@ -244,7 +244,7 @@ public def testConstraintErrorsAndSavepoints (db : Db) : IO Unit := do
     | .ok _ => throw <| IO.userError "expected conflict, got ok"
 
     -- FK violation on order.orgId -> foreignKeyViolation inside nested savepoint
-    let bogusOrgId : PDbOrgId := ⟨⟨"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"⟩⟩
+    let bogusOrgId : PDbOrgId := ⟨⟨"bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb"⟩⟩
     match ← tx.patchOne (M := PDbOrder) {
         id := order.id, tenantId := tenant1, version := { value := 1 }, orgId := .present (some bogusOrgId)
       } with

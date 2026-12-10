@@ -5,7 +5,7 @@ public import AppFrame
 namespace AppFrame.UserService
 
 public structure UserId where
-  value : AppFrame.Primitives.Uuid
+  value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
 public structure User where

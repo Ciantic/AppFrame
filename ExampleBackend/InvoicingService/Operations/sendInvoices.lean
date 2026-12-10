@@ -29,6 +29,6 @@ public def sendInvoices (_db : SQLx.Db) (invoiceIds : Array InvoiceId) :
     Array InvoiceSentId :=
   -- Placeholder ids; replaced by the real `InvoiceSent` rows once sending is implemented.
   invoiceIds.map fun _ =>
-    { value := { value := "00000000-0000-0000-0000-000000000000" } }
+    { value := { value := "01950000-0000-7000-8000-000000000000" } }
 
 end InvoicingService.Operations

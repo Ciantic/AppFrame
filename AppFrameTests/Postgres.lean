@@ -26,14 +26,14 @@ private structure SingleFieldNote where
   deriving AppFrame.Payload, AppFrame.Postgres.Column
 
 private structure CustomerWithAddress where
-  id : AppFrame.Primitives.Uuid
+  id : AppFrame.Primitives.UuidV7
   address : AddressJsonb
   note : SingleFieldNote
   deriving AppFrame.DbTable
 
 @[test "To and from SQL value."]
 public def testToAndFromSqlValue : IO Unit := do
-  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let uuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let version : AppFrame.Primitives.Version := {}
   let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
@@ -79,7 +79,7 @@ public def testToAndFromSqlValue : IO Unit := do
 
 @[test "`SqlRow` lookup by name and index, including NULL columns."]
 public def testSqlRow : IO Unit := do
-  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let uuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let testRow : AppFrame.Postgres.SqlRow := { columns := #[("id", .uuid uuid.value), ("note", .null)] }
   assertTrue "SqlRow.get ok" ((testRow.get "id" |>.toOption) == some uuid)
   assertTrue "SqlRow.get option none" ((testRow.get "note" |>.toOption) == some (none : Option String))
@@ -108,7 +108,7 @@ public def testStructDbColumn : IO Unit := do
   assertTrue "CustomerWithAddress note col jsonb" (cols.any fun c => c.name == "note" && c.pgType == .jsonb)
 
 private structure FkTenantId where
-  value : AppFrame.Primitives.Uuid
+  value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
 private instance : AppFrame.Postgres.PgTenantKey FkTenantId where
@@ -119,7 +119,7 @@ private structure FkTenant where
   deriving AppFrame.DbTable
 
 private structure FkCategoryId where
-  value : AppFrame.Primitives.Uuid
+  value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
 private structure FkCategory where
@@ -150,7 +150,7 @@ private def fkCategoryChildrenRel : AppFrame.Relations.Relation FkCategory FkCat
 deriving instance AppFrame.DbTable for FkCategory
 
 private structure FkItemId where
-  value : AppFrame.Primitives.Uuid
+  value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
 private structure FkItem where

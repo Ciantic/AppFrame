@@ -71,6 +71,7 @@ private partial def renderAux (target : TimestampTarget) (useRefs : Bool) (useLa
   | .string => "z.string()"
   | .email => "z.email()"
   | .uuid => "z.uuid()"
+  | .uuidv7 => "z.uuidv7()"
   | .isoDatetime offset => renderIsoDatetime target offset
   | .isoDate => "z.iso.date()"
   | .isoTime => "z.iso.time()"

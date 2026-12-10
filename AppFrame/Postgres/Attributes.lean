@@ -76,7 +76,7 @@ private partial def exprReturnType : Lean.Expr → Lean.Expr
   | e => e
 
 /-- Resolve `@[db_default "..."]` on `typeName`, unwrapping single-field wrapper structures
-(e.g. `InvoiceId` → `Primitives.Uuid`) when the outer wrapper has no explicit `@[db_default]`. -/
+(e.g. `InvoiceId` → `Primitives.UuidV7`) when the outer wrapper has no explicit `@[db_default]`. -/
 public def resolveTypeDefaultSql (env : Lean.Environment) (typeName : Lean.Name)
     (fuel : Nat := 8) : Option String :=
   match getDbTypeDefault env typeName with

@@ -66,7 +66,9 @@ public def testScalarsAndContainers : IO Unit := do
 public def testPrimitivesAndModels : IO Unit := do
   let expectedTimestampZod :=
     "z.codec(z.iso.datetime({ offset: true }), z.date(), { decode: (s) => new Date(s), encode: (d) => d.toISOString() })"
-  assertTrue "Zod Uuid" (Zod.toZodString AppFrame.Primitives.Uuid == "z.uuid()")
+  assertTrue "Zod UuidV7" (Zod.toZodString AppFrame.Primitives.UuidV7 == "z.uuidv7()")
+  assertEq "Zod SchemaExpr.uuid" (Zod.render SchemaExpr.uuid) "z.uuid()"
+  assertEq "Zod SchemaExpr.uuidv7" (Zod.render SchemaExpr.uuidv7) "z.uuidv7()"
   assertTrue "Zod EmailAddress" (Zod.toZodString AppFrame.Primitives.EmailAddress == "z.email().brand<\"EmailAddress\">()")
   assertTrue "Zod LanguageCode" (Zod.toZodString AppFrame.Primitives.LanguageCode == "z.string().regex(new RegExp(\"^[a-zA-Z]{2}$\")).brand<\"LanguageCode\">()")
   assertTrue "Zod Version" (Zod.toZodString AppFrame.Primitives.Version == "z.number().int().min(0).brand<\"Version\">()")

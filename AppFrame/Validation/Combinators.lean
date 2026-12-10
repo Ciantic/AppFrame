@@ -47,6 +47,13 @@ public def uuid (code : String := "invalid_uuid")
     (message : String := "must be a valid UUID") (x : String) : Validate String :=
   pattern uuidRegex code message "" x
 
+private def uuidv7Regex : String :=
+  "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+
+public def uuidv7 (code : String := "invalid_uuidv7")
+    (message : String := "must be a valid UUIDv7") (x : String) : Validate String :=
+  pattern uuidv7Regex code message "" x
+
 public def finite (code : String := "invalid_number")
     (message : String := "must be a finite number") (x : Float) : Validate Float :=
   check (!x.isNaN && !x.isInf) code message x

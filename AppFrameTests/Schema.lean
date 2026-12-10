@@ -42,7 +42,9 @@ public def testSchemaQueries : IO Unit := do
   let namedDefs := schemaOf ContactModel |>.collectNamed |>.map (·.name)
   assertEq "ContactModel collectNamed" namedDefs #["EmailAddress", "ContactEmailWrapper", "ContactModel"]
   assertTrue "ContactModel usesBrand" (schemaOf ContactModel |>.usesBrand)
-  assertTrue "Uuid usesBrand false" (!(schemaOf AppFrame.Primitives.Uuid |>.usesBrand))
+  assertTrue "UuidV7 usesBrand false" (!(schemaOf AppFrame.Primitives.UuidV7 |>.usesBrand))
+  assertEq "UuidV7 schema" (schemaOf AppFrame.Primitives.UuidV7) .uuidv7
+  assertEq "SchemaExpr.uuidv7 describe" SchemaExpr.uuidv7.describe "uuidv7"
   assertTrue "BigNat usesBrand" (schemaOf BigNat |>.usesBrand)
   assertEq "BigNatModel collectNamed"
     (schemaOf BigNatModel |>.collectNamed |>.map (·.name))

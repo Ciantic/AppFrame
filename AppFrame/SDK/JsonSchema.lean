@@ -75,6 +75,11 @@ private partial def compileAux (opts : EmitOptions) (useRefs : Bool) : SchemaExp
   | .string => Lean.Json.mkObj [("type", Lean.Json.str "string")]
   | .email => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "email")]
   | .uuid => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "uuid")]
+  | .uuidv7 => Lean.Json.mkObj [
+      ("type", Lean.Json.str "string"),
+      ("format", Lean.Json.str "uuid"),
+      ("pattern", Lean.Json.str "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+    ]
   | .isoDatetime _ => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "date-time")]
   | .isoDate => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "date")]
   | .isoTime => Lean.Json.mkObj [("type", Lean.Json.str "string"), ("format", Lean.Json.str "time")]

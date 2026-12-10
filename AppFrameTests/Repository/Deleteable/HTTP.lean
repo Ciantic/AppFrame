@@ -27,19 +27,19 @@ open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
 private structure DHCustomerId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DHOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DHGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DHPublicItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DHCustomer where
@@ -229,7 +229,7 @@ public def testHttpDeleteFlow (db : AppFrame.SQLx.Db) : IO Unit := do
 
   -- 404 notFound when row doesn't exist
   let missingDel : DHOrder.Delete := {
-    id := ⟨⟨"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"⟩⟩
+    id := ⟨⟨"aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"⟩⟩
     tenantId := tenant1
     version := { value := 0 }
   }

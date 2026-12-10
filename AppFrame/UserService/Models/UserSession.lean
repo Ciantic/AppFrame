@@ -8,7 +8,7 @@ public import AppFrame.UserService.Models.User
 namespace AppFrame.UserService
 
 public structure UserSessionId where
-  value : AppFrame.Primitives.Uuid
+  value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
 public structure UserSession where

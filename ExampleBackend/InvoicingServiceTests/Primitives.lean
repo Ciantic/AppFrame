@@ -32,7 +32,7 @@ private def testMoneyAndTaxRate : IO Unit := do
 private def testZodAndValidation : IO Unit := do
   let expectedMoneyZod :=
     "z.codec(z.string().regex(new RegExp(\"^-?[0-9]+$\")), z.bigint().min(-9223372036854775808n).max(9223372036854775807n), { decode: (v) => BigInt(v), encode: (v) => v.toString() }).brand<\"Money\">()"
-  assertEq "InvoiceId Zod" (AppFrame.SDK.Zod.toZodString InvoicingService.InvoiceId) "z.uuid().brand<\"InvoiceId\">()"
+  assertEq "InvoiceId Zod" (AppFrame.SDK.Zod.toZodString InvoicingService.InvoiceId) "z.uuidv7().brand<\"InvoiceId\">()"
   assertEq "Money Zod" (AppFrame.SDK.Zod.toZodString InvoicingService.Money) expectedMoneyZod
   assertEq "TaxRate Zod" (AppFrame.SDK.Zod.toZodString InvoicingService.TaxRate) "z.number().min(0).brand<\"TaxRate\">()"
   assertTrue "Money usesCodec" (AppFrame.SDK.Zod.usesCodec (AppFrame.Schema.schemaOf InvoicingService.Money))

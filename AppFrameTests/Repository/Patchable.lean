@@ -13,15 +13,15 @@ open AppFrame.Repository.Patchable
 open AppFrameTests.Harness
 
 private structure POrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PUserId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure POrder where
@@ -55,19 +55,19 @@ private structure PTranslation where
   deriving DbTable, DbKeys, DbPatchable, BEq, Repr
 
 private def tenant1 : AppFrame.UserService.TenantId :=
-  ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+  ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
 
 private def orderId1 : POrderId :=
-  ⟨⟨"22222222-2222-4222-8222-222222222222"⟩⟩
+  ⟨⟨"22222222-2222-7222-8222-222222222222"⟩⟩
 
 private def orderId2 : POrderId :=
-  ⟨⟨"33333333-3333-4333-8333-333333333333"⟩⟩
+  ⟨⟨"33333333-3333-7333-8333-333333333333"⟩⟩
 
 private def userId1 : PUserId :=
-  ⟨⟨"44444444-4444-4444-8444-444444444444"⟩⟩
+  ⟨⟨"44444444-4444-7444-8444-444444444444"⟩⟩
 
 private def globalId1 : PGlobalItemId :=
-  ⟨⟨"55555555-5555-4555-8555-555555555555"⟩⟩
+  ⟨⟨"55555555-5555-7555-8555-555555555555"⟩⟩
 
 @[test "Derived M.Patch keeps PK/tenant/version required, wraps other fields in Present, and supports M.emptyPatch."]
 public def testPatchDerivingAndJson : IO Unit := do

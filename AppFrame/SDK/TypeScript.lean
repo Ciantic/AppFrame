@@ -138,7 +138,7 @@ private def registryHasBrand (reg : SchemaRegistry) : Bool :=
   reg.defs.any (fun d => exprHasBrand d.definition)
 
 private partial def renderTsTypeAux (target : Zod.TimestampTarget) (indent : Nat) : SchemaExpr → String
-  | .string | .email | .uuid | .isoDate | .isoTime => "string"
+  | .string | .email | .uuid | .uuidv7 | .isoDate | .isoTime => "string"
   | .isoDatetime true =>
     match target with
     | .date => "Date"
@@ -202,7 +202,7 @@ public def renderTsType (e : SchemaExpr) (timestampTarget : Zod.TimestampTarget 
 
 private partial def renderTsWireTypeAux (reg : SchemaRegistry) (target : Zod.TimestampTarget)
     (indent : Nat) : SchemaExpr → String
-  | .string | .email | .uuid | .isoDate | .isoTime | .isoDatetime _ | .bigIntString _ _ => "string"
+  | .string | .email | .uuid | .uuidv7 | .isoDate | .isoTime | .isoDatetime _ | .bigIntString _ _ => "string"
   | .number | .int => "number"
   | .boolean => "boolean"
   | .null => "null"

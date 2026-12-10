@@ -22,7 +22,7 @@ private structure ContactModel where
 
 @[test "Values and equality."]
 public def testValuesAndEquality : IO Unit := do
-  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let uuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
   let version : AppFrame.Primitives.Version := {}
@@ -31,7 +31,7 @@ public def testValuesAndEquality : IO Unit := do
   let updatedAt : AppFrame.Primitives.UpdatedAt := ⟨ts⟩
   let deletedAt : AppFrame.Primitives.DeletedAt := {}
   let deletedAtSet : AppFrame.Primitives.DeletedAt := ⟨some ts⟩
-  assertTrue "Uuid" (uuid == ⟨"01950000-0000-7000-8000-000000000001"⟩)
+  assertTrue "UuidV7" (uuid == ⟨"01950000-0000-7000-8000-000000000001"⟩)
   assertTrue "EmailAddress" (email.value == "billing@example.com")
   assertTrue "LanguageCode" (lang == ⟨"en"⟩)
   assertTrue "Version" (version == ⟨0⟩)
@@ -41,7 +41,7 @@ public def testValuesAndEquality : IO Unit := do
 
 @[test "JSON encoding and roundtrip."]
 public def testJsonEncodingAndRoundtrip : IO Unit := do
-  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let uuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
   let version : AppFrame.Primitives.Version := {}
@@ -57,7 +57,7 @@ public def testJsonEncodingAndRoundtrip : IO Unit := do
     Lean.toJson deletedAt == Lean.Json.null &&
     Lean.toJson deletedAtSet == Lean.Json.str "1970-01-01T00:00:00Z")
   let date := Std.Time.PlainDate.ofYearMonthDayClip 2026 11 29
-  assertJsonRoundtrip "Uuid" uuid
+  assertJsonRoundtrip "UuidV7" uuid
   assertJsonRoundtrip "EmailAddress" email
   assertJsonRoundtrip "LanguageCode" lang
   assertJsonRoundtrip "Version" version
@@ -69,7 +69,7 @@ public def testJsonEncodingAndRoundtrip : IO Unit := do
 
 @[test "To string and hashable."]
 public def testToStringAndHashable : IO Unit := do
-  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let uuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let version : AppFrame.Primitives.Version := {}
   let validContact : ContactModel := {
     name := ""
@@ -77,17 +77,17 @@ public def testToStringAndHashable : IO Unit := do
     secondary := some ⟨"bob@example.com"⟩
     wrapped := ⟨⟨"wrap@example.com"⟩⟩
   }
-  assertTrue "ToString Uuid" (toString uuid == "01950000-0000-7000-8000-000000000001")
+  assertTrue "ToString UuidV7" (toString uuid == "01950000-0000-7000-8000-000000000001")
   assertTrue "ToString Version" (toString version == "0")
   assertTrue "ToString nested Transparent" (s!"{validContact.wrapped}" == "wrap@example.com")
-  let uuidSet : Std.HashSet AppFrame.Primitives.Uuid := Std.HashSet.ofList [uuid, uuid]
+  let uuidSet : Std.HashSet AppFrame.Primitives.UuidV7 := Std.HashSet.ofList [uuid, uuid]
   assertTrue "HashSet Transparent size" (uuidSet.size == 1 && uuidSet.contains uuid)
   let contactSet : Std.HashSet ContactModel := Std.HashSet.ofList [validContact, validContact]
   assertTrue "HashSet Payload size" (contactSet.size == 1 && contactSet.contains validContact)
 
 @[test "Email, UUID, language-code, and timestamp validation."]
 public def testPrimitiveValidation : IO Unit := do
-  let uuid : AppFrame.Primitives.Uuid := ⟨"01950000-0000-7000-8000-000000000001"⟩
+  let uuid : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000001"⟩
   let email : AppFrame.Primitives.EmailAddress := ⟨"billing@example.com"⟩
   let lang : AppFrame.Primitives.LanguageCode := ⟨"en"⟩
   let version : AppFrame.Primitives.Version := {}
@@ -105,8 +105,10 @@ public def testPrimitiveValidation : IO Unit := do
       if errs.size != 1 || errs[0]!.code != "invalid_email" then
         throw <| IO.userError s!"FAIL [EmailAddress invalid error]: unexpected error for '{badEmail}'"
 
-  assertTrue "Uuid valid" ((AppFrame.Validation.validate uuid).isOk)
-  assertTrue "Uuid invalid" (!(AppFrame.Primitives.Uuid.parse "not-a-uuid").isOk)
+  assertTrue "UuidV7 valid" ((AppFrame.Validation.validate uuid).isOk)
+  assertTrue "UuidV7 invalid" (!(AppFrame.Primitives.UuidV7.parse "not-a-uuid").isOk)
+  assertTrue "UuidV7 rejects v4" (!(AppFrame.Primitives.UuidV7.parse "11111111-1111-4111-8111-111111111111").isOk)
+  assertTrue "UuidV7 rejects nil" (!(AppFrame.Primitives.UuidV7.parse "00000000-0000-0000-0000-000000000000").isOk)
   assertTrue "LanguageCode valid" ((AppFrame.Validation.validate lang).isOk)
   assertTrue "LanguageCode FI valid" ((AppFrame.Primitives.LanguageCode.parse "FI").isOk)
   assertTrue "LanguageCode invalid" (!(AppFrame.Primitives.LanguageCode.parse "eng").isOk)

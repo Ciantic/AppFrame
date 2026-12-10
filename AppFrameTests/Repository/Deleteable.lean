@@ -13,15 +13,15 @@ open AppFrame.Repository.Deleteable
 open AppFrameTests.Harness
 
 private structure DOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DUserId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DOrder where
@@ -60,22 +60,22 @@ private structure DTranslation where
   deriving DbTable, DbKeys, DbDeleteable, BEq, Repr
 
 private def tenant1 : AppFrame.UserService.TenantId :=
-  ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+  ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
 
 private def orderId1 : DOrderId :=
-  ⟨⟨"22222222-2222-4222-8222-222222222222"⟩⟩
+  ⟨⟨"22222222-2222-7222-8222-222222222222"⟩⟩
 
 private def orderId2 : DOrderId :=
-  ⟨⟨"33333333-3333-4333-8333-333333333333"⟩⟩
+  ⟨⟨"33333333-3333-7333-8333-333333333333"⟩⟩
 
 private def userId1 : DUserId :=
-  ⟨⟨"44444444-4444-4444-8444-444444444444"⟩⟩
+  ⟨⟨"44444444-4444-7444-8444-444444444444"⟩⟩
 
 private def globalId1 : DGlobalItemId :=
-  ⟨⟨"55555555-5555-4555-8555-555555555555"⟩⟩
+  ⟨⟨"55555555-5555-7555-8555-555555555555"⟩⟩
 
 private def globalId2 : DGlobalItemId :=
-  ⟨⟨"66666666-6666-4666-8666-666666666666"⟩⟩
+  ⟨⟨"66666666-6666-7666-8666-666666666666"⟩⟩
 
 @[test "Keys.lean generates PKT / PKTV, deduplicates tenant in composite PK, and derives Validatable."]
 public def testKeysPktPktv : IO Unit := do

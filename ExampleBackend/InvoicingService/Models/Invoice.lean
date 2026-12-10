@@ -17,7 +17,7 @@ open AppFrame.Repository.Deleteable
 namespace InvoicingService
 
 public structure InvoiceId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn
 
 @[db_order (number, issueDate, dueDate, totalAmount, createdAt, updatedAt),

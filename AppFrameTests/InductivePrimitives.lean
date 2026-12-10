@@ -79,7 +79,7 @@ private inductive RecursiveExpr where
   deriving AppFrame.DbColumn
 
 private structure InductiveOrderModel where
-  id : AppFrame.Primitives.Uuid
+  id : AppFrame.Primitives.UuidV7
   status : InvoiceStatus
   payment : PaymentMethod
   deriving AppFrame.DbTable

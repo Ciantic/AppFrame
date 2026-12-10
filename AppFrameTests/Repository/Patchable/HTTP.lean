@@ -27,19 +27,19 @@ open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
 private structure PHCustomerId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PHOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PHGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PHPublicItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure PHCustomer where
@@ -217,7 +217,7 @@ public def testPatchRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   assertEq "stale version status" res409.status 409
 
   -- 5. Missing row -> 404 Not Found
-  let missingId : PHOrderId := ⟨⟨"cccccccc-cccc-4ccc-8ccc-cccccccccccc"⟩⟩
+  let missingId : PHOrderId := ⟨⟨"cccccccc-cccc-7ccc-8ccc-cccccccccccc"⟩⟩
   let pMissing : PHOrder.Patch := { id := missingId, tenantId := tenant1, version := { value := 0 }, total := .present 1 }
   let res404 ← patchJson router stGlobal "/api/ph-orders" (Lean.toJson #[pMissing] |>.compress)
   assertEq "missing row status" res404.status 404

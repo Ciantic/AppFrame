@@ -3,7 +3,7 @@
 Domain primitives, value objects, and models in `AppFrame` are plain Lean 4 `structure`s and `inductive`s—there are no framework base classes or runtime reflection registries. Instead, `AppFrame` separates **wire & value semantics** from **PostgreSQL persistence** using orthogonal composite derivers:
 
 - **`AppFrame.Payload`** ([AppFrame/Payload.lean](../AppFrame/Payload.lean)) for structures (single- or multi-field) and inductive value types (nullary enums and tagged unions) that serialize as normal JSON objects/values.
-- **`AppFrame.Transparent`** ([AppFrame/Transparent.lean](../AppFrame/Transparent.lean)) for single-field wrapper types (such as `Uuid`, `EmailAddress`, `CreatedAt`, or `*Id`) that should unwrap transparently on the wire.
+- **`AppFrame.Transparent`** ([AppFrame/Transparent.lean](../AppFrame/Transparent.lean)) for single-field wrapper types (such as `UuidV7`, `EmailAddress`, `CreatedAt`, or `*Id`) that should unwrap transparently on the wire.
 - **`AppFrame.Postgres.Column`** ([Postgres/Deriving/Column.lean](../AppFrame/Postgres/Deriving/Column.lean)) and **`AppFrame.Postgres.Table`** ([Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) for PostgreSQL column and table instances.
 - **`AppFrame.DbColumn`** (single-field `structure` → `Transparent` + `Postgres.Column`; `inductive` or multi-field `structure` → `Payload` + `Postgres.Column`; for a 1-field non-transparent JSONB object, write `deriving Payload, Postgres.Column`) and **`AppFrame.DbTable`** (`Payload` + `Postgres.Table`) ([AppFrame/DbDeriving.lean](../AppFrame/DbDeriving.lean)) as shorthands for persisted types.
 - **`AppFrame.Repository.DbKeys`** ([AppFrame/Repository/Keys.lean](../AppFrame/Repository/Keys.lean)) for repository models: generates the nominal `{Model}PK` / `{Model}PKV` key structures (JSON, Schema, `Keys` / `Keys.Versioned` instances) shared by insert, patch, and merge. See [inserting.md](./inserting.md).
@@ -88,5 +88,5 @@ Lean 4.36.0 does not ship built-in `Lean.ToJson` / `Lean.FromJson` instances for
 
 ## Current Simplifications
 
-- `AppFrame.Primitives.Uuid` wraps `String` rather than a 128-bit integer representation.
+- `AppFrame.Primitives.UuidV7` wraps `String` rather than a 128-bit integer representation.
 - Numeric quantities in the `InvoicingService` example (`TaxRate`, `quantity`) currently use `Float` instead of fixed-point integers, which is why those types have `Repr` and `BEq` but not `DecidableEq` or `Hashable`. (`Money` uses `Int64` minor units with `AppFrame.Json.int64AsStringToJson`/`int64AsStringFromJson?` and `SchemaExpr.int64AsString`.)

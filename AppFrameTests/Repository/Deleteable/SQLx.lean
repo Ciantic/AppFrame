@@ -18,11 +18,11 @@ open AppFrame.SQLx
 open AppFrameTests.Harness
 
 private structure DDbOrgId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DDbOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure DDbOrg where
@@ -74,13 +74,13 @@ private def setupTables (db : Db) : IO Unit := do
     )"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
-  ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+  ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
 
 private def tenant2 : AppFrame.UserService.TenantId :=
-  ⟨⟨"99999999-9999-4999-8999-999999999999"⟩⟩
+  ⟨⟨"99999999-9999-7999-8999-999999999999"⟩⟩
 
 private def missingOrderId : DDbOrderId :=
-  ⟨⟨"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"⟩⟩
+  ⟨⟨"aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"⟩⟩
 
 @[test db "Single-row hard delete removes rows regardless of deletedAt and returns PK."]
 public def testSingleHardDeleteIgnoresDeletedAt (db : Db) : IO Unit := do

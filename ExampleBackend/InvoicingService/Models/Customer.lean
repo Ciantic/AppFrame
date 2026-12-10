@@ -13,7 +13,7 @@ open AppFrame.Repository.Deleteable
 namespace InvoicingService
 
 public structure CustomerId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn
 
 @[db_order (name),

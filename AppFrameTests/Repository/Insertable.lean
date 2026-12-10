@@ -13,15 +13,15 @@ open AppFrame.Repository.Insertable
 open AppFrameTests.Harness
 
 private structure TOrderId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure TUserId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure TGlobalItemId where
-  value : Primitives.Uuid
+  value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
 private structure TOrder where
@@ -56,13 +56,13 @@ private structure TTranslation where
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private def tenant1 : AppFrame.UserService.TenantId :=
-  ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+  ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
 
 private def orderId1 : TOrderId :=
-  ⟨⟨"22222222-2222-4222-8222-222222222222"⟩⟩
+  ⟨⟨"22222222-2222-7222-8222-222222222222"⟩⟩
 
 private def userId1 : TUserId :=
-  ⟨⟨"33333333-3333-4333-8333-333333333333"⟩⟩
+  ⟨⟨"33333333-3333-7333-8333-333333333333"⟩⟩
 
 @[test "Single-column PK inserts apply defaults and follow the JSON null/omit rules."]
 public def testSinglePkInsertAndJson : IO Unit := do
@@ -156,7 +156,7 @@ public def testValidationAndSchema : IO Unit := do
 
     let rendered := AppFrame.SDK.Zod.render (AppFrame.Schema.Schema.schema TOrder.Insert)
     assertTrue "rendered id is nullable without nested optional"
-      (rendered.contains "id: z.exactOptional(z.uuid().brand<\"TOrderId\">().nullable())")
+      (rendered.contains "id: z.exactOptional(z.uuidv7().brand<\"TOrderId\">().nullable())")
     assertTrue "rendered number is nullable" (rendered.contains "number: z.exactOptional(z.string().nullable())")
     assertTrue "rendered total is not nullable" (rendered.contains "total: z.exactOptional(z.number().int())")
   | _ => throw <| IO.userError "expected named object schema for TOrderInsert"
@@ -217,7 +217,7 @@ public def testCompositePkAndNonTenant : IO Unit := do
   | .error e => throw <| IO.userError s!"expected composite duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected composite duplicateKey, got ok"
 
-  let g1 : TGlobalItem.Insert := { id := .present ⟨⟨"44444444-4444-4444-8444-444444444444"⟩⟩, code := "G1" }
+  let g1 : TGlobalItem.Insert := { id := .present ⟨⟨"44444444-4444-7444-8444-444444444444"⟩⟩, code := "G1" }
   assertTrue "non-tenant extractOwnerTenantJson? is none"
     (Insertable.extractOwnerTenantJson? (M := TGlobalItem) g1 == none)
 
@@ -366,7 +366,7 @@ public def testDbDefaultAttribute : IO Unit := do
   assertEq "versionColumn"
     (AppFrame.Repository.Keys.Versioned.versionColumn (M := TOrder)) "version"
   let row : AppFrame.Postgres.SqlRow :=
-    { columns := #[("id", .uuid "22222222-2222-4222-8222-222222222222"), ("version", .int64 7)] }
+    { columns := #[("id", .uuid "22222222-2222-7222-8222-222222222222"), ("version", .int64 7)] }
   let pkv ← match AppFrame.Repository.Keys.Versioned.pkvDecodeRow (M := TOrder) row with
     | .ok v => pure v
     | .error e => throw <| IO.userError s!"PKV decode failed: {e}"
@@ -392,8 +392,8 @@ public def testDbDefaultUnsetAndFk : IO Unit := do
 
   -- All three fields are plain required fields on `TUnsetDefaultItem.Insert` (not `Present`).
   let ins : TUnsetDefaultItem.Insert :=
-    { id := ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
-      parentId := ⟨⟨"22222222-2222-4222-8222-222222222222"⟩⟩
+    { id := ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
+      parentId := ⟨⟨"22222222-2222-7222-8222-222222222222"⟩⟩
       autoTag := ⟨"manual"⟩ }
   let plan ← match planInsert (M := TUnsetDefaultItem) #[ins] with
     | .ok p => pure p
