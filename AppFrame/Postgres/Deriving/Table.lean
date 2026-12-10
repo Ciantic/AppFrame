@@ -14,10 +14,6 @@ private def unwrapOption (ty : Lean.Expr) : Lean.Expr × Bool :=
   else
     (ty, false)
 
-private def isIdTypeName (n : Lean.Name) : Bool :=
-  let s := n.getString!
-  s.endsWith "Id" && s.length > 2
-
 private def stripIdSuffix (s : String) : String :=
   if s.endsWith "Id" && s.length > 2 then
     s.toList.take (s.length - 2) |> String.ofList
@@ -68,24 +64,25 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     let isFkCandidate := match innerConstName with
       | some n => isIdTypeName n
       | none => false
+    let isFk := isFkCandidate && !isId
 
-    if isFkCandidate && !isId then
+    if isFk then
       let some n := innerConstName | unreachable!
       idCols := idCols.push colName
       fkInfos := fkInfos.push (colName, n, isOwnerTenant)
 
     let defaultSqlStx ←
-      match resolveDbDefaultSql env declName fieldName innerConstName with
+      match resolveDbDefaultSql env declName fieldName innerConstName (isForeignKey := isFk) with
       | some sql =>
         let sqlLit := Lean.Syntax.mkStrLit sql
         `(some $sqlLit)
       | none =>
-        if innerTy.isAppOfArity ``List 1 || innerTy.isAppOfArity ``Array 1 then
+        if getDbFieldDefault env declName fieldName == some none then
+          `(none)
+        else if innerTy.isAppOfArity ``List 1 || innerTy.isAppOfArity ``Array 1 then
           `(match AppFrame.Postgres.PgType.pgType $fieldTyStx with
             | AppFrame.Postgres.PgTypeKind.array elem => some ("'{}'::" ++ elem.toSql ++ "[]")
             | _ => some "'[]'::jsonb")
-        else if isId then
-          `(if AppFrame.Postgres.PgType.pgType $fieldTyStx == AppFrame.Postgres.PgTypeKind.uuid then some "uuidv7()" else none)
         else
           `(none)
 

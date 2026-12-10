@@ -5,6 +5,7 @@ public import AppFrame.Transparent
 public import AppFrame.Postgres
 
 namespace AppFrame.Primitives
+@[db_default "uuidv7()"]
 public structure Uuid where
   value : String
   deriving Transparent

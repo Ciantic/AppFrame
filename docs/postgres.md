@@ -30,7 +30,7 @@ HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID
 
 Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) generates `instance : AppFrame.Postgres.Table <Model>` using the following conventions:
 
-1. **Primary keys**: If the structure has an `id` field, it becomes the single-column primary key (with `DEFAULT uuidv7()` when its `PgType` is `.uuid`). If there is no `id` field—as in `AppFrame.UserService.Membership`—all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`). When the primary-key columns do not follow either convention, declare them explicitly with `@[db_primary_key (...)]`:
+1. **Primary keys**: If the structure has an `id` field, it becomes the single-column primary key (inheriting `DEFAULT uuidv7()` when its underlying type is `Primitives.Uuid`, which carries `@[db_default "uuidv7()"]`, unless overridden or unset with `@[db_default (id := none)]`). If there is no `id` field—as in `AppFrame.UserService.Membership`—all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`). When the primary-key columns do not follow either convention, declare them explicitly with `@[db_primary_key (...)]`:
    ```lean
    @[db_primary_key (language, key)]
    public structure Translation where
@@ -41,7 +41,7 @@ Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lea
    ```
    The attribute is shared with `deriving DbKeys` / `deriving DbInsertable` (see [inserting.md](./inserting.md)), so the table DDL, the generated `Translation.PK`, and `Translation.Insert` all agree on `PRIMARY KEY ("language", "key")`.
 2. **Owner tenant and composite foreign keys**: A field named `tenantId` or `ownerTenantId` whose type has `PgTenantKey` sets `TableSchema.ownerTenantColumn` and adds `UNIQUE (ownerTenantCol, id)`. Any other non-`id` `*Id` field adds an index and a foreign key to `{other}s`. If both the current table and the referenced table have an `ownerTenantColumn`, the foreign key is emitted as a composite tenant-scoped FK (`(tenantCol, col) → refTable (refTenantCol, id)`); otherwise it is a single-column FK. Secondary `PgTenantKey` fields with other names (e.g. `partnerTenantId`) stay normal foreign keys.
-3. **Automatic defaults**: `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'{}'::<elem>[]` for PostgreSQL array columns or `'[]'::jsonb` for `jsonb` fallback columns.
+3. **Automatic defaults**: `Primitives.Uuid` declares `@[db_default "uuidv7()"]` (propagated through single-field `*Id` wrappers on non-foreign-key columns), `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'{}'::<elem>[]` for PostgreSQL array columns or `'[]'::jsonb` for `jsonb` fallback columns. Foreign-key `*Id` columns never inherit type-level `@[db_default]` defaults, and any column can override or unset its default with `@[db_default (field := "...")]` or `@[db_default (field := none)]`.
 4. **Naming (`SchemaNaming`)**: By default, columns keep their Lean `camelCase` names (`"createdAt"`, `"tenantId"`) and table names are pluralized `snake_case` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).
 
 ## Emitting DDL

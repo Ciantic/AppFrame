@@ -19,8 +19,8 @@ private initialize dbTypeDefaultExt :
   }
 
 private initialize dbFieldDefaultExt :
-    Lean.SimplePersistentEnvExtension (Lean.Name × Array (Lean.Name × String))
-      (Lean.NameMap (Array (Lean.Name × String))) ←
+    Lean.SimplePersistentEnvExtension (Lean.Name × Array (Lean.Name × Option String))
+      (Lean.NameMap (Array (Lean.Name × Option String))) ←
   Lean.registerSimplePersistentEnvExtension {
     addImportedFn := fun entries =>
       entries.foldl (fun m arr =>
@@ -42,20 +42,60 @@ public def getDbPrimaryKeyFields (env : Lean.Environment) (declName : Lean.Name)
 public def getDbTypeDefault (env : Lean.Environment) (typeName : Lean.Name) : Option String :=
   (dbTypeDefaultExt.getState env).find? typeName
 
-/-- Return the PostgreSQL `DEFAULT` expression declared with `@[db_default (field := "...")]`
-for `fieldName` on table `declName`. -/
+/-- Return `true` when `n` follows the `*Id` naming convention (excluding bare `Id`). -/
+public def isIdTypeName (n : Lean.Name) : Bool :=
+  let s := n.getString!
+  s.endsWith "Id" && s.length > 2
+
+private partial def exprReturnType : Lean.Expr → Lean.Expr
+  | .forallE _ _ body _ => exprReturnType body
+  | e => e
+
+/-- Resolve `@[db_default "..."]` on `typeName`, unwrapping single-field wrapper structures
+(e.g. `InvoiceId` → `Primitives.Uuid`) when the outer wrapper has no explicit `@[db_default]`. -/
+public def resolveTypeDefaultSql (env : Lean.Environment) (typeName : Lean.Name)
+    (fuel : Nat := 8) : Option String :=
+  match getDbTypeDefault env typeName with
+  | some sql => some sql
+  | none =>
+    match fuel with
+    | 0 => none
+    | fuel' + 1 =>
+      if Lean.isStructure env typeName then
+        let fields := Lean.getStructureFields env typeName
+        if fields.size == 1 then
+          match env.find? (typeName ++ fields[0]!) with
+          | some cinfo =>
+            match (exprReturnType cinfo.type).getAppFn.constName? with
+            | some innerName => resolveTypeDefaultSql env innerName fuel'
+            | none => none
+          | none => none
+        else
+          none
+      else
+        none
+
+/-- Return the field-level `@[db_default]` override for `fieldName` on table `declName`:
+`none` means no override, `some (some sql)` sets `DEFAULT sql`, and `some none` unsets any default. -/
 public def getDbFieldDefault (env : Lean.Environment) (declName : Lean.Name)
-    (fieldName : Lean.Name) : Option String :=
+    (fieldName : Lean.Name) : Option (Option String) :=
   ((dbFieldDefaultExt.getState env).find? declName).bind fun entries =>
     (entries.find? fun (f, _) => f == fieldName).map (·.2)
 
 /-- Resolve the explicit PostgreSQL `DEFAULT` expression for `declName.fieldName`:
-a field-level `@[db_default (field := "...")]` overrides a type-level `@[db_default "..."]`. -/
+- a field-level `@[db_default (field := "...")]` overrides any type-level default;
+- a field-level `@[db_default (field := none)]` unsets any default;
+- foreign-key columns (`isForeignKey := true`) do not inherit type-level defaults. -/
 public def resolveDbDefaultSql (env : Lean.Environment) (declName : Lean.Name)
-    (fieldName : Lean.Name) (innerTypeName? : Option Lean.Name) : Option String :=
+    (fieldName : Lean.Name) (innerTypeName? : Option Lean.Name)
+    (isForeignKey : Bool := false) : Option String :=
   match getDbFieldDefault env declName fieldName with
-  | some sql => some sql
-  | none => innerTypeName?.bind (getDbTypeDefault env)
+  | some sql? => sql?
+  | none =>
+    if isForeignKey then
+      none
+    else
+      innerTypeName?.bind (resolveTypeDefaultSql env)
 
 end
 
@@ -63,6 +103,7 @@ namespace Attr
 syntax (name := db_primary_key) &"db_primary_key" "(" ident,+ ")" : attr
 declare_syntax_cat dbDefaultEntry
 syntax ident ":=" str : dbDefaultEntry
+syntax ident ":=" &"none" : dbDefaultEntry
 syntax (name := db_default) &"db_default" (str <|> ("(" dbDefaultEntry,+ ")")) : attr
 end Attr
 
@@ -101,7 +142,7 @@ meta initialize Lean.registerBuiltinAttribute {
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `db_default
-  descr := "Declare a PostgreSQL DEFAULT expression on a column type (`@[db_default \"now()\"]`) or on fields of a `DbTable` structure (`@[db_default (field := \"'draft'\")]`)"
+  descr := "Declare a PostgreSQL DEFAULT expression on a column type (`@[db_default \"now()\"]`) or on fields of a `DbTable` structure (`@[db_default (field := \"'draft'\")]` or `@[db_default (field := none)]` to unset)"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv
@@ -118,7 +159,7 @@ meta initialize Lean.registerBuiltinAttribute {
       if entryElems.isEmpty then
         throwError "@[db_default] requires at least one `field := \"expr\"` entry"
       let existing := (dbFieldDefaultExt.getState env).find? decl |>.getD #[]
-      let mut parsed : Array (Lean.Name × String) := #[]
+      let mut parsed : Array (Lean.Name × Option String) := #[]
       for entry in entryElems do
         match entry with
         | `(dbDefaultEntry| $fnameStx:ident := $sqlStx:str) =>
@@ -129,7 +170,13 @@ meta initialize Lean.registerBuiltinAttribute {
             throwError "@[db_default] SQL expression for `{decl}.{fname}` must not be empty"
           if existing.any (·.1 == fname) || parsed.any (·.1 == fname) then
             throwError "@[db_default] duplicate field `{fname}` on `{decl}`"
-          parsed := parsed.push (fname, sql)
+          parsed := parsed.push (fname, some sql)
+        | `(dbDefaultEntry| $fnameStx:ident := none) =>
+          let fname := fnameStx.getId
+          ensureStructField env decl fname "@[db_default]"
+          if existing.any (·.1 == fname) || parsed.any (·.1 == fname) then
+            throwError "@[db_default] duplicate field `{fname}` on `{decl}`"
+          parsed := parsed.push (fname, none)
         | _ => throwError "invalid @[db_default] field entry"
       Lean.modifyEnv fun env => dbFieldDefaultExt.addEntry env (decl, parsed)
     | _ => throwError "invalid @[db_default] syntax"

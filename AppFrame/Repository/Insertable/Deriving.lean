@@ -30,53 +30,6 @@ private partial def nameToFlatString : Lean.Name → String
   | .num n i => nameToFlatString n ++ "_" ++ toString i
   | .str n s => if n.isAnonymous then s else nameToFlatString n ++ "_" ++ s
 
-private partial def parsePgTypeKindExpr? (e : Lean.Expr) : Option AppFrame.Postgres.PgTypeKind :=
-  match e.getAppFn.constName? with
-  | some ``AppFrame.Postgres.PgTypeKind.int2 => some .int2
-  | some ``AppFrame.Postgres.PgTypeKind.int4 => some .int4
-  | some ``AppFrame.Postgres.PgTypeKind.int8 => some .int8
-  | some ``AppFrame.Postgres.PgTypeKind.float4 => some .float4
-  | some ``AppFrame.Postgres.PgTypeKind.float8 => some .float8
-  | some ``AppFrame.Postgres.PgTypeKind.money => some .money
-  | some ``AppFrame.Postgres.PgTypeKind.numeric => some (.numeric none none)
-  | some ``AppFrame.Postgres.PgTypeKind.text => some .text
-  | some ``AppFrame.Postgres.PgTypeKind.bytea => some .bytea
-  | some ``AppFrame.Postgres.PgTypeKind.timestamp => some .timestamp
-  | some ``AppFrame.Postgres.PgTypeKind.timestamptz => some .timestamptz
-  | some ``AppFrame.Postgres.PgTypeKind.date => some .date
-  | some ``AppFrame.Postgres.PgTypeKind.time => some .time
-  | some ``AppFrame.Postgres.PgTypeKind.timetz => some .timetz
-  | some ``AppFrame.Postgres.PgTypeKind.interval => some .interval
-  | some ``AppFrame.Postgres.PgTypeKind.boolean => some .boolean
-  | some ``AppFrame.Postgres.PgTypeKind.uuid => some .uuid
-  | some ``AppFrame.Postgres.PgTypeKind.jsonb => some .jsonb
-  | some ``AppFrame.Postgres.PgTypeKind.json => some .json
-  | some ``AppFrame.Postgres.PgTypeKind.array =>
-    if e.getAppNumArgs == 1 then
-      (parsePgTypeKindExpr? e.appArg!).map .array
-    else
-      none
-  | _ => none
-
-private def isUuidType (env : Lean.Environment) (ty : Lean.Expr) (fuel : Nat := 8) :
-    Lean.Meta.MetaM Bool := do
-  match fuel with
-  | 0 => return false
-  | fuel' + 1 =>
-    let ty ← Lean.Meta.whnf ty
-    if ty.getAppFn.constName?.map (·.getString!) == some "Uuid" then
-      return true
-    if let some constName := ty.getAppFn.constName? then
-      if Lean.isStructure env constName then
-        let fields := Lean.getStructureFields env constName
-        if fields.size == 1 then
-          if let some cinfo := env.find? (constName ++ fields[0]!) then
-            return ← Lean.Meta.forallTelescopeReducing cinfo.type fun _ body =>
-              isUuidType env body fuel'
-    let pgTypeExpr ← Lean.Meta.mkAppM ``AppFrame.Postgres.PgType.pgType #[ty]
-    let pgTypeVal ← Lean.withoutExporting <| Lean.Meta.withTransparency .all <| Lean.Meta.reduce pgTypeExpr
-    return parsePgTypeKindExpr? pgTypeVal == some .uuid
-
 private inductive InsertFieldKind where
   | excluded
   | dbDefaultOpt
@@ -145,7 +98,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, innerConstName?, innerShortName?, isUuid, isOpt, isTenantKey) ←
+    let (fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
@@ -153,8 +106,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
           let innerConstName? := innerTy.getAppFn.constName?
           let innerShort? := innerConstName?.map (·.getString!)
           let tenantInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
-          let isUuid ← isUuidType env innerTy
-          return (fieldStx, innerConstName?, innerShort?, isUuid, isOpt, tenantInst.isSome)
+          return (fieldStx, innerConstName?, innerShort?, isOpt, tenantInst.isSome)
 
     let rawStr := fieldName.toString
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
@@ -170,10 +122,10 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
 
     let isVersion := innerShortName? == some "Version"
     let isDeletedAt := innerShortName? == some "DeletedAt"
-    let isUuidDefaultPk := isId && isUuid
+    let isFk := (innerConstName?.map AppFrame.Postgres.isIdTypeName).getD false && !isId
     let hasDbDefault :=
-      isUuidDefaultPk ||
-      (AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?).isSome
+      (AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?
+        (isForeignKey := isFk)).isSome
 
     let defaultValStx? : Option (Lean.TSyntax `term) ←
       match Lean.getDefaultFnForField? env declName fieldName with

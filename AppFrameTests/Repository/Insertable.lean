@@ -374,4 +374,30 @@ public def testDbDefaultAttribute : IO Unit := do
     (AppFrame.Repository.Keys.Versioned.pkOfPKV (M := TOrder) pkv == (⟨orderId1⟩ : TOrder.PK))
   assertEq "PKV version value" pkv.version.value 7
 
+@[db_default (id := none, autoTag := none)]
+private structure TUnsetDefaultItem where
+  id : TGlobalItemId
+  parentId : TGlobalItemId
+  autoTag : TAutoTag
+  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
+
+@[test "`@[db_default (field := none)]` unsets type defaults and FKs ignore type defaults."]
+public def testDbDefaultUnsetAndFk : IO Unit := do
+  let table := AppFrame.Postgres.Table.schema TUnsetDefaultItem
+  let colDefault (name : String) : Option String :=
+    (table.columns.find? (·.name == name)).bind (·.defaultSql)
+  assertEq "unset id defaultSql" (colDefault "id") none
+  assertEq "FK parentId has no defaultSql" (colDefault "parentId") none
+  assertEq "unset autoTag defaultSql" (colDefault "autoTag") none
+
+  -- All three fields are plain required fields on `TUnsetDefaultItem.Insert` (not `Present`).
+  let ins : TUnsetDefaultItem.Insert :=
+    { id := ⟨⟨"11111111-1111-4111-8111-111111111111"⟩⟩
+      parentId := ⟨⟨"22222222-2222-4222-8222-222222222222"⟩⟩
+      autoTag := ⟨"manual"⟩ }
+  let plan ← match planInsert (M := TUnsetDefaultItem) #[ins] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"planInsert on TUnsetDefaultItem failed: {e}"
+  assertEq "all 3 unset/FK columns bind params (no DEFAULT)" plan.params.size 3
+
 end AppFrameTests.Repository.Insertable
