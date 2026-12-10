@@ -25,8 +25,9 @@ The derived `Schema` for `M.Insert` mirrors those JSON rules one-to-one, so the 
 
 - **`{Model}PK`** (alias `M.PK`) is generated for every model, even when the key is a single column. It holds exactly the primary-key fields in model order and derives `Repr`, `BEq`, `Lean.ToJson`, `Lean.FromJson`, `AppFrame.Schema.Schema`, plus `DecidableEq`/`Hashable` when supported.
 - **`{Model}PKV`** (alias `M.PKV`) is generated when the model has a `version` column: the primary-key fields followed by `version`. That is the natural identity-plus-concurrency token for later `patch` / `merge` constructs, so it is derived eagerly rather than re-derived per operation.
-- **`AppFrame.Repository.Keys M`** exposes `pkColumns`, `PK`, the JSON/Schema instances, `pkDecodeRow` (decode a key from a `RETURNING` row), and `pkExtract?` (read the key of a full model value).
-- Models with a `version` column also get **`AppFrame.Repository.Keys.Versioned M`**, exposing `versionColumn`, `PKV`, `pkvDecodeRow`, `pkvExtract?`, and `pkOfPKV`.
+- **`{Model}PKT`** (alias `M.PKT`) and **`{Model}PKTV`** (alias `M.PKTV`) are generated for tenant-owned models (`tenantId` / `ownerTenantId` with `PgTenantKey`), appending the owner-tenant column (and `version` when versioned) or aliasing `M.PK` / `M.PKV` when the tenant column is already part of the primary key.
+- **`AppFrame.Repository.Keys M`** exposes `pkColumns`, `PK`, the JSON/Schema/Validation instances, `pkDecodeRow` (decode a key from a `RETURNING` row), and `pkExtract?` (read the key of a full model value).
+- Models with a `version` column also get **`AppFrame.Repository.Keys.Versioned M`**, and tenant-owned models get **`AppFrame.Repository.Keys.TenantOwned M`** (unversioned) or **`AppFrame.Repository.Keys.TenantVersioned M`** (versioned).
 
 ```lean
 @[db_primary_key (language, key)]

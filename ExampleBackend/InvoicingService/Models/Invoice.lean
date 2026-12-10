@@ -12,6 +12,7 @@ open AppFrame.Repository.Queryable
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
+open AppFrame.Repository.Deleteable
 
 namespace InvoicingService
 
@@ -79,6 +80,6 @@ public def Invoice.sellerRel : Relations.Relation Invoice Seller :=
     joinColumns := [("tenantId", "tenantId"), ("sellerId", "id")]
     foreignKey := some {} }
 
-deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable for Invoice
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable, DbDeleteable for Invoice
 
 end InvoicingService

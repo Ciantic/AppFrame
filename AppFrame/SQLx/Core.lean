@@ -179,7 +179,7 @@ public def extractSqlState? (errMsg : String) : Option String :=
 public def classifySqlError (errMsg : String) : SqlErrorKind :=
   match extractSqlState? errMsg with
   | some "23505" => .uniqueViolation
-  | some "23503" => .foreignKeyViolation
+  | some "23503" | some "23001" => .foreignKeyViolation
   | some "23502" => .notNullViolation
   | some "23514" => .checkViolation
   | other => .other other
