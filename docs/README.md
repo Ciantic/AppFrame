@@ -7,7 +7,7 @@
 The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with core libraries and one removable example service:
 
 - `AppFrame` — primitives, `AppFrame.Schema` (target-neutral schema AST & registry), `AppFrame.Payload` / `AppFrame.Transparent` / `AppFrame.DbTable` / `AppFrame.DbColumn` composite derivers, JSON serialization, validation, and relations
-- `AppFrame.Repository` — repository layer: `AppFrame.Repository.Keys` (`DbKeys` deriving: nominal `M.PK` / `M.PKV` key structures), `AppFrame.Repository.Queryable` (type-safe query builder, `DbQueryable` deriving, `Query ↔ JSON` wire format, `QueryGraph`, and typed projections) and `AppFrame.Repository.Insertable` (`DbInsertable` deriving, multi-row `INSERT ... RETURNING`, constraint classification, and `insertRoute`)
+- `AppFrame.Repository` — repository layer: `AppFrame.Repository.Keys` (`DbKeys` deriving: nominal `M.PK` / `M.PKV` key structures), `AppFrame.Repository.Queryable` (type-safe query builder, `DbQueryable` deriving, `Query ↔ JSON` wire format, `QueryGraph`, and typed projections), `AppFrame.Repository.Insertable` (`DbInsertable` deriving, multi-row `INSERT ... RETURNING`, constraint classification, and `insertRoute`), and `AppFrame.Repository.Patchable` (`DbPatchable` deriving, single/batch `UPDATE ... RETURNING`, optimistic concurrency, and `patchRoute`)
 - `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Postgres.Column`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `SetState`, and `WithCtx` dependency injection abstractions
@@ -29,6 +29,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [Querying, Wire Format, and Includes](querying.md) — `deriving DbQueryable`, `M.cols`, `Query ↔ JSON` wire format, `QueryGraph`, and batched split-query `include` execution.
 - [Inserting, Batch Validation, and HTTP Insert Routes](inserting.md) — `deriving DbKeys` (`M.PK` / `M.PKV`), `deriving DbInsertable`, `M.Insert`, `planInsert`, PostgreSQL constraint classification, and `insertRoute`.
+- [Patching, Optimistic Concurrency, and HTTP Patch Routes](patching.md) — `deriving DbPatchable`, `M.Patch`, `M.emptyPatch`, `planPatch`, version-conflict diagnosis, and `patchRoute`.
 - [Typed Query Projections](typed-query-projections.md) — `@[projection_of M]`, `@[db_relation]`, `QueryProjection`, and `db.queryInto` for static scalar and nested DTO projections without `Present`.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `SetState`, `WithCtx`), `SQLx.Db`, and `FFI.PgtestServer`.
 - [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Route`/`Router`/`Endpoint` lifecycle, and custom parsers.

@@ -18,6 +18,9 @@ import AppFrameTests.Repository.Queryable.HTTP
 import AppFrameTests.Repository.Insertable
 import AppFrameTests.Repository.Insertable.SQLx
 import AppFrameTests.Repository.Insertable.HTTP
+import AppFrameTests.Repository.Patchable
+import AppFrameTests.Repository.Patchable.SQLx
+import AppFrameTests.Repository.Patchable.HTTP
 import AppFrameTests.FFI.RegEx
 import AppFrameTests.State
 import AppFrameTests.HTTP

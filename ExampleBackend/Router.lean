@@ -9,6 +9,7 @@ public import AppFrame.UserService
 public import AppFrame.UserService.Permissions
 public import AppFrame.Repository.Queryable.Permissions
 public import AppFrame.Repository.Insertable.Permissions
+public import AppFrame.Repository.Patchable.Permissions
 public import ExampleBackend.InvoicingService.Operations
 public import ExampleBackend.InvoicingService
 
@@ -20,6 +21,7 @@ open InvoicingService
 open InvoicingService.Operations
 open AppFrame.Repository.Queryable.Permissions (queryRoute)
 open AppFrame.Repository.Insertable.Permissions (insertRoute)
+open AppFrame.Repository.Patchable.Permissions (patchRoute)
 
 public structure AppState where
   db : SQLx.Db
@@ -44,6 +46,10 @@ public def buildRouter : IO (HTTP.Router AppState) :=
     |>.addRoute (insertRoute Customer "/api/customers")
     |>.addRoute (insertRoute InvoiceRow "/api/invoice-rows")
     |>.addRoute (insertRoute Translation "/api/translations")
+    |>.addRoute (patchRoute Invoice "/api/invoices")
+    |>.addRoute (patchRoute Customer "/api/customers")
+    |>.addRoute (patchRoute InvoiceRow "/api/invoice-rows")
+    |>.addRoute (patchRoute Translation "/api/translations")
     |>.addRoute sendInvoices.route
     |>.withMiddleware UserService.Permissions.authenticate
     |>.addRoute health.route

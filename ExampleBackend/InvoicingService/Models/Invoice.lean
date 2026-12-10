@@ -11,6 +11,7 @@ open AppFrame
 open AppFrame.Repository.Queryable
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
+open AppFrame.Repository.Patchable
 
 namespace InvoicingService
 
@@ -51,7 +52,7 @@ public structure Invoice where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbQueryable, DbKeys, DbInsertable
+  deriving DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable
 
 @[expose]
 public def Invoice.tenantRel : Relations.Relation Invoice UserService.Tenant :=

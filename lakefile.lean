@@ -62,6 +62,10 @@ lean_exe «example-backend-queries» where
   root := `ExampleBackend.MainQueries
 
 @[default_target]
+lean_exe «example-backend-repository» where
+  root := `ExampleBackend.MainRepository
+
+@[default_target]
 lean_exe «example-http-minimal» where
   root := `ExampleHttpMinimal.Main
 
