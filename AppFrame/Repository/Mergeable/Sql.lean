@@ -56,6 +56,10 @@ private def encodeIdentity {M : Type} [Mergeable M] (item : Mergeable.Merge M) :
     | some tv => pkVals.push tv
     | none => pkVals
 
+private def isArrayPgType : PgTypeKind → Bool
+  | .array _ => true
+  | _ => false
+
 private def renderDiagnosticSelect {M : Type} [Mergeable M]
     (merges : Array (Mergeable.Merge M)) (missingKeyStrs : Array String) :
     Option MergeRenderedSql := do
@@ -70,10 +74,10 @@ private def renderDiagnosticSelect {M : Type} [Mergeable M]
   if pkCols.isEmpty || idCols.isEmpty then
     none
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-  let mut params : Array SqlValue := #[]
   if missingMerges.size == 1 then
     let m ← missingMerges[0]?
     let idVals := encodeIdentity (M := M) m
+    let mut params : Array SqlValue := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
       params := params.push v
@@ -84,23 +88,53 @@ private def renderDiagnosticSelect {M : Type} [Mergeable M]
       params
     }
   else
-    let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-    let mut tuples : Array String := #[]
-    for m in missingMerges do
-      let idVals := encodeIdentity (M := M) m
-      let mut cellExprs : Array String := #[]
-      for ((_, pgTy), v) in idCols.zip idVals.toList do
-        params := params.push v
-        cellExprs := cellExprs.push s!"${params.size}::{pgTy.toSql}"
-      tuples := tuples.push ("(" ++ (", ".intercalate cellExprs.toList) ++ ")")
-    let valuesSql := ", ".intercalate tuples.toList
-    return {
-      sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (VALUES {valuesSql})"
-      params
-    }
+    let encodedIds := missingMerges.map (encodeIdentity (M := M))
+    match idCols with
+    | [(col, pgTy)] =>
+      let colVals := encodedIds.map fun row => row[0]?.getD .null
+      return {
+        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
+        params := #[.array colVals (some pgTy)]
+      }
+    | _ =>
+      let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
+      let mut params : Array SqlValue := #[]
+      let mut unnestArgs : Array String := #[]
+      let mut colIdx := 0
+      for (_, pgTy) in idCols do
+        let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+        params := params.push (.array colVals (some pgTy))
+        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+        colIdx := colIdx + 1
+      let unnestSql := ", ".intercalate unnestArgs.toList
+      return {
+        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
+        params
+      }
 
-/-- Render a parameterized PostgreSQL `MERGE INTO ... USING (VALUES ...) ... RETURNING merge_action(), ...`
-statement.
+private def encodeMergeColumnArray (spec : MergeColumnSpec)
+    (encodedRows : Array (Array (Option SqlValue))) (colIdx : Nat) :
+    Except MergeError (PgTypeKind × SqlValue) := do
+  if isArrayPgType spec.pgType then
+    let mut textVals : Array SqlValue := Array.mkEmpty encodedRows.size
+    for row in encodedRows do
+      match row[colIdx]! with
+      | none | some .null =>
+        textVals := textVals.push .null
+      | some (.array elems _) =>
+        textVals := textVals.push (.text (SqlValue.toPgArrayLiteral elems))
+      | some other =>
+        throw (.sqlError s!"expected array SqlValue for column '{spec.name}', got {other.kindName}")
+    return (.text, .array textVals (some .text))
+  else
+    let colVals := encodedRows.map fun row =>
+      match row[colIdx]! with
+      | none => .null
+      | some v => v
+    return (spec.pgType, .array colVals (some spec.pgType))
+
+/-- Render a parameterized PostgreSQL `MERGE INTO ... USING unnest(...) ... RETURNING merge_action(), ...`
+statement, binding one typed column array per active column.
 
 - Joins on primary key columns (`ON _t."pk" = _v."k_i"`).
 - For tenant-owned models whose tenant column is not part of the PK, guards updates with
@@ -109,7 +143,9 @@ statement.
 - For versioned models, guards updates with `_v."ver" IS NOT NULL AND _t."version" = _v."ver"`
   (incrementing `"version" = _t."version" + 1`) and guards inserts with `_v."ver" IS NULL`.
 - `CreatedAt` is never overwritten on `UPDATE`; `UpdatedAt` auto-bumps to `now()` (or its
-  `@[db_default]`) when omitted. -/
+  `@[db_default]`) when omitted.
+- Array-typed columns (`PgTypeKind.array`) are bound as `text[]` PostgreSQL array literals and cast
+  back to their column array type so ragged arrays and `NULL` elements work cleanly with `unnest`. -/
 public def renderMerge {M : Type} [Mergeable M]
     (merges : Array (Mergeable.Merge M))
     (returningCols : List String)
@@ -128,14 +164,19 @@ public def renderMerge {M : Type} [Mergeable M]
   if returningCols.isEmpty then
     throw (.sqlError s!"model '{Mergeable.entityName M}' has no RETURNING columns")
 
-  let mut encodedRows : Array (Array (Option SqlValue)) := #[]
+  let mut encodedPks : Array (Array SqlValue) := Array.mkEmpty merges.size
+  let mut encodedRows : Array (Array (Option SqlValue)) := Array.mkEmpty merges.size
   for item in merges do
+    let pkVals := Mergeable.encodePk (M := M) item
+    if pkVals.size != pkCols.length then
+      throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
+    encodedPks := encodedPks.push pkVals
     let encoded := Mergeable.encodeMergeCells (M := M) item
     if encoded.size != mergeCols.length then
       throw (.sqlError s!"encoded merge length {encoded.size} does not match merge column count {mergeCols.length}")
     encodedRows := encodedRows.push encoded
 
-  let mut presences : Array ColPresence := #[]
+  let mut presences : Array ColPresence := Array.mkEmpty mergeCols.length
   for idx in [:mergeCols.length] do
     let hasPresent := encodedRows.any (fun r => r[idx]!.isSome)
     let hasAbsent := encodedRows.any (fun r => r[idx]!.isNone)
@@ -145,6 +186,8 @@ public def renderMerge {M : Type} [Mergeable M]
       else .mixed
     presences := presences.push p
 
+  let mut params : Array SqlValue := #[]
+  let mut unnestArgs : Array String := #[]
   let mut valuesCols : Array String := #[]
   let mut onClauses : Array String := #[]
   let mut matchedGuards : Array String := #[]
@@ -155,8 +198,11 @@ public def renderMerge {M : Type} [Mergeable M]
 
   -- Primary keys
   let mut pkIdx := 0
-  for (col, _) in pkCols do
+  for (col, pgTy) in pkCols do
     let alias := s!"k_{pkIdx}"
+    let colVals := encodedPks.map (fun row => row[pkIdx]?.getD .null)
+    params := params.push (.array colVals (some pgTy))
+    unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
     valuesCols := valuesCols.push (quoteIdent alias)
     onClauses := onClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
     insertColNames := insertColNames.push (quoteIdent col)
@@ -164,7 +210,14 @@ public def renderMerge {M : Type} [Mergeable M]
     pkIdx := pkIdx + 1
 
   -- Separate owner-tenant column (guarded in WHEN MATCHED, inserted on WHEN NOT MATCHED, never updated)
-  if let some (tCol, _) := separateTenantCol? then
+  if let some (tCol, tPgTy) := separateTenantCol? then
+    let mut tenantVals : Array SqlValue := Array.mkEmpty merges.size
+    for item in merges do
+      let some tv := Mergeable.encodeOwnerTenant? (M := M) item
+        | throw (.sqlError s!"model '{Mergeable.entityName M}' is tenant-owned but encodeOwnerTenant? returned none")
+      tenantVals := tenantVals.push tv
+    params := params.push (.array tenantVals (some tPgTy))
+    unnestArgs := unnestArgs.push s!"${params.size}::{tPgTy.toSql}[]"
     valuesCols := valuesCols.push (quoteIdent "tenant")
     matchedGuards := matchedGuards.push s!"_t.{quoteIdent tCol} = _v.{quoteIdent "tenant"}"
     insertColNames := insertColNames.push (quoteIdent tCol)
@@ -172,6 +225,10 @@ public def renderMerge {M : Type} [Mergeable M]
 
   -- Optimistic concurrency version column
   if let some vc := versionCol? then
+    let verVals := merges.map fun item =>
+      (Mergeable.encodeVersion? (M := M) item).getD .null
+    params := params.push (.array verVals (some .int8))
+    unnestArgs := unnestArgs.push s!"${params.size}::int8[]"
     valuesCols := valuesCols.push (quoteIdent "ver")
     matchedGuards := matchedGuards.push s!"_v.{quoteIdent "ver"} IS NOT NULL"
     matchedGuards := matchedGuards.push s!"_t.{quoteIdent vc} = _v.{quoteIdent "ver"}"
@@ -179,7 +236,6 @@ public def renderMerge {M : Type} [Mergeable M]
     setClauses := setClauses.push s!"{quoteIdent vc} = _t.{quoteIdent vc} + 1"
 
   -- Value columns
-  let mut activeCols : Array (Nat × MergeColumnSpec × Bool) := #[]
   for colIdx in [:mergeCols.length] do
     let some spec := mergeCols[colIdx]?
       | throw (.sqlError "merge column index out of bounds")
@@ -193,21 +249,39 @@ public def renderMerge {M : Type} [Mergeable M]
         setClauses := setClauses.push s!"{quoteIdent spec.name} = {defSql}"
     | .allPresent =>
       let vAlias := s!"v_{colIdx}"
+      let (bindElemTy, colArray) ← encodeMergeColumnArray spec encodedRows colIdx
+      params := params.push colArray
+      unnestArgs := unnestArgs.push s!"${params.size}::{bindElemTy.toSql}[]"
       valuesCols := valuesCols.push (quoteIdent vAlias)
+      let valExpr :=
+        if isArrayPgType spec.pgType then
+          s!"_v.{quoteIdent vAlias}::{spec.pgType.toSql}"
+        else
+          s!"_v.{quoteIdent vAlias}"
       insertColNames := insertColNames.push (quoteIdent spec.name)
-      insertValExprs := insertValExprs.push s!"_v.{quoteIdent vAlias}"
+      insertValExprs := insertValExprs.push valExpr
       if !spec.isCreatedAt then
-        setClauses := setClauses.push s!"{quoteIdent spec.name} = _v.{quoteIdent vAlias}"
-      activeCols := activeCols.push (colIdx, spec, false)
+        setClauses := setClauses.push s!"{quoteIdent spec.name} = {valExpr}"
     | .mixed =>
       let mAlias := s!"m_{colIdx}"
       let vAlias := s!"v_{colIdx}"
+      let maskVals := encodedRows.map fun r => SqlValue.bool r[colIdx]!.isSome
+      params := params.push (.array maskVals (some .boolean))
+      unnestArgs := unnestArgs.push s!"${params.size}::boolean[]"
       valuesCols := valuesCols.push (quoteIdent mAlias)
+      let (bindElemTy, colArray) ← encodeMergeColumnArray spec encodedRows colIdx
+      params := params.push colArray
+      unnestArgs := unnestArgs.push s!"${params.size}::{bindElemTy.toSql}[]"
       valuesCols := valuesCols.push (quoteIdent vAlias)
+      let valExpr :=
+        if isArrayPgType spec.pgType then
+          s!"_v.{quoteIdent vAlias}::{spec.pgType.toSql}"
+        else
+          s!"_v.{quoteIdent vAlias}"
       let insertElseExpr := spec.defaultSql.getD s!"NULL::{spec.pgType.toSql}"
       insertColNames := insertColNames.push (quoteIdent spec.name)
       insertValExprs := insertValExprs.push
-        s!"CASE WHEN _v.{quoteIdent mAlias} THEN _v.{quoteIdent vAlias} ELSE {insertElseExpr} END"
+        s!"CASE WHEN _v.{quoteIdent mAlias} THEN {valExpr} ELSE {insertElseExpr} END"
       if !spec.isCreatedAt then
         let updateElseExpr :=
           if spec.isUpdatedAt then
@@ -215,8 +289,10 @@ public def renderMerge {M : Type} [Mergeable M]
           else
             s!"_t.{quoteIdent spec.name}"
         setClauses := setClauses.push
-          s!"{quoteIdent spec.name} = CASE WHEN _v.{quoteIdent mAlias} THEN _v.{quoteIdent vAlias} ELSE {updateElseExpr} END"
-      activeCols := activeCols.push (colIdx, spec, true)
+          s!"{quoteIdent spec.name} = CASE WHEN _v.{quoteIdent mAlias} THEN {valExpr} ELSE {updateElseExpr} END"
+
+  if params.size > 65535 then
+    throw (.sqlError "merge exceeds PostgreSQL 65535 bind-parameter limit")
 
   if setClauses.isEmpty then
     match pkCols.head? with
@@ -225,57 +301,7 @@ public def renderMerge {M : Type} [Mergeable M]
     | none =>
       throw (.sqlError s!"model '{Mergeable.entityName M}' has no updatable columns")
 
-  -- Build VALUES tuples and bind parameters
-  let mut params : Array SqlValue := #[]
-  let mut rowTuples : Array String := #[]
-  for (item, encoded) in merges.zip encodedRows do
-    let mut cellExprs : Array String := #[]
-
-    let pkVals := Mergeable.encodePk (M := M) item
-    if pkVals.size != pkCols.length then
-      throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
-    for ((_, pgTy), v) in pkCols.zip pkVals.toList do
-      params := params.push v
-      if params.size > 65535 then
-        throw (.sqlError "merge batch exceeds PostgreSQL 65535 bind-parameter limit")
-      cellExprs := cellExprs.push s!"${params.size}::{pgTy.toSql}"
-
-    if let some (_, tPgTy) := separateTenantCol? then
-      let some tv := Mergeable.encodeOwnerTenant? (M := M) item
-        | throw (.sqlError s!"model '{Mergeable.entityName M}' is tenant-owned but encodeOwnerTenant? returned none")
-      params := params.push tv
-      if params.size > 65535 then
-        throw (.sqlError "merge batch exceeds PostgreSQL 65535 bind-parameter limit")
-      cellExprs := cellExprs.push s!"${params.size}::{tPgTy.toSql}"
-
-    if versionCol?.isSome then
-      match Mergeable.encodeVersion? (M := M) item with
-      | some verVal =>
-        params := params.push verVal
-        if params.size > 65535 then
-          throw (.sqlError "merge batch exceeds PostgreSQL 65535 bind-parameter limit")
-        cellExprs := cellExprs.push s!"${params.size}::int8"
-      | none =>
-        cellExprs := cellExprs.push "NULL::int8"
-
-    for (colIdx, spec, isMixed) in activeCols do
-      let cellOpt := encoded[colIdx]!
-      if isMixed then
-        cellExprs := cellExprs.push (if cellOpt.isSome then "true" else "false")
-      match cellOpt with
-      | none =>
-        cellExprs := cellExprs.push s!"NULL::{spec.pgType.toSql}"
-      | some .null =>
-        cellExprs := cellExprs.push s!"NULL::{spec.pgType.toSql}"
-      | some v =>
-        params := params.push v
-        if params.size > 65535 then
-          throw (.sqlError "merge batch exceeds PostgreSQL 65535 bind-parameter limit")
-        cellExprs := cellExprs.push s!"${params.size}::{spec.pgType.toSql}"
-
-    rowTuples := rowTuples.push ("(" ++ (", ".intercalate cellExprs.toList) ++ ")")
-
-  let valuesSql := ", ".intercalate rowTuples.toList
+  let unnestSql := ", ".intercalate unnestArgs.toList
   let valuesColSql := ", ".intercalate valuesCols.toList
   let onSql := " AND ".intercalate onClauses.toList
   let matchedCondSql :=
@@ -290,7 +316,7 @@ public def renderMerge {M : Type} [Mergeable M]
   let retColsSql := returningCols.map (fun c => s!"_t.{quoteIdent c}") |> ", ".intercalate
   let retSql := s!"merge_action() AS {quoteIdent mergeActionCol}, {retColsSql}"
   let sql :=
-    s!"MERGE INTO {quoteTable table} AS _t USING (VALUES {valuesSql}) AS _v({valuesColSql}) ON {onSql} WHEN MATCHED{matchedCondSql} THEN UPDATE SET {setSql} WHEN NOT MATCHED{notMatchedCondSql} THEN INSERT ({insertColsSql}) VALUES ({insertValsSql}) RETURNING {retSql}"
+    s!"MERGE INTO {quoteTable table} AS _t USING unnest({unnestSql}) AS _v({valuesColSql}) ON {onSql} WHEN MATCHED{matchedCondSql} THEN UPDATE SET {setSql} WHEN NOT MATCHED{notMatchedCondSql} THEN INSERT ({insertColsSql}) VALUES ({insertValsSql}) RETURNING {retSql}"
   return { sql, params }
 
 private def decodeAction (row : SqlRow) : Except String MergeAction := do

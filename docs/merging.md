@@ -1,6 +1,6 @@
 # Merging (Full-Record Upsert), Optimistic Concurrency, and HTTP Put Routes
 
-`AppFrame.Repository.Mergeable` derives typed full-record upsert contracts (`M.Merge`) from `DbTable` + `DbKeys` models, plans single-statement PostgreSQL `MERGE ... RETURNING merge_action(), ...` queries with optimistic-concurrency version checks and tenant isolation, and optionally builds authenticated `PUT` routes via `mergeRoute`.
+`AppFrame.Repository.Mergeable` derives typed full-record upsert contracts (`M.Merge`) from `DbTable` + `DbKeys` models, plans single-statement PostgreSQL `MERGE ... USING unnest(...) ... RETURNING merge_action(), ...` queries with column-array bind parameters, optimistic-concurrency version checks, and tenant isolation, and optionally builds authenticated `PUT` routes via `mergeRoute`.
 
 ## Why Full-Record `MERGE` (`PUT` Semantics)
 
@@ -86,4 +86,4 @@ public def buildRouter : IO (HTTP.Router AppState) :=
 - **PostgreSQL 17+ required**: `MERGE ... RETURNING merge_action()` requires PostgreSQL 17 or newer (the project's test harness runs PostgreSQL 18).
 - **Concurrent inserts of the same new key**: unlike `INSERT ... ON CONFLICT`, PostgreSQL `MERGE` does not prevent `23505` unique violations if two concurrent transactions `MERGE` the same brand-new primary key simultaneously. `Mergeable` maps `23505` to `MergeError.conflict` (`409 Conflict`) and rolls back cleanly.
 - **No `WHEN NOT MATCHED BY SOURCE THEN DELETE`**: `Mergeable` currently models full-record upsert only; scoped collection reconciliation (deleting target rows absent from the batch under a parent scope) is intentionally deferred.
-- **Batch limits (`MergeLimits`)**: `maxBatchSize` defaults to `1000`, and `renderMerge` guards against PostgreSQL's 65,535 bind-parameter limit.
+- **Batch limits and column-array binding (`MergeLimits`)**: `renderMerge` binds one typed array parameter per active column via `USING unnest($1::..., ...)`, so the SQL text and parameter count stay `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches and keeping query shapes stable for plan caching). Array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row so ragged lengths and `NULL` elements work cleanly. `MergeLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.

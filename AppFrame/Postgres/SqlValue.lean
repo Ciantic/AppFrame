@@ -139,6 +139,43 @@ public def kindName : SqlValue → String
   | .jsonb _ => "jsonb"
   | .array _ _ => "array"
 
+private def quotePgArrayElem (s : String) : String :=
+  let escaped := s.replace "\\" "\\\\" |>.replace "\"" "\\\""
+  "\"" ++ escaped ++ "\""
+
+private def byteaToHex (v : ByteArray) : String :=
+  v.toList.foldl (init := "\\x") fun acc b =>
+    let hi := Nat.digitChar (b.toNat >>> 4)
+    let lo := Nat.digitChar (b.toNat &&& 0xf)
+    acc.push hi |>.push lo
+
+/-- Format a `SqlValue` as an element inside a PostgreSQL array text literal (`{...}`). -/
+public partial def toPgArrayElem : SqlValue → String
+  | .null => "NULL"
+  | .bool v => if v then "true" else "false"
+  | .int16 v => toString v
+  | .int32 v => toString v
+  | .int64 v => toString v
+  | .float32 v => toString v
+  | .float64 v => toString v
+  | .text v => quotePgArrayElem v
+  | .bytea v => byteaToHex v |> quotePgArrayElem
+  | .uuid v => quotePgArrayElem v
+  | .timestamptz v => quotePgArrayElem v
+  | .timestamp v => quotePgArrayElem v
+  | .date v => quotePgArrayElem v
+  | .time v => quotePgArrayElem v
+  | .decimal v => quotePgArrayElem v
+  | .interval m d u => quotePgArrayElem s!"{m} mons {d} days {u} us"
+  | .json v => v.compress |> quotePgArrayElem
+  | .jsonb v => v.compress |> quotePgArrayElem
+  | .array vs _ => "{" ++ (vs.toList.map toPgArrayElem |> ",".intercalate) ++ "}"
+
+/-- Format an array of `SqlValue`s as a PostgreSQL array text literal (`{elem1,elem2,...}`),
+suitable for binding as a `text[]` element in `unnest(...)` and casting back to `T[]`. -/
+public def toPgArrayLiteral (vs : Array SqlValue) : String :=
+  "{" ++ (vs.toList.map toPgArrayElem |> ",".intercalate) ++ "}"
+
 end SqlValue
 
 /-- Typeclass for encoding Lean values as typed PostgreSQL values (`SqlValue`). -/

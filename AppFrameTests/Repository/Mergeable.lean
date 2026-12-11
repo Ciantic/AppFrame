@@ -209,24 +209,46 @@ public def testMergePreconditions : IO Unit := do
   | .error (.duplicateKey _) => pure ()
   | other => throw <| IO.userError s!"expected duplicateKey, got {repr (other.map (·.sql))}"
 
-@[test "Merge SQL renders tenant-guarded versioned MERGE, composite PK MERGE, and mixed presence."]
+@[test "Merge SQL renders UNNEST column-array MERGE, composite PK MERGE, array casts, and mixed presence."]
 public def testMergeSqlRendering : IO Unit := do
-  let m1 : MOrder.Merge := { id := orderId1, tenantId := tenant1, total := 10 }
-  let m2 : MOrder.Merge := { id := orderId2, tenantId := tenant1, version := some { value := 2 }, total := 20 }
+  let m1 : MOrder.Merge := { id := orderId1, tenantId := tenant1, total := 10, tags := ["a", "b,c"] }
+  let m2 : MOrder.Merge := { id := orderId2, tenantId := tenant1, version := some { value := 2 }, total := 20, tags := [] }
   let plan ← match planMerge (M := MOrder) #[m1, m2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge failed: {e}"
   let sql := plan.sql
   assertTrue "starts with MERGE INTO" (sql.startsWith "MERGE INTO \"m_orders\" AS _t")
+  assertTrue "uses USING unnest(...)" (sql.contains "USING unnest($1::uuid[], $2::uuid[], $3::int8[],")
   assertTrue "joins on PK only" (sql.contains "ON _t.\"id\" = _v.\"k_0\" WHEN MATCHED")
   assertTrue "guards WHEN MATCHED with tenantId" (sql.contains "_t.\"tenantId\" = _v.\"tenant\"")
   assertTrue "guards WHEN MATCHED with version" (sql.contains "_v.\"ver\" IS NOT NULL AND _t.\"version\" = _v.\"ver\"")
   assertTrue "guards WHEN NOT MATCHED with ver IS NULL" (sql.contains "WHEN NOT MATCHED AND _v.\"ver\" IS NULL THEN INSERT")
   assertTrue "increments version on update" (sql.contains "\"version\" = _t.\"version\" + 1")
+  assertTrue "casts array column from text" (sql.contains "\"tags\" = _v.\"v_2\"::text[]")
   assertTrue "auto-bumps updatedAt when all absent" (sql.contains "\"updatedAt\" = now()")
   assertTrue "does not overwrite createdAt on update" (!(sql.contains "\"createdAt\" = "))
   assertTrue "returns merge_action()" (sql.contains "RETURNING merge_action() AS \"_mergeAction\"")
-  assertTrue "uses NULL::int8 for absent version" (sql.contains "NULL::int8")
+  assertEq "column-array param count (k_0, tenant, ver, number, total, tags, deletedAt)" plan.params.size 7
+  assertEq "ver param binds int8 array with null and 2"
+    plan.params[2]? (some (AppFrame.Postgres.SqlValue.array #[.null, .int64 2] (some .int8)))
+  assertEq "tags param binds text array of PG array literals"
+    plan.params[5]? (some (AppFrame.Postgres.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
+
+  -- Single-row and multi-row batches with same column presence produce identical SQL and param count
+  let singlePlan ← match planMerge (M := MOrder) #[m1] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"single planMerge failed: {e}"
+  assertEq "SQL is invariant to batch size" singlePlan.sql plan.sql
+  assertEq "param count is invariant to batch size" singlePlan.params.size plan.params.size
+
+  -- Multi-row diagnostic SELECT uses unnest
+  let diag? := plan.diagnoseMissing? plan.expectedKeys
+  match diag? with
+  | some diag =>
+    assertTrue "multi-row diagnostic uses unnest"
+      (diag.sql.contains "WHERE (\"id\", \"tenantId\") IN (SELECT * FROM unnest($1::uuid[], $2::uuid[]))")
+    assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
+  | none => throw <| IO.userError "expected diagnostic SQL for versioned model"
 
   -- Composite PK with owner tenant inside PK (no separate tenant column)
   let mem : MMembership.Merge := { userId := userId1, tenantId := tenant1, role := "admin" }
@@ -247,12 +269,14 @@ public def testMergeSqlRendering : IO Unit := do
   assertTrue "unversioned global has unguarded WHEN NOT MATCHED"
     (gPlan.sql.contains "WHEN NOT MATCHED THEN INSERT")
 
-  -- Mixed createdAt/updatedAt presence emits CASE WHEN masks
+  -- Mixed createdAt/updatedAt presence emits boolean mask arrays and CASE WHEN
   let ts ← Std.Time.Timestamp.now
   let mMixed : MOrder.Merge := { m1 with createdAt := .present ⟨ts⟩, updatedAt := .present ⟨ts⟩ }
   let mixedPlan ← match planMerge (M := MOrder) #[mMixed, m2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge mixed failed: {e}"
+  assertTrue "mixed presence binds boolean mask arrays"
+    (mixedPlan.sql.contains "::boolean[]")
   assertTrue "mixed presence emits CASE WHEN for updatedAt"
     (mixedPlan.sql.contains "\"updatedAt\" = CASE WHEN _v.\"m_")
   assertTrue "mixed createdAt still not updated in UPDATE SET"
@@ -265,5 +289,15 @@ public def testMergeSqlRendering : IO Unit := do
     | .error e => throw <| IO.userError s!"planMerge translation failed: {e}"
   assertTrue "translation joins on language and key"
     (trPlan.sql.contains "ON _t.\"language\" = _v.\"k_0\" AND _t.\"key\" = _v.\"k_1\"")
+
+@[test "SqlValue.toPgArrayLiteral escapes special characters and distinguishes NULL from \"NULL\"."]
+public def testPgArrayLiteralEncoding : IO Unit := do
+  assertEq "empty array" (AppFrame.Postgres.SqlValue.toPgArrayLiteral #[]) "{}"
+  assertEq "text with specials and NULL"
+    (AppFrame.Postgres.SqlValue.toPgArrayLiteral #[.text "a,b", .text "x\"y\\z", .text "NULL", .text "", .null])
+    "{\"a,b\",\"x\\\"y\\\\z\",\"NULL\",\"\",NULL}"
+  assertEq "scalar ints and bools"
+    (AppFrame.Postgres.SqlValue.toPgArrayLiteral #[.int64 1, .int64 (-2), .bool true, .null])
+    "{1,-2,true,NULL}"
 
 end AppFrameTests.Repository.Mergeable

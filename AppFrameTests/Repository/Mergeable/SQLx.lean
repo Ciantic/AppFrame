@@ -41,6 +41,7 @@ private structure MDbOrder where
   orgId : Option MDbOrgId := none
   number : Option String := none
   total : Int64 := 0
+  tags : List String := []
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
@@ -74,6 +75,7 @@ private def setupTables (db : Db) : IO Unit := do
       \"orgId\" uuid NULL REFERENCES \"m_db_orgs\"(\"id\"),
       \"number\" text NULL UNIQUE,
       \"total\" int8 NOT NULL DEFAULT 0,
+      \"tags\" text[] NOT NULL DEFAULT '{}',
       \"createdAt\" timestamptz NOT NULL DEFAULT now(),
       \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
       \"deletedAt\" timestamptz NULL,
@@ -169,13 +171,14 @@ public def testMixedBatchMergeAndRollback (db : Db) : IO Unit := do
     | .ok o => pure o
     | .error e => throw <| IO.userError s!"seed order failed: {e}"
 
-  -- Mixed batch: [insert orderId2, update orderId1, insert orderId3]
+  -- Mixed batch: [insert orderId2, update orderId1, insert orderId3] with ragged text[] tags & mixed Present
   let batch : Array MDbOrder.Merge := #[
-    { id := orderId2, tenantId := tenant1, number := some "ORD-B", total := 20 },
-    { seeded.value.toMerge with total := 15, updatedAt := .absent },
-    { id := orderId3, tenantId := tenant1, number := some "ORD-C", total := 30 }
+    { id := orderId2, tenantId := tenant1, number := some "ORD-B", total := 20,
+      tags := ["alpha", "beta,gamma", "quote\"and\\slash", "{brace}", "NULL", ""] },
+    { seeded.value.toMerge with total := 15, tags := ["only-one"], updatedAt := .absent },
+    { id := orderId3, tenantId := tenant1, number := some "ORD-C", total := 30, tags := [] }
   ]
-  let outcomes ← match ← db.merge (M := MDbOrder) batch with
+  let outcomes ← match ← db.mergeReturning (M := MDbOrder) batch with
     | .ok os => pure os
     | .error e => throw <| IO.userError s!"batch merge failed: {e}"
   assertEq "batch size" outcomes.size 3
@@ -184,12 +187,15 @@ public def testMixedBatchMergeAndRollback (db : Db) : IO Unit := do
   assertEq "r0 id" r0.value.id orderId2
   assertEq "r0 action" r0.action .inserted
   assertEq "r0 version" r0.value.version.value 0
+  assertEq "r0 tags round-trip" r0.value.tags ["alpha", "beta,gamma", "quote\"and\\slash", "{brace}", "NULL", ""]
   assertEq "r1 id" r1.value.id orderId1
   assertEq "r1 action" r1.action .updated
   assertEq "r1 version" r1.value.version.value 1
+  assertEq "r1 tags round-trip" r1.value.tags ["only-one"]
   assertEq "r2 id" r2.value.id orderId3
   assertEq "r2 action" r2.action .inserted
   assertEq "r2 version" r2.value.version.value 0
+  assertEq "r2 tags round-trip" r2.value.tags []
 
   -- Existing row with version := none -> versionConflict & whole batch rolls back
   match ← db.merge (M := MDbOrder) #[
@@ -217,6 +223,16 @@ public def testMixedBatchMergeAndRollback (db : Db) : IO Unit := do
   | .error (.notFound _) => pure ()
   | .error e => throw <| IO.userError s!"expected notFound for missing row with version=some, got {e}"
   | .ok _ => throw <| IO.userError "expected notFound, got ok"
+
+  -- Multi-row missing-key diagnostic (2 missing rows -> notFound via UNNEST diagnostic SELECT)
+  let missingOrderId2 : MDbOrderId := ⟨⟨"dddddddd-dddd-7ddd-8ddd-dddddddddddd"⟩⟩
+  match ← db.merge (M := MDbOrder) #[
+    { id := missingOrderId, tenantId := tenant1, version := some { value := 0 }, total := 55 },
+    { id := missingOrderId2, tenantId := tenant1, version := some { value := 0 }, total := 66 }
+  ] with
+  | .error (.notFound _) => pure ()
+  | .error e => throw <| IO.userError s!"expected notFound for multi-row missing batch, got {e}"
+  | .ok _ => throw <| IO.userError "expected notFound for multi-row missing batch, got ok"
 
   -- Verify orderId2 was NOT modified by any rolled-back batch
   let rows ← db.query "SELECT \"total\", \"version\" FROM \"m_db_orders\" WHERE \"id\" = $1" #[toSqlValue orderId2]
