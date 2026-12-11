@@ -21,6 +21,9 @@ import AppFrameTests.Repository.Insertable.HTTP
 import AppFrameTests.Repository.Patchable
 import AppFrameTests.Repository.Patchable.SQLx
 import AppFrameTests.Repository.Patchable.HTTP
+import AppFrameTests.Repository.Mergeable
+import AppFrameTests.Repository.Mergeable.SQLx
+import AppFrameTests.Repository.Mergeable.HTTP
 import AppFrameTests.Repository.Deleteable
 import AppFrameTests.Repository.Deleteable.SQLx
 import AppFrameTests.Repository.Deleteable.HTTP

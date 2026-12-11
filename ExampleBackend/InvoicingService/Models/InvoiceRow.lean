@@ -10,6 +10,7 @@ open AppFrame.Repository.Queryable
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
+open AppFrame.Repository.Mergeable
 open AppFrame.Repository.Deleteable
 
 namespace InvoicingService
@@ -64,6 +65,6 @@ public def InvoiceRow.invoiceRel : Relations.Relation InvoiceRow Invoice :=
 public def Invoice.rowsRel : Relations.Relation Invoice InvoiceRow :=
   InvoiceRow.invoiceRel.inverse (name := "rows") (cardinality := .many) (includable := true)
 
-deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable, DbDeleteable for InvoiceRow
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable, DbMergeable, DbDeleteable for InvoiceRow
 
 end InvoicingService

@@ -7,6 +7,7 @@ open AppFrame.Repository
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
+open AppFrame.Repository.Mergeable
 open AppFrame.Repository.Deleteable
 
 namespace InvoicingService
@@ -21,6 +22,6 @@ public structure Translation where
   language : Primitives.LanguageCode
   key : String
   value : String
-  deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbDeleteable
+  deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbMergeable, DbDeleteable
 
 end InvoicingService

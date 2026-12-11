@@ -8,6 +8,7 @@ open AppFrame.Repository.Queryable
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
+open AppFrame.Repository.Mergeable
 open AppFrame.Repository.Deleteable
 
 namespace InvoicingService
@@ -41,6 +42,6 @@ public def Customer.tenantRel : Relations.Relation Customer UserService.Tenant :
     joinColumns := [("tenantId", "id")]
     foreignKey := some {} }
 
-deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable, DbDeleteable for Customer
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable, DbMergeable, DbDeleteable for Customer
 
 end InvoicingService
