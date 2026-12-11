@@ -1,6 +1,6 @@
 # Inserting, Batch Validation, and HTTP Insert Routes
 
-`AppFrame.Repository.Insertable` derives typed insert contracts (`M.Insert`) from `DbTable` models, plans parameterized multi-row `INSERT ... RETURNING` statements with per-cell `DEFAULT` support, classifies PostgreSQL constraint errors (`23505` / `23503`), and optionally builds authenticated `POST` routes via `insertRoute`.
+`AppFrame.Repository.Insertable` derives typed insert contracts (`M.Insert`) from `DbTable` models, plans parameterized multi-row `INSERT ... SELECT ... FROM unnest(...) RETURNING ...` statements with column-array bind parameters and per-row `DEFAULT` support, classifies PostgreSQL constraint errors (`23505` / `23503`), and optionally builds authenticated `POST` routes via `insertRoute`.
 
 ## Why Derive `M.Insert` Instead of Using `M` Directly
 
@@ -120,6 +120,6 @@ The route then provides:
 
 ## Caveats and Current Scope
 
-- **Batch limits (`InsertLimits`)**: `maxBatchSize` defaults to `1000`, and `renderInsert` also guards against PostgreSQL's 65,535 bind-parameter limit.
+- **Batch limits and column-array binding (`InsertLimits`)**: `renderInsert` binds one typed array parameter per active column via `SELECT ... FROM unnest($1::..., ...)`, so the SQL text and parameter count stay `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches and keeping query shapes stable for plan caching). Columns omitted across the entire batch are dropped from `INSERT (...)` so PostgreSQL applies table defaults natively; columns with mixed present/absent rows bind a `boolean[]` mask alongside the value array and fall back to the column's `@[db_default]` expression per row; array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row. `InsertLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
 - **Non-dependent Lean defaults**: non-nullable fields on `M` with a zero-argument default expression become optional in `M.Insert` JSON; fields whose default expression depends on earlier fields remain required.
 - **Partial `RETURNING` projections**: `planInsert` returns primary keys (`Insertable.Key M`) and `planInsertReturning` returns full `M` rows; custom DTO `RETURNING` projections are not part of `Insertable`.

@@ -161,20 +161,39 @@ public def testValidationAndSchema : IO Unit := do
     assertTrue "rendered total is not nullable" (rendered.contains "total: z.exactOptional(z.number().int())")
   | _ => throw <| IO.userError "expected named object schema for TOrderInsert"
 
-@[test "Batch insert SQL, bound parameters, and empty/oversized/duplicate preconditions."]
+@[test "Batch insert SQL uses UNNEST column arrays, handles mixed defaults, and checks preconditions."]
 public def testPlanInsertAndPreconditions : IO Unit := do
-  let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42 }
-  let ins2 : TOrder.Insert := { id := orderId1, tenantId := tenant1, total := 99 }
+  let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42, tags := ["a", "b,c"] }
+  let ins2 : TOrder.Insert := { id := orderId1, tenantId := tenant1, total := 99, tags := [] }
 
   let plan ← match planInsert (M := TOrder) #[ins1, ins2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsert failed: {e}"
   assertTrue "SQL contains INSERT INTO" (plan.sql.contains "INSERT INTO \"t_orders\"")
-  assertTrue "SQL contains DEFAULT for omitted id/timestamps" (plan.sql.contains "DEFAULT")
+  assertTrue "SQL uses FROM unnest(...)" (plan.sql.contains "FROM unnest($1::boolean[], $2::uuid[],")
+  assertTrue "SQL emits CASE WHEN with uuidv7() for mixed id"
+    (plan.sql.contains "CASE WHEN _v.\"m_0\" THEN _v.\"v_0\" ELSE uuidv7() END")
+  assertTrue "SQL casts array column from text" (plan.sql.contains "_v.\"v_4\"::text[]")
+  assertTrue "SQL omits all-absent createdAt/updatedAt from INSERT"
+    (!plan.sql.contains "\"createdAt\"" && !plan.sql.contains "\"updatedAt\"")
   assertTrue "SQL does not include version column" (!plan.sql.contains "\"version\"")
   assertTrue "SQL contains RETURNING \"id\"" (plan.sql.endsWith "RETURNING \"id\"")
-  -- Row 1 binds: tenantId, number, total, tags, deletedAt (5 params) + Row 2 binds: id, tenantId, number, total, tags, deletedAt (6 params) = 11 params
-  assertEq "bound param count" plan.params.size 11
+  -- Active columns: mixed id (m_0, v_0) + all-present tenantId, number, total, tags, deletedAt = 7 column-array params
+  assertEq "bound param count" plan.params.size 7
+  assertEq "id mask array" plan.params[0]?
+    (some (AppFrame.Postgres.SqlValue.array #[.bool false, .bool true] (some .boolean)))
+  assertEq "tags array binds PG array literals" plan.params[5]?
+    (some (AppFrame.Postgres.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
+
+  -- SQL shape and param count are invariant to batch size when column presence matches
+  let singlePlan ← match planInsert (M := TOrder) #[ins1] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"single planInsert failed: {e}"
+  let doublePlan ← match planInsert (M := TOrder) #[ins1, { ins1 with total := 100 }] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"double planInsert failed: {e}"
+  assertEq "SQL is invariant to batch size" singlePlan.sql doublePlan.sql
+  assertEq "param count is invariant to batch size" singlePlan.params.size doublePlan.params.size
 
   -- planInsertReturning returns all columns including version
   let retPlan ← match planInsertReturning (M := TOrder) #[ins1] with
@@ -349,18 +368,19 @@ public def testDbDefaultAttribute : IO Unit := do
   assertTrue "explicit null on note round-trips as JSON null"
     (((Lean.toJson decodedNull).getObjVal? "note" |>.toOption) == some .null)
 
-  -- SQL planning: omitted `note` emits DEFAULT (only `plainNote` bound -> 1 param),
-  -- explicit `.present none` binds SqlValue.null (`note` + `plainNote` -> 2 params).
+  -- SQL planning: omitted DB-defaulted cols are omitted from INSERT (only `plainNote` bound -> 1 array param),
+  -- explicit `.present none` binds a null-element array (`note` + `plainNote` -> 2 array params).
   let minPlan ← match planInsert (M := TDefaultedItem) #[decodedMin] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"minPlan failed: {e}"
-  assertEq "omitted DB-defaulted cols emit DEFAULT (only plainNote bound)" minPlan.params.size 1
+  assertEq "omitted DB-defaulted cols omitted from INSERT (only plainNote bound)" minPlan.params.size 1
 
   let nullPlan ← match planInsert (M := TDefaultedItem) #[decodedNull] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"nullPlan failed: {e}"
-  assertEq "explicit null on nullable DB-defaulted col binds SqlValue.null" nullPlan.params.size 2
-  assertTrue "bound params contain SqlValue.null" (nullPlan.params.contains AppFrame.Postgres.SqlValue.null)
+  assertEq "explicit null on nullable DB-defaulted col binds null array" nullPlan.params.size 2
+  assertEq "note param binds text array with null" nullPlan.params[0]?
+    (some (AppFrame.Postgres.SqlValue.array #[.null] (some .text)))
 
   -- `PKV` embeds the primary key plus the `version` column.
   assertEq "versionColumn"

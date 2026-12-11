@@ -60,6 +60,7 @@ private structure InsertFieldInfo where
   isPk : Bool
   isOwnerTenant : Bool
   isDeletedAt : Bool
+  defaultSql? : Option String
   kind : InsertFieldKind
   deriving Inhabited
 
@@ -126,9 +127,10 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let isDeletedAt := innerShortName? == some "DeletedAt"
     let isFk := fkRelCols.contains colName ||
       ((innerConstName?.map AppFrame.Postgres.isIdTypeName).getD false && !isId)
-    let hasDbDefault :=
-      (AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?
-        (isForeignKey := isFk)).isSome
+    let defaultSql? :=
+      AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?
+        (isForeignKey := isFk)
+    let hasDbDefault := defaultSql?.isSome
 
     let defaultValStx? : Option (Lean.TSyntax `term) ←
       match Lean.getDefaultFnForField? env declName fieldName with
@@ -167,6 +169,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       isPk
       isOwnerTenant
       isDeletedAt
+      defaultSql?
       kind
     }
 
@@ -416,13 +419,19 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let tenantIdent := Lean.mkIdent (if f.isOwnerTenant then ``true else ``false)
     let hasDefIdent := Lean.mkIdent
       (if f.kind == .dbDefaultOpt || f.kind == .nullableDbDefault then ``true else ``false)
+    let defaultSqlStx ← match f.defaultSql? with
+      | some s =>
+        let lit := Lean.Syntax.mkStrLit s
+        `(some $lit)
+      | none => `(none)
     let specStx ← `(
       { name := $colLit
         pgType := AppFrame.Postgres.PgType.pgType $fTy
         nullable := AppFrame.Postgres.PgType.nullable $fTy
         primaryKey := $pkIdent
         isOwnerTenant := $tenantIdent
-        hasDefaultSql := $hasDefIdent }
+        hasDefaultSql := $hasDefIdent
+        defaultSql := $defaultSqlStx }
     )
     insertColSpecs := insertColSpecs.push specStx
 

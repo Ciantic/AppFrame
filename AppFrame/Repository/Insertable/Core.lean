@@ -109,6 +109,7 @@ public structure InsertColumnSpec where
   primaryKey : Bool := false
   isOwnerTenant : Bool := false
   hasDefaultSql : Bool := false
+  defaultSql : Option String := none
   deriving Repr, BEq
 
 /-- Typeclass associating a `DbTable` model `M` with its generated `Insert` contract,
