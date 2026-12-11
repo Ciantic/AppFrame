@@ -129,21 +129,21 @@ private structure FkCategory where
   externalRefId : Option FkCategoryId := none
   label : String
 
-@[db_relation, expose]
+@[db_relation]
 private def fkCategoryTenantRel : AppFrame.Relations.Relation FkCategory FkTenant :=
   { name := "tenant"
     cardinality := .one
     joinColumns := [("tenantId", "id")]
     foreignKey := some {} }
 
-@[db_relation, expose]
+@[db_relation]
 private def fkCategoryParentRel : AppFrame.Relations.Relation FkCategory FkCategory :=
   { name := "parent"
     cardinality := .optionalOne
     joinColumns := [("tenantId", "tenantId"), ("parentId", "id")]
     foreignKey := some { onDelete := .setNull, name := some "fk_cat_parent" } }
 
-@[db_relation, expose]
+@[db_relation]
 private def fkCategoryChildrenRel : AppFrame.Relations.Relation FkCategory FkCategory :=
   fkCategoryParentRel.inverse (name := "children") (cardinality := .many)
 
@@ -158,7 +158,7 @@ private structure FkItem where
   categoryId : FkCategoryId
   title : String
 
-@[db_relation, expose]
+@[db_relation]
 private def fkItemCategoryRel : AppFrame.Relations.Relation FkItem FkCategory :=
   { name := "category"
     cardinality := .one
