@@ -42,6 +42,31 @@ private inductive ColPresence where
   | mixed
   deriving BEq, Inhabited
 
+private def isArrayPgType : PgTypeKind → Bool
+  | .array _ => true
+  | _ => false
+
+private def encodePatchColumnArray (spec : PatchColumnSpec)
+    (encodedRows : Array (Array (Option SqlValue))) (colIdx : Nat) :
+    Except PatchError (PgTypeKind × SqlValue) := do
+  if isArrayPgType spec.pgType then
+    let mut textVals : Array SqlValue := Array.mkEmpty encodedRows.size
+    for row in encodedRows do
+      match row[colIdx]! with
+      | none | some .null =>
+        textVals := textVals.push .null
+      | some (.array elems _) =>
+        textVals := textVals.push (.text (SqlValue.toPgArrayLiteral elems))
+      | some other =>
+        throw (.sqlError s!"expected array SqlValue for column '{spec.name}', got {other.kindName}")
+    return (.text, .array textVals (some .text))
+  else
+    let colVals := encodedRows.map fun row =>
+      match row[colIdx]! with
+      | none => .null
+      | some v => v
+    return (spec.pgType, .array colVals (some spec.pgType))
+
 private def renderDiagnosticSelect {M : Type} [Patchable M]
     (patches : Array (Patchable.Patch M)) (missingKeyStrs : Array String) :
     Option PatchRenderedSql := do
@@ -56,10 +81,10 @@ private def renderDiagnosticSelect {M : Type} [Patchable M]
   if pkCols.isEmpty || idCols.isEmpty then
     none
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-  let mut params : Array SqlValue := #[]
   if missingPatches.size == 1 then
     let p ← missingPatches[0]?
     let idVals := Patchable.encodeIdentity (M := M) p
+    let mut params : Array SqlValue := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
       params := params.push v
@@ -70,24 +95,34 @@ private def renderDiagnosticSelect {M : Type} [Patchable M]
       params
     }
   else
-    let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-    let mut tuples : Array String := #[]
-    for p in missingPatches do
-      let idVals := Patchable.encodeIdentity (M := M) p
-      let mut cellExprs : Array String := #[]
-      for ((_, pgTy), v) in idCols.zip idVals.toList do
-        params := params.push v
-        cellExprs := cellExprs.push s!"${params.size}::{pgTy.toSql}"
-      tuples := tuples.push ("(" ++ (", ".intercalate cellExprs.toList) ++ ")")
-    let valuesSql := ", ".intercalate tuples.toList
-    return {
-      sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (VALUES {valuesSql})"
-      params
-    }
+    let encodedIds := missingPatches.map (Patchable.encodeIdentity (M := M))
+    match idCols with
+    | [(col, pgTy)] =>
+      let colVals := encodedIds.map fun row => row[0]?.getD .null
+      return {
+        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
+        params := #[.array colVals (some pgTy)]
+      }
+    | _ =>
+      let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
+      let mut params : Array SqlValue := #[]
+      let mut unnestArgs : Array String := #[]
+      let mut colIdx := 0
+      for (_, pgTy) in idCols do
+        let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+        params := params.push (.array colVals (some pgTy))
+        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+        colIdx := colIdx + 1
+      let unnestSql := ", ".intercalate unnestArgs.toList
+      return {
+        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
+        params
+      }
 
 /-- Render a parameterized PostgreSQL `UPDATE ... RETURNING ...` statement.
 Single-row patches emit a direct `UPDATE ... SET ... WHERE ... RETURNING ...`;
-multi-row patches emit a single set-based `UPDATE ... AS _t SET ... FROM (VALUES ...) AS _v(...)`. -/
+multi-row patches emit a single set-based `UPDATE ... AS _t SET ... FROM unnest(...) AS _v(...)`
+binding one typed column array per active column. -/
 public def renderPatch {M : Type} [Patchable M]
     (patches : Array (Patchable.Patch M))
     (returningCols : List String)
@@ -150,14 +185,19 @@ public def renderPatch {M : Type} [Patchable M]
     let sql := s!"UPDATE {quoteTable table} SET {setSql} WHERE {whereSql} RETURNING {retSql}"
     return { sql, params }
   else
-    let mut encodedRows : Array (Array (Option SqlValue)) := #[]
+    let mut encodedIds : Array (Array SqlValue) := Array.mkEmpty patches.size
+    let mut encodedRows : Array (Array (Option SqlValue)) := Array.mkEmpty patches.size
     for item in patches do
+      let idVals := Patchable.encodeIdentity (M := M) item
+      if idVals.size != idCols.length then
+        throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
+      encodedIds := encodedIds.push idVals
       let encoded := Patchable.encodePatchCells (M := M) item
       if encoded.size != patchCols.length then
         throw (.sqlError s!"encoded patch length {encoded.size} does not match patch column count {patchCols.length}")
       encodedRows := encodedRows.push encoded
 
-    let mut presences : Array ColPresence := #[]
+    let mut presences : Array ColPresence := Array.mkEmpty patchCols.length
     for idx in [:patchCols.length] do
       let hasPresent := encodedRows.any (fun r => r[idx]!.isSome)
       let hasAbsent := encodedRows.any (fun r => r[idx]!.isNone)
@@ -167,23 +207,33 @@ public def renderPatch {M : Type} [Patchable M]
         else .mixed
       presences := presences.push p
 
+    let mut unnestArgs : Array String := #[]
     let mut valuesCols : Array String := #[]
     let mut setClauses : Array String := #[]
     let mut whereClauses : Array String := #[]
 
     let mut idx := 0
-    for (col, _) in idCols do
+    for (col, pgTy) in idCols do
       let alias := s!"k_{idx}"
+      let colVals := encodedIds.map fun row => row[idx]?.getD .null
+      params := params.push (.array colVals (some pgTy))
+      unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
       valuesCols := valuesCols.push (quoteIdent alias)
       whereClauses := whereClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
       idx := idx + 1
 
     if let some vc := versionCol? then
+      let mut verVals : Array SqlValue := Array.mkEmpty patches.size
+      for item in patches do
+        let some verVal := Patchable.encodeVersion? (M := M) item
+          | throw (.sqlError s!"model '{Patchable.entityName M}' is versioned but encodeVersion? returned none")
+        verVals := verVals.push verVal
+      params := params.push (.array verVals (some .int8))
+      unnestArgs := unnestArgs.push s!"${params.size}::int8[]"
       valuesCols := valuesCols.push (quoteIdent "ver")
       setClauses := setClauses.push s!"{quoteIdent vc} = _t.{quoteIdent vc} + 1"
       whereClauses := whereClauses.push s!"_t.{quoteIdent vc} = _v.{quoteIdent "ver"}"
 
-    let mut activeCols : Array (Nat × PatchColumnSpec × Bool) := #[]
     for colIdx in [:patchCols.length] do
       let some spec := patchCols[colIdx]?
         | throw (.sqlError "patch column index out of bounds")
@@ -196,68 +246,50 @@ public def renderPatch {M : Type} [Patchable M]
           setClauses := setClauses.push s!"{quoteIdent spec.name} = {defSql}"
       | .allPresent =>
         let vAlias := s!"v_{colIdx}"
+        let (bindElemTy, colArray) ← encodePatchColumnArray spec encodedRows colIdx
+        params := params.push colArray
+        unnestArgs := unnestArgs.push s!"${params.size}::{bindElemTy.toSql}[]"
         valuesCols := valuesCols.push (quoteIdent vAlias)
-        setClauses := setClauses.push s!"{quoteIdent spec.name} = _v.{quoteIdent vAlias}"
-        activeCols := activeCols.push (colIdx, spec, false)
+        let valExpr :=
+          if isArrayPgType spec.pgType then
+            s!"_v.{quoteIdent vAlias}::{spec.pgType.toSql}"
+          else
+            s!"_v.{quoteIdent vAlias}"
+        setClauses := setClauses.push s!"{quoteIdent spec.name} = {valExpr}"
       | .mixed =>
         let mAlias := s!"m_{colIdx}"
         let vAlias := s!"v_{colIdx}"
+        let maskVals := encodedRows.map fun r => SqlValue.bool r[colIdx]!.isSome
+        params := params.push (.array maskVals (some .boolean))
+        unnestArgs := unnestArgs.push s!"${params.size}::boolean[]"
         valuesCols := valuesCols.push (quoteIdent mAlias)
+        let (bindElemTy, colArray) ← encodePatchColumnArray spec encodedRows colIdx
+        params := params.push colArray
+        unnestArgs := unnestArgs.push s!"${params.size}::{bindElemTy.toSql}[]"
         valuesCols := valuesCols.push (quoteIdent vAlias)
+        let valExpr :=
+          if isArrayPgType spec.pgType then
+            s!"_v.{quoteIdent vAlias}::{spec.pgType.toSql}"
+          else
+            s!"_v.{quoteIdent vAlias}"
         let elseExpr :=
           if spec.isUpdatedAt then
             spec.updatedAtDefaultSql.getD "now()"
           else
             s!"_t.{quoteIdent spec.name}"
         setClauses := setClauses.push
-          s!"{quoteIdent spec.name} = CASE WHEN _v.{quoteIdent mAlias} THEN _v.{quoteIdent vAlias} ELSE {elseExpr} END"
-        activeCols := activeCols.push (colIdx, spec, true)
+          s!"{quoteIdent spec.name} = CASE WHEN _v.{quoteIdent mAlias} THEN {valExpr} ELSE {elseExpr} END"
 
-    let mut rowTuples : Array String := #[]
-    for (item, encoded) in patches.zip encodedRows do
-      let mut cellExprs : Array String := #[]
-
-      let idVals := Patchable.encodeIdentity (M := M) item
-      if idVals.size != idCols.length then
-        throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
-      for ((_, pgTy), v) in idCols.zip idVals.toList do
-        params := params.push v
-        if params.size > 65535 then
-          throw (.sqlError "patch batch exceeds PostgreSQL 65535 bind-parameter limit")
-        cellExprs := cellExprs.push s!"${params.size}::{pgTy.toSql}"
-
-      if versionCol?.isSome then
-        let some verVal := Patchable.encodeVersion? (M := M) item
-          | throw (.sqlError s!"model '{Patchable.entityName M}' is versioned but encodeVersion? returned none")
-        params := params.push verVal
-        if params.size > 65535 then
-          throw (.sqlError "patch batch exceeds PostgreSQL 65535 bind-parameter limit")
-        cellExprs := cellExprs.push s!"${params.size}::int8"
-
-      for (colIdx, spec, isMixed) in activeCols do
-        let cellOpt := encoded[colIdx]!
-        if isMixed then
-          cellExprs := cellExprs.push (if cellOpt.isSome then "true" else "false")
-        match cellOpt with
-        | none =>
-          cellExprs := cellExprs.push s!"NULL::{spec.pgType.toSql}"
-        | some .null =>
-          cellExprs := cellExprs.push s!"NULL::{spec.pgType.toSql}"
-        | some v =>
-          params := params.push v
-          if params.size > 65535 then
-            throw (.sqlError "patch batch exceeds PostgreSQL 65535 bind-parameter limit")
-          cellExprs := cellExprs.push s!"${params.size}::{spec.pgType.toSql}"
-
-      rowTuples := rowTuples.push ("(" ++ (", ".intercalate cellExprs.toList) ++ ")")
+    if params.size > 65535 then
+      throw (.sqlError "patch exceeds PostgreSQL 65535 bind-parameter limit")
 
     let setSql := ", ".intercalate setClauses.toList
-    let valuesSql := ", ".intercalate rowTuples.toList
+    let unnestSql := ", ".intercalate unnestArgs.toList
     let valuesColSql := ", ".intercalate valuesCols.toList
     let whereSql := " AND ".intercalate whereClauses.toList
     let retSql := returningCols.map (fun c => s!"_t.{quoteIdent c}") |> ", ".intercalate
     let sql :=
-      s!"UPDATE {quoteTable table} AS _t SET {setSql} FROM (VALUES {valuesSql}) AS _v({valuesColSql}) WHERE {whereSql} RETURNING {retSql}"
+      s!"UPDATE {quoteTable table} AS _t SET {setSql} FROM unnest({unnestSql}) AS _v({valuesColSql}) WHERE {whereSql} RETURNING {retSql}"
     return { sql, params }
 
 /-- Plan a batch patch returning `Patchable.Result M` (`M.PKV` for versioned models, `M.PK` for unversioned). -/

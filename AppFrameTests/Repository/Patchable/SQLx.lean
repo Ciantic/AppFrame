@@ -37,6 +37,7 @@ private structure PDbOrder where
   orgId : Option PDbOrgId := none
   number : Option String := none
   total : Int64 := 0
+  tags : List String := []
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
@@ -63,6 +64,7 @@ private def setupTables (db : Db) : IO Unit := do
       \"orgId\" uuid NULL REFERENCES \"p_db_orgs\"(\"id\"),
       \"number\" text NULL,
       \"total\" int8 NOT NULL DEFAULT 0,
+      \"tags\" text[] NOT NULL DEFAULT '{}',
       \"createdAt\" timestamptz NOT NULL DEFAULT now(),
       \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
       \"deletedAt\" timestamptz NULL,
@@ -140,11 +142,11 @@ public def testBatchPatchHeterogeneousAndRollback (db : Db) : IO Unit := do
   let [o0, o1, o2] := inserted.toList
     | throw <| IO.userError s!"expected 3 inserted rows, got {inserted.size}"
 
-  -- Heterogeneous batch in reverse order: verify output order matches input order
+  -- Heterogeneous batch in reverse order: verify output order matches input order, including mixed text[] tags
   let batch : Array PDbOrder.Patch := #[
-    { o2.emptyPatch with total := .present 300 },
+    { o2.emptyPatch with total := .present 300, tags := .present ["alpha", "beta,gamma", "quote\"and\\slash"] },
     { o0.emptyPatch with number := .present none },
-    { o1.emptyPatch with number := .present (some "B-2"), total := .present 200 }
+    { o1.emptyPatch with number := .present (some "B-2"), total := .present 200, tags := .present [] }
   ]
   let patched ← match ← db.patchReturning (M := PDbOrder) batch with
     | .ok rows => pure rows
@@ -157,10 +159,13 @@ public def testBatchPatchHeterogeneousAndRollback (db : Db) : IO Unit := do
   assertEq "order[2] matches input[2]" p2.id o1.id
   assertEq "o2 total updated" p0.total 300
   assertEq "o2 number preserved" p0.number (some "C")
+  assertEq "o2 tags updated" p0.tags ["alpha", "beta,gamma", "quote\"and\\slash"]
   assertEq "o0 number cleared" p1.number none
   assertEq "o0 total preserved" p1.total 10
+  assertEq "o0 tags preserved" p1.tags []
   assertEq "o1 number updated" p2.number (some "B-2")
   assertEq "o1 total updated" p2.total 200
+  assertEq "o1 tags updated to empty" p2.tags []
   assertEq "all versions incremented to 1" (patched.map (·.version.value)) #[1, 1, 1]
 
   -- Now attempt a batch where one row has stale version (0 instead of 1): whole batch must roll back

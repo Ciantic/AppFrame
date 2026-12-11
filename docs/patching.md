@@ -46,7 +46,7 @@ let results ← db.patch (M := Invoice) #[
 ]
 ```
 
-Single-row patches emit a direct `UPDATE ... SET ... WHERE ... RETURNING ...`. Multi-row patches emit a single set-based `UPDATE ... AS _t SET ... FROM (VALUES ...) AS _v(...)` with per-column `CASE WHEN` masks only for columns that are `.present` in some rows and `.absent` in others, and reorder `RETURNING` rows back to match the input batch order.
+Single-row patches emit a direct `UPDATE ... SET ... WHERE ... RETURNING ...`. Multi-row patches emit a single set-based `UPDATE ... AS _t SET ... FROM unnest(...) AS _v(...)` binding one typed column array per active column, with `boolean[]` presence masks and `CASE WHEN` expressions only for columns that are `.present` in some rows and `.absent` in others, and reorder `RETURNING` rows back to match the input batch order.
 
 All execution runs inside `db.withTxIf`:
 
@@ -87,5 +87,5 @@ public def buildRouter : IO (HTTP.Router AppState) :=
 ## Caveats and Current Scope
 
 - **Non-empty patches**: each record in a `Patch` batch must have at least one `.present` patchable column (`emptyPatch` otherwise), avoiding no-op version bumps.
-- **Batch limits (`PatchLimits`)**: `maxBatchSize` defaults to `1000`, and `renderPatch` guards against PostgreSQL's 65,535 bind-parameter limit (using typed `NULL::<pgType>` literals for `.absent` cells in multi-row `VALUES`).
+- **Batch limits and column-array binding (`PatchLimits`)**: multi-row `renderPatch` binds one typed array parameter per active column via `FROM unnest($1::..., ...)`, keeping SQL text and parameter count `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches). Array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row. `PatchLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
 - **Immutable identity**: primary keys, `tenantId`, and `version` are required key/concurrency fields on `M.Patch` and are not themselves patchable.

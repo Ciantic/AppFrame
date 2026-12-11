@@ -46,10 +46,10 @@ private def renderDiagnosticSelect {M : Type} [Deleteable M]
   if pkCols.isEmpty || idCols.isEmpty then
     none
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-  let mut params : Array SqlValue := #[]
   if missingItems.size == 1 then
     let d ← missingItems[0]?
     let idVals := Deleteable.encodeIdentity (M := M) d
+    let mut params : Array SqlValue := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
       params := params.push v
@@ -60,24 +60,34 @@ private def renderDiagnosticSelect {M : Type} [Deleteable M]
       params
     }
   else
-    let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-    let mut tuples : Array String := #[]
-    for d in missingItems do
-      let idVals := Deleteable.encodeIdentity (M := M) d
-      let mut cellExprs : Array String := #[]
-      for ((_, pgTy), v) in idCols.zip idVals.toList do
-        params := params.push v
-        cellExprs := cellExprs.push s!"${params.size}::{pgTy.toSql}"
-      tuples := tuples.push ("(" ++ (", ".intercalate cellExprs.toList) ++ ")")
-    let valuesSql := ", ".intercalate tuples.toList
-    return {
-      sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (VALUES {valuesSql})"
-      params
-    }
+    let encodedIds := missingItems.map (Deleteable.encodeIdentity (M := M))
+    match idCols with
+    | [(col, pgTy)] =>
+      let colVals := encodedIds.map fun row => row[0]?.getD .null
+      return {
+        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
+        params := #[.array colVals (some pgTy)]
+      }
+    | _ =>
+      let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
+      let mut params : Array SqlValue := #[]
+      let mut unnestArgs : Array String := #[]
+      let mut colIdx := 0
+      for (_, pgTy) in idCols do
+        let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+        params := params.push (.array colVals (some pgTy))
+        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+        colIdx := colIdx + 1
+      let unnestSql := ", ".intercalate unnestArgs.toList
+      return {
+        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
+        params
+      }
 
 /-- Render a parameterized PostgreSQL `DELETE ... RETURNING ...` statement.
 Single-row deletes emit `DELETE FROM ... WHERE ... RETURNING ...`;
-multi-row deletes emit `DELETE FROM ... AS _t USING (VALUES ...) AS _v(...) WHERE ... RETURNING _t....`.
+multi-row deletes emit `DELETE FROM ... AS _t USING unnest(...) AS _v(...) WHERE ... RETURNING _t....`
+binding one typed column array per identity/version column.
 Soft-delete columns (`deletedAt`) are intentionally ignored. -/
 public def renderDelete {M : Type} [Deleteable M]
     (items : Array (Deleteable.Delete M))
@@ -119,47 +129,46 @@ public def renderDelete {M : Type} [Deleteable M]
     let sql := s!"DELETE FROM {quoteTable table} WHERE {whereSql} RETURNING {retSql}"
     return { sql, params }
   else
+    let mut encodedIds : Array (Array SqlValue) := Array.mkEmpty items.size
+    for item in items do
+      let idVals := Deleteable.encodeIdentity (M := M) item
+      if idVals.size != idCols.length then
+        throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
+      encodedIds := encodedIds.push idVals
+
+    let mut unnestArgs : Array String := #[]
     let mut valuesCols : Array String := #[]
     let mut whereClauses : Array String := #[]
     let mut idx := 0
-    for (col, _) in idCols do
+    for (col, pgTy) in idCols do
       let alias := s!"k_{idx}"
+      let colVals := encodedIds.map fun row => row[idx]?.getD .null
+      params := params.push (.array colVals (some pgTy))
+      unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
       valuesCols := valuesCols.push (quoteIdent alias)
       whereClauses := whereClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
       idx := idx + 1
 
     if let some vc := versionCol? then
+      let mut verVals : Array SqlValue := Array.mkEmpty items.size
+      for item in items do
+        let some verVal := Deleteable.encodeVersion? (M := M) item
+          | throw (.sqlError s!"model '{Deleteable.entityName M}' is versioned but encodeVersion? returned none")
+        verVals := verVals.push verVal
+      params := params.push (.array verVals (some .int8))
+      unnestArgs := unnestArgs.push s!"${params.size}::int8[]"
       valuesCols := valuesCols.push (quoteIdent "ver")
       whereClauses := whereClauses.push s!"_t.{quoteIdent vc} = _v.{quoteIdent "ver"}"
 
-    let mut rowTuples : Array String := #[]
-    for item in items do
-      let mut cellExprs : Array String := #[]
-      let idVals := Deleteable.encodeIdentity (M := M) item
-      if idVals.size != idCols.length then
-        throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
-      for ((_, pgTy), v) in idCols.zip idVals.toList do
-        params := params.push v
-        if params.size > 65535 then
-          throw (.sqlError "delete batch exceeds PostgreSQL 65535 bind-parameter limit")
-        cellExprs := cellExprs.push s!"${params.size}::{pgTy.toSql}"
+    if params.size > 65535 then
+      throw (.sqlError "delete exceeds PostgreSQL 65535 bind-parameter limit")
 
-      if versionCol?.isSome then
-        let some verVal := Deleteable.encodeVersion? (M := M) item
-          | throw (.sqlError s!"model '{Deleteable.entityName M}' is versioned but encodeVersion? returned none")
-        params := params.push verVal
-        if params.size > 65535 then
-          throw (.sqlError "delete batch exceeds PostgreSQL 65535 bind-parameter limit")
-        cellExprs := cellExprs.push s!"${params.size}::int8"
-
-      rowTuples := rowTuples.push ("(" ++ (", ".intercalate cellExprs.toList) ++ ")")
-
-    let valuesSql := ", ".intercalate rowTuples.toList
+    let unnestSql := ", ".intercalate unnestArgs.toList
     let valuesColSql := ", ".intercalate valuesCols.toList
     let whereSql := " AND ".intercalate whereClauses.toList
     let retSql := returningCols.map (fun c => s!"_t.{quoteIdent c}") |> ", ".intercalate
     let sql :=
-      s!"DELETE FROM {quoteTable table} AS _t USING (VALUES {valuesSql}) AS _v({valuesColSql}) WHERE {whereSql} RETURNING {retSql}"
+      s!"DELETE FROM {quoteTable table} AS _t USING unnest({unnestSql}) AS _v({valuesColSql}) WHERE {whereSql} RETURNING {retSql}"
     return { sql, params }
 
 /-- Plan a batch hard delete returning `Deleteable.Key M` (`M.PK`). -/

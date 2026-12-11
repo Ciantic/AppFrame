@@ -39,7 +39,7 @@ Because a deleted row no longer exists (so there is no incremented version), `De
 let deletedKeys ← db.delete (M := Invoice) #[invoice1.toDelete, invoice2.toDelete]
 ```
 
-Single-row deletes emit a direct `DELETE FROM ... WHERE ... RETURNING ...`. Multi-row deletes emit a single set-based `DELETE FROM ... AS _t USING (VALUES ...) AS _v(...) WHERE ... RETURNING _t....` and reorder `RETURNING` rows back to match the input batch order.
+Single-row deletes emit a direct `DELETE FROM ... WHERE ... RETURNING ...`. Multi-row deletes emit a single set-based `DELETE FROM ... AS _t USING unnest(...) AS _v(...) WHERE ... RETURNING _t....` binding one typed column array per identity/version column, and reorder `RETURNING` rows back to match the input batch order.
 
 All execution runs inside `db.withTxIf`:
 
@@ -79,5 +79,5 @@ public def buildRouter : IO (HTTP.Router AppState) :=
 
 ## Caveats and Current Scope
 
-- **Batch limits (`DeleteLimits`)**: `maxBatchSize` defaults to `1000`, and `renderDelete` guards against PostgreSQL's 65,535 bind-parameter limit.
+- **Batch limits and column-array binding (`DeleteLimits`)**: multi-row `renderDelete` binds one typed array parameter per identity/version column via `USING unnest($1::..., ...)`, keeping SQL text and parameter count `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches). `DeleteLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
 - **Hard delete only**: `Deleteable` always executes `DELETE FROM`; use `Patchable` if you want to set `deletedAt` for a soft delete.

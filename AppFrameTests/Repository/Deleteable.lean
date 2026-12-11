@@ -155,11 +155,16 @@ public def testRenderDeleteSql : IO Unit := do
   assertEq "single params count" single.params.size 3
 
   let batch ← IO.ofExcept <| (planDelete (M := DOrder) #[d1, d2]).mapError (IO.userError ∘ toString)
-  assertTrue "batch uses DELETE ... USING (VALUES ...)"
-    (batch.sql.contains "DELETE FROM \"d_orders\" AS _t USING (VALUES ")
-  assertTrue "batch casts version to int8" (batch.sql.contains "::int8")
+  assertTrue "batch uses DELETE ... USING unnest(...)"
+    (batch.sql.contains "DELETE FROM \"d_orders\" AS _t USING unnest($1::uuid[], $2::uuid[], $3::int8[]) AS _v(\"k_0\", \"k_1\", \"ver\")")
   assertTrue "batch ignores deletedAt" (!batch.sql.contains "deletedAt")
-  assertEq "batch params count" batch.params.size 6
+  assertEq "batch params count (3 column arrays)" batch.params.size 3
+  match batch.diagnoseMissing? batch.expectedKeys with
+  | some diag =>
+    assertTrue "multi-row diagnostic uses unnest"
+      (diag.sql.contains "WHERE (\"id\", \"tenantId\") IN (SELECT * FROM unnest($1::uuid[], $2::uuid[]))")
+    assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
+  | none => throw <| IO.userError "expected diagnostic SQL for versioned delete model"
 
   let gv1 : DGlobalVersioned.Delete := { id := globalId1, version := { value := 1 } }
   let gvPlan ← IO.ofExcept <| (planDelete (M := DGlobalVersioned) #[gv1]).mapError (IO.userError ∘ toString)

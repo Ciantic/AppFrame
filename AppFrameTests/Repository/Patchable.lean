@@ -224,13 +224,24 @@ public def testPatchSqlPlanning : IO Unit := do
     tenantId := tenant1
     version := { value := 2 }
     number := .present (some "INV-2")
+    tags := .present ["a", "b,c"]
   }
   let planBatch ← match planPatch (M := POrder) #[p1, p2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"batch plan failed: {e}"
-  assertTrue "multi-row uses UPDATE ... FROM (VALUES ...)" (planBatch.sql.contains "FROM (VALUES ")
+  assertTrue "multi-row uses UPDATE ... FROM unnest(...)"
+    (planBatch.sql.contains "FROM unnest($1::uuid[], $2::uuid[], $3::int8[],")
   assertTrue "multi-row uses CASE WHEN for mixed columns" (planBatch.sql.contains "CASE WHEN _v.\"m_")
+  assertTrue "multi-row casts array column from text" (planBatch.sql.contains "::text[]")
   assertTrue "multi-row increments version" (planBatch.sql.contains "\"version\" = _t.\"version\" + 1")
+  -- Params: k_0, k_1, ver + mixed number (m, v) + mixed total (m, v) + mixed tags (m, v) = 9 column arrays
+  assertEq "multi-row column-array param count" planBatch.params.size 9
+  match planBatch.diagnoseMissing? planBatch.expectedKeys with
+  | some diag =>
+    assertTrue "multi-row diagnostic uses unnest"
+      (diag.sql.contains "WHERE (\"id\", \"tenantId\") IN (SELECT * FROM unnest($1::uuid[], $2::uuid[]))")
+    assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
+  | none => throw <| IO.userError "expected diagnostic SQL for versioned patch model"
 
   -- Composite PK + tenantId deduplication (PMembership has userId + tenantId as PK)
   let pm : PMembership.Patch := { userId := userId1, tenantId := tenant1, role := .present "admin" }
