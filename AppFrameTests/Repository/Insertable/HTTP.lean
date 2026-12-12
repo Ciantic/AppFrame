@@ -117,7 +117,7 @@ private def user1 : AppFrame.UserService.UserId :=
   ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩
 
 private def mkPrincipal (perms : List String) : Principal :=
-  { userId := user1
+  { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
 private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)

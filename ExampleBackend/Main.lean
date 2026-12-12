@@ -41,13 +41,11 @@ private def serve : IO Unit := do
       #[bobId, ids.tenantId, #[pInvoice, pCustomer, pInvoiceRow]]
 
     let alice : UserService.Permissions.Principal := {
-      userId := aliceId
-      userName := some "alice"
+      subject := .user aliceId (some "alice")
       permissions := #[pInvoice, pCustomer, pInvoiceRow]
     }
     let bob : UserService.Permissions.Principal := {
-      userId := bobId
-      userName := some "bob"
+      subject := .user bobId (some "bob")
       permissions := #[]
     }
     let lookupUser : String → IO (Option UserService.Permissions.Principal)

@@ -38,7 +38,7 @@ private structure AuthResponse where
 private def patchDbInvoices
     (auth : AppFrame.UserService.Permissions.TenantAuthorized ⟨"invoice:patch"⟩ (Array InvoicePatchInput)) :
     AuthResponse :=
-  { userId := auth.principal.userId.value.value, detail := s!"db:{auth.value.size}" }
+  { userId := auth.principal.subjectId, detail := s!"db:{auth.value.size}" }
 
 @[tenant_permission "invoice:patch", http_route patch "/db-perm-attr-tenant"]
 private def attrTenantQuoted (items : Array InvoicePatchInput) : AuthResponse :=
@@ -50,19 +50,33 @@ private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
 private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
+private def mkApiKeyId (suffix : String) : AppFrame.UserService.ApiKeyId :=
+  ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
+
 @[test db "Membership tenant checker."]
 public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
   let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
   let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
   let t1 := mkTenantId "0001"
   let t2 := mkTenantId "0002"
+  let bobId := mkUserId "0020"
   let bob : AppFrame.UserService.Permissions.Principal := {
-    userId := mkUserId "0020"
-    userName := some "bob"
+    subject := .user bobId (some "bob")
     permissions := #[pQuery]
   }
+  let plainKey : AppFrame.UserService.Permissions.Principal := {
+    subject := .apiKey (mkApiKeyId "0040") (some "plain-key")
+  }
+  let scopedKey : AppFrame.UserService.Permissions.Principal := {
+    subject := .apiKey (mkApiKeyId "0050") (some "scoped-key")
+    tenantPermissions := #[(t1, #[pPatch])]
+  }
   let lookupUser : String → IO (Option AppFrame.UserService.Permissions.Principal) := fun name =>
-    if name == "bob" then pure (some bob) else pure none
+    match name with
+    | "bob" => pure (some bob)
+    | "plain-key" => pure (some plainKey)
+    | "scoped-key" => pure (some scopedKey)
+    | _ => pure none
 
   let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS \"memberships\" (
@@ -74,7 +88,7 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
   let _ ← db.execute "DELETE FROM \"memberships\""
   let _ ← db.execute
     "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
-    #[bob.userId, t1, #[pPatch]]
+    #[bobId, t1, #[pPatch]]
 
   let dbState : DbPermTestState := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
@@ -109,5 +123,12 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
     attrTenantQuoted.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
   assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
+
+  assertEq "DB apiKey empty tenantPermissions 403"
+    (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "plain-key")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"no\"}]" }).status 403
+  assertEq "DB apiKey scoped t1 200"
+    (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "scoped-key")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
+  assertEq "DB apiKey scoped t2 403"
+    (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "scoped-key")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
 end AppFrameTests.UserService.Permissions.SQLx

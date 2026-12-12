@@ -46,8 +46,8 @@ private def health : String :=
 -- 2. Authenticated-only endpoint: requires a valid Principal (401 if unauthenticated).
 @[http_route get "/me"]
 private def me (principal : UserService.Permissions.Principal) : MeResponse :=
-  { userId := toString principal.userId
-    userName := principal.userName
+  { userId := principal.subjectId
+    userName := principal.displayName?
     detail := s!"global permissions: {principal.permissions.toList}" }
 
 -- 3. Global permission endpoint: requires `foo:bar` on the Principal itself (401 or 403).
@@ -102,13 +102,11 @@ public def main : IO Unit := do
       #[bobId, tenant1, #[fooBar]]
 
     let alice : UserService.Permissions.Principal := {
-      userId := aliceId
-      userName := some "alice"
+      subject := .user aliceId (some "alice")
       permissions := #[fooBar]
     }
     let bob : UserService.Permissions.Principal := {
-      userId := bobId
-      userName := some "bob"
+      subject := .user bobId (some "bob")
       permissions := #[]
     }
     let lookupUser : String → IO (Option UserService.Permissions.Principal)

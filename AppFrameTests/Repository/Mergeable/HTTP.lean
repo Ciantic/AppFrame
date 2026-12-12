@@ -120,7 +120,7 @@ private def missingCustomerId : MHCustomerId :=
   ⟨⟨"01950000-0000-7000-8000-000000000299"⟩⟩
 
 private def mkPrincipal (perms : List String) : Principal :=
-  { userId := user1
+  { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
 private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)

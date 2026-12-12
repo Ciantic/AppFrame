@@ -4,16 +4,53 @@ import Std.Data.HashSet
 public import AppFrame.State.Core
 public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Models.User
+public import AppFrame.UserService.Models.ApiKey
 public import AppFrame.UserService.Models.Tenant
 
 namespace AppFrame.UserService.Permissions
 
-/-- Authenticated caller identity and global permissions. -/
-public structure Principal where
-  userId : AppFrame.UserService.UserId
-  userName : Option String := none
-  permissions : Array AppFrame.UserService.Permission := #[]
+/-- Authenticated caller identity. -/
+public inductive Subject where
+  | user (id : AppFrame.UserService.UserId) (userName : Option String := none)
+  | apiKey (id : AppFrame.UserService.ApiKeyId) (name : Option String := none)
   deriving Repr, BEq
+
+/-- String representation of a `Subject` identifier. -/
+public def Subject.id : Subject → String
+  | .user id _ => id.value.value
+  | .apiKey id _ => id.value.value
+
+/-- Optional human-readable name associated with a `Subject`. -/
+public def Subject.displayName? : Subject → Option String
+  | .user _ userName => userName
+  | .apiKey _ name => name
+
+/-- Authenticated caller identity, global permissions, and optional pre-resolved tenant permissions. -/
+public structure Principal where
+  subject : Subject
+  permissions : Array AppFrame.UserService.Permission := #[]
+  tenantPermissions : Array (AppFrame.UserService.TenantId × Array AppFrame.UserService.Permission) := #[]
+  deriving Repr, BEq
+
+/-- Extract the `UserId` when `p.subject` is `.user`. -/
+public def Principal.userId? (p : Principal) : Option AppFrame.UserService.UserId :=
+  match p.subject with
+  | .user id _ => some id
+  | .apiKey _ _ => none
+
+/-- Extract the `ApiKeyId` when `p.subject` is `.apiKey`. -/
+public def Principal.apiKeyId? (p : Principal) : Option AppFrame.UserService.ApiKeyId :=
+  match p.subject with
+  | .apiKey id _ => some id
+  | .user _ _ => none
+
+/-- String identifier for `p.subject`. -/
+public def Principal.subjectId (p : Principal) : String :=
+  p.subject.id
+
+/-- Optional human-readable name for `p.subject`. -/
+public def Principal.displayName? (p : Principal) : Option String :=
+  p.subject.displayName?
 
 /-- Check whether `p` holds a global permission. -/
 public def Principal.hasPermission (p : Principal) (perm : AppFrame.UserService.Permission) : Bool :=
@@ -22,6 +59,11 @@ public def Principal.hasPermission (p : Principal) (perm : AppFrame.UserService.
 /-- Check whether `p` holds all global permissions in `perms`. -/
 public def Principal.hasAllPermissions (p : Principal) (perms : List AppFrame.UserService.Permission) : Bool :=
   perms.all p.hasPermission
+
+/-- Check whether `p` holds `perm` in `tenantId` via pre-resolved `tenantPermissions`. -/
+public def Principal.hasTenantPermission (p : Principal) (tenantId : AppFrame.UserService.TenantId)
+    (perm : AppFrame.UserService.Permission) : Bool :=
+  p.tenantPermissions.any (fun (tid, perms) => tid == tenantId && perms.contains perm)
 
 /-- Deduplicated set of owner tenancies: the `AppFrame.UserService.TenantId` values
 that own the rows a payload refers to. -/
@@ -100,15 +142,15 @@ public instance (priority := 5) {E S : Type} [TenantPermissionChecker S] :
   hasTenantPermission w principal tenantId perm :=
     TenantPermissionChecker.hasTenantPermission w.inner principal tenantId perm
 
-/-- Check whether `principal` has `perm` globally or in `tenantId`. -/
+/-- Check whether `principal` has `perm` globally, in `principal.tenantPermissions`, or in `tenantId` via `TenantPermissionChecker`. -/
 public def checkTenantPermission {S : Type} [TenantPermissionChecker S]
     (state : S) (principal : Principal) (tenantId : AppFrame.UserService.TenantId) (perm : AppFrame.UserService.Permission) : IO Bool := do
-  if principal.hasPermission perm then
+  if principal.hasPermission perm || principal.hasTenantPermission tenantId perm then
     return true
   TenantPermissionChecker.hasTenantPermission state principal tenantId perm
 
-/-- Check whether `principal` has every permission in `perms` globally or across all owner tenants.
-Global permissions satisfy all tenants without invoking `TenantPermissionChecker`.
+/-- Check whether `principal` has every permission in `perms` globally, in `principal.tenantPermissions`, or across all owner tenants.
+Global and pre-resolved tenant permissions satisfy checks without invoking `TenantPermissionChecker`.
 If any permission is not global and `ownerTenants` is empty, returns `false` (fail-closed). -/
 public def checkTenantPermissions {S : Type} [TenantPermissionChecker S]
     (state : S) (principal : Principal) (ownerTenants : OwnerTenantSet)
@@ -121,9 +163,10 @@ public def checkTenantPermissions {S : Type} [TenantPermissionChecker S]
     return false
   for tid in ownerTenants.toList do
     for perm in missing do
-      let allowed ← TenantPermissionChecker.hasTenantPermission state principal tid perm
-      if !allowed then
-        return false
+      if !principal.hasTenantPermission tid perm then
+        let allowed ← TenantPermissionChecker.hasTenantPermission state principal tid perm
+        if !allowed then
+          return false
   return true
 
 end AppFrame.UserService.Permissions

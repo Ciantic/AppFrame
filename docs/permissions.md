@@ -45,6 +45,16 @@ let server := HTTP.Server.withState state
 
 Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.Stateful` (or `State.FromState`) satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker db` queries `memberships.permissions` in PostgreSQL.
 
+## `Principal`, `Subject`, and Pre-resolved Tenant Permissions
+
+`Principal` carries:
+
+- `subject : Subject` — either `.user (id : UserId) (userName : Option String := none)` or `.apiKey (id : ApiKeyId) (name : Option String := none)` (with helpers `userId?`, `apiKeyId?`, `subjectId`, and `displayName?`).
+- `permissions : Array Permission` — global permissions checked directly by `@[global_permission]` and as a fast-path for `@[tenant_permission]`.
+- `tenantPermissions : Array (TenantId × Array Permission)` — optional pre-resolved tenant-scoped permissions attached at authentication time (for example, by a tenant-scoped API key authenticator).
+
+`checkTenantPermission` and `checkTenantPermissions` satisfy checks from global `permissions` or pre-resolved `tenantPermissions` before consulting `TenantPermissionChecker`. `membershipTenantChecker` checks `memberships` for `.user` subjects and returns `false` (fail-closed) for `.apiKey` subjects unless satisfied by global or pre-resolved `tenantPermissions`.
+
 ## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 
 - **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.DbColumn` transparent wrapper around a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).

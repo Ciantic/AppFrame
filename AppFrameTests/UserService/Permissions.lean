@@ -49,36 +49,36 @@ private def publicHealth : String :=
 
 @[http_route get "/perm-who-am-i"]
 private def whoAmI (principal : AppFrame.UserService.Permissions.Principal) : AuthResponse :=
-  { userId := principal.userId.value.value, detail := principal.userName.getD "anonymous" }
+  { userId := principal.subjectId, detail := principal.displayName?.getD "anonymous" }
 
 @[http_route get "/perm-optional-who"]
 private def optionalWho (opt : AppFrame.UserService.Permissions.OptionalPrincipal) : AuthResponse :=
   match opt.principal? with
-  | some p => { userId := p.userId.value.value, detail := "authenticated" }
+  | some p => { userId := p.subjectId, detail := "authenticated" }
   | none => { userId := "none", detail := "anonymous" }
 
 @[http_route text get "/perm-global-patch"]
 private def globalPatch (auth : AppFrame.UserService.Permissions.Require ⟨"invoice:patch"⟩) : String :=
-  s!"global:{auth.principal.userId.value.value}"
+  s!"global:{auth.principal.subjectId}"
 
 @[http_route text get "/perm-global-all"]
 private def globalAll
     (auth : AppFrame.UserService.Permissions.RequireAll [⟨"invoice:patch"⟩, ⟨"invoice:query"⟩]) :
     String :=
-  s!"all:{auth.principal.userId.value.value}"
+  s!"all:{auth.principal.subjectId}"
 
 @[http_route patch "/perm-invoices"]
 private def patchInvoices
     (auth : AppFrame.UserService.Permissions.TenantAuthorized ⟨"invoice:patch"⟩ (Array InvoicePatchInput))
     (label : String) : AuthResponse :=
-  { userId := auth.principal.userId.value.value, detail := s!"{label}:{auth.value.size}" }
+  { userId := auth.principal.subjectId, detail := s!"{label}:{auth.value.size}" }
 
 @[http_route post "/perm-invoices-multi"]
 private def postInvoicesMulti
     (auth : AppFrame.UserService.Permissions.TenantAuthorizedAll
       [⟨"invoice:insert"⟩, ⟨"invoice:query"⟩] (Array InvoicePatchInput)) :
     AuthResponse :=
-  { userId := auth.principal.userId.value.value, detail := s!"multi:{auth.value.size}" }
+  { userId := auth.principal.subjectId, detail := s!"multi:{auth.value.size}" }
 
 @[http_route text get "/perm-attr-global", global_permission invoice:patch]
 private def attrGlobal : String :=
@@ -91,12 +91,15 @@ private def attrGlobalQuoted : String :=
 @[http_route patch "/perm-attr-tenant", tenant_permission invoice:patch]
 private def attrTenant (items : Array InvoicePatchInput) (label : String)
     (principal : AppFrame.UserService.Permissions.Principal) : AuthResponse :=
-  { userId := principal.userId.value.value, detail := s!"{label}:{items.size}" }
+  { userId := principal.subjectId, detail := s!"{label}:{items.size}" }
 
 private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
 private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
+  ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
+
+private def mkApiKeyId (suffix : String) : AppFrame.UserService.ApiKeyId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
 private def pPatch : AppFrame.UserService.Permission := AppFrame.UserService.Permission.of "invoice" "patch"
@@ -107,21 +110,29 @@ private def t1 : AppFrame.UserService.TenantId := mkTenantId "0001"
 private def t2 : AppFrame.UserService.TenantId := mkTenantId "0002"
 
 private def alice : AppFrame.UserService.Permissions.Principal := {
-  userId := mkUserId "0010"
-  userName := some "alice"
+  subject := .user (mkUserId "0010") (some "alice")
   permissions := #[pPatch, pQuery]
 }
 
 private def bob : AppFrame.UserService.Permissions.Principal := {
-  userId := mkUserId "0020"
-  userName := some "bob"
+  subject := .user (mkUserId "0020") (some "bob")
   permissions := #[pQuery]
 }
 
 private def globalUser : AppFrame.UserService.Permissions.Principal := {
-  userId := mkUserId "0030"
-  userName := some "admin"
+  subject := .user (mkUserId "0030") (some "admin")
   permissions := #[pPatch]
+}
+
+private def globalApiKey : AppFrame.UserService.Permissions.Principal := {
+  subject := .apiKey (mkApiKeyId "0040") (some "global-key")
+  permissions := #[pPatch]
+}
+
+private def tenantApiKey : AppFrame.UserService.Permissions.Principal := {
+  subject := .apiKey (mkApiKeyId "0050") (some "tenant-key")
+  permissions := #[]
+  tenantPermissions := #[(t1, #[pPatch])]
 }
 
 private def lookupUser (name : String) : IO (Option AppFrame.UserService.Permissions.Principal) :=
@@ -129,6 +140,8 @@ private def lookupUser (name : String) : IO (Option AppFrame.UserService.Permiss
   | "alice" => pure (some alice)
   | "bob" => pure (some bob)
   | "admin" => pure (some globalUser)
+  | "global-key" => pure (some globalApiKey)
+  | "tenant-key" => pure (some tenantApiKey)
   | _ => pure none
 
 private def mkMockState : IO (PermTestState × IO.Ref Nat × IO.Ref Nat) := do
@@ -144,7 +157,7 @@ private def mkMockState : IO (PermTestState × IO.Ref Nat × IO.Ref Nat) := do
     checker := {
       hasPermission := fun principal tid perm => do
         checkerCalls.modify (· + 1)
-        if principal.userId == bob.userId && tid == t1 && (perm == pPatch || perm == pInsert) then
+        if principal.userId? == bob.userId? && tid == t1 && (perm == pPatch || perm == pInsert) then
           return true
         return false
     }
@@ -181,6 +194,17 @@ public def testPermissionAndPrincipal : IO Unit := do
   assertEq "Principal.hasPermission empty" (alice.hasPermission ⟨"   "⟩) false
   assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [pPatch, pQuery]) true
   assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [pPatch, pInsert]) false
+  assertEq "Principal.userId? user" alice.userId? (some (mkUserId "0010"))
+  assertEq "Principal.apiKeyId? user" alice.apiKeyId? none
+  assertEq "Principal.subjectId user" alice.subjectId "01950000-0000-7000-8000-000000000010"
+  assertEq "Principal.displayName? user" alice.displayName? (some "alice")
+  assertEq "Principal.userId? apiKey" globalApiKey.userId? none
+  assertEq "Principal.apiKeyId? apiKey" globalApiKey.apiKeyId? (some (mkApiKeyId "0040"))
+  assertEq "Principal.subjectId apiKey" globalApiKey.subjectId "01950000-0000-7000-8000-000000000040"
+  assertEq "Principal.displayName? apiKey" globalApiKey.displayName? (some "global-key")
+  assertEq "Principal.hasTenantPermission hit" (tenantApiKey.hasTenantPermission t1 pPatch) true
+  assertEq "Principal.hasTenantPermission wrong tenant" (tenantApiKey.hasTenantPermission t2 pPatch) false
+  assertEq "Principal.hasTenantPermission wrong perm" (tenantApiKey.hasTenantPermission t1 pInsert) false
 
 @[test "`OwnerTenantIds` extraction and set operations."]
 public def testOwnerTenantIds : IO Unit := do
@@ -385,5 +409,32 @@ public def testPermissionAttributes : IO Unit := do
   assertEq "attr tenant deduplicates" (← checkerCalls.get) 1
   assertEq "attr tenant mixed 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := mixedBody }).status 403
   assertEq "attr tenant empty 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "bob")], body := "[]" }).status 403
+
+@[test "API key permissions."]
+public def testApiKeyPermissions : IO Unit := do
+  let (state, _, checkerCalls) ← mkMockState
+  let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
+  let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
+
+  let authedRouter := AppFrame.HTTP.Router.empty
+    |>.addRoute attrGlobal.route
+    |>.addRoute attrTenant.route
+  let router := AppFrame.HTTP.Router.empty
+    |>.scope AppFrame.UserService.Permissions.authenticate authedRouter
+  let server := AppFrame.HTTP.Server.withState state
+    |>.addEndpoints router.toEndpoints
+  let some attrGlobalRoute := server.endpoints[0]?
+    | throw <| IO.userError "FAIL [Permissions]: expected attrGlobalRoute"
+  let some attrTenantRoute := server.endpoints[1]?
+    | throw <| IO.userError "FAIL [Permissions]: expected attrTenantRoute"
+
+  assertEq "apiKey global 200" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "global-key")] }).status 200
+  assertEq "apiKey tenant-key global 403" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global", headers := #[("x-user", "tenant-key")] }).status 403
+
+  checkerCalls.set 0
+  assertEq "apiKey pre-resolved tenant 200" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "tenant-key")], body := t1Body }).status 200
+  assertEq "apiKey pre-resolved tenant skips checker" (← checkerCalls.get) 0
+  assertEq "apiKey pre-resolved wrong tenant 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "tenant-key")], body := mixedBody }).status 403
+  assertEq "apiKey pre-resolved empty tenants 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "tenant-key")], body := "[]" }).status 403
 
 end AppFrameTests.UserService.Permissions

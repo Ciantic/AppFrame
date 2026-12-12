@@ -450,27 +450,27 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
   let pRow := AppFrame.UserService.Permission.of "qinvoicerow" "query"
   let pGlobal := AppFrame.UserService.Permission.of "qglobalitem" "query"
 
+  let adminId := mkUserId "0010"
+  let bobId := mkUserId "0020"
+  let carolId := mkUserId "0030"
   let admin : Principal := {
-    userId := mkUserId "0010"
-    userName := some "admin"
+    subject := .user adminId (some "admin")
     permissions := #[pInv, pCust, pRow, pGlobal]
   }
   let tenantOnlyUser : Principal := {
-    userId := mkUserId "0020"
-    userName := some "bob"
+    subject := .user bobId (some "bob")
     permissions := #[]
   }
   let tenantWithRowsUser : Principal := {
-    userId := mkUserId "0030"
-    userName := some "carol"
+    subject := .user carolId (some "carol")
     permissions := #[]
   }
   let _ ← db.execute
     "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4), ($5, $6)"
-    #[admin.userId, "admin", tenantOnlyUser.userId, "bob", tenantWithRowsUser.userId, "carol"]
+    #[adminId, "admin", bobId, "bob", carolId, "carol"]
   let _ ← db.execute
     "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3), ($4, $5, $6)"
-    #[tenantOnlyUser.userId, t1, #[pInv], tenantWithRowsUser.userId, t1, #[pInv, pRow]]
+    #[bobId, t1, #[pInv], carolId, t1, #[pInv, pRow]]
 
   let lookupUser : String → IO (Option Principal)
     | "admin" => pure (some admin)

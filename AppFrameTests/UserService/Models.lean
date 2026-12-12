@@ -123,4 +123,44 @@ public def testZodAndValidation : IO Unit := do
   assertTrue "SessionToken valid" ((AppFrame.Validation.validate sessionToken).isOk)
   assertTrue "SessionToken empty invalid" (!(AppFrame.Validation.validate (⟨""⟩ : AppFrame.UserService.SessionToken)).isOk)
 
+@[test "ApiKey model and schema."]
+public def testApiKeyModel : IO Unit := do
+  let ts := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 0
+  let tenantId : AppFrame.UserService.TenantId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
+  let apiKeyId : AppFrame.UserService.ApiKeyId := ⟨⟨"01950000-0000-7000-8000-000000000030"⟩⟩
+  let globalApiKey : AppFrame.UserService.ApiKey := {
+    id := apiKeyId
+    name := "CI deploy key"
+    keyHash := "sha256-api-key-hash"
+    permissions := [AppFrame.UserService.Permission.of "invoice" "query"]
+    createdAt := ⟨ts⟩
+    updatedAt := ⟨ts⟩
+  }
+  let tenantApiKey : AppFrame.UserService.ApiKey := {
+    id := apiKeyId
+    tenantId := some tenantId
+    name := "Tenant key"
+    keyHash := "sha256-tenant-key-hash"
+    permissions := [AppFrame.UserService.Permission.of "invoice" "patch"]
+    createdAt := ⟨ts⟩
+    updatedAt := ⟨ts⟩
+  }
+  assertJsonRoundtrip "AppFrame.UserService.ApiKey global" globalApiKey
+  assertJsonRoundtrip "AppFrame.UserService.ApiKey tenant" tenantApiKey
+  let apiKeySchema := AppFrame.Postgres.Table.schema AppFrame.UserService.ApiKey
+  assertTrue "ApiKey Table"
+    (apiKeySchema.name == "api_keys" &&
+     apiKeySchema.primaryKey == ["id"] &&
+     apiKeySchema.ownerTenantColumn == some "tenantId" &&
+     apiKeySchema.foreignKeys.length == 1)
+  let tenantCol? := apiKeySchema.columns.find? (·.name == "tenantId")
+  assertTrue "ApiKey tenantId column is nullable owner tenant"
+    (tenantCol?.map (fun c => (c.nullable, c.isOwnerTenant)) == some (true, true))
+  let permCol? := apiKeySchema.columns.find? (·.name == "permissions")
+  assertTrue "ApiKey permissions column is text[]"
+    (permCol?.map (fun c => (c.pgType, c.nullable, c.defaultSql)) == some (.array .text, false, some "'{}'::text[]"))
+  assertEq "ApiKeyId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.ApiKeyId) "z.uuidv7().brand<\"ApiKeyId\">()"
+  assertTrue "ApiKeyId valid" ((AppFrame.Validation.validate apiKeyId).isOk)
+  assertTrue "ApiKeyId invalid" (!(AppFrame.Validation.validate (⟨⟨"bad-uuid"⟩⟩ : AppFrame.UserService.ApiKeyId)).isOk)
+
 end AppFrameTests.UserService.Models
