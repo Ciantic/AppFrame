@@ -80,8 +80,11 @@ private def renderDiagnosticSelect {M : Type} [Mergeable M]
     let mut params : Array SqlValue := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
-      params := params.push v
-      whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
+      if v == .null then
+        whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
+      else
+        params := params.push v
+        whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
     let whereSql := " AND ".intercalate whereClauses.toList
     return {
       sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {whereSql}"
@@ -89,28 +92,61 @@ private def renderDiagnosticSelect {M : Type} [Mergeable M]
     }
   else
     let encodedIds := missingMerges.map (encodeIdentity (M := M))
+    let hasNull := encodedIds.any (fun row => row.any (· == .null))
     match idCols with
     | [(col, pgTy)] =>
-      let colVals := encodedIds.map fun row => row[0]?.getD .null
-      return {
-        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
-        params := #[.array colVals (some pgTy)]
-      }
+      if !hasNull then
+        let colVals := encodedIds.map fun row => row[0]?.getD .null
+        return {
+          sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
+          params := #[.array colVals (some pgTy)]
+        }
+      else
+        let colVals := encodedIds.map fun row => row[0]?.getD .null
+        let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
+        return {
+          sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest($1::{pgTy.toSql}[]) AS _v(\"k_0\") ON _t.{quoteIdent col} IS NOT DISTINCT FROM _v.\"k_0\""
+          params := #[.array colVals (some pgTy)]
+        }
     | _ =>
-      let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
       let mut params : Array SqlValue := #[]
       let mut unnestArgs : Array String := #[]
-      let mut colIdx := 0
-      for (_, pgTy) in idCols do
-        let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
-        params := params.push (.array colVals (some pgTy))
-        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
-        colIdx := colIdx + 1
-      let unnestSql := ", ".intercalate unnestArgs.toList
-      return {
-        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
-        params
-      }
+      if !hasNull then
+        let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
+        let mut colIdx := 0
+        for (_, pgTy) in idCols do
+          let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+          params := params.push (.array colVals (some pgTy))
+          unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+          colIdx := colIdx + 1
+        let unnestSql := ", ".intercalate unnestArgs.toList
+        return {
+          sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
+          params
+        }
+      else
+        let mut aliasCols : Array String := #[]
+        let mut joinPreds : Array String := #[]
+        let mut colIdx := 0
+        for (col, pgTy) in idCols do
+          let alias := s!"k_{colIdx}"
+          let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+          params := params.push (.array colVals (some pgTy))
+          unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+          aliasCols := aliasCols.push (quoteIdent alias)
+          if colVals.any (· == .null) then
+            joinPreds := joinPreds.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
+          else
+            joinPreds := joinPreds.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
+          colIdx := colIdx + 1
+        let unnestSql := ", ".intercalate unnestArgs.toList
+        let aliasSql := ", ".intercalate aliasCols.toList
+        let joinSql := " AND ".intercalate joinPreds.toList
+        let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
+        return {
+          sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest({unnestSql}) AS _v({aliasSql}) ON {joinSql}"
+          params
+        }
 
 private def encodeMergeColumnArray (spec : MergeColumnSpec)
     (encodedRows : Array (Array (Option SqlValue))) (colIdx : Nat) :
@@ -219,7 +255,10 @@ public def renderMerge {M : Type} [Mergeable M]
     params := params.push (.array tenantVals (some tPgTy))
     unnestArgs := unnestArgs.push s!"${params.size}::{tPgTy.toSql}[]"
     valuesCols := valuesCols.push (quoteIdent "tenant")
-    matchedGuards := matchedGuards.push s!"_t.{quoteIdent tCol} = _v.{quoteIdent "tenant"}"
+    if tenantVals.any (· == .null) then
+      matchedGuards := matchedGuards.push s!"_t.{quoteIdent tCol} IS NOT DISTINCT FROM _v.{quoteIdent "tenant"}"
+    else
+      matchedGuards := matchedGuards.push s!"_t.{quoteIdent tCol} = _v.{quoteIdent "tenant"}"
     insertColNames := insertColNames.push (quoteIdent tCol)
     insertValExprs := insertValExprs.push s!"_v.{quoteIdent "tenant"}"
 

@@ -6,7 +6,12 @@ public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Models.Tenant
 
 open AppFrame
+open AppFrame.Repository
 open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
+open AppFrame.Repository.Patchable
+open AppFrame.Repository.Mergeable
+open AppFrame.Repository.Deleteable
 
 namespace AppFrame.UserService
 
@@ -39,6 +44,6 @@ public def ApiKey.tenantRel : AppFrame.Relations.Relation ApiKey Tenant :=
 public def Tenant.apiKeysRel : AppFrame.Relations.Relation Tenant ApiKey :=
   ApiKey.tenantRel.inverse (name := "apiKeys") (cardinality := .many)
 
-deriving instance DbTable, DbQueryable for ApiKey
+deriving instance DbTable, DbQueryable, DbKeys, DbInsertable, DbPatchable, DbMergeable, DbDeleteable for ApiKey
 
 end AppFrame.UserService

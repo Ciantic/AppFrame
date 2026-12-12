@@ -216,4 +216,12 @@ public def decodeRequiredField {α : Type} [Lean.FromJson α]
   | .ok .null => .error s!"field '{key}' must not be null"
   | .ok v => Lean.fromJson? v
 
+/-- Decode an optional nullable field from JSON:
+omitted or explicit `null` returns `defaultVal`. -/
+public def decodeNullableOptField {α : Type} [Lean.FromJson α]
+    (j : Lean.Json) (key : String) (defaultVal : α) : Except String α :=
+  match j.getObjVal? key with
+  | .error _ | .ok .null => .ok defaultVal
+  | .ok v => Lean.fromJson? v
+
 end AppFrame.Repository.Patchable

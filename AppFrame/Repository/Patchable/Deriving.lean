@@ -129,8 +129,6 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     if isOwnerTenant then
       tenantCount := tenantCount + 1
-      if isOpt then
-        throwError "DbPatchable: owner-tenant column `{declName}.{fieldName}` must be non-nullable"
 
     let isVersion := versionCandidate? == some fieldName
     let isUpdatedAt := innerShortName? == some "UpdatedAt"
@@ -209,7 +207,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fTy := f.fieldTyStx
     let binder ← match f.kind with
       | .required =>
-        `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy))
+        if f.isOption then
+          `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := none))
+        else
+          `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy))
       | .patchableNullable | .patchableNonNull =>
         `(Lean.Parser.Command.structExplicitBinder|
           ($fId : AppFrame.Repository.Present $fTy := .absent))
@@ -245,7 +246,14 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let colLit := Lean.Syntax.mkStrLit f.colName
     match f.kind with
     | .required =>
-      toJsonPairsStx ← `( ($colLit, Lean.toJson x.$fId) :: $toJsonPairsStx )
+      if f.isOption then
+        toJsonPairsStx ← `(
+          (match x.$fId with
+           | some v => [($colLit, Lean.toJson v)]
+           | none => []) ++ $toJsonPairsStx
+        )
+      else
+        toJsonPairsStx ← `( ($colLit, Lean.toJson x.$fId) :: $toJsonPairsStx )
     | .patchableNullable | .patchableNonNull =>
       toJsonPairsStx ← `(
         AppFrame.Repository.Present.toJsonEntry $colLit x.$fId ++ $toJsonPairsStx
@@ -257,7 +265,11 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fTy := f.fieldTyStx
     let parseExpr ← match f.kind with
       | .required =>
-        `((AppFrame.Repository.Patchable.decodeRequiredField j $colLit : Except String $fTy))
+        if f.isOption then
+          `((AppFrame.Repository.Patchable.decodeNullableOptField j $colLit (none : $fTy) :
+              Except String $fTy))
+        else
+          `((AppFrame.Repository.Patchable.decodeRequiredField j $colLit : Except String $fTy))
       | .patchableNullable | .patchableNonNull =>
         `((AppFrame.Repository.Present.decodeField j $colLit :
             Except String (AppFrame.Repository.Present $fTy)))
@@ -274,7 +286,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fTy := f.fieldTyStx
     let (schemaExprStx, isOptIdent) ← match f.kind with
       | .required =>
-        pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``false)
+        if f.isOption then
+          pure (← `(AppFrame.Repository.Patchable.nullablePatchSchema (α := $fTy)), Lean.mkIdent ``true)
+        else
+          pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``false)
       | .patchableNonNull =>
         pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``true)
       | .patchableNullable =>
@@ -346,7 +361,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let extractTenantExpr ← match ownerTenantField? with
     | some tf =>
       let tfId := Lean.mkIdent tf.rawName
-      `(fun x : $patchStructId => some (Lean.toJson x.$tfId))
+      if tf.isOption then
+        `(fun x : $patchStructId => (x.$tfId).map Lean.toJson)
+      else
+        `(fun x : $patchStructId => some (Lean.toJson x.$tfId))
     | none =>
       `(fun _ : $patchStructId => (none : Option Lean.Json))
 

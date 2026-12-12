@@ -162,6 +162,16 @@ public instance {M : Type} [Keys.TenantVersioned M] : BEq (Keys.TenantVersioned.
 public instance {M : Type} [Keys.TenantVersioned M] : AppFrame.Validation.Validatable (Keys.TenantVersioned.PKTV M) :=
   Keys.TenantVersioned.pktvValidatable
 
+/-- Schema for an optional nullable key field (such as an optional `tenantId : Option TenantId`
+on `PKT`/`PKTV`): unwraps a top-level `.exactOptional` / `.optional` / `.nullable` wrapper
+into `.nullable` so that inside an optional object field (`isOpt := true`), Zod emits
+`z.exactOptional(<inner>.nullable())` — accepting both omission and explicit `null`. -/
+public def Keys.nullableKeySchema {α : Type} [AppFrame.Schema.Schema α] :
+    AppFrame.Schema.SchemaExpr :=
+  match AppFrame.Schema.Schema.schema α with
+  | .exactOptional inner | .optional inner | .nullable inner => .nullable inner
+  | other => .nullable other
+
 meta section
 
 private def unwrapOptionExpr (ty : Lean.Expr) : Lean.Expr × Bool :=
@@ -227,8 +237,6 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
     let isOwnerTenant := isTenantKey && (fieldName.toString == "tenantId" || fieldName.toString == "ownerTenantId")
     if isOwnerTenant then
       tenantCount := tenantCount + 1
-      if isOpt then
-        throwError "DbKeys: owner-tenant column `{declName}.{fieldName}` must be non-nullable"
     allInfos := allInfos.push {
       rawName := fieldName
       colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming fieldName.toString
@@ -280,9 +288,14 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
       let fId := Lean.mkIdent f.rawName
       let fTy := f.tyStx
       let colLit := Lean.Syntax.mkStrLit f.colName
-      binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy)))
-      schemaFields := schemaFields.push
-        (← `(($colLit, AppFrame.Schema.Schema.schema $fTy, false)))
+      if f.isOption then
+        binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := none)))
+        schemaFields := schemaFields.push
+          (← `(($colLit, AppFrame.Repository.Keys.nullableKeySchema (α := $fTy), true)))
+      else
+        binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy)))
+        schemaFields := schemaFields.push
+          (← `(($colLit, AppFrame.Schema.Schema.schema $fTy, false)))
     let schemaNameLit := Lean.Syntax.mkStrLit schemaName
     let structCmd ← if isPriv then
       `(

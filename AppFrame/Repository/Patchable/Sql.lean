@@ -87,8 +87,11 @@ private def renderDiagnosticSelect {M : Type} [Patchable M]
     let mut params : Array SqlValue := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
-      params := params.push v
-      whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
+      if v == .null then
+        whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
+      else
+        params := params.push v
+        whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
     let whereSql := " AND ".intercalate whereClauses.toList
     return {
       sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {whereSql}"
@@ -96,28 +99,61 @@ private def renderDiagnosticSelect {M : Type} [Patchable M]
     }
   else
     let encodedIds := missingPatches.map (Patchable.encodeIdentity (M := M))
+    let hasNull := encodedIds.any (fun row => row.any (· == .null))
     match idCols with
     | [(col, pgTy)] =>
-      let colVals := encodedIds.map fun row => row[0]?.getD .null
-      return {
-        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
-        params := #[.array colVals (some pgTy)]
-      }
+      if !hasNull then
+        let colVals := encodedIds.map fun row => row[0]?.getD .null
+        return {
+          sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
+          params := #[.array colVals (some pgTy)]
+        }
+      else
+        let colVals := encodedIds.map fun row => row[0]?.getD .null
+        let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
+        return {
+          sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest($1::{pgTy.toSql}[]) AS _v(\"k_0\") ON _t.{quoteIdent col} IS NOT DISTINCT FROM _v.\"k_0\""
+          params := #[.array colVals (some pgTy)]
+        }
     | _ =>
-      let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
       let mut params : Array SqlValue := #[]
       let mut unnestArgs : Array String := #[]
-      let mut colIdx := 0
-      for (_, pgTy) in idCols do
-        let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
-        params := params.push (.array colVals (some pgTy))
-        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
-        colIdx := colIdx + 1
-      let unnestSql := ", ".intercalate unnestArgs.toList
-      return {
-        sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
-        params
-      }
+      if !hasNull then
+        let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
+        let mut colIdx := 0
+        for (_, pgTy) in idCols do
+          let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+          params := params.push (.array colVals (some pgTy))
+          unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+          colIdx := colIdx + 1
+        let unnestSql := ", ".intercalate unnestArgs.toList
+        return {
+          sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
+          params
+        }
+      else
+        let mut aliasCols : Array String := #[]
+        let mut joinPreds : Array String := #[]
+        let mut colIdx := 0
+        for (col, pgTy) in idCols do
+          let alias := s!"k_{colIdx}"
+          let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
+          params := params.push (.array colVals (some pgTy))
+          unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+          aliasCols := aliasCols.push (quoteIdent alias)
+          if colVals.any (· == .null) then
+            joinPreds := joinPreds.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
+          else
+            joinPreds := joinPreds.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
+          colIdx := colIdx + 1
+        let unnestSql := ", ".intercalate unnestArgs.toList
+        let aliasSql := ", ".intercalate aliasCols.toList
+        let joinSql := " AND ".intercalate joinPreds.toList
+        let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
+        return {
+          sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest({unnestSql}) AS _v({aliasSql}) ON {joinSql}"
+          params
+        }
 
 /-- Render a parameterized PostgreSQL `UPDATE ... RETURNING ...` statement.
 Single-row patches emit a direct `UPDATE ... SET ... WHERE ... RETURNING ...`;
@@ -167,10 +203,13 @@ public def renderPatch {M : Type} [Patchable M]
       throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
-      params := params.push v
-      if params.size > 65535 then
-        throw (.sqlError "patch exceeds PostgreSQL 65535 bind-parameter limit")
-      whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
+      if v == .null then
+        whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
+      else
+        params := params.push v
+        if params.size > 65535 then
+          throw (.sqlError "patch exceeds PostgreSQL 65535 bind-parameter limit")
+        whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
     if let some vc := versionCol? then
       let some verVal := Patchable.encodeVersion? (M := M) item
         | throw (.sqlError s!"model '{Patchable.entityName M}' is versioned but encodeVersion? returned none")
@@ -219,7 +258,10 @@ public def renderPatch {M : Type} [Patchable M]
       params := params.push (.array colVals (some pgTy))
       unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
       valuesCols := valuesCols.push (quoteIdent alias)
-      whereClauses := whereClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
+      if colVals.any (· == .null) then
+        whereClauses := whereClauses.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
+      else
+        whereClauses := whereClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
       idx := idx + 1
 
     if let some vc := versionCol? then

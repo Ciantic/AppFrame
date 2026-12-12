@@ -15,16 +15,16 @@ open AppFrame.UserService.Permissions
 public def defaultDeletePermission (M : Type) [Deleteable M] : AppFrame.UserService.Permission :=
   AppFrame.UserService.Permission.of (Deleteable.entityName M).toLower "delete"
 
-/-- Extract all owner `TenantId`s referenced across a batch of `Deleteable.Delete M` records. -/
-public def extractBatchTenantIds (M : Type) [Deleteable M]
-    (items : Array (Deleteable.Delete M)) : OwnerTenantSet :=
-  items.foldl (init := OwnerTenantSet.empty) fun acc item =>
-    match Deleteable.extractOwnerTenantJson? (M := M) item with
-    | none => acc
-    | some j =>
-      match (Lean.fromJson? j : Except String AppFrame.UserService.TenantId) with
-      | .ok tid => acc ++ OwnerTenantSet.singleton tid
-      | .error _ => acc
+/-- Extract all owner `TenantId`s referenced across a batch of `Deleteable.Delete M` records,
+returning `none` if any record in the batch has no owner tenant (requiring global permission). -/
+public def extractBatchTenantIds? (M : Type) [Deleteable M]
+    (items : Array (Deleteable.Delete M)) : Option OwnerTenantSet :=
+  items.foldl (init := some OwnerTenantSet.empty) fun acc? item => do
+    let acc ← acc?
+    let j ← Deleteable.extractOwnerTenantJson? (M := M) item
+    match (Lean.fromJson? j : Except String AppFrame.UserService.TenantId) with
+    | .ok tid => some (acc ++ OwnerTenantSet.singleton tid)
+    | .error _ => none
 
 private def addPermMeta (perm : AppFrame.UserService.Permission)
     (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
@@ -75,8 +75,9 @@ public def withTenantDeleteAuth (M : Type) [Deleteable M]
         (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
     AppFrame.HTTP.Middleware.ofFn (fun next w req => do
       let principal : Principal := AppFrame.State.FromState.fromState w.inner
-      let tenants := extractBatchTenantIds M w.ctx.val
-      let allowed ← checkTenantPermissions w.inner principal tenants [perm]
+      let allowed ← match extractBatchTenantIds? M w.ctx.val with
+        | none => pure (principal.hasPermission perm)
+        | some tenants => checkTenantPermissions w.inner principal tenants [perm]
       if allowed then
         next w req
       else

@@ -149,8 +149,6 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     if isOwnerTenant then
       tenantCount := tenantCount + 1
-      if isOpt then
-        throwError "DbMergeable: owner-tenant column `{declName}.{fieldName}` must be non-nullable"
 
     let isVersion := versionCandidate? == some fieldName
     let isCreatedAt := innerShortName? == some "CreatedAt"
@@ -180,7 +178,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
     let kind : MergeFieldKind :=
       if isPk || isOwnerTenant then
-        .required
+        if isOpt then .nullableOpt else .required
       else if isVersion then
         .versionOpt
       else if isOpt || isDeletedAt then
@@ -446,7 +444,10 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let extractTenantExpr ← match ownerTenantField? with
     | some tf =>
       let tfId := Lean.mkIdent tf.rawName
-      `(fun x : $mergeStructId => some (Lean.toJson x.$tfId))
+      if tf.isOption then
+        `(fun x : $mergeStructId => (x.$tfId).map Lean.toJson)
+      else
+        `(fun x : $mergeStructId => some (Lean.toJson x.$tfId))
     | none =>
       `(fun _ : $mergeStructId => (none : Option Lean.Json))
 

@@ -7,6 +7,11 @@ import AppFrame.HTTP
 public import AppFrame.SQLx
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
+import AppFrame.Repository.Queryable.Permissions
+import AppFrame.Repository.Insertable.Permissions
+import AppFrame.Repository.Patchable.Permissions
+import AppFrame.Repository.Mergeable.Permissions
+import AppFrame.Repository.Deleteable.Permissions
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.UserService.Permissions.SQLx
@@ -130,5 +135,147 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
     (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "scoped-key")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "DB apiKey scoped t2 403"
     (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "scoped-key")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
+
+@[test db "Optional tenant ApiKey CRUD permissions and SQL."]
+public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
+  for stmt in [AppFrame.Postgres.Table.schema AppFrame.UserService.Tenant,
+               AppFrame.Postgres.Table.schema AppFrame.UserService.ApiKey]
+      |> AppFrame.Postgres.Ddl.emitSchemaStatements do
+    let _ ← db.execute stmt
+  let _ ← db.execute "DELETE FROM \"api_keys\""
+
+  let t1 := mkTenantId "0001"
+  let _ ← db.execute
+    "INSERT INTO \"tenants\" (\"id\", \"name\") VALUES ($1, $2) ON CONFLICT (\"id\") DO NOTHING"
+    #[t1, "Acme"]
+
+  let kGlobalId := "01950000-0000-7000-8000-000000000101"
+  let kTenantId := "01950000-0000-7000-8000-000000000102"
+  let kMergeGlobalId := "01950000-0000-7000-8000-000000000103"
+
+  let globalCaller : AppFrame.UserService.Permissions.Principal := {
+    subject := .user (mkUserId "0090") (some "global-admin")
+    permissions := #[
+      AppFrame.UserService.Permission.of "apikey" "insert",
+      AppFrame.UserService.Permission.of "apikey" "patch",
+      AppFrame.UserService.Permission.of "apikey" "merge",
+      AppFrame.UserService.Permission.of "apikey" "delete",
+      AppFrame.UserService.Permission.of "apikey" "query"
+    ]
+  }
+  let t1Caller : AppFrame.UserService.Permissions.Principal := {
+    subject := .user (mkUserId "0091") (some "t1-admin")
+    tenantPermissions := #[(t1, #[
+      AppFrame.UserService.Permission.of "apikey" "insert",
+      AppFrame.UserService.Permission.of "apikey" "patch",
+      AppFrame.UserService.Permission.of "apikey" "merge",
+      AppFrame.UserService.Permission.of "apikey" "delete",
+      AppFrame.UserService.Permission.of "apikey" "query"
+    ])]
+  }
+  let lookup : String → IO (Option AppFrame.UserService.Permissions.Principal)
+    | "global" => pure (some globalCaller)
+    | "t1" => pure (some t1Caller)
+    | _ => pure none
+
+  let state : DbPermTestState := {
+    auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookup
+    checker := AppFrame.UserService.Permissions.membershipTenantChecker db
+    db
+  }
+
+  let withAuth {SIn : Type}
+      (r : AppFrame.HTTP.Route
+        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn) :=
+    r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
+
+  let insEp := withAuth (AppFrame.Repository.Insertable.Permissions.insertRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let patEp := withAuth (AppFrame.Repository.Patchable.Permissions.patchRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let mrgEp := withAuth (AppFrame.Repository.Mergeable.Permissions.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let delEp := withAuth (AppFrame.Repository.Deleteable.Permissions.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let qryEp := withAuth (AppFrame.Repository.Queryable.Permissions.queryRoute AppFrame.UserService.ApiKey "/api/api-keys")
+
+  let globalKeyBody := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"global-k\",\"keyHash\":\"h1\"}]"
+  let tenantKeyBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k\",\"keyHash\":\"h2\"}]"
+  let globalPatchBody := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"global-k-v2\"}]"
+  let tenantPatchBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k-v2\"}]"
+  let globalMergeBody := s!"[\{\"id\":\"{kMergeGlobalId}\",\"name\":\"global-m\",\"keyHash\":\"h3\"}]"
+  let globalMergeUpdateBody := s!"[\{\"id\":\"{kMergeGlobalId}\",\"name\":\"global-m-v2\",\"keyHash\":\"h3\"}]"
+  let tenantMergeBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k-v3\",\"keyHash\":\"h2\"}]"
+  let globalDeleteBody := s!"[\{\"id\":\"{kGlobalId}\"}]"
+  let tenantDeleteBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\"}]"
+
+  -- Tenant-only caller is denied global key operations (403)
+  assertEq "t1 insert global 403" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "t1")], body := globalKeyBody }).status 403
+  assertEq "t1 patch global 403" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "t1")], body := globalPatchBody }).status 403
+  assertEq "t1 merge global 403" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "t1")], body := globalMergeBody }).status 403
+  assertEq "t1 delete global 403" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "t1")], body := globalDeleteBody }).status 403
+  assertEq "t1 unfiltered query 403" (← qryEp.handler state { method := "GET", path := "/api/api-keys", headers := #[("x-user", "t1")] }).status 403
+
+  -- Global caller succeeds on global keys (IS NULL / IS NOT DISTINCT FROM)
+  assertEq "global insert 201" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "global")], body := globalKeyBody }).status 201
+  assertEq "global patch IS NULL 200" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "global")], body := globalPatchBody }).status 200
+  assertEq "global merge insert 200" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "global")], body := globalMergeBody }).status 200
+  assertEq "global merge update IS NOT DISTINCT FROM 200" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "global")], body := globalMergeUpdateBody }).status 200
+  assertEq "global query 200" (← qryEp.handler state { method := "GET", path := "/api/api-keys", headers := #[("x-user", "global")] }).status 200
+
+  -- Tenant caller cannot target a global key by supplying tenantId := t1 (404 not found)
+  let spoofPatch := s!"[\{\"id\":\"{kGlobalId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"hijack\"}]"
+  let spoofMerge := s!"[\{\"id\":\"{kGlobalId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"hijack\",\"keyHash\":\"h1\"}]"
+  let spoofDelete := s!"[\{\"id\":\"{kGlobalId}\",\"tenantId\":\"{t1.value.value}\"}]"
+  assertEq "t1 spoof patch global key 404" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "t1")], body := spoofPatch }).status 404
+  assertEq "t1 spoof merge global key 404" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "t1")], body := spoofMerge }).status 404
+  assertEq "t1 spoof delete global key 404" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "t1")], body := spoofDelete }).status 404
+
+  assertEq "global delete IS NULL 200" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "global")], body := globalDeleteBody }).status 200
+
+  -- Explicit "tenantId": null works across insert, patch, merge, and delete
+  let kNullId := "01950000-0000-7000-8000-000000000105"
+  let nullInsert := s!"[\{\"id\":\"{kNullId}\",\"tenantId\":null,\"name\":\"null-k\",\"keyHash\":\"h5\"}]"
+  let nullPatch := s!"[\{\"id\":\"{kNullId}\",\"tenantId\":null,\"name\":\"null-k-v2\"}]"
+  let nullMerge := s!"[\{\"id\":\"{kNullId}\",\"tenantId\":null,\"name\":\"null-k-v3\",\"keyHash\":\"h5\"}]"
+  let nullDelete := s!"[\{\"id\":\"{kNullId}\",\"tenantId\":null}]"
+  assertEq "global insert explicit null 201" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "global")], body := nullInsert }).status 201
+  assertEq "global patch explicit null 200" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "global")], body := nullPatch }).status 200
+  assertEq "global merge explicit null 200" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "global")], body := nullMerge }).status 200
+  assertEq "global delete explicit null 200" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "global")], body := nullDelete }).status 200
+
+  -- Tenant caller succeeds on t1-scoped keys
+  assertEq "t1 insert 201" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantKeyBody }).status 201
+  assertEq "t1 patch 200" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantPatchBody }).status 200
+  assertEq "t1 merge 200" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantMergeBody }).status 200
+  assertEq "t1 filtered query 200" (← qryEp.handler state { method := "GET", path := "/api/api-keys", headers := #[("x-user", "t1")], query := s!"q=\{\"filters\":\{\"tenantId\":\"{t1.value.value}\"}}" }).status 200
+
+  -- Global caller cannot overwrite a tenant-scoped key with tenantId := null (404 not found)
+  let spoofGlobalMerge := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":null,\"name\":\"hijack\",\"keyHash\":\"h2\"}]"
+  assertEq "global spoof merge tenant key 404" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "global")], body := spoofGlobalMerge }).status 404
+
+  -- Mixed batch (one t1 item + one global item) is rejected with 403 for tenant-only caller
+  let mixedInsert := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"g\",\"keyHash\":\"h1\"},\{\"id\":\"01950000-0000-7000-8000-000000000104\",\"tenantId\":\"{t1.value.value}\",\"name\":\"t\",\"keyHash\":\"h2\"}]"
+  let mixedPatch := s!"[\{\"id\":\"{kMergeGlobalId}\",\"name\":\"g-batch\"},\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"t-batch\"}]"
+  let mixedMerge := s!"[\{\"id\":\"{kMergeGlobalId}\",\"name\":\"g-batch\",\"keyHash\":\"h3\"},\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"t-batch\",\"keyHash\":\"h2\"}]"
+  let mixedDelete := s!"[\{\"id\":\"{kMergeGlobalId}\"},\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\"}]"
+  assertEq "t1 mixed insert 403" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "t1")], body := mixedInsert }).status 403
+  assertEq "t1 mixed patch 403" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "t1")], body := mixedPatch }).status 403
+  assertEq "t1 mixed merge 403" (← mrgEp.handler state { method := "PUT", path := "/api/api-keys", headers := #[("x-user", "t1")], body := mixedMerge }).status 403
+  assertEq "t1 mixed delete 403" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "t1")], body := mixedDelete }).status 403
+
+  -- Global caller succeeds on multi-row mixed batches (unnest + IS NOT DISTINCT FROM)
+  assertEq "global mixed patch 200" (← patEp.handler state { method := "PATCH", path := "/api/api-keys", headers := #[("x-user", "global")], body := mixedPatch }).status 200
+  assertEq "global mixed delete 200" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "global")], body := mixedDelete }).status 200
+
+  -- Tenant caller can still delete its own scoped key
+  assertEq "t1 re-insert 201" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantKeyBody }).status 201
+  assertEq "t1 delete 200" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantDeleteBody }).status 200
+
+  -- Verify ApiKey.PKT (Delete) schema renders optional tenantId as nullable (not double exactOptional)
+  let pktSchema := AppFrame.Schema.Schema.schema AppFrame.UserService.ApiKey.PKT
+  match pktSchema with
+  | .named _ (.object fields _) _ =>
+    let tenantField? := fields.find? (fun (n, _, _) => n == "tenantId")
+    match tenantField? with
+    | some (_, .nullable _, true) => pure ()
+    | other => throw <| IO.userError s!"expected optional nullable tenantId in ApiKey.PKT schema, got {reprStr other}"
+  | other => throw <| IO.userError s!"expected named object schema for ApiKey.PKT, got {reprStr other}"
 
 end AppFrameTests.UserService.Permissions.SQLx

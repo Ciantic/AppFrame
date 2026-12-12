@@ -18,7 +18,7 @@ Deleting a row needs no column values beyond the row's **identity** and **concur
 - **Tenant-owned, unversioned**: `M.Delete := M.PKT` (or `M.PK` when `tenantId` is already part of a composite primary key)
 - **Tenant-owned, versioned** (e.g. `Invoice`, `Customer`, `InvoiceRow`): `M.Delete := M.PKTV`
 
-Putting `tenantId` (or `ownerTenantId` with `PgTenantKey`) into `WHERE` ensures a caller authorized for Tenant A cannot delete a row belonging to Tenant B by supplying Tenant B's `id` alongside Tenant A's `tenantId`. And requiring `Primitives.Version` in `WHERE` prevents deleting a row that was concurrently modified since the caller last read it.
+Putting `tenantId` (or `ownerTenantId` with `PgTenantKey`) into `WHERE` (using `IS NULL` / `IS NOT DISTINCT FROM` when `tenantId : Option TenantId` is `none`) ensures a caller authorized for Tenant A cannot delete a row belonging to Tenant B or a global (`NULL`) row by supplying its `id` alongside Tenant A's `tenantId`, and any batch containing a `none` tenant requires the global delete permission. Requiring `Primitives.Version` in `WHERE` prevents deleting a row that was concurrently modified since the caller last read it.
 
 `deriving DbDeleteable` also generates `M.toDelete : M → M.Delete` to extract the delete token from an existing model value:
 

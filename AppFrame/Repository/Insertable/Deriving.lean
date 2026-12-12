@@ -120,8 +120,6 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     if isOwnerTenant then
       tenantCount := tenantCount + 1
-      if isOpt then
-        throwError "DbInsertable: owner-tenant column `{declName}.{fieldName}` must be non-nullable"
 
     let isVersion := innerShortName? == some "Version"
     let isDeletedAt := innerShortName? == some "DeletedAt"
@@ -150,11 +148,13 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let kind : InsertFieldKind :=
       if isVersion then
         .excluded
+      else if isOwnerTenant then
+        if isOpt then .nullableOpt else .required
       else if isOpt || isDeletedAt then
         if hasDbDefault then .nullableDbDefault else .nullableOpt
       else if hasDbDefault then
         .dbDefaultOpt
-      else if !isPk && !isOwnerTenant then
+      else if !isPk then
         match defaultValStx? with
         | some stx => .defaultedRequired stx
         | none => .required
@@ -405,7 +405,10 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let extractTenantExpr ← match ownerTenantField? with
     | some tf =>
       let tfId := Lean.mkIdent tf.rawName
-      `(fun x : $insertStructId => some (Lean.toJson x.$tfId))
+      if tf.isOption then
+        `(fun x : $insertStructId => (x.$tfId).map Lean.toJson)
+      else
+        `(fun x : $insertStructId => some (Lean.toJson x.$tfId))
     | none =>
       `(fun _ : $insertStructId => (none : Option Lean.Json))
 

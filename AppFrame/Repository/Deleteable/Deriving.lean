@@ -110,8 +110,6 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
     if isOwnerTenant then
       tenantCount := tenantCount + 1
-      if isOpt then
-        throwError "DbDeleteable: owner-tenant column `{declName}.{fieldName}` must be non-nullable"
     let isVersion := versionCandidate? == some fieldName
     fieldInfos := fieldInfos.push {
       rawName := fieldName
@@ -222,7 +220,10 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let extractTenantExpr ← match ownerTenantField? with
     | some tf =>
       let tfId := Lean.mkIdent tf.rawName
-      `(fun x : $deleteAbbrevId => some (Lean.toJson x.$tfId))
+      if tf.isOption then
+        `(fun x : $deleteAbbrevId => (x.$tfId).map Lean.toJson)
+      else
+        `(fun x : $deleteAbbrevId => some (Lean.toJson x.$tfId))
     | none =>
       `(fun _ : $deleteAbbrevId => (none : Option Lean.Json))
 
