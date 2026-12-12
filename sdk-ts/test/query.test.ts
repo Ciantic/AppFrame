@@ -158,8 +158,8 @@ export async function verifyQueryTypes(
 }
 
 test("queryInvoice encodes Zod v4 codecs into q=<JSON> and decodes projected response", async () => {
-  const tenantId = "11111111-1111-4111-8111-111111111111" as TenantId;
-  const invoiceId = "22222222-2222-4222-8222-222222222222" as InvoiceId;
+  const tenantId = "11111111-1111-7111-8111-111111111111" as TenantId;
+  const invoiceId = "22222222-2222-7222-8222-222222222222" as InvoiceId;
   const since = new Date("2026-01-15T10:30:00.000Z") as CreatedAt;
   const minAmount = 1250n as Money;
 
@@ -187,7 +187,7 @@ test("queryInvoice encodes Zod v4 codecs into q=<JSON> and decodes projected res
       rows: { select: ["description", "totalAmount"] },
     },
     filters: {
-      tenantId: "11111111-1111-4111-8111-111111111111",
+      tenantId: "11111111-1111-7111-8111-111111111111",
       totalAmount__gte: "1250",
       createdAt__gte: "2026-01-15T10:30:00.000Z",
     },
