@@ -7,7 +7,7 @@
 Rather than building and linking multiple separate Rust static libraries, `lakefile.lean` builds a single consolidated `staticlib` crate (`appframe_ffi` in `ffi/appframe_ffi`) that re-exports all `extern "C"` symbols. All Lean `@[extern]` declarations and raw transport types live in `AppFrame.FFI` (`AppFrame.FFI.HTTP`, `AppFrame.FFI.SQLx`, `AppFrame.FFI.RegEx`, `AppFrame.FFI.PgtestServer`), with higher-level Lean APIs layered on top:
 
 - `lean_ffi` — C/Rust FFI helpers (`LeanExternalClass`, `LeanShared` / `lean_mark_mt` for multi-threaded Tokio callbacks)
-- `axum_ffi` — Axum HTTP runtime (`AppFrame.FFI.HTTP`), wrapped by `AppFrame.HTTP` (see [http-server.md](http-server.md))
+- `hyper_ffi` — `hyper` HTTP runtime (`AppFrame.FFI.HTTP`), wrapped by `AppFrame.HTTP` (see [http-server.md](http-server.md))
 - `sqlx_ffi` — `sqlx::PgPool` and transaction actor (`AppFrame.FFI.SQLx`), wrapped by `AppFrame.SQLx`
 - `regex_ffi` — ECMA-262 regular expression matching exposed as `AppFrame.FFI.RegEx`
 - `pgtest_server_ffi` — Podman-backed PostgreSQL 18 test server exposed as `AppFrame.FFI.PgtestServer`

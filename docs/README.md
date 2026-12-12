@@ -1,6 +1,6 @@
 # AppFrame Documentation
 
-`AppFrame` is a Lean 4 (`leanprover/lean4:v4.36.0`) framework for building database-backed backend applications, with Rust-backed HTTP (`axum`) and PostgreSQL (`sqlx`) runtimes.
+`AppFrame` is a Lean 4 (`leanprover/lean4:v4.36.0`) framework for building database-backed backend applications, with Rust-backed HTTP (`hyper`) and PostgreSQL (`sqlx`) runtimes.
 
 ## Package Structure
 
@@ -11,7 +11,7 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Postgres.Column`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `SetState`, and `WithCtx` dependency injection abstractions
-- `AppFrame.HTTP` — Axum-backed HTTP server, `@[http_route]`, and CPS request extraction
+- `AppFrame.HTTP` — `hyper`-backed HTTP server, `@[http_route]`, and CPS request extraction
 - `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 (`AppFrame.SDK.Zod`), Draft 2020-12 JSON Schema (`AppFrame.SDK.JsonSchema`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
 - `AppFrame.SQLx` — `sqlx`-backed PostgreSQL `Db` handle (pool or transaction)
 - `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `HTTP`, `SQLx`, and `State`

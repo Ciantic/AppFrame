@@ -1,4 +1,4 @@
-pub use axum_ffi::http_server_serve;
+pub use hyper_ffi::http_server_serve;
 pub use pgtest_server_ffi::lean::pgtest_server_start;
 pub use regex_ffi::{ecma_regex_compile, ecma_regex_is_match};
 pub use sqlx_ffi::{

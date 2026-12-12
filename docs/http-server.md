@@ -1,6 +1,6 @@
 # HTTP
 
-`AppFrame.HTTP` ([AppFrame/HTTP.lean](../AppFrame/HTTP.lean)) wraps Axum so route handlers can be written as plain Lean functions that declare only the dependencies and inputs they need—without coupling to a concrete `AppState` type. If a handler asks for a dependency that `AppState` does not provide, `Router.addRoute` fails at compile time.
+`AppFrame.HTTP` ([AppFrame/HTTP.lean](../AppFrame/HTTP.lean)) wraps `hyper` so route handlers can be written as plain Lean functions that declare only the dependencies and inputs they need—without coupling to a concrete `AppState` type. If a handler asks for a dependency that `AppState` does not provide, `Router.addRoute` fails at compile time.
 
 ## How Request Extraction Works (`FromRequest`, `FromRequestBody`, `FromRequestQuery`)
 

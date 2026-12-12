@@ -8,7 +8,7 @@ name = "appframe_ffi"
 crate-type = ["staticlib"]
 
 [dependencies]
-axum_ffi = { path = "../axum_ffi" }
+hyper_ffi = { path = "../hyper_ffi" }
 pgtest_server_ffi = { path = "../pgtest_server_ffi" }
 regex_ffi = { path = "../regex_ffi" }
 sqlx_ffi = { path = "../sqlx_ffi" }

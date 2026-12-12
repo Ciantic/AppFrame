@@ -133,7 +133,7 @@ private def toRawHandler (handler : Request → IO Response) : AppFrame.FFI.HTTP
     body := res.body
   }
 
-/-- Start the Axum HTTP server on `addr` (e.g. `"127.0.0.1:3000"`). -/
+/-- Start the HTTP server on `addr` (e.g. `"127.0.0.1:3000"`). -/
 public def Server.serve {S : Type} (server : Server S) (addr : String := "127.0.0.1:3000") : IO Unit :=
   let methods := server.endpoints.map (·.method)
   let paths := server.endpoints.map (·.path)
