@@ -5,6 +5,7 @@ public import AppFrame.Validation
 public import AppFrame.Schema.Core
 public import AppFrame.Repository.Deleteable
 public import AppFrame.Repository.Deleteable.SQLx
+public import AppFrame.Repository.Authorization
 public import AppFrame.HTTP
 public import AppFrame.SQLx.Core
 
@@ -59,8 +60,8 @@ the open `afterValidation` splice point allows post-validation guards (such as t
 authorization) to run before SQL execution; Stage 2 executes `db.delete` and returns
 `200 OK` with `Array (Deleteable.Key M)` (or `404 Not Found` / `409 Conflict` on missing rows,
 version conflicts, or foreign key violations).
-For authenticated routes, use `AppFrame.Repository.Deleteable.Permissions.deleteRoute`,
-`globalDeleteRoute`, or `tenantDeleteRoute`. -/
+For authenticated routes, use `deleteRoute` (requires `DeleteAuthorizer S M`), or
+`AppFrame.UserService.Permissions.globalDeleteRoute` / `tenantDeleteRoute`. -/
 public def publicDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -114,5 +115,27 @@ public def publicDeleteRoute (M : Type) (path : String)
       outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Deleteable.Key M)))
       errors := deleteRouteErrors
     } }
+
+/-- Build an authorized composable `DELETE` `HTTP.Route` for a `Deleteable` model `M`,
+dispatching authorization to the `DeleteAuthorizer S M` instance for state `S`. -/
+public def deleteRoute (M : Type) (path : String)
+    {S : Type} [Deleteable M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.Repository.DeleteAuthorizer S M]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+  let base := publicDeleteRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  AppFrame.Repository.withDeleteAuthorizer M base
 
 end AppFrame.Repository.Deleteable.HTTP

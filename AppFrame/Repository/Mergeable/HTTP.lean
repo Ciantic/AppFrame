@@ -5,6 +5,7 @@ public import AppFrame.Validation
 public import AppFrame.Schema.Core
 public import AppFrame.Repository.Mergeable
 public import AppFrame.Repository.Mergeable.SQLx
+public import AppFrame.Repository.Authorization
 public import AppFrame.HTTP
 public import AppFrame.SQLx.Core
 
@@ -60,8 +61,8 @@ the open `afterValidation` splice point allows post-validation guards (such as t
 authorization) to run before SQL execution; Stage 2 executes `db.merge` and returns
 `200 OK` with `Array (MergeOutcome (Mergeable.Result M))` (or `404 Not Found` / `409 Conflict`
 on missing rows, version conflicts, or unique/FK violations).
-For authenticated routes, use `AppFrame.Repository.Mergeable.Permissions.mergeRoute`,
-`globalMergeRoute`, or `tenantMergeRoute`. -/
+For authenticated routes, use `mergeRoute` (requires `MergeAuthorizer S M`), or
+`AppFrame.UserService.Permissions.globalMergeRoute` / `tenantMergeRoute`. -/
 public def publicMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -115,5 +116,27 @@ public def publicMergeRoute (M : Type) (path : String)
       outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (MergeOutcome (Mergeable.Result M))))
       errors := mergeRouteErrors
     } }
+
+/-- Build an authorized composable `PUT` `HTTP.Route` for a `Mergeable` model `M`,
+dispatching authorization to the `MergeAuthorizer S M` instance for state `S`. -/
+public def mergeRoute (M : Type) (path : String)
+    {S : Type} [Mergeable M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.Repository.MergeAuthorizer S M]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+  let base := publicMergeRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  AppFrame.Repository.withMergeAuthorizer M base
 
 end AppFrame.Repository.Mergeable.HTTP

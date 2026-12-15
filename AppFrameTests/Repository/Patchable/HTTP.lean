@@ -10,7 +10,6 @@ import AppFrame.Batching
 import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Patchable.SQLx
 import AppFrame.Repository.Patchable.HTTP
-import AppFrame.Repository.Patchable.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -22,7 +21,6 @@ open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
 open AppFrame.Repository.Patchable.HTTP
-open AppFrame.Repository.Patchable.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 

@@ -5,6 +5,7 @@ public import AppFrame.Validation
 public import AppFrame.Schema.Core
 public import AppFrame.Repository.Insertable
 public import AppFrame.Repository.Insertable.SQLx
+public import AppFrame.Repository.Authorization
 public import AppFrame.HTTP
 public import AppFrame.SQLx.Core
 
@@ -53,8 +54,8 @@ and checks batch preconditions (non-empty, `maxBatchSize`, duplicate keys);
 the open `afterValidation` splice point allows post-validation guards (such as tenant/global
 authorization) to run before SQL execution; Stage 2 executes `db.insert` and returns
 `201 Created` with `Array (Insertable.Key M)` (or `409 Conflict` on unique/FK violations).
-For authenticated routes, use `AppFrame.Repository.Insertable.Permissions.insertRoute`,
-`globalInsertRoute`, or `tenantInsertRoute`. -/
+For authenticated routes, use `insertRoute` (requires `InsertAuthorizer S M`), or
+`AppFrame.UserService.Permissions.globalInsertRoute` / `tenantInsertRoute`. -/
 public def publicInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -108,5 +109,27 @@ public def publicInsertRoute (M : Type) (path : String)
       outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Insertable.Key M)))
       errors := insertRouteErrors
     } }
+
+/-- Build an authorized composable `POST` `HTTP.Route` for an `Insertable` model `M`,
+dispatching authorization to the `InsertAuthorizer S M` instance for state `S`. -/
+public def insertRoute (M : Type) (path : String)
+    {S : Type} [Insertable M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.Repository.InsertAuthorizer S M]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+  let base := publicInsertRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  AppFrame.Repository.withInsertAuthorizer M base
 
 end AppFrame.Repository.Insertable.HTTP

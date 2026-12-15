@@ -1,0 +1,375 @@
+module
+
+import Lean.Data.Json
+import AppFrame
+import AppFrame.State
+import AppFrame.HTTP
+public import AppFrame.SQLx
+import AppFrame.Repository.HTTP
+import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Insertable.SQLx
+import AppFrame.Repository.Patchable.SQLx
+import AppFrame.Repository.Deleteable.SQLx
+public import AppFrameTests.Harness
+
+namespace AppFrameTests.Repository.CustomPermissions
+
+open AppFrame
+open AppFrame.Repository
+open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
+open AppFrame.Repository.Patchable
+open AppFrame.Repository.Deleteable
+open AppFrame.Repository.HTTP
+open AppFrameTests.Harness
+
+private structure EstateId where
+  value : Primitives.UuidV7
+  deriving DbColumn, BEq, DecidableEq
+
+private structure BuildingId where
+  value : Primitives.UuidV7
+  deriving DbColumn, BEq, DecidableEq
+
+private structure CpUserId where
+  value : Primitives.UuidV7
+  deriving DbColumn, BEq, DecidableEq
+
+private structure CpEstate where
+  id : EstateId
+  name : String
+  deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbDeleteable, BEq, Repr
+
+@[db_query_ops id (any, neq), db_query_ops estateId (eq, any)]
+private structure CpBuilding where
+  id : BuildingId
+  estateId : EstateId
+  name : String
+  deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbDeleteable, BEq, Repr
+
+private structure CpEstateMember where
+  estateId : EstateId
+  userId : CpUserId
+  deriving DbTable, DbKeys, DbInsertable
+
+private structure CpBuildingMember where
+  buildingId : BuildingId
+  userId : CpUserId
+  deriving DbTable, DbKeys, DbInsertable
+
+private structure UserSession where
+  userId : CpUserId
+  deriving BEq, Repr
+
+private structure CustomAppState where
+  db : SQLx.Db
+  deriving State.Stateful
+
+private def unauthorizedResp : HTTP.Response :=
+  HTTP.Response.json (Lean.Json.mkObj [("error", "unauthorized")]) (status := 401)
+
+private def forbiddenResp (msg : String := "forbidden") : HTTP.Response :=
+  HTTP.Response.json (Lean.Json.mkObj [("error", "forbidden"), ("message", msg)]) (status := 403)
+
+private def authenticateHeader : HTTP.Middleware CustomAppState (State.WithCtx UserSession CustomAppState) :=
+  HTTP.Middleware.provideExcept (fun _ req => do
+    match req.header "x-user-id" with
+    | none => return .error unauthorizedResp
+    | some raw =>
+      match (Lean.fromJson? (Lean.Json.str raw) : Except String Primitives.UuidV7) with
+      | .ok uuid => return .ok { userId := { value := uuid } }
+      | .error _ => return .error unauthorizedResp)
+    |>.withMeta (fun m => { m with requireAuth := true })
+
+private def isEstateMember (db : SQLx.Db) (userId : CpUserId) (estateId : EstateId) : IO Bool := do
+  let rows ← db.query
+    "SELECT 1 FROM \"cp_estate_members\" WHERE \"userId\" = $1 AND \"estateId\" = $2 LIMIT 1"
+    #[userId, estateId]
+  return !rows.isEmpty
+
+private def requireEstateMembers (db : SQLx.Db) (userId : CpUserId) (estateIds : Array EstateId) :
+    IO (Except HTTP.Response Unit) := do
+  for eid in estateIds do
+    if !(← isEstateMember db userId eid) then
+      return .error (forbiddenResp s!"not a member of estate {eid.value.value}")
+  return .ok ()
+
+private def accessibleBuildingIds (db : SQLx.Db) (userId : CpUserId) : IO (Array BuildingId) := do
+  let rows ← db.query
+    "SELECT b.\"id\" FROM \"cp_buildings\" b
+     WHERE EXISTS (SELECT 1 FROM \"cp_building_members\" bm WHERE bm.\"buildingId\" = b.\"id\" AND bm.\"userId\" = $1)
+        OR EXISTS (SELECT 1 FROM \"cp_estate_members\" em WHERE em.\"estateId\" = b.\"estateId\" AND em.\"userId\" = $1)"
+    #[userId]
+  let mut ids : Array BuildingId := #[]
+  for row in rows do
+    match (row.get "id" : Except String BuildingId) with
+    | .ok bid => ids := ids.push bid
+    | .error err => throw <| IO.userError err
+  return ids
+
+private def canAccessBuilding (db : SQLx.Db) (userId : CpUserId) (buildingId : BuildingId) : IO Bool := do
+  let rows ← db.query
+    "SELECT 1 FROM \"cp_buildings\" b
+     WHERE b.\"id\" = $1
+       AND (EXISTS (SELECT 1 FROM \"cp_building_members\" bm WHERE bm.\"buildingId\" = b.\"id\" AND bm.\"userId\" = $2)
+         OR EXISTS (SELECT 1 FROM \"cp_estate_members\" em WHERE em.\"estateId\" = b.\"estateId\" AND em.\"userId\" = $2))
+     LIMIT 1"
+    #[buildingId, userId]
+  return !rows.isEmpty
+
+-- State-driven QueryAuthorizer for CpBuilding:
+-- 1. If `estateId` filter is present, require estate membership for every named estateId (`403` otherwise, `400` on invalid filter).
+-- 2. Otherwise, scope the query by appending `CpBuilding.cols.id.any allowed`.
+private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+    QueryAuthorizer S CpBuilding where
+  authorize state ctx := do
+    let db : SQLx.Db := State.FromState.fromState state
+    let session : UserSession := State.FromState.fromState state
+    match ctx.query.filterValues EstateId "estateId" with
+    | .error err => return .error (HTTP.Response.badRequestQuery err)
+    | .ok (some estateIds) =>
+      match ← requireEstateMembers db session.userId estateIds with
+      | .ok () => return .ok ctx.query
+      | .error resp => return .error resp
+    | .ok none =>
+      let allowed ← accessibleBuildingIds db session.userId
+      let scopedQuery := ctx.query |>.filter (CpBuilding.cols.id.any allowed.toList)
+      return .ok scopedQuery
+
+private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+    InsertAuthorizer S CpBuilding where
+  authorize state entries := do
+    let db : SQLx.Db := State.FromState.fromState state
+    let session : UserSession := State.FromState.fromState state
+    requireEstateMembers db session.userId (entries.map (·.estateId))
+
+private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+    PatchAuthorizer S CpBuilding where
+  authorize state entries := do
+    let db : SQLx.Db := State.FromState.fromState state
+    let session : UserSession := State.FromState.fromState state
+    for entry in entries do
+      if !(← canAccessBuilding db session.userId entry.id) then
+        return .error (forbiddenResp s!"cannot access building {entry.id.value.value}")
+      match entry.estateId with
+      | .present newEstateId =>
+        if !(← isEstateMember db session.userId newEstateId) then
+          return .error (forbiddenResp s!"not a member of target estate {newEstateId.value.value}")
+      | .absent => pure ()
+    return .ok ()
+
+private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+    DeleteAuthorizer S CpBuilding where
+  authorize state entries := do
+    let db : SQLx.Db := State.FromState.fromState state
+    let session : UserSession := State.FromState.fromState state
+    for entry in entries do
+      if !(← canAccessBuilding db session.userId entry.id) then
+        return .error (forbiddenResp s!"cannot access building {entry.id.value.value}")
+    return .ok ()
+
+private def mkUuid (suffix : String) : Primitives.UuidV7 :=
+  ⟨s!"01950000-0000-7000-8000-00000002{suffix}"⟩
+
+@[test "Query.filterValues extracts eq/any and rejects or/unsupported ops."]
+public def testQueryFilterValues : IO Unit := do
+  let e1 : EstateId := ⟨mkUuid "0001"⟩
+  let e2 : EstateId := ⟨mkUuid "0002"⟩
+  let qNone := CpBuilding.query
+  match qNone.filterValues EstateId "estateId" with
+  | .ok none => pure ()
+  | other => throw <| IO.userError s!"expected ok none, got {reprStr other}"
+
+  let qEq := CpBuilding.query |>.filter (CpBuilding.cols.estateId.eq e1)
+  match qEq.filterValues EstateId "estateId" with
+  | .ok (some arr) => assertEq "eq filter" arr #[e1]
+  | other => throw <| IO.userError s!"expected ok [e1], got {reprStr other}"
+
+  let qAny := CpBuilding.query |>.filter (CpBuilding.cols.estateId.any [e1, e2])
+  match qAny.filterValues EstateId "estateId" with
+  | .ok (some arr) => assertEq "any filter" arr #[e1, e2]
+  | other => throw <| IO.userError s!"expected ok [e1, e2], got {reprStr other}"
+
+  let qNested := CpBuilding.query |>.filter (Filter.and [CpBuilding.cols.estateId.eq e1])
+  match qNested.filterValues EstateId "estateId" with
+  | .ok (some arr) => assertEq "nested and" arr #[e1]
+  | other => throw <| IO.userError s!"expected ok [e1], got {reprStr other}"
+
+  let qOr := CpBuilding.query |>.filter (Filter.or [CpBuilding.cols.estateId.eq e1])
+  assertTrue "or filter rejected" (isExceptError (qOr.filterValues EstateId "estateId"))
+
+  let qEmpty := CpBuilding.query |>.filter (CpBuilding.cols.estateId.any [])
+  assertTrue "empty any rejected" (isExceptError (qEmpty.filterValues EstateId "estateId"))
+
+  let qWrongOp := CpBuilding.query |>.filter (CpBuilding.cols.id.neq ⟨mkUuid "0003"⟩)
+  assertTrue "neq rejected" (isExceptError (qWrongOp.filterValues BuildingId "id"))
+where
+  isExceptError {ε α : Type} : Except ε α → Bool
+    | .error _ => true
+    | .ok _ => false
+
+@[test db "Custom state-driven repository permissions without UserService."]
+public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
+  for stmt in Postgres.Ddl.emitSchemaStatements [
+    Postgres.Table.schema CpEstate,
+    Postgres.Table.schema CpBuilding,
+    Postgres.Table.schema CpEstateMember,
+    Postgres.Table.schema CpBuildingMember
+  ] do
+    let _ ← db.execute stmt
+  let _ ← db.execute "DELETE FROM \"cp_building_members\""
+  let _ ← db.execute "DELETE FROM \"cp_estate_members\""
+  let _ ← db.execute "DELETE FROM \"cp_buildings\""
+  let _ ← db.execute "DELETE FROM \"cp_estates\""
+
+  let aliceId : CpUserId := ⟨mkUuid "0010"⟩
+  let bobId : CpUserId := ⟨mkUuid "0020"⟩
+  let estate1 : EstateId := ⟨mkUuid "0101"⟩
+  let estate2 : EstateId := ⟨mkUuid "0102"⟩
+  let bldg1 : BuildingId := ⟨mkUuid "0201"⟩
+  let bldg2 : BuildingId := ⟨mkUuid "0202"⟩
+  let bldg3 : BuildingId := ⟨mkUuid "0203"⟩
+
+  let _ ← db.execute "INSERT INTO \"cp_estates\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
+    #[estate1, "North", estate2, "South"]
+  let _ ← db.execute "INSERT INTO \"cp_buildings\" (\"id\", \"estateId\", \"name\") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)"
+    #[bldg1, estate1, "N1", bldg2, estate2, "S1", bldg3, estate2, "S2"]
+  -- Alice is member of estate1 and only building bldg2 (in estate2).
+  let _ ← db.execute "INSERT INTO \"cp_estate_members\" (\"estateId\", \"userId\") VALUES ($1, $2)"
+    #[estate1, aliceId]
+  let _ ← db.execute "INSERT INTO \"cp_building_members\" (\"buildingId\", \"userId\") VALUES ($1, $2)"
+    #[bldg2, aliceId]
+
+  let state : CustomAppState := { db }
+  let router : HTTP.Router CustomAppState :=
+    (HTTP.Router.empty : HTTP.Router (State.WithCtx UserSession CustomAppState))
+      -- Authenticated-only estate creation via publicInsertRoute
+      |>.addRoute (publicInsertRoute CpEstate "/api/estates")
+      -- One-off inline closure via authorizeRows on publicDeleteRoute
+      |>.addRoute (authorizeRows (publicDeleteRoute CpEstate "/api/estates") fun st entries => do
+        let db : SQLx.Db := State.FromState.fromState st
+        let sess : UserSession := State.FromState.fromState st
+        requireEstateMembers db sess.userId (entries.map (·.id)))
+      -- Policy-driven building routes via QueryAuthorizer / InsertAuthorizer / PatchAuthorizer / DeleteAuthorizer
+      |>.addRoute (queryRoute CpBuilding "/api/buildings")
+      |>.addRoute (insertRoute CpBuilding "/api/buildings")
+      |>.addRoute (patchRoute CpBuilding "/api/buildings")
+      |>.addRoute (deleteRoute CpBuilding "/api/buildings")
+      |>.withMiddleware authenticateHeader
+
+  let findEp (m p : String) :=
+    router.toEndpoints.find? (fun e => e.method == m && e.path == p)
+
+  let some queryEp := findEp "GET" "/api/buildings" | throw <| IO.userError "missing GET /api/buildings"
+  let some insertEp := findEp "POST" "/api/buildings" | throw <| IO.userError "missing POST /api/buildings"
+  let some patchEp := findEp "PATCH" "/api/buildings" | throw <| IO.userError "missing PATCH /api/buildings"
+  let some deleteEp := findEp "DELETE" "/api/buildings" | throw <| IO.userError "missing DELETE /api/buildings"
+  let some estateInsertEp := findEp "POST" "/api/estates" | throw <| IO.userError "missing POST /api/estates"
+  let some estateDeleteEp := findEp "DELETE" "/api/estates" | throw <| IO.userError "missing DELETE /api/estates"
+
+  -- 1. Unauthenticated -> 401
+  let unauthResp ← queryEp.handler state { method := "GET", path := "/api/buildings" }
+  assertEq "unauth 401" unauthResp.status 401
+
+  -- 2. Any authenticated user (Bob) can create an estate via publicInsertRoute
+  let estate3 : EstateId := ⟨mkUuid "0103"⟩
+  let createEstateResp ← estateInsertEp.handler state {
+    method := "POST"
+    path := "/api/estates"
+    headers := #[("x-user-id", bobId.value.value)]
+    body := s!"[\{\"id\":\"{estate3.value.value}\",\"name\":\"East\"}]"
+  }
+  assertEq "bob creates estate" createEstateResp.status 201
+
+  -- Bob cannot delete estate1 (authorizeRows closure) -> 403
+  let bobDelEstate ← estateDeleteEp.handler state {
+    method := "DELETE"
+    path := "/api/estates"
+    headers := #[("x-user-id", bobId.value.value)]
+    body := s!"[\{\"id\":\"{estate1.value.value}\"}]"
+  }
+  assertEq "bob delete estate1 403" bobDelEstate.status 403
+
+  -- 3. Unfiltered query for Alice returns scoped buildings (bldg1 via estate1, bldg2 via building membership; NOT bldg3)
+  let aliceQueryResp ← queryEp.handler state {
+    method := "GET"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+  }
+  assertEq "alice unfiltered query 200" aliceQueryResp.status 200
+  let .ok aliceRows := (Lean.Json.parse aliceQueryResp.body >>= Lean.fromJson? : Except String (Array Lean.Json))
+    | throw <| IO.userError s!"bad json: {aliceQueryResp.body}"
+  assertEq "alice sees 2 buildings" aliceRows.size 2
+
+  -- 4. Explicit estateId filter on estate2 -> 403 (Alice is not an estate2 member)
+  let aliceEstate2Resp ← queryEp.handler state {
+    method := "GET"
+    path := "/api/buildings"
+    query := s!"q=\{\"filters\":\{\"estateId\":\"{estate2.value.value}\"}}"
+    headers := #[("x-user-id", aliceId.value.value)]
+  }
+  assertEq "alice estate2 filter 403" aliceEstate2Resp.status 403
+
+  -- 5. Filter under `or` -> 400
+  let aliceOrResp ← queryEp.handler state {
+    method := "GET"
+    path := "/api/buildings"
+    query := s!"q=\{\"filters\":\{\"or\":[\{\"estateId\":\"{estate1.value.value}\"}]}}"
+    headers := #[("x-user-id", aliceId.value.value)]
+  }
+  assertEq "or filter 400" aliceOrResp.status 400
+
+  -- 6. Insert building in estate1 succeeds; in estate2 fails with 403
+  let bldg4 : BuildingId := ⟨mkUuid "0204"⟩
+  let insOk ← insertEp.handler state {
+    method := "POST"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+    body := s!"[\{\"id\":\"{bldg4.value.value}\",\"estateId\":\"{estate1.value.value}\",\"name\":\"N2\"}]"
+  }
+  assertEq "alice insert in estate1 201" insOk.status 201
+
+  let bldg5 : BuildingId := ⟨mkUuid "0205"⟩
+  let insForbid ← insertEp.handler state {
+    method := "POST"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+    body := s!"[\{\"id\":\"{bldg5.value.value}\",\"estateId\":\"{estate2.value.value}\",\"name\":\"S3\"}]"
+  }
+  assertEq "alice insert in estate2 403" insForbid.status 403
+
+  -- 7. Patch building bldg2 (building member) succeeds for name, but moving to estate2 fails 403
+  let patOk ← patchEp.handler state {
+    method := "PATCH"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+    body := s!"[\{\"id\":\"{bldg2.value.value}\",\"name\":\"S1-renamed\"}]"
+  }
+  assertEq "alice patch bldg2 200" patOk.status 200
+
+  let patMoveForbid ← patchEp.handler state {
+    method := "PATCH"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+    body := s!"[\{\"id\":\"{bldg2.value.value}\",\"estateId\":\"{estate2.value.value}\"}]"
+  }
+  assertEq "alice move bldg2 to estate2 403" patMoveForbid.status 403
+
+  -- 8. Delete bldg3 (no access) -> 403; delete bldg4 (estate1 member) -> 200
+  let delForbid ← deleteEp.handler state {
+    method := "DELETE"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+    body := s!"[\{\"id\":\"{bldg3.value.value}\"}]"
+  }
+  assertEq "alice delete bldg3 403" delForbid.status 403
+
+  let delOk ← deleteEp.handler state {
+    method := "DELETE"
+    path := "/api/buildings"
+    headers := #[("x-user-id", aliceId.value.value)]
+    body := s!"[\{\"id\":\"{bldg4.value.value}\"}]"
+  }
+  assertEq "alice delete bldg4 200" delOk.status 200
+
+end AppFrameTests.Repository.CustomPermissions

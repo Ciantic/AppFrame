@@ -7,6 +7,7 @@ public import AppFrame.Repository.Queryable.Schema
 public import AppFrame.Repository.Queryable.SDK
 public import AppFrame.Repository.Queryable
 public import AppFrame.Repository.Queryable.SQLx
+public import AppFrame.Repository.Authorization
 public import AppFrame.HTTP
 public import AppFrame.SQLx.Core
 
@@ -89,8 +90,8 @@ Stage 1 decodes `?q=` into `Validated (Query M)` (returning `400` on invalid que
 the open `afterValidation` splice point allows post-validation guards (such as tenant/include
 authorization) to run before SQL execution; Stage 2 executes `db.queryProjections` and returns
 a JSON array of `Queryable.Projection M`.
-For authenticated routes, use `AppFrame.Repository.Queryable.Permissions.queryRoute`,
-`globalQueryRoute`, or `tenantQueryRoute`. -/
+For authenticated routes, use `queryRoute` (requires `QueryAuthorizer S M`), or
+`AppFrame.UserService.Permissions.globalQueryRoute` / `tenantQueryRoute`. -/
 public def publicQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -145,5 +146,44 @@ public def publicQueryRoute (M : Type) (path : String)
       queryRoute := some querySpec
       errors := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidQueryError
     } }
+
+/-- Build an authorized composable `GET` `HTTP.Route` for a `Queryable` model `M`,
+dispatching authorization to the `QueryAuthorizer S M` instance for state `S`. -/
+public def queryRoute (M : Type) (path : String)
+    {S : Type} [Queryable M] [OptQueryGraph M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.Repository.QueryAuthorizer S M]
+    (operationId : Option String := none)
+    (defaultLimit : Nat := 50)
+    (maxLimit : Nat := 200)
+    (maxFilterDepth : Nat := 16)
+    (maxFilterNodes : Nat := 128)
+    (maxIncludeDepth : Nat := 3)
+    (graph : Option QueryGraph := none)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+  let limits : QueryLimits := {
+    defaultLimit
+    maxLimit
+    maxFilterDepth
+    maxFilterNodes
+    maxIncludeDepth
+  }
+  let base := publicQueryRoute M path
+    (operationId := operationId)
+    (defaultLimit := defaultLimit)
+    (maxLimit := maxLimit)
+    (maxFilterDepth := maxFilterDepth)
+    (maxFilterNodes := maxFilterNodes)
+    (maxIncludeDepth := maxIncludeDepth)
+    (graph := graph)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hLimits := hLimits)
+  AppFrame.Repository.withQueryAuthorizer M base (graph? := graph) (limits := limits)
 
 end AppFrame.Repository.Queryable.HTTP

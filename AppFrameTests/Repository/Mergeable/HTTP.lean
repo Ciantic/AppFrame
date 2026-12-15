@@ -9,7 +9,6 @@ import AppFrame.SDK
 import AppFrame.Batching
 import AppFrame.Repository.Mergeable.SQLx
 import AppFrame.Repository.Mergeable.HTTP
-import AppFrame.Repository.Mergeable.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -20,7 +19,6 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Mergeable
 open AppFrame.Repository.Mergeable.HTTP
-open AppFrame.Repository.Mergeable.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 

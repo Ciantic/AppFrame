@@ -27,6 +27,7 @@ import AppFrameTests.Repository.Mergeable.HTTP
 import AppFrameTests.Repository.Deleteable
 import AppFrameTests.Repository.Deleteable.SQLx
 import AppFrameTests.Repository.Deleteable.HTTP
+import AppFrameTests.Repository.CustomPermissions
 import AppFrameTests.FFI.RegEx
 import AppFrameTests.State
 import AppFrameTests.HTTP

@@ -439,6 +439,64 @@ public def includeMany (q : Query M) (rel : AppFrame.Relations.Relation M Dst)
 
 end Query
 
+private partial def collectColumnValues (α : Type) [Lean.FromJson α] (column : String)
+    (underOr : Bool) (f : RawFilter) (acc : Bool × Array α) : Except String (Bool × Array α) :=
+  match f with
+  | .and children =>
+    children.foldlM (fun st child => collectColumnValues α column underOr child st) acc
+  | .or children =>
+    children.foldlM (fun st child => collectColumnValues α column true child st) acc
+  | .leaf field op value =>
+    if field != column then
+      .ok acc
+    else if underOr then
+      .error s!"filter on `{column}` cannot appear under `or`"
+    else
+      let (_, values) := acc
+      match op, value with
+      | .eq, .scalar j _ =>
+        match (Lean.fromJson? j : Except String α) with
+        | .ok v => .ok (true, values.push v)
+        | .error err => .error s!"invalid filter value for `{column}`: {err}"
+      | .eq, _ =>
+        .error s!"filter on `{column}` has no value"
+      | .any, .list js _ _ =>
+        if js.isEmpty then
+          .error s!"filter on `{column}` has no value"
+        else do
+          let mut next := values
+          for item in js do
+            match (Lean.fromJson? item : Except String α) with
+            | .ok v => next := next.push v
+            | .error err => throw s!"invalid filter value for `{column}`: {err}"
+          .ok (true, next)
+      | .any, _ =>
+        .error s!"`any` filter on `{column}` needs a list"
+      | _, _ =>
+        .error s!"filter on `{column}` must use `eq` or `any`"
+
+/-- Extract `eq` and `any` filter values for `column` from the top-level `AND` part of `filters`.
+Returns `none` if `column` is not constrained; returns `.error` if `column` appears under `or`,
+uses an operator other than `eq`/`any`, has an empty list, or fails JSON decoding. -/
+public def RawFilter.extractColumnValues (α : Type) [Lean.FromJson α]
+    (filters : List RawFilter) (column : String) : Except String (Option (Array α)) := do
+  let (found, values) ← filters.foldlM
+    (fun st f => collectColumnValues α column false f st)
+    (false, #[])
+  if !found then
+    .ok none
+  else if values.isEmpty then
+    .error s!"filter on `{column}` has no value"
+  else
+    .ok (some values)
+
+/-- Extract `eq` and `any` filter values for `column` from the top-level `AND` part of `q`.
+Returns `none` if `column` is not constrained; returns `.error` if `column` appears under `or`,
+uses an operator other than `eq`/`any`, has an empty list, or fails JSON decoding. -/
+public def Query.filterValues {M : Type} (α : Type) [Lean.FromJson α]
+    (q : Query M) (column : String) : Except String (Option (Array α)) :=
+  RawFilter.extractColumnValues α q.raw.filters column
+
 /-- Maps a column's value type `α` to the argument type accepted by `contains`. -/
 public class ContainsArg (α : Type) (Arg : outParam Type) where
 

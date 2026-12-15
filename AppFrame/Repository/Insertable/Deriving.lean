@@ -461,7 +461,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
 
   let instCmd ← if isPriv then
     `(
-      instance : AppFrame.Repository.Insertable.Insertable $declId where
+      @[expose] private instance : AppFrame.Repository.Insertable.Insertable $declId where
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         insertColumns := [$[$insertColSpecs],*]
@@ -485,7 +485,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     )
   else
     `(
-      public instance : AppFrame.Repository.Insertable.Insertable $declId where
+      @[expose] public instance : AppFrame.Repository.Insertable.Insertable $declId where
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         insertColumns := [$[$insertColSpecs],*]

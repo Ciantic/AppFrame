@@ -267,7 +267,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
 
   let instCmd ← if isPriv then
     `(
-      instance : AppFrame.Repository.Deleteable.Deleteable $declId where
+      @[expose] private instance : AppFrame.Repository.Deleteable.Deleteable $declId where
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
@@ -294,7 +294,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     )
   else
     `(
-      public instance : AppFrame.Repository.Deleteable.Deleteable $declId where
+      @[expose] public instance : AppFrame.Repository.Deleteable.Deleteable $declId where
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]

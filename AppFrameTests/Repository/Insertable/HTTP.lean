@@ -8,7 +8,6 @@ public import AppFrame.SQLx
 import AppFrame.SDK
 import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Insertable.HTTP
-import AppFrame.Repository.Insertable.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -19,7 +18,6 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Insertable.HTTP
-open AppFrame.Repository.Insertable.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 

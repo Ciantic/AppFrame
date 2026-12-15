@@ -87,9 +87,9 @@ let res ← db.executeInsertPlan plan
 Just like `queryRoute`, `insertRoute` stays decoupled from pure model modules and is called at the service/HTTP layer:
 
 ```lean
-import AppFrame.Repository.Insertable.Permissions
+import AppFrame.Repository.HTTP
 
-open AppFrame.Repository.Insertable.Permissions (insertRoute)
+open AppFrame.Repository.HTTP (insertRoute)
 
 public def buildRouter : IO (HTTP.Router AppState) :=
   (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
@@ -115,7 +115,7 @@ The route then provides:
 
 - **Validation & preconditions**: invalid JSON returns `400` (`invalidJson`), field validation failures return `422` (`validationFailed`), and empty batches, oversized batches, or duplicate keys within the request return `400` (`emptyBatch`, `batchTooLarge`, `duplicateKey`).
 - **Constraint conflicts**: PostgreSQL `23505` and `23503` errors return `409 Conflict` (`conflict` and `foreignKeyViolation`).
-- **Authorization**: enabled by default using `{entity}:insert` (for example `invoice:insert`), dispatched via `InsertOwnership M scope` emitted by `deriving DbInsertable`. Tenant-scoped models check every `tenantId` present in the batch via `TenantPermissionChecker` (callers with global `{entity}:insert` can insert across tenants); non-tenant models check global `{entity}:insert`. Use `globalInsertRoute` to force global authorization on a tenant model, `tenantInsertRoute` to require a tenant-scoped model, or `AppFrame.Repository.Insertable.HTTP.publicInsertRoute` for an unauthenticated route. Pass `(permission := some ...)`, `(maxBatchSize := ...)`, `(operationId := some "...")`, `(batchable := false)`, `(transactional := false)` to customize.
+- **Authorization**: dispatched by `InsertAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:insert` (for example `invoice:insert`), dispatched via `InsertOwnership M scope` emitted by `deriving DbInsertable`: tenant-scoped models check every `tenantId` present in the batch via `TenantPermissionChecker` (callers with global `{entity}:insert` can insert across tenants), while non-tenant models check global `{entity}:insert`. Use `UserService.Permissions.globalInsertRoute` to force global authorization on a tenant model, `UserService.Permissions.tenantInsertRoute` to require a tenant-scoped model, or `AppFrame.Repository.HTTP.publicInsertRoute` for an unauthenticated route (optionally wrapped with `AppFrame.Repository.authorizeRows`). Pass `(maxBatchSize := ...)`, `(operationId := some "...")`, `(batchable := false)`, `(transactional := false)` to customize.
 - **SDK generation**: `RouteMeta` populates `bodySchema`, `outputSchema`, and all `HttpError` variants automatically, so `AppFrame.SDK` emits `{Entity}Insert` (and `{Entity}Key` for composite keys) Zod v4 schemas and typed TypeScript client methods.
 
 ## Caveats and Current Scope

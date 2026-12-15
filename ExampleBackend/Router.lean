@@ -5,13 +5,9 @@ public import AppFrame.State
 public import AppFrame.HTTP
 public import AppFrame.SQLx
 public import AppFrame.Batching
+public import AppFrame.Repository.HTTP
 public import AppFrame.UserService
 public import AppFrame.UserService.Permissions
-public import AppFrame.Repository.Queryable.Permissions
-public import AppFrame.Repository.Insertable.Permissions
-public import AppFrame.Repository.Patchable.Permissions
-public import AppFrame.Repository.Mergeable.Permissions
-public import AppFrame.Repository.Deleteable.Permissions
 public import ExampleBackend.InvoicingService.Operations
 public import ExampleBackend.InvoicingService
 
@@ -21,11 +17,7 @@ namespace ExampleBackend
 
 open InvoicingService
 open InvoicingService.Operations
-open AppFrame.Repository.Queryable.Permissions (queryRoute)
-open AppFrame.Repository.Insertable.Permissions (insertRoute)
-open AppFrame.Repository.Patchable.Permissions (patchRoute)
-open AppFrame.Repository.Mergeable.Permissions (mergeRoute)
-open AppFrame.Repository.Deleteable.Permissions (deleteRoute)
+open AppFrame.Repository.HTTP (queryRoute insertRoute patchRoute mergeRoute deleteRoute)
 
 public structure AppState where
   db : SQLx.Db

@@ -1,17 +1,14 @@
 module
 
 import Lean.Data.Json
+import AppFrame
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.SQLx
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
-import AppFrame.Repository.Queryable.Permissions
-import AppFrame.Repository.Insertable.Permissions
-import AppFrame.Repository.Patchable.Permissions
-import AppFrame.Repository.Mergeable.Permissions
-import AppFrame.Repository.Deleteable.Permissions
+import AppFrame.Repository.HTTP
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.UserService.Permissions.SQLx
@@ -189,11 +186,11 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
         (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn) :=
     r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
 
-  let insEp := withAuth (AppFrame.Repository.Insertable.Permissions.insertRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let patEp := withAuth (AppFrame.Repository.Patchable.Permissions.patchRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let mrgEp := withAuth (AppFrame.Repository.Mergeable.Permissions.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let delEp := withAuth (AppFrame.Repository.Deleteable.Permissions.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let qryEp := withAuth (AppFrame.Repository.Queryable.Permissions.queryRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let insEp := withAuth (AppFrame.Repository.HTTP.insertRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let patEp := withAuth (AppFrame.Repository.HTTP.patchRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let mrgEp := withAuth (AppFrame.Repository.HTTP.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let delEp := withAuth (AppFrame.Repository.HTTP.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let qryEp := withAuth (AppFrame.Repository.HTTP.queryRoute AppFrame.UserService.ApiKey "/api/api-keys")
 
   let globalKeyBody := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"global-k\",\"keyHash\":\"h1\"}]"
   let tenantKeyBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k\",\"keyHash\":\"h2\"}]"
@@ -277,5 +274,31 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
     | some (_, .nullable _, true) => pure ()
     | other => throw <| IO.userError s!"expected optional nullable tenantId in ApiKey.PKT schema, got {reprStr other}"
   | other => throw <| IO.userError s!"expected named object schema for ApiKey.PKT, got {reprStr other}"
+
+section HybridOverride
+open AppFrame
+open AppFrame.Postgres
+open AppFrame.Repository
+open AppFrame.Repository.Queryable
+
+private structure HybridOverrideItem where
+  id : AppFrame.Primitives.UuidV7
+  label : String
+  deriving DbTable, DbKeys, DbQueryable, BEq, Repr
+
+private instance : AppFrame.Repository.QueryAuthorizer
+    (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState)
+    HybridOverrideItem where
+  authorize _ ctx := return .ok ctx.query
+
+@[test "Custom QueryAuthorizer overrides UserService low-priority default."]
+public def testHybridOverride : IO Unit := do
+  let route : AppFrame.HTTP.Route
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) _ :=
+    AppFrame.Repository.HTTP.queryRoute HybridOverrideItem "/api/hybrid-items"
+  -- Custom instance leaves `permissions` empty (instead of UserService's `hybridoverrideitem:query`)
+  assertEq "custom override clears default permissions" route.metadata.permissions []
+
+end HybridOverride
 
 end AppFrameTests.UserService.Permissions.SQLx

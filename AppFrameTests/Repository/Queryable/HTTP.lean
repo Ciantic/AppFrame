@@ -8,7 +8,6 @@ public import AppFrame.SQLx
 import AppFrame.Batching
 import AppFrame.Repository.Queryable.SQLx
 import AppFrame.Repository.Queryable.HTTP
-import AppFrame.Repository.Queryable.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -18,7 +17,6 @@ namespace AppFrameTests.Repository.Queryable.HTTP
 open AppFrame
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Queryable.HTTP
-open AppFrame.Repository.Queryable.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -223,7 +221,7 @@ public def testRouteMetadata : IO Unit := do
 
   let customRoute :
       AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    queryRoute QInvoice "/api/billing/invoices"
+    tenantQueryRoute QInvoice "/api/billing/invoices"
       (operationId := some "listBillingInvoices")
       (batchable := false)
       (permission := some (AppFrame.UserService.Permission.of "billing" "query"))
@@ -329,7 +327,7 @@ public def testModelQueryPermissionOverride : IO Unit := do
     multiRoute.metadata.tenantPermissions ["billing:detail", "billing:audit"]
 
   let overrideRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    queryRoute QPermParent "/api/q-perm-parents-override"
+    tenantQueryRoute QPermParent "/api/q-perm-parents-override"
       (permission := some (AppFrame.UserService.Permission.of "billing" "override"))
   assertEq "route-level permission wins over model attribute"
     overrideRoute.metadata.tenantPermissions ["billing:override"]

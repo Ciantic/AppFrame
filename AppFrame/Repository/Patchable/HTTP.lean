@@ -5,6 +5,7 @@ public import AppFrame.Validation
 public import AppFrame.Schema.Core
 public import AppFrame.Repository.Patchable
 public import AppFrame.Repository.Patchable.SQLx
+public import AppFrame.Repository.Authorization
 public import AppFrame.HTTP
 public import AppFrame.SQLx.Core
 
@@ -63,8 +64,8 @@ the open `afterValidation` splice point allows post-validation guards (such as t
 authorization) to run before SQL execution; Stage 2 executes `db.patch` and returns
 `200 OK` with `Array (Patchable.Result M)` (or `404 Not Found` / `409 Conflict` on missing rows,
 version conflicts, or unique/FK violations).
-For authenticated routes, use `AppFrame.Repository.Patchable.Permissions.patchRoute`,
-`globalPatchRoute`, or `tenantPatchRoute`. -/
+For authenticated routes, use `patchRoute` (requires `PatchAuthorizer S M`), or
+`AppFrame.UserService.Permissions.globalPatchRoute` / `tenantPatchRoute`. -/
 public def publicPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -118,5 +119,27 @@ public def publicPatchRoute (M : Type) (path : String)
       outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Patchable.Result M)))
       errors := patchRouteErrors
     } }
+
+/-- Build an authorized composable `PATCH` `HTTP.Route` for a `Patchable` model `M`,
+dispatching authorization to the `PatchAuthorizer S M` instance for state `S`. -/
+public def patchRoute (M : Type) (path : String)
+    {S : Type} [Patchable M]
+    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.Repository.PatchAuthorizer S M]
+    (operationId : Option String := none)
+    (maxBatchSize : Nat := 1000)
+    (batchable : Bool := true)
+    (transactional : Bool := true)
+    (hPath : path.toList.head? = some '/' := by decide)
+    (hBatch : 1 ≤ maxBatchSize := by decide) :
+    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+  let base := publicPatchRoute M path
+    (operationId := operationId)
+    (maxBatchSize := maxBatchSize)
+    (batchable := batchable)
+    (transactional := transactional)
+    (hPath := hPath)
+    (hBatch := hBatch)
+  AppFrame.Repository.withPatchAuthorizer M base
 
 end AppFrame.Repository.Patchable.HTTP

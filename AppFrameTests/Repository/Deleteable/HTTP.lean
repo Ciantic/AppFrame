@@ -10,7 +10,6 @@ import AppFrame.Batching
 import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Deleteable.SQLx
 import AppFrame.Repository.Deleteable.HTTP
-import AppFrame.Repository.Deleteable.Permissions
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -22,7 +21,6 @@ open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Deleteable
 open AppFrame.Repository.Deleteable.HTTP
-open AppFrame.Repository.Deleteable.Permissions
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 

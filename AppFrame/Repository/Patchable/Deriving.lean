@@ -455,7 +455,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
   let instCmd ← if isPriv then
     `(
-      instance : AppFrame.Repository.Patchable.Patchable $declId where
+      @[expose] private instance : AppFrame.Repository.Patchable.Patchable $declId where
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
@@ -490,7 +490,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     )
   else
     `(
-      public instance : AppFrame.Repository.Patchable.Patchable $declId where
+      @[expose] public instance : AppFrame.Repository.Patchable.Patchable $declId where
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]

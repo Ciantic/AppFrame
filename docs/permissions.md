@@ -71,6 +71,19 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 
 Permission metadata lives on `RouteMeta`, so the TypeScript SDK emitter sees it automatically: each generated operation gets a JSDoc block (`Requires authentication`, `Global permissions: ...`, `Tenant permissions: ...`) plus optional `requireAuth` / `permissions` / `tenantPermissions` descriptor fields. This is documentation and UI gating only—enforcement stays on the server. See [Schemas & Zod / TypeScript SDK](zod.md#permissions-in-generated-operations).
 
+## Custom Repository Authorization
+
+`AppFrame.Repository` ([Authorization.lean](../AppFrame/Repository/Authorization.lean)) does not depend on `AppFrame.UserService`. Instead, `queryRoute`, `insertRoute`, `patchRoute`, `mergeRoute`, and `deleteRoute` dispatch authorization through state-driven typeclasses on `(S, M)`:
+
+- `QueryAuthorizer S M` — receives `QueryAuthContext M` (`query`, `graph`, `limits`) after `?q=` decoding and returns `IO (Except HTTP.Response (Query M))`, allowing policies to validate explicit filters (with `Query.filterValues`) or append scoping filters (`ctx.query |>.filter ...`) before SQL execution.
+- `InsertAuthorizer S M`, `PatchAuthorizer S M`, `MergeAuthorizer S M`, `DeleteAuthorizer S M` — receive the validated batch `Array M.Insert` / `Array M.Patch` / `Array M.Merge` / `Array M.Delete` and return `IO (Except HTTP.Response Unit)`.
+
+When `AppFrame.UserService.Permissions` ([Repository.lean](../AppFrame/UserService/Permissions/Repository.lean)) is imported, it provides `(priority := low)` instances for any state `S` carrying `Principal` (plus `TenantPermissionChecker S` for tenant-owned models). To customize authorization:
+
+1. **Swap in a custom authenticator and policy**: mount your own `HTTP.Middleware AppState (State.WithCtx MySession AppState)` on the router and define `*Authorizer S M` instances requiring `[FromState S MySession]` (no `UserService` import needed).
+2. **Override a single model in a `UserService` app**: keep `UserService.Permissions.authenticate` and define a normal-priority `instance : QueryAuthorizer S MyModel` (or `InsertAuthorizer`, etc.); Lean picks it over `UserService`'s `(priority := low)` default.
+3. **One-off route overrides**: start from `publicQueryRoute` / `publicInsertRoute` / `publicPatchRoute` / `publicMergeRoute` / `publicDeleteRoute` and wrap with `AppFrame.Repository.authorizeQuery` or `AppFrame.Repository.authorizeRows` (or `UserService.Permissions.global*Route` / `tenant*Route`).
+
 ## Runnable Example
 
 [ExampleUserService/Main.lean](../ExampleUserService/Main.lean) demonstrates unprotected routes, `Router.scope UserService.Permissions.authenticate`, `Principal` injection, `@[global_permission]`, `@[tenant_permission]`, and `requirePerm` middleware backed by PostgreSQL memberships:
