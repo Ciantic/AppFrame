@@ -45,6 +45,8 @@ Documentation uses canonical declaration names; application code typically opens
 
 - [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 - [`SchemaExpr` Improvements](future/schema-expr.md) — Field-level metadata, docstring extraction, recursive schemas, and lower-priority enhancements.
+- [WebSocket Transport](future/websocket.md) — Reusing `Api.Router` over persistent WebSocket connections with connection-time `Principal` injection.
+- [MQTT Transport](future/mqtt.md) — Topic-to-`operationId` dispatch, MQTT v5 request/response, and broker-level auth on `Api.Router`.
 
 ## Typical Commands
 
