@@ -84,10 +84,16 @@ When `AppFrame.UserService.Permissions` ([Repository.lean](../AppFrame/UserServi
 2. **Override a single model in a `UserService` app**: keep `UserService.Permissions.authenticate` and define a normal-priority `instance : QueryAuthorizer S MyModel` (or `InsertAuthorizer`, etc.); Lean picks it over `UserService`'s `(priority := low)` default.
 3. **One-off route overrides**: start from `publicQueryRoute` / `publicInsertRoute` / `publicPatchRoute` / `publicMergeRoute` / `publicDeleteRoute` and wrap with `AppFrame.Repository.authorizeQuery` or `AppFrame.Repository.authorizeRows` (or `UserService.Permissions.global*Route` / `tenant*Route`).
 
-## Runnable Example
+## Runnable Examples
 
 [ExampleUserService/Main.lean](../ExampleUserService/Main.lean) demonstrates unprotected routes, `Router.scope UserService.Permissions.authenticate`, `Principal` injection, `@[global_permission]`, `@[tenant_permission]`, and `requirePerm` middleware backed by PostgreSQL memberships:
 
 ```bash
 lake exe example-user-service
+```
+
+[ExampleCustomRepositoryPermissions/Main.lean](../ExampleCustomRepositoryPermissions/Main.lean) demonstrates custom, `UserService`-free repository authorization (`QueryAuthorizer`, `InsertAuthorizer`, `PatchAuthorizer`, `DeleteAuthorizer`, `Query.filterValues`, and `publicInsertRoute`) with a custom header authenticator and estate/building membership tables:
+
+```bash
+lake exe example-custom-repository-permissions
 ```

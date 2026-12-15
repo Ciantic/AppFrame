@@ -81,16 +81,24 @@ private def authenticateHeader : HTTP.Middleware CustomAppState (State.WithCtx U
       | .error _ => return .error unauthorizedResp)
     |>.withMeta (fun m => { m with requireAuth := true })
 
-private def isEstateMember (db : SQLx.Db) (userId : CpUserId) (estateId : EstateId) : IO Bool := do
-  let rows ← db.query
-    "SELECT 1 FROM \"cp_estate_members\" WHERE \"userId\" = $1 AND \"estateId\" = $2 LIMIT 1"
-    #[userId, estateId]
-  return !rows.isEmpty
+private def dedupIds {α : Type} [BEq α] (xs : Array α) : Array α :=
+  xs.foldl (fun acc x => if acc.contains x then acc else acc.push x) #[]
 
 private def requireEstateMembers (db : SQLx.Db) (userId : CpUserId) (estateIds : Array EstateId) :
     IO (Except HTTP.Response Unit) := do
-  for eid in estateIds do
-    if !(← isEstateMember db userId eid) then
+  let unique := dedupIds estateIds
+  if unique.isEmpty then
+    return .ok ()
+  let rows ← db.query
+    "SELECT \"estateId\" FROM \"cp_estate_members\" WHERE \"userId\" = $1 AND \"estateId\" = ANY($2)"
+    #[userId, unique]
+  let mut allowed : Array EstateId := #[]
+  for row in rows do
+    match (row.get "estateId" : Except String EstateId) with
+    | .ok eid => allowed := allowed.push eid
+    | .error err => throw <| IO.userError err
+  for eid in unique do
+    if !allowed.contains eid then
       return .error (forbiddenResp s!"not a member of estate {eid.value.value}")
   return .ok ()
 
@@ -107,15 +115,26 @@ private def accessibleBuildingIds (db : SQLx.Db) (userId : CpUserId) : IO (Array
     | .error err => throw <| IO.userError err
   return ids
 
-private def canAccessBuilding (db : SQLx.Db) (userId : CpUserId) (buildingId : BuildingId) : IO Bool := do
+private def requireBuildingAccess (db : SQLx.Db) (userId : CpUserId) (buildingIds : Array BuildingId) :
+    IO (Except HTTP.Response Unit) := do
+  let unique := dedupIds buildingIds
+  if unique.isEmpty then
+    return .ok ()
   let rows ← db.query
-    "SELECT 1 FROM \"cp_buildings\" b
-     WHERE b.\"id\" = $1
+    "SELECT b.\"id\" FROM \"cp_buildings\" b
+     WHERE b.\"id\" = ANY($1)
        AND (EXISTS (SELECT 1 FROM \"cp_building_members\" bm WHERE bm.\"buildingId\" = b.\"id\" AND bm.\"userId\" = $2)
-         OR EXISTS (SELECT 1 FROM \"cp_estate_members\" em WHERE em.\"estateId\" = b.\"estateId\" AND em.\"userId\" = $2))
-     LIMIT 1"
-    #[buildingId, userId]
-  return !rows.isEmpty
+         OR EXISTS (SELECT 1 FROM \"cp_estate_members\" em WHERE em.\"estateId\" = b.\"estateId\" AND em.\"userId\" = $2))"
+    #[unique, userId]
+  let mut allowed : Array BuildingId := #[]
+  for row in rows do
+    match (row.get "id" : Except String BuildingId) with
+    | .ok bid => allowed := allowed.push bid
+    | .error err => throw <| IO.userError err
+  for bid in unique do
+    if !allowed.contains bid then
+      return .error (forbiddenResp s!"cannot access building {bid.value.value}")
+  return .ok ()
 
 -- State-driven QueryAuthorizer for CpBuilding:
 -- 1. If `estateId` filter is present, require estate membership for every named estateId (`403` otherwise, `400` on invalid filter).
@@ -148,25 +167,21 @@ private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserS
   authorize state entries := do
     let db : SQLx.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
-    for entry in entries do
-      if !(← canAccessBuilding db session.userId entry.id) then
-        return .error (forbiddenResp s!"cannot access building {entry.id.value.value}")
-      match entry.estateId with
-      | .present newEstateId =>
-        if !(← isEstateMember db session.userId newEstateId) then
-          return .error (forbiddenResp s!"not a member of target estate {newEstateId.value.value}")
-      | .absent => pure ()
-    return .ok ()
+    match ← requireBuildingAccess db session.userId (entries.map (·.id)) with
+    | .error resp => return .error resp
+    | .ok () =>
+      let movedEstateIds := entries.filterMap fun entry =>
+        match entry.estateId with
+        | .present eid => some eid
+        | .absent => none
+      requireEstateMembers db session.userId movedEstateIds
 
 private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
     DeleteAuthorizer S CpBuilding where
   authorize state entries := do
     let db : SQLx.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
-    for entry in entries do
-      if !(← canAccessBuilding db session.userId entry.id) then
-        return .error (forbiddenResp s!"cannot access building {entry.id.value.value}")
-    return .ok ()
+    requireBuildingAccess db session.userId (entries.map (·.id))
 
 private def mkUuid (suffix : String) : Primitives.UuidV7 :=
   ⟨s!"01950000-0000-7000-8000-00000002{suffix}"⟩

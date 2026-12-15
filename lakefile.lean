@@ -89,6 +89,13 @@ lean_exe «example-transactional-batching» where
 lean_exe «example-user-service» where
   root := `ExampleUserService.Main
 
+lean_lib ExampleCustomRepositoryPermissions where
+  globs := #[.submodules `ExampleCustomRepositoryPermissions]
+
+@[default_target]
+lean_exe «example-custom-repository-permissions» where
+  root := `ExampleCustomRepositoryPermissions.Main
+
 @[default_target]
 lean_exe «example-http-error-handling» where
   root := `ExampleHttpErrorHandling.Main
