@@ -7,16 +7,16 @@ import AppFrame.HTTP
 public import AppFrame.SQLx
 import AppFrame.Batching
 import AppFrame.Repository.Queryable.SQLx
-import AppFrame.Repository.Queryable.HTTP
+import AppFrame.Repository.Queryable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Repository.Queryable.HTTP
+namespace AppFrameTests.Repository.Queryable.Api
 
 open AppFrame
 open AppFrame.Repository.Queryable
-open AppFrame.Repository.Queryable.HTTP
+open AppFrame.Repository.Queryable.Api
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -177,20 +177,20 @@ private structure FullAppState where
   deriving AppFrame.State.Stateful
 
 private def _checkNoAuthRouteCompiles :
-    AppFrame.HTTP.Route NoAuthState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QPublicItem)) NoAuthState) :=
+    AppFrame.Api.Route NoAuthState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QPublicItem)) NoAuthState) :=
   publicQueryRoute QPublicItem "/api/q-public-items"
 
 private def _checkGlobalRouteCompiles :
-    AppFrame.HTTP.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QGlobalItem)) GlobalOnlyState) :=
+    AppFrame.Api.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QGlobalItem)) GlobalOnlyState) :=
   queryRoute QGlobalItem "/api/q-global-items"
 
 private def _checkExplicitGlobalOnTenantCompiles :
-    AppFrame.HTTP.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QInvoice)) GlobalOnlyState) :=
+    AppFrame.Api.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QInvoice)) GlobalOnlyState) :=
   globalQueryRoute QInvoice "/api/global-invoices"
 
 private def _checkExplicitTenantRouteCompiles :
-    AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState)
-      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query QInvoice)) (AppFrame.State.WithCtx Principal FullAppState)) :=
+    AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState)
+      (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QInvoice)) (AppFrame.State.WithCtx Principal FullAppState)) :=
   tenantQueryRoute QInvoice "/api/tenant-invoices"
 
 private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
@@ -205,11 +205,11 @@ private def mkUuid (suffix : String) : Primitives.UuidV7 :=
 @[test "Route metadata and options."]
 public def testRouteMetadata : IO Unit := do
   let invRoute :
-      AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+      AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     queryRoute QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25)
-  assertEq "invoice method" invRoute.method "GET"
-  assertEq "invoice path" invRoute.path "/api/q-invoices"
-  assertEq "invoice operationId" invRoute.metadata.operationId (some "queryQInvoice")
+  assertEq "invoice method" (invRoute.http?.map (·.method)) (some "GET")
+  assertEq "invoice path" (invRoute.http?.map (·.path)) (some "/api/q-invoices")
+  assertEq "invoice operationId" invRoute.operationId "queryQInvoice"
   assertEq "invoice batchable" invRoute.metadata.batchable true
   assertEq "invoice transactional" invRoute.metadata.transactional true
   assertEq "invoice tenantPermissions" invRoute.metadata.tenantPermissions ["qinvoice:query"]
@@ -220,27 +220,27 @@ public def testRouteMetadata : IO Unit := do
     (invRoute.metadata.errors.any fun e => e.variants.any fun v => v.code == "forbidden")
 
   let customRoute :
-      AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+      AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     tenantQueryRoute QInvoice "/api/billing/invoices"
       (operationId := some "listBillingInvoices")
       (batchable := false)
       (permission := some (AppFrame.UserService.Permission.of "billing" "query"))
-  assertEq "custom path" customRoute.path "/api/billing/invoices"
-  assertEq "custom operationId" customRoute.metadata.operationId (some "listBillingInvoices")
+  assertEq "custom path" (customRoute.http?.map (·.path)) (some "/api/billing/invoices")
+  assertEq "custom operationId" customRoute.operationId "listBillingInvoices"
   assertEq "custom batchable" customRoute.metadata.batchable false
   assertEq "custom tenantPermissions" customRoute.metadata.tenantPermissions ["billing:query"]
 
   let globalRoute :
-      AppFrame.HTTP.Route GlobalOnlyState _ :=
+      AppFrame.Api.Route GlobalOnlyState _ :=
     queryRoute QGlobalItem "/api/q-global-items"
-  assertEq "global operationId" globalRoute.metadata.operationId (some "queryQGlobalItem")
+  assertEq "global operationId" globalRoute.operationId "queryQGlobalItem"
   assertEq "global permissions" globalRoute.metadata.permissions ["qglobalitem:query"]
   assertEq "global tenantPermissions" globalRoute.metadata.tenantPermissions []
 
   let publicRoute :
-      AppFrame.HTTP.Route NoAuthState _ :=
+      AppFrame.Api.Route NoAuthState _ :=
     publicQueryRoute QPublicItem "/api/q-public-items"
-  assertEq "public operationId" publicRoute.metadata.operationId (some "queryQPublicItem")
+  assertEq "public operationId" publicRoute.operationId "queryQPublicItem"
   assertEq "public permissions" publicRoute.metadata.permissions []
   assertEq "public tenantPermissions" publicRoute.metadata.tenantPermissions []
   assertTrue "public errors exclude forbidden"
@@ -316,17 +316,17 @@ public def testModelQueryPermissionOverride : IO Unit := do
     [AppFrame.UserService.Permission.mk "billing:item",
      AppFrame.UserService.Permission.mk "billing:summary"]
 
-  let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+  let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     queryRoute QPermParent "/api/q-perm-parents"
   assertEq "route metadata uses model attribute"
     route.metadata.tenantPermissions ["billing:item"]
 
-  let multiRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+  let multiRoute : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     queryRoute QPermChild "/api/q-perm-children"
   assertEq "route metadata includes all model permissions"
     multiRoute.metadata.tenantPermissions ["billing:detail", "billing:audit"]
 
-  let overrideRoute : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+  let overrideRoute : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     tenantQueryRoute QPermParent "/api/q-perm-parents-override"
       (permission := some (AppFrame.UserService.Permission.of "billing" "override"))
   assertEq "route-level permission wins over model attribute"
@@ -338,54 +338,46 @@ public def testDecodeRequestQuery : IO Unit := do
   let limits : QueryLimits := { defaultLimit := 10, maxLimit := 25 }
 
   -- Omitted ?q=
-  match decodeRequestQuery QInvoice { method := "GET", path := "/api/q-invoices", query := "" } graph limits with
+  match decodeRequestQuery QInvoice {} graph limits with
   | .ok q => assertEq "omitted q decodes empty" q QInvoice.query
   | .error e => throw <| IO.userError s!"expected ok for empty query, got: {e}"
 
   -- Raw JSON ?q={...}
-  let rawReq : AppFrame.HTTP.Request := {
-    method := "GET"
-    path := "/api/q-invoices"
-    query := "q=%7B%22limit%22%3A5%7D"
+  let rawReq : AppFrame.Api.Request := {
+    query := #[("q", "{\"limit\":5}")]
   }
   match decodeRequestQuery QInvoice rawReq graph limits with
   | .ok q => assertEq "raw json limit" q.raw.limit (some 5)
   | .error e => throw <| IO.userError s!"expected ok for raw json, got: {e}"
 
   -- Base64Url JSON: {"limit":7} -> eyJsaW1pdCI6N30
-  let b64Req : AppFrame.HTTP.Request := {
-    method := "GET"
-    path := "/api/q-invoices"
-    query := "q=eyJsaW1pdCI6N30"
+  let b64Req : AppFrame.Api.Request := {
+    query := #[("q", "eyJsaW1pdCI6N30")]
   }
   match decodeRequestQuery QInvoice b64Req graph limits with
   | .ok q => assertEq "base64 limit" q.raw.limit (some 7)
   | .error e => throw <| IO.userError s!"expected ok for base64, got: {e}"
 
   -- Limit exceeding maxLimit
-  let overLimitReq : AppFrame.HTTP.Request := {
-    method := "GET"
-    path := "/api/q-invoices"
-    query := "q=%7B%22limit%22%3A99%7D"
+  let overLimitReq : AppFrame.Api.Request := {
+    query := #[("q", "{\"limit\":99}")]
   }
   match decodeRequestQuery QInvoice overLimitReq graph limits with
   | .ok _ => throw <| IO.userError "expected error for limit > maxLimit"
   | .error _ => pure ()
 
   -- Unknown include
-  let badIncReq : AppFrame.HTTP.Request := {
-    method := "GET"
-    path := "/api/q-invoices"
-    query := "q=%7B%22include%22%3A%7B%22unknown%22%3A%7B%7D%7D%7D"
+  let badIncReq : AppFrame.Api.Request := {
+    query := #[("q", "{\"include\":{\"unknown\":{}}}")]
   }
   match decodeRequestQuery QInvoice badIncReq graph limits with
   | .ok _ => throw <| IO.userError "expected error for unknown include"
   | .error _ => pure ()
 
-private def findRouteHandler {S : Type} (router : AppFrame.HTTP.Router S) (method path : String) :
+private def findRouteHandler {S : Type} (router : AppFrame.Api.Router S) (method path : String) :
     IO (AppFrame.HTTP.Handler S) := do
-  match router.routes.find? (fun r => r.method == method && r.path == path) with
-  | some r => pure r.toHandler
+  match router.toHttpEndpoints.find? (fun e => e.method == method && e.path == path) with
+  | some ep => pure ep.handler
   | none => throw <| IO.userError s!"route not found: {method} {path}"
 
 @[http_route post "/api/q-public-items/create"]
@@ -482,11 +474,11 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
     checker := membershipTenantChecker db
   }
 
-  let authed := AppFrame.HTTP.Router.empty
+  let authed := AppFrame.Api.Router.empty
     |>.addRoute (queryRoute QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25))
     |>.addRoute (queryRoute QGlobalItem "/api/q-global-items")
 
-  let router := AppFrame.HTTP.Router.empty
+  let router := AppFrame.Api.Router.empty
     |>.addRoute (publicQueryRoute QPublicItem "/api/q-public-items")
     |>.addRoute createPublicItem.route
     |>.scope authenticate authed
@@ -688,12 +680,12 @@ private structure QSubquerySummary where
 
 @[test "Subquery queryRoute metadata and tenant auth."]
 public def testSubqueryQueryRoute : IO Unit := do
-  let route : AppFrame.HTTP.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
+  let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     queryRoute QSubquerySummary "/api/q-subquery-summaries"
-  assertEq "subquery route path" route.path "/api/q-subquery-summaries"
-  assertEq "subquery operationId" route.metadata.operationId (some "queryQSubquerySummary")
+  assertEq "subquery route path" (route.http?.map (·.path)) (some "/api/q-subquery-summaries")
+  assertEq "subquery operationId" route.operationId "queryQSubquerySummary"
   assertEq "subquery tenantPermissions" route.metadata.tenantPermissions ["qsubquerysummary:query"]
   let spec := buildQueryRouteSpec QSubquerySummary (OptQueryGraph.graph QSubquerySummary)
   assertEq "spec rootEntity" spec.rootEntity "QSubquerySummary"
 
-end AppFrameTests.Repository.Queryable.HTTP
+end AppFrameTests.Repository.Queryable.Api

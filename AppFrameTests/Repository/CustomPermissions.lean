@@ -5,7 +5,7 @@ import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.SQLx
-import AppFrame.Repository.HTTP
+import AppFrame.Repository.Api
 import AppFrame.Repository.Queryable.SQLx
 import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Patchable.SQLx
@@ -20,7 +20,7 @@ open AppFrame.Repository.Queryable
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
 open AppFrame.Repository.Deleteable
-open AppFrame.Repository.HTTP
+open AppFrame.Repository.Api
 open AppFrameTests.Harness
 
 private structure EstateId where
@@ -65,15 +65,15 @@ private structure CustomAppState where
   db : SQLx.Db
   deriving State.Stateful
 
-private def unauthorizedResp : HTTP.Response :=
-  HTTP.Response.json (Lean.Json.mkObj [("error", "unauthorized")]) (status := 401)
+private def unauthorizedResp : Api.Response :=
+  Api.Response.json (Lean.Json.mkObj [("error", "unauthorized")]) (status := 401)
 
-private def forbiddenResp (msg : String := "forbidden") : HTTP.Response :=
-  HTTP.Response.json (Lean.Json.mkObj [("error", "forbidden"), ("message", msg)]) (status := 403)
+private def forbiddenResp (msg : String := "forbidden") : Api.Response :=
+  Api.Response.json (Lean.Json.mkObj [("error", "forbidden"), ("message", msg)]) (status := 403)
 
-private def authenticateHeader : HTTP.Middleware CustomAppState (State.WithCtx UserSession CustomAppState) :=
-  HTTP.Middleware.provideExcept (fun _ req => do
-    match req.header "x-user-id" with
+private def authenticateHeader : Api.Middleware CustomAppState (State.WithCtx UserSession CustomAppState) :=
+  Api.Middleware.provideExcept (fun _ req => do
+    match req.meta "x-user-id" with
     | none => return .error unauthorizedResp
     | some raw =>
       match (Lean.fromJson? (Lean.Json.str raw) : Except String Primitives.UuidV7) with
@@ -85,7 +85,7 @@ private def dedupIds {α : Type} [BEq α] (xs : Array α) : Array α :=
   xs.foldl (fun acc x => if acc.contains x then acc else acc.push x) #[]
 
 private def requireEstateMembers (db : SQLx.Db) (userId : CpUserId) (estateIds : Array EstateId) :
-    IO (Except HTTP.Response Unit) := do
+    IO (Except Api.Response Unit) := do
   let unique := dedupIds estateIds
   if unique.isEmpty then
     return .ok ()
@@ -116,7 +116,7 @@ private def accessibleBuildingIds (db : SQLx.Db) (userId : CpUserId) : IO (Array
   return ids
 
 private def requireBuildingAccess (db : SQLx.Db) (userId : CpUserId) (buildingIds : Array BuildingId) :
-    IO (Except HTTP.Response Unit) := do
+    IO (Except Api.Response Unit) := do
   let unique := dedupIds buildingIds
   if unique.isEmpty then
     return .ok ()
@@ -145,7 +145,7 @@ private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserS
     let db : SQLx.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ctx.query.filterValues EstateId "estateId" with
-    | .error err => return .error (HTTP.Response.badRequestQuery err)
+    | .error err => return .error (Api.Response.badRequestQuery err)
     | .ok (some estateIds) =>
       match ← requireEstateMembers db session.userId estateIds with
       | .ok () => return .ok ctx.query
@@ -256,8 +256,8 @@ public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
     #[bldg2, aliceId]
 
   let state : CustomAppState := { db }
-  let router : HTTP.Router CustomAppState :=
-    (HTTP.Router.empty : HTTP.Router (State.WithCtx UserSession CustomAppState))
+  let router : Api.Router CustomAppState :=
+    (Api.Router.empty : Api.Router (State.WithCtx UserSession CustomAppState))
       -- Authenticated-only estate creation via publicInsertRoute
       |>.addRoute (publicInsertRoute CpEstate "/api/estates")
       -- One-off inline closure via authorizeRows on publicDeleteRoute
@@ -273,7 +273,7 @@ public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
       |>.withMiddleware authenticateHeader
 
   let findEp (m p : String) :=
-    router.toEndpoints.find? (fun e => e.method == m && e.path == p)
+    router.toHttpEndpoints.find? (fun e => e.method == m && e.path == p)
 
   let some queryEp := findEp "GET" "/api/buildings" | throw <| IO.userError "missing GET /api/buildings"
   let some insertEp := findEp "POST" "/api/buildings" | throw <| IO.userError "missing POST /api/buildings"

@@ -63,12 +63,12 @@ All execution runs inside `db.withTxIf`:
 Just like `insertRoute` and `patchRoute`, `mergeRoute` stays decoupled from model modules and is mounted on the HTTP router ([ExampleBackend/Router.lean](../ExampleBackend/Router.lean)):
 
 ```lean
-import AppFrame.Repository.HTTP
+import AppFrame.Repository.Api
 
-open AppFrame.Repository.HTTP (mergeRoute)
+open AppFrame.Repository.Api (mergeRoute)
 
-public def buildRouter : IO (HTTP.Router AppState) :=
-  (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
+public def buildRouter : IO (Api.Router AppState) :=
+  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
     |>.addRoute (mergeRoute Invoice "/api/invoices")
     |>.addRoute (mergeRoute Translation "/api/translations")
     |>.withMiddleware UserService.Permissions.authenticate
@@ -78,8 +78,8 @@ public def buildRouter : IO (HTTP.Router AppState) :=
 
 - **Validation & preconditions**: invalid JSON returns `400` (`invalidJson`), field validation failures return `422` (`validationFailed`), and empty batches, oversized batches, or duplicate keys return `400` (`emptyBatch`, `batchTooLarge`, `duplicateKey`).
 - **Missing rows & conflicts**: missing rows and cross-tenant key collisions return `404` (`notFound`), while stale versions / existing rows submitted without `version` (`versionConflict`), unique violations (`conflict`), and foreign key violations (`foreignKeyViolation`) return `409 Conflict`.
-- **Authorization**: dispatched by `MergeAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:merge` (for example `invoice:merge`), dispatched via `MergeOwnership M scope` emitted by `deriving DbMergeable`. Use `UserService.Permissions.globalMergeRoute`, `UserService.Permissions.tenantMergeRoute`, or `AppFrame.Repository.HTTP.publicMergeRoute` for explicit auth control.
-- **SDK generation**: `RouteMeta` populates `bodySchema` (`Array {Entity}Merge`), `outputSchema` (`Array (MergeOutcome {Entity}PKV)` or `Array (MergeOutcome {Entity}PK)`), and all `HttpError` variants automatically.
+- **Authorization**: dispatched by `MergeAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:merge` (for example `invoice:merge`), dispatched via `MergeOwnership M scope` emitted by `deriving DbMergeable`. Use `UserService.Permissions.globalMergeRoute`, `UserService.Permissions.tenantMergeRoute`, or `AppFrame.Repository.Api.publicMergeRoute` for explicit auth control.
+- **SDK generation**: `RouteMeta` populates `bodySchema` (`Array {Entity}Merge`), `outputSchema` (`Array (MergeOutcome {Entity}PKV)` or `Array (MergeOutcome {Entity}PK)`), and all `ApiError` variants automatically.
 
 ## Caveats and Current Scope
 

@@ -7,7 +7,7 @@ public import AppFrame.SDK.Spec
 
 namespace AppFrame.SDK.JsonSchema
 
-open AppFrame.HTTP (Router)
+open AppFrame.Api (Router)
 open AppFrame.Schema (Schema SchemaExpr NamedSchemaDef SchemaRegistry)
 
 /-- Draft 2020-12 JSON Schema dialect URI. -/
@@ -216,7 +216,7 @@ end AppFrame.SDK.JsonSchema
 
 namespace AppFrame.SDK
 
-open AppFrame.HTTP (Router)
+open AppFrame.Api (Router)
 
 namespace ApiSpec
 

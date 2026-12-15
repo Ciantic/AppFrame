@@ -66,12 +66,12 @@ let res ← db.executePatchPlan plan
 Just like `queryRoute` and `insertRoute`, `patchRoute` stays decoupled from model modules and is mounted on the HTTP router:
 
 ```lean
-import AppFrame.Repository.HTTP
+import AppFrame.Repository.Api
 
-open AppFrame.Repository.HTTP (patchRoute)
+open AppFrame.Repository.Api (patchRoute)
 
-public def buildRouter : IO (HTTP.Router AppState) :=
-  (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
+public def buildRouter : IO (Api.Router AppState) :=
+  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
     |>.addRoute (patchRoute Invoice "/api/invoices")
     |>.addRoute (patchRoute Customer "/api/customers" (maxBatchSize := 500))
     |>.withMiddleware UserService.Permissions.authenticate
@@ -81,8 +81,8 @@ public def buildRouter : IO (HTTP.Router AppState) :=
 
 - **Validation & preconditions**: invalid JSON returns `400` (`invalidJson`), field validation failures return `422` (`validationFailed`), and empty batches, oversized batches, duplicate keys, or records with zero `.present` fields return `400` (`emptyBatch`, `batchTooLarge`, `duplicateKey`, `emptyPatch`).
 - **Missing rows & conflicts**: missing rows return `404` (`notFound`), while stale versions, unique violations (`23505`), and foreign key violations (`23503`) return `409 Conflict` (`versionConflict`, `conflict`, `foreignKeyViolation`).
-- **Authorization**: dispatched by `PatchAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:patch` (for example `invoice:patch`), dispatched via `PatchOwnership M scope` emitted by `deriving DbPatchable`. Use `UserService.Permissions.globalPatchRoute`, `UserService.Permissions.tenantPatchRoute`, or `AppFrame.Repository.HTTP.publicPatchRoute` for explicit auth control.
-- **SDK generation**: `RouteMeta` populates `bodySchema` (`Array {Entity}Patch`), `outputSchema` (`Array {Entity}PKV` or `Array {Entity}PK`), and all `HttpError` variants automatically.
+- **Authorization**: dispatched by `PatchAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:patch` (for example `invoice:patch`), dispatched via `PatchOwnership M scope` emitted by `deriving DbPatchable`. Use `UserService.Permissions.globalPatchRoute`, `UserService.Permissions.tenantPatchRoute`, or `AppFrame.Repository.Api.publicPatchRoute` for explicit auth control.
+- **SDK generation**: `RouteMeta` populates `bodySchema` (`Array {Entity}Patch`), `outputSchema` (`Array {Entity}PKV` or `Array {Entity}PK`), and all `ApiError` variants automatically.
 
 ## Caveats and Current Scope
 

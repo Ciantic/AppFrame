@@ -8,10 +8,10 @@ public import AppFrame.Repository.Queryable.SDK
 public import AppFrame.Repository.Queryable
 public import AppFrame.Repository.Queryable.SQLx
 public import AppFrame.Repository.Authorization
-public import AppFrame.HTTP
+public import AppFrame.Api
 public import AppFrame.SQLx.Core
 
-namespace AppFrame.Repository.Queryable.HTTP
+namespace AppFrame.Repository.Queryable.Api
 
 open AppFrame.Repository.Queryable
 
@@ -21,16 +21,16 @@ public def defaultQueryOperationId (M : Type) [Queryable M] : String :=
   | [] => "query"
   | c :: rest => s!"query{String.ofList (c.toUpper :: rest)}"
 
-/-- Decode the `?q=` wire parameter of an incoming `HTTP.Request` into a validated `Query M`. -/
-public def decodeRequestQuery (M : Type) [Queryable M] (req : AppFrame.HTTP.Request)
+/-- Decode the `?q=` wire parameter of an incoming `Api.Request` into a validated `Query M`. -/
+public def decodeRequestQuery (M : Type) [Queryable M] (req : AppFrame.Api.Request)
     (graph : QueryGraph) (limits : QueryLimits := {}) : Except String (Query M) := do
   let rawParam := req.queryParam "q" |>.getD ""
   let json ← decodeQueryWireParam rawParam
   Query.fromJson? (M := M) json graph limits
 
-/-- Decode a `Query M` from URL query parameters (`?q=...`), enabling `@[http_query_param]` on
-custom `@[http_route]` handlers. -/
-public instance {M : Type} [Queryable M] [OptQueryGraph M] : AppFrame.HTTP.FromQuery (Query M) where
+/-- Decode a `Query M` from query parameters (`q=...`), enabling `@[query_param]` on
+custom `@[api_route]` / `@[http_route]` handlers. -/
+public instance {M : Type} [Queryable M] [OptQueryGraph M] : AppFrame.Api.FromQuery (Query M) where
   fromQuery params := do
     let rawParam :=
       params.findSome? (fun (k, v) => if k == "q" then some v else none) |>.getD ""
@@ -85,7 +85,7 @@ public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
             queue := queue ++ [rel.dstTable]
   return { rootEntity, entities }
 
-/-- Build an unauthenticated composable `GET` `HTTP.Route` for a `Queryable` model `M`.
+/-- Build an unauthenticated composable `Api.Route` (`GET`) for a `Queryable` model `M`.
 Stage 1 decodes `?q=` into `Validated (Query M)` (returning `400` on invalid queries);
 the open `afterValidation` splice point allows post-validation guards (such as tenant/include
 authorization) to run before SQL execution; Stage 2 executes `db.queryProjections` and returns
@@ -106,7 +106,7 @@ public def publicQueryRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
   let _ := hPath
   let _ := hLimits
   let limits : QueryLimits := {
@@ -121,33 +121,32 @@ public def publicQueryRoute (M : Type) (path : String)
   let querySpec := buildQueryRouteSpec M effectiveGraph
   let rootSpec? := querySpec.findEntity? querySpec.rootEntity
   let validateMw :
-      AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
-    AppFrame.HTTP.Route.validateExcept fun _ req =>
+      AppFrame.Api.Middleware S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
+    AppFrame.Api.Route.validateExcept fun _ req =>
       match decodeRequestQuery M req effectiveGraph limits with
       | .ok q => pure (.ok q)
-      | .error err => pure (.error (AppFrame.HTTP.Response.badRequestQuery err))
+      | .error err => pure (.error (AppFrame.Api.Response.badRequestQuery err))
   let handleFn :
-      AppFrame.HTTP.Handler (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+      AppFrame.Api.Handler (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
     fun w _req => do
       let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
       let rows ← db.queryProjections w.ctx.val (graph := effectiveGraph) (limits := limits)
-      return AppFrame.HTTP.Response.json rows
-  { method := "GET"
-    path
+      return AppFrame.Api.Response.json rows
+  { operationId := opId
+    http? := some { method := "GET", path }
     middleware := validateMw
     handle := handleFn
     metadata := {
-      operationId := some opId
       batchable
       transactional
       querySchema := rootSpec?.map QueryEntitySpec.querySchemaExpr
       outputSchema := rootSpec?.map fun e => AppFrame.Schema.SchemaExpr.array e.projectionSchemaExpr
       extraSchemas := querySpec.allSchemaExprs
       queryRoute := some querySpec
-      errors := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidQueryError
+      errors := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.InvalidQueryError
     } }
 
-/-- Build an authorized composable `GET` `HTTP.Route` for a `Queryable` model `M`,
+/-- Build an authorized composable `Api.Route` (`GET`) for a `Queryable` model `M`,
 dispatching authorization to the `QueryAuthorizer S M` instance for state `S`. -/
 public def queryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
@@ -164,7 +163,7 @@ public def queryRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
   let limits : QueryLimits := {
     defaultLimit
     maxLimit
@@ -186,4 +185,4 @@ public def queryRoute (M : Type) (path : String)
     (hLimits := hLimits)
   AppFrame.Repository.withQueryAuthorizer M base (graph? := graph) (limits := limits)
 
-end AppFrame.Repository.Queryable.HTTP
+end AppFrame.Repository.Queryable.Api

@@ -2,22 +2,22 @@ module
 
 public meta import Lean
 public meta import Lean.Elab.Deriving.Basic
-public import AppFrame.HTTP.Error
+public import AppFrame.Api.Error
 
-namespace AppFrame.HTTP
+namespace AppFrame.Api
 
 namespace Attr
-syntax (name := http_error) &"http_error" ident (num)? (str)? : attr
+syntax (name := api_error) &"api_error" ident (num)? (str)? : attr
 end Attr
 
 meta section
 
-private structure HttpErrorAttrInfo where
+private structure ApiErrorAttrInfo where
   status : Nat := 400
   message : Option String := none
   deriving Inhabited, BEq
 
-private initialize httpErrorAttrExt : Lean.EnvExtension (Lean.NameMap HttpErrorAttrInfo) ←
+private initialize apiErrorAttrExt : Lean.EnvExtension (Lean.NameMap ApiErrorAttrInfo) ←
   Lean.registerEnvExtension (pure {})
 
 private def shortErrorName (declName : Lean.Name) : String :=
@@ -31,7 +31,7 @@ private structure ErrorFieldInfo where
   isOption : Bool
   deriving Inhabited
 
-private def parseHttpErrorAttr (stx : Lean.Syntax) : Lean.CoreM (Lean.Name × HttpErrorAttrInfo) := do
+private def parseApiErrorAttr (stx : Lean.Syntax) : Lean.CoreM (Lean.Name × ApiErrorAttrInfo) := do
   let armName := stx[1].getId
   let status ← match stx[2].getOptional? with
     | none => pure 400
@@ -39,37 +39,37 @@ private def parseHttpErrorAttr (stx : Lean.Syntax) : Lean.CoreM (Lean.Name × Ht
       match numStx.isNatLit? with
       | some n =>
         if n < 400 || n > 599 then
-          throwError "@[http_error] status code must be between 400 and 599, got {n}"
+          throwError "@[api_error] status code must be between 400 and 599, got {n}"
         pure n
       | none =>
-        throwError "@[http_error] expected a numeric HTTP status code"
+        throwError "@[api_error] expected a numeric HTTP status code"
   let message ← match stx[3].getOptional? with
     | none => pure none
     | some strStx =>
       match strStx.isStrLit? with
       | some s => pure (some s)
-      | none => throwError "@[http_error] expected a string literal message"
+      | none => throwError "@[api_error] expected a string literal message"
   return (armName, { status, message })
 
 end
 
 meta initialize Lean.registerBuiltinAttribute {
-  name := `http_error
-  descr := "Configure HTTP status code and optional static message for a constructor of an inductive error type: `@[http_error <arm> <status> (\"<message>\")?]`"
+  name := `api_error
+  descr := "Configure optional HTTP status code and static message for a constructor of an inductive error type: `@[api_error <arm> (<status>)? (\"<message>\")?]`"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv
     let some (.inductInfo indInfo) := env.find? decl
-      | throwError "@[http_error] can only be applied to inductive types"
-    let (armName, info) ← parseHttpErrorAttr stx
+      | throwError "@[api_error] can only be applied to inductive types"
+    let (armName, info) ← parseApiErrorAttr stx
     let armStr := shortErrorName armName
     let some ctorName := indInfo.ctors.find? (fun c => shortErrorName c == armStr)
-      | throwError "@[http_error] unknown constructor `{armStr}` on `{decl}`"
-    let existing := (httpErrorAttrExt.getState env).find? ctorName
+      | throwError "@[api_error] unknown constructor `{armStr}` on `{decl}`"
+    let existing := (apiErrorAttrExt.getState env).find? ctorName
     if existing.isSome then
-      throwError "@[http_error] duplicate configuration for constructor `{armStr}` on `{decl}`"
+      throwError "@[api_error] duplicate configuration for constructor `{armStr}` on `{decl}`"
     Lean.modifyEnv fun env =>
-      httpErrorAttrExt.modifyState env fun m => m.insert ctorName info
+      apiErrorAttrExt.modifyState env fun m => m.insert ctorName info
 }
 
 meta section
@@ -89,21 +89,21 @@ private def collectErrorCtorFields (env : Lean.Environment) (ctorName : Lean.Nam
           else
             lDecl.type
         if fieldTy.hasFVar then
-          throwError "deriving HttpError does not support dependent fields on constructor '{shortErrorName ctorName}'"
+          throwError "deriving ApiError does not support dependent fields on constructor '{shortErrorName ctorName}'"
         let isNamed := !lDecl.userName.isAnonymous && !lDecl.userName.hasMacroScopes && !lDecl.userName.isInternal
         if !isNamed then
-          throwError "deriving HttpError requires named fields on constructor '{shortErrorName ctorName}' (unnamed positional fields are not supported)"
+          throwError "deriving ApiError requires named fields on constructor '{shortErrorName ctorName}' (unnamed positional fields are not supported)"
         let fieldStr := shortErrorName lDecl.userName
         if fieldStr == "error" then
           throwError "constructor '{shortErrorName ctorName}' cannot have a field named 'error' (reserved for error code)"
         if fieldStr == "message" && hasStaticMsg then
-          throwError "constructor '{shortErrorName ctorName}' cannot have both a 'message' field and a static @[http_error] message"
+          throwError "constructor '{shortErrorName ctorName}' cannot have both a 'message' field and a static @[api_error] message"
         let typeStx ← Lean.PrettyPrinter.delab fieldTy
         let isOption := fieldTy.isAppOfArity ``Option 1
         acc := acc.push { name := lDecl.userName, typeStx, isOption }
       return acc
 
-private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private def mkApiError (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
@@ -113,7 +113,7 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
   if indInfo.numParams != 0 || indInfo.numIndices != 0 || indInfo.ctors.isEmpty then
     return false
 
-  let attrMap := httpErrorAttrExt.getState env
+  let attrMap := apiErrorAttrExt.getState env
   let isPriv := Lean.isPrivateName declName
   let declId := Lean.mkIdent declName
   let typeNameLit := Lean.Syntax.mkStrLit (shortErrorName declName)
@@ -139,7 +139,7 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
       patVars := patVars.push vId
       let fieldLit := Lean.Syntax.mkStrLit (shortErrorName field.name)
       if field.isOption then
-        fieldChunks := fieldChunks.push (← `(AppFrame.HTTP.HttpError.optField $fieldLit $vId))
+        fieldChunks := fieldChunks.push (← `(AppFrame.Api.ApiError.optField $fieldLit $vId))
       else
         fieldChunks := fieldChunks.push (← `([($fieldLit, Lean.toJson $vId)]))
 
@@ -160,7 +160,7 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
 
     let pat ← if patVars.isEmpty then `($ctorId) else `($ctorId $patVars*)
     let alt ← `(Lean.Parser.Term.matchAltExpr|
-      | $pat => AppFrame.HTTP.HttpError.jsonResponse (status := $statusLit) (code := $codeLit) (fields := $fieldsExpr) (message := $msgExpr))
+      | $pat => AppFrame.Api.ApiError.jsonResponse (status := $statusLit) (code := $codeLit) (fields := $fieldsExpr) (message := $msgExpr))
     matchAlts := matchAlts.push alt
 
     -- Build schema variant
@@ -184,7 +184,7 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
 
   let cmd ← if isPriv then
     `(
-      instance (priority := low) : AppFrame.HTTP.HttpError $declId where
+      instance (priority := low) : AppFrame.Api.ApiError $declId where
         toResponse x := (match x with $matchAlts:matchAlt*)
         errorSpecs := #[{
           schema := AppFrame.Schema.SchemaExpr.named $typeNameLit $bodySchemaStx
@@ -193,7 +193,7 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
     )
   else
     `(
-      public instance (priority := low) : AppFrame.HTTP.HttpError $declId where
+      public instance (priority := low) : AppFrame.Api.ApiError $declId where
         toResponse x := (match x with $matchAlts:matchAlt*)
         errorSpecs := #[{
           schema := AppFrame.Schema.SchemaExpr.named $typeNameLit $bodySchemaStx
@@ -206,6 +206,6 @@ private def mkHttpError (declNames : Array Lean.Name) : Lean.Elab.Command.Comman
 end
 
 meta initialize
-  Lean.Elab.registerDerivingHandler ``AppFrame.HTTP.HttpError mkHttpError
+  Lean.Elab.registerDerivingHandler ``AppFrame.Api.ApiError mkApiError
 
-end AppFrame.HTTP
+end AppFrame.Api

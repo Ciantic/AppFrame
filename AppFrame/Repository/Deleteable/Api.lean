@@ -6,22 +6,22 @@ public import AppFrame.Schema.Core
 public import AppFrame.Repository.Deleteable
 public import AppFrame.Repository.Deleteable.SQLx
 public import AppFrame.Repository.Authorization
-public import AppFrame.HTTP
+public import AppFrame.Api
 public import AppFrame.SQLx.Core
 
-namespace AppFrame.Repository.Deleteable.HTTP
+namespace AppFrame.Repository.Deleteable.Api
 
 open AppFrame.Repository.Deleteable
 
-/-- Typed HTTP errors raised by `publicDeleteRoute` and `deleteRoute`. -/
-@[http_error emptyBatch 400 "Delete request must contain at least one record.",
-  http_error batchTooLarge 400,
-  http_error duplicateKey 400,
-  http_error notFound 404,
-  http_error versionConflict 409,
-  http_error foreignKeyViolation 409,
-  http_error conflict 409]
-public inductive DeleteHttpError where
+/-- Typed API errors raised by `publicDeleteRoute` and `deleteRoute`. -/
+@[api_error emptyBatch 400 "Delete request must contain at least one record.",
+  api_error batchTooLarge 400,
+  api_error duplicateKey 400,
+  api_error notFound 404,
+  api_error versionConflict 409,
+  api_error foreignKeyViolation 409,
+  api_error conflict 409]
+public inductive DeleteApiError where
   | emptyBatch
   | batchTooLarge (actual : Nat) (max : Nat)
   | duplicateKey (detail : String)
@@ -29,10 +29,10 @@ public inductive DeleteHttpError where
   | versionConflict (detail : String)
   | foreignKeyViolation (message : String)
   | conflict (message : String)
-  deriving Repr, BEq, AppFrame.HTTP.HttpError
+  deriving Repr, BEq, AppFrame.Api.ApiError
 
-/-- Map a domain `DeleteError` to a `DeleteHttpError`. -/
-public def deleteErrorToHttpError : DeleteError → DeleteHttpError
+/-- Map a domain `DeleteError` to a `DeleteApiError`. -/
+public def deleteErrorToApiError : DeleteError → DeleteApiError
   | .emptyBatch => .emptyBatch
   | .batchTooLarge actual max => .batchTooLarge actual max
   | .duplicateKey detail => .duplicateKey detail
@@ -47,21 +47,13 @@ public def defaultDeleteOperationId (M : Type) [Deleteable M] : String :=
   | [] => "delete"
   | c :: rest => s!"delete{String.ofList (c.toUpper :: rest)}"
 
-private def deleteRouteErrors : Array AppFrame.HTTP.RouteErrorSpec :=
-  let e1 := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError
-  let e2 := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.ValidationFailedError
-  let e3 := AppFrame.HTTP.HttpError.errorSpecs DeleteHttpError
-  AppFrame.HTTP.appendUniqueErrors (AppFrame.HTTP.appendUniqueErrors e1 e2) e3
+private def deleteRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
+  let e1 := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.InvalidJsonError
+  let e2 := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.ValidationFailedError
+  let e3 := AppFrame.Api.ApiError.errorSpecs DeleteApiError
+  AppFrame.Api.appendUniqueErrors (AppFrame.Api.appendUniqueErrors e1 e2) e3
 
-/-- Build an unauthenticated composable `DELETE` `HTTP.Route` for a `Deleteable` model `M`.
-Stage 1 decodes `Array (Deleteable.Delete M)`, validates each element via `Validatable`,
-and checks batch preconditions (non-empty, `maxBatchSize`, duplicate keys);
-the open `afterValidation` splice point allows post-validation guards (such as tenant/global
-authorization) to run before SQL execution; Stage 2 executes `db.delete` and returns
-`200 OK` with `Array (Deleteable.Key M)` (or `404 Not Found` / `409 Conflict` on missing rows,
-version conflicts, or foreign key violations).
-For authenticated routes, use `deleteRoute` (requires `DeleteAuthorizer S M`), or
-`AppFrame.UserService.Permissions.globalDeleteRoute` / `tenantDeleteRoute`. -/
+/-- Build an unauthenticated composable `Api.Route` (`DELETE`) for a `Deleteable` model `M`. -/
 public def publicDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -71,44 +63,43 @@ public def publicDeleteRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let _ := hPath
   let _ := hBatch
   let limits : DeleteLimits := { maxBatchSize }
   let opId := operationId.getD (defaultDeleteOperationId M)
   let validateMw :
-      AppFrame.HTTP.Middleware S
-        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
-    AppFrame.HTTP.Route.validateExcept fun _ req => do
+      AppFrame.Api.Middleware S
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route.validateExcept fun _ req => do
       match (req.json : Except String (Array (Deleteable.Delete M))) with
       | .error err =>
-        return .error (AppFrame.HTTP.Response.badRequestJson err)
+        return .error (AppFrame.Api.Response.badRequestJson err)
       | .ok rawItems =>
         match AppFrame.Validation.each AppFrame.Validation.validate rawItems with
         | .errors errs =>
-          return .error (AppFrame.HTTP.Response.validationError errs)
+          return .error (AppFrame.Api.Response.validationError errs)
         | .ok validItems =>
           match checkBatchPreconditions (M := M) validItems limits with
           | .error err =>
-            return .error (AppFrame.HTTP.HttpError.toResponse (deleteErrorToHttpError err))
+            return .error (AppFrame.Api.ApiError.toResponse (deleteErrorToApiError err))
           | .ok () =>
             return .ok validItems
   let handleFn :
-      AppFrame.HTTP.Handler
-        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+      AppFrame.Api.Handler
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
     fun w _req => do
       let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
       match ← AppFrame.SQLx.Db.delete (M := M) db w.ctx.val limits with
       | .ok keys =>
-        return AppFrame.HTTP.Response.json keys (status := 200)
+        return AppFrame.Api.Response.json keys (status := 200)
       | .error err =>
-        return AppFrame.HTTP.HttpError.toResponse (deleteErrorToHttpError err)
-  { method := "DELETE"
-    path
+        return AppFrame.Api.ApiError.toResponse (deleteErrorToApiError err)
+  { operationId := opId
+    http? := some { method := "DELETE", path }
     middleware := validateMw
     handle := handleFn
     metadata := {
-      operationId := some opId
       batchable
       transactional
       bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Deleteable.Delete M)))
@@ -116,7 +107,7 @@ public def publicDeleteRoute (M : Type) (path : String)
       errors := deleteRouteErrors
     } }
 
-/-- Build an authorized composable `DELETE` `HTTP.Route` for a `Deleteable` model `M`,
+/-- Build an authorized composable `Api.Route` (`DELETE`) for a `Deleteable` model `M`,
 dispatching authorization to the `DeleteAuthorizer S M` instance for state `S`. -/
 public def deleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
@@ -128,7 +119,7 @@ public def deleteRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let base := publicDeleteRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -138,4 +129,4 @@ public def deleteRoute (M : Type) (path : String)
     (hBatch := hBatch)
   AppFrame.Repository.withDeleteAuthorizer M base
 
-end AppFrame.Repository.Deleteable.HTTP
+end AppFrame.Repository.Deleteable.Api

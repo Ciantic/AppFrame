@@ -6,22 +6,22 @@ public import AppFrame.Schema.Core
 public import AppFrame.Repository.Mergeable
 public import AppFrame.Repository.Mergeable.SQLx
 public import AppFrame.Repository.Authorization
-public import AppFrame.HTTP
+public import AppFrame.Api
 public import AppFrame.SQLx.Core
 
-namespace AppFrame.Repository.Mergeable.HTTP
+namespace AppFrame.Repository.Mergeable.Api
 
 open AppFrame.Repository.Mergeable
 
-/-- Typed HTTP errors raised by `publicMergeRoute` and `mergeRoute`. -/
-@[http_error emptyBatch 400 "Merge request must contain at least one record.",
-  http_error batchTooLarge 400,
-  http_error duplicateKey 400,
-  http_error notFound 404,
-  http_error versionConflict 409,
-  http_error conflict 409,
-  http_error foreignKeyViolation 409]
-public inductive MergeHttpError where
+/-- Typed API errors raised by `publicMergeRoute` and `mergeRoute`. -/
+@[api_error emptyBatch 400 "Merge request must contain at least one record.",
+  api_error batchTooLarge 400,
+  api_error duplicateKey 400,
+  api_error notFound 404,
+  api_error versionConflict 409,
+  api_error conflict 409,
+  api_error foreignKeyViolation 409]
+public inductive MergeApiError where
   | emptyBatch
   | batchTooLarge (actual : Nat) (max : Nat)
   | duplicateKey (detail : String)
@@ -29,10 +29,10 @@ public inductive MergeHttpError where
   | versionConflict (detail : String)
   | conflict (message : String)
   | foreignKeyViolation (message : String)
-  deriving Repr, BEq, AppFrame.HTTP.HttpError
+  deriving Repr, BEq, AppFrame.Api.ApiError
 
-/-- Map a domain `MergeError` to a `MergeHttpError`. -/
-public def mergeErrorToHttpError : MergeError → MergeHttpError
+/-- Map a domain `MergeError` to a `MergeApiError`. -/
+public def mergeErrorToApiError : MergeError → MergeApiError
   | .emptyBatch => .emptyBatch
   | .batchTooLarge actual max => .batchTooLarge actual max
   | .duplicateKey detail => .duplicateKey detail
@@ -48,21 +48,13 @@ public def defaultMergeOperationId (M : Type) [Mergeable M] : String :=
   | [] => "merge"
   | c :: rest => s!"merge{String.ofList (c.toUpper :: rest)}"
 
-private def mergeRouteErrors : Array AppFrame.HTTP.RouteErrorSpec :=
-  let e1 := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError
-  let e2 := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.ValidationFailedError
-  let e3 := AppFrame.HTTP.HttpError.errorSpecs MergeHttpError
-  AppFrame.HTTP.appendUniqueErrors (AppFrame.HTTP.appendUniqueErrors e1 e2) e3
+private def mergeRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
+  let e1 := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.InvalidJsonError
+  let e2 := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.ValidationFailedError
+  let e3 := AppFrame.Api.ApiError.errorSpecs MergeApiError
+  AppFrame.Api.appendUniqueErrors (AppFrame.Api.appendUniqueErrors e1 e2) e3
 
-/-- Build an unauthenticated composable `PUT` `HTTP.Route` for a `Mergeable` model `M`.
-Stage 1 decodes `Array (Mergeable.Merge M)`, validates each element via `Validatable`,
-and checks batch preconditions (non-empty, `maxBatchSize`, duplicate keys);
-the open `afterValidation` splice point allows post-validation guards (such as tenant/global
-authorization) to run before SQL execution; Stage 2 executes `db.merge` and returns
-`200 OK` with `Array (MergeOutcome (Mergeable.Result M))` (or `404 Not Found` / `409 Conflict`
-on missing rows, version conflicts, or unique/FK violations).
-For authenticated routes, use `mergeRoute` (requires `MergeAuthorizer S M`), or
-`AppFrame.UserService.Permissions.globalMergeRoute` / `tenantMergeRoute`. -/
+/-- Build an unauthenticated composable `Api.Route` (`PUT`) for a `Mergeable` model `M`. -/
 public def publicMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -72,44 +64,43 @@ public def publicMergeRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let _ := hPath
   let _ := hBatch
   let limits : MergeLimits := { maxBatchSize }
   let opId := operationId.getD (defaultMergeOperationId M)
   let validateMw :
-      AppFrame.HTTP.Middleware S
-        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
-    AppFrame.HTTP.Route.validateExcept fun _ req => do
+      AppFrame.Api.Middleware S
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route.validateExcept fun _ req => do
       match (req.json : Except String (Array (Mergeable.Merge M))) with
       | .error err =>
-        return .error (AppFrame.HTTP.Response.badRequestJson err)
+        return .error (AppFrame.Api.Response.badRequestJson err)
       | .ok rawItems =>
         match AppFrame.Validation.each AppFrame.Validation.validate rawItems with
         | .errors errs =>
-          return .error (AppFrame.HTTP.Response.validationError errs)
+          return .error (AppFrame.Api.Response.validationError errs)
         | .ok validItems =>
           match checkBatchPreconditions (M := M) validItems limits with
           | .error err =>
-            return .error (AppFrame.HTTP.HttpError.toResponse (mergeErrorToHttpError err))
+            return .error (AppFrame.Api.ApiError.toResponse (mergeErrorToApiError err))
           | .ok () =>
             return .ok validItems
   let handleFn :
-      AppFrame.HTTP.Handler
-        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+      AppFrame.Api.Handler
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
     fun w _req => do
       let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
       match ← AppFrame.SQLx.Db.merge (M := M) db w.ctx.val limits with
       | .ok results =>
-        return AppFrame.HTTP.Response.json results (status := 200)
+        return AppFrame.Api.Response.json results (status := 200)
       | .error err =>
-        return AppFrame.HTTP.HttpError.toResponse (mergeErrorToHttpError err)
-  { method := "PUT"
-    path
+        return AppFrame.Api.ApiError.toResponse (mergeErrorToApiError err)
+  { operationId := opId
+    http? := some { method := "PUT", path }
     middleware := validateMw
     handle := handleFn
     metadata := {
-      operationId := some opId
       batchable
       transactional
       bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Mergeable.Merge M)))
@@ -117,7 +108,7 @@ public def publicMergeRoute (M : Type) (path : String)
       errors := mergeRouteErrors
     } }
 
-/-- Build an authorized composable `PUT` `HTTP.Route` for a `Mergeable` model `M`,
+/-- Build an authorized composable `Api.Route` (`PUT`) for a `Mergeable` model `M`,
 dispatching authorization to the `MergeAuthorizer S M` instance for state `S`. -/
 public def mergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
@@ -129,7 +120,7 @@ public def mergeRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let base := publicMergeRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -139,4 +130,4 @@ public def mergeRoute (M : Type) (path : String)
     (hBatch := hBatch)
   AppFrame.Repository.withMergeAuthorizer M base
 
-end AppFrame.Repository.Mergeable.HTTP
+end AppFrame.Repository.Mergeable.Api

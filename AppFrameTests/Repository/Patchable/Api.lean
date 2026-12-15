@@ -9,18 +9,18 @@ import AppFrame.SDK
 import AppFrame.Batching
 import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Patchable.SQLx
-import AppFrame.Repository.Patchable.HTTP
+import AppFrame.Repository.Patchable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Repository.Patchable.HTTP
+namespace AppFrameTests.Repository.Patchable.Api
 
 open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
-open AppFrame.Repository.Patchable.HTTP
+open AppFrame.Repository.Patchable.Api
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -83,19 +83,19 @@ private structure GlobalOnlyPatchState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicPatchCompiles :
-    HTTP.Route NoAuthPatchState (State.WithCtx (HTTP.Validated (Array (Patchable.Patch PHPublicItem))) NoAuthPatchState) :=
+    Api.Route NoAuthPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHPublicItem))) NoAuthPatchState) :=
   publicPatchRoute PHPublicItem "/api/ph-public-items"
 
 private def _checkGlobalPatchCompiles :
-    HTTP.Route GlobalOnlyPatchState (State.WithCtx (HTTP.Validated (Array (Patchable.Patch PHGlobalItem))) GlobalOnlyPatchState) :=
+    Api.Route GlobalOnlyPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHGlobalItem))) GlobalOnlyPatchState) :=
   patchRoute PHGlobalItem "/api/ph-global-items"
 
 private def _checkExplicitGlobalPatchOnTenantCompiles :
-    HTTP.Route GlobalOnlyPatchState (State.WithCtx (HTTP.Validated (Array (Patchable.Patch PHOrder))) GlobalOnlyPatchState) :=
+    Api.Route GlobalOnlyPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHOrder))) GlobalOnlyPatchState) :=
   globalPatchRoute PHOrder "/api/ph-orders-global"
 
 private def _checkExplicitTenantPatchCompiles :
-    HTTP.Route TestState (State.WithCtx (HTTP.Validated (Array (Patchable.Patch PHOrder))) TestState) :=
+    Api.Route TestState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHOrder))) TestState) :=
   tenantPatchRoute PHOrder "/api/ph-orders-tenant"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -120,10 +120,10 @@ private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
         pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value
     } }
 
-private def patchJson (router : HTTP.Router TestState) (state : TestState)
+private def patchJson (router : Api.Router TestState) (state : TestState)
     (path : String) (body : String) : IO HTTP.Response :=
-  match router.routes.find? (fun r => r.method == "PATCH" && r.path == path) with
-  | some r => r.handle state { method := "PATCH", path, body }
+  match router.toHttpEndpoints.find? (fun e => e.method == "PATCH" && e.path == path) with
+  | some ep => ep.handler state { method := "PATCH", path, body }
   | none => throw <| IO.userError s!"no PATCH route for {path}"
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
@@ -149,8 +149,8 @@ private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
 
 @[test "Patch routes expose metadata and emit Zod schemas from the API spec."]
 public def testPatchRouteMetaAndSdk : IO Unit := do
-  let rOrder : HTTP.Route TestState _ := patchRoute PHOrder "/api/ph-orders" (maxBatchSize := 2)
-  assertEq "operationId" rOrder.metadata.operationId (some "patchPHOrder")
+  let rOrder : Api.Route TestState _ := patchRoute PHOrder "/api/ph-orders" (maxBatchSize := 2)
+  assertEq "operationId" rOrder.operationId "patchPHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
   assertTrue "tenantPermissions includes phorder:patch"
@@ -158,12 +158,12 @@ public def testPatchRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : HTTP.Route TestState _ := patchRoute PHGlobalItem "/api/ph-global-items"
+  let rGlobal : Api.Route TestState _ := patchRoute PHGlobalItem "/api/ph-global-items"
   assertTrue "permissions includes phglobalitem:patch"
     (rGlobal.metadata.permissions.contains "phglobalitem:patch")
 
-  let router : HTTP.Router TestState :=
-    HTTP.Router.empty
+  let router : Api.Router TestState :=
+    Api.Router.empty
       |>.addRoute rOrder
       |>.addRoute rGlobal
   let spec ← match AppFrame.SDK.ApiSpec.fromRouter router with
@@ -183,8 +183,8 @@ public def testPatchRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"seed o2 failed: {e}"
 
-  let router : HTTP.Router TestState :=
-    HTTP.Router.empty
+  let router : Api.Router TestState :=
+    Api.Router.empty
       |>.addRoute (patchRoute PHOrder "/api/ph-orders" (maxBatchSize := 2))
 
   -- 1. Authorized tenant1 patch -> 200 OK with incremented version
@@ -234,4 +234,4 @@ public def testPatchRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   let resInvalid ← patchJson router stGlobal "/api/ph-orders" "{not-json"
   assertEq "invalid json status" resInvalid.status 400
 
-end AppFrameTests.Repository.Patchable.HTTP
+end AppFrameTests.Repository.Patchable.Api

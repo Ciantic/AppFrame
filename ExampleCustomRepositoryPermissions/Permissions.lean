@@ -4,7 +4,7 @@ public import Lean.Data.Json
 public import AppFrame.State
 public import AppFrame.HTTP
 public import AppFrame.SQLx
-public import AppFrame.Repository.HTTP
+public import AppFrame.Repository.Api
 public import ExampleCustomRepositoryPermissions.Models
 public import ExampleCustomRepositoryPermissions.Auth
 
@@ -14,20 +14,20 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
 
-/-- Typed HTTP error returned when a caller lacks access to an estate or building (`403 Forbidden`). -/
-@[http_error forbidden 403]
+/-- Typed API error returned when a caller lacks access to an estate or building (`403 Forbidden`). -/
+@[api_error forbidden 403]
 public inductive ForbiddenError where
   | forbidden (message : String)
-  deriving Repr, BEq, HTTP.HttpError
+  deriving Repr, BEq, Api.ApiError
 
-public def forbiddenResp (msg : String) : HTTP.Response :=
-  HTTP.HttpError.toResponse (ForbiddenError.forbidden msg)
+public def forbiddenResp (msg : String) : Api.Response :=
+  Api.ApiError.toResponse (ForbiddenError.forbidden msg)
 
 private def dedupIds {α : Type} [BEq α] (xs : Array α) : Array α :=
   xs.foldl (fun acc x => if acc.contains x then acc else acc.push x) #[]
 
 public def requireEstateMembers (db : SQLx.Db) (userId : UserId) (estateIds : Array EstateId) :
-    IO (Except HTTP.Response Unit) := do
+    IO (Except Api.Response Unit) := do
   let unique := dedupIds estateIds
   if unique.isEmpty then
     return .ok ()
@@ -69,7 +69,7 @@ public def accessibleBuildingIds (db : SQLx.Db) (userId : UserId) : IO (Array Bu
   return ids
 
 public def requireBuildingAccess (db : SQLx.Db) (userId : UserId) (buildingIds : Array BuildingId) :
-    IO (Except HTTP.Response Unit) := do
+    IO (Except Api.Response Unit) := do
   let unique := dedupIds buildingIds
   if unique.isEmpty then
     return .ok ()
@@ -89,8 +89,8 @@ public def requireBuildingAccess (db : SQLx.Db) (userId : UserId) (buildingIds :
       return .error (forbiddenResp s!"cannot access building {bid.value.value}")
   return .ok ()
 
-public def withForbiddenMeta (m : HTTP.RouteMeta) : HTTP.RouteMeta :=
-  m.addErrors (HTTP.HttpError.errorSpecs ForbiddenError)
+public def withForbiddenMeta (m : Api.RouteMeta) : Api.RouteMeta :=
+  m.addErrors (Api.ApiError.errorSpecs ForbiddenError)
 
 public instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
     QueryAuthorizer S Estate where
@@ -98,7 +98,7 @@ public instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSe
     let db : SQLx.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ctx.query.filterValues EstateId "id" with
-    | .error err => return .error (HTTP.Response.badRequestQuery err)
+    | .error err => return .error (Api.Response.badRequestQuery err)
     | .ok (some estateIds) =>
       match ← requireEstateMembers db session.userId estateIds with
       | .ok () => return .ok ctx.query
@@ -106,7 +106,7 @@ public instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSe
     | .ok none =>
       let allowed ← accessibleEstateIds db session.userId
       if allowed.isEmpty then
-        return .error (HTTP.Response.json ([] : List Lean.Json))
+        return .error (Api.Response.json ([] : List Lean.Json))
       return .ok (ctx.query |>.filter (Estate.cols.id.any allowed.toList))
   updateMeta _ := withForbiddenMeta
 
@@ -132,7 +132,7 @@ public instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSe
     let db : SQLx.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ctx.query.filterValues EstateId "estateId" with
-    | .error err => return .error (HTTP.Response.badRequestQuery err)
+    | .error err => return .error (Api.Response.badRequestQuery err)
     | .ok (some estateIds) =>
       match ← requireEstateMembers db session.userId estateIds with
       | .ok () => return .ok ctx.query
@@ -140,7 +140,7 @@ public instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSe
     | .ok none =>
       let allowed ← accessibleBuildingIds db session.userId
       if allowed.isEmpty then
-        return .error (HTTP.Response.json ([] : List Lean.Json))
+        return .error (Api.Response.json ([] : List Lean.Json))
       return .ok (ctx.query |>.filter (Building.cols.id.any allowed.toList))
   updateMeta _ := withForbiddenMeta
 

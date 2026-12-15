@@ -129,16 +129,16 @@ public def main : IO Unit := do
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant1}\",\"message\":\"hello\"}' http://{addr}/foo-tenant"
     IO.println s!"  curl -X POST -H 'X-User: bob' -H 'Content-Type: application/json' -d '\{\"tenantId\":\"{tenant2}\",\"message\":\"denied\"}' http://{addr}/foo-tenant"
 
-    let authed := HTTP.Router.empty
+    let authed := Api.Router.empty
       |>.addRoute me.route
       |>.addRoute fooGlobal.route
       |>.addRoute fooTenant.route
       |>.addRoute (fooWrapped.route |>.withMiddleware (UserService.Permissions.requirePerm fooBar))
 
-    let router := HTTP.Router.empty
+    let router := Api.Router.empty
       |>.addRoute health.route
       |>.scope UserService.Permissions.authenticate authed
 
     let server := HTTP.Server.withState state
-      |>.addEndpoints router.toEndpoints
+      |>.addEndpoints router.toHttpEndpoints
     server.serve addr

@@ -8,17 +8,17 @@ public import AppFrame.SQLx
 import AppFrame.SDK
 import AppFrame.Batching
 import AppFrame.Repository.Mergeable.SQLx
-import AppFrame.Repository.Mergeable.HTTP
+import AppFrame.Repository.Mergeable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Repository.Mergeable.HTTP
+namespace AppFrameTests.Repository.Mergeable.Api
 
 open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Mergeable
-open AppFrame.Repository.Mergeable.HTTP
+open AppFrame.Repository.Mergeable.Api
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -81,19 +81,19 @@ private structure GlobalOnlyMergeState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicMergeCompiles :
-    HTTP.Route NoAuthMergeState (State.WithCtx (HTTP.Validated (Array (Mergeable.Merge MHPublicItem))) NoAuthMergeState) :=
+    Api.Route NoAuthMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHPublicItem))) NoAuthMergeState) :=
   publicMergeRoute MHPublicItem "/api/mh-public-items"
 
 private def _checkGlobalMergeCompiles :
-    HTTP.Route GlobalOnlyMergeState (State.WithCtx (HTTP.Validated (Array (Mergeable.Merge MHGlobalItem))) GlobalOnlyMergeState) :=
+    Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHGlobalItem))) GlobalOnlyMergeState) :=
   mergeRoute MHGlobalItem "/api/mh-global-items"
 
 private def _checkExplicitGlobalMergeOnTenantCompiles :
-    HTTP.Route GlobalOnlyMergeState (State.WithCtx (HTTP.Validated (Array (Mergeable.Merge MHOrder))) GlobalOnlyMergeState) :=
+    Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) GlobalOnlyMergeState) :=
   globalMergeRoute MHOrder "/api/mh-orders-global"
 
 private def _checkExplicitTenantMergeCompiles :
-    HTTP.Route TestState (State.WithCtx (HTTP.Validated (Array (Mergeable.Merge MHOrder))) TestState) :=
+    Api.Route TestState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) TestState) :=
   tenantMergeRoute MHOrder "/api/mh-orders-tenant"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -130,10 +130,10 @@ private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
         pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value
     } }
 
-private def putJson (router : HTTP.Router TestState) (state : TestState)
+private def putJson (router : Api.Router TestState) (state : TestState)
     (path : String) (body : String) : IO HTTP.Response :=
-  match router.routes.find? (fun r => r.method == "PUT" && r.path == path) with
-  | some r => r.handle state { method := "PUT", path, body }
+  match router.toHttpEndpoints.find? (fun e => e.method == "PUT" && e.path == path) with
+  | some ep => ep.handler state { method := "PUT", path, body }
   | none => throw <| IO.userError s!"no PUT route for {path}"
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
@@ -159,9 +159,9 @@ private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
 
 @[test "Merge routes expose metadata and emit Zod schemas from the API spec."]
 public def testMergeRouteMetaAndSdk : IO Unit := do
-  let rOrder : HTTP.Route TestState _ := mergeRoute MHOrder "/api/mh-orders" (maxBatchSize := 2)
-  assertEq "method" rOrder.method "PUT"
-  assertEq "operationId" rOrder.metadata.operationId (some "mergeMHOrder")
+  let rOrder : Api.Route TestState _ := mergeRoute MHOrder "/api/mh-orders" (maxBatchSize := 2)
+  assertEq "method" (rOrder.http?.map (·.method)) (some "PUT")
+  assertEq "operationId" rOrder.operationId "mergeMHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
   assertTrue "tenantPermissions includes mhorder:merge"
@@ -169,12 +169,12 @@ public def testMergeRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : HTTP.Route TestState _ := mergeRoute MHGlobalItem "/api/mh-global-items"
+  let rGlobal : Api.Route TestState _ := mergeRoute MHGlobalItem "/api/mh-global-items"
   assertTrue "permissions includes mhglobalitem:merge"
     (rGlobal.metadata.permissions.contains "mhglobalitem:merge")
 
-  let router : HTTP.Router TestState :=
-    HTTP.Router.empty
+  let router : Api.Router TestState :=
+    Api.Router.empty
       |>.addRoute rOrder
       |>.addRoute rGlobal
   let spec ← match AppFrame.SDK.ApiSpec.fromRouter router with
@@ -188,8 +188,8 @@ public def testMergeRouteMetaAndSdk : IO Unit := do
 @[test db "mergeRoute enforces tenant/global permissions and maps domain errors to HTTP status codes."]
 public def testMergeRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   setupTables db
-  let router : HTTP.Router TestState :=
-    HTTP.Router.empty
+  let router : Api.Router TestState :=
+    Api.Router.empty
       |>.addRoute (mergeRoute MHOrder "/api/mh-orders" (maxBatchSize := 2))
 
   let stTenant1 := mkTestState db (mkPrincipal []) [(tenant1, ["mhorder:merge"])]
@@ -284,4 +284,4 @@ public def testMergeRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   let respVal ← putJson router stTenant1 "/api/mh-orders" badVerBody
   assertEq "validationFailed status" respVal.status 422
 
-end AppFrameTests.Repository.Mergeable.HTTP
+end AppFrameTests.Repository.Mergeable.Api

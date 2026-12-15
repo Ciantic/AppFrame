@@ -29,6 +29,9 @@ lean_lib AppFrame.FFI
 lean_lib AppFrame.State
 
 @[default_target]
+lean_lib AppFrame.Api
+
+@[default_target]
 lean_lib AppFrame.HTTP
 
 @[default_target]

@@ -9,18 +9,18 @@ import AppFrame.SDK
 import AppFrame.Batching
 import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Deleteable.SQLx
-import AppFrame.Repository.Deleteable.HTTP
+import AppFrame.Repository.Deleteable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Repository.Deleteable.HTTP
+namespace AppFrameTests.Repository.Deleteable.Api
 
 open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Deleteable
-open AppFrame.Repository.Deleteable.HTTP
+open AppFrame.Repository.Deleteable.Api
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -83,19 +83,19 @@ private structure GlobalOnlyDeleteState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicDeleteCompiles :
-    HTTP.Route NoAuthDeleteState (State.WithCtx (HTTP.Validated (Array (Deleteable.Delete DHPublicItem))) NoAuthDeleteState) :=
+    Api.Route NoAuthDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHPublicItem))) NoAuthDeleteState) :=
   publicDeleteRoute DHPublicItem "/api/dh-public-items"
 
 private def _checkGlobalDeleteCompiles :
-    HTTP.Route GlobalOnlyDeleteState (State.WithCtx (HTTP.Validated (Array (Deleteable.Delete DHGlobalItem))) GlobalOnlyDeleteState) :=
+    Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHGlobalItem))) GlobalOnlyDeleteState) :=
   deleteRoute DHGlobalItem "/api/dh-global-items"
 
 private def _checkExplicitGlobalDeleteOnTenantCompiles :
-    HTTP.Route GlobalOnlyDeleteState (State.WithCtx (HTTP.Validated (Array (Deleteable.Delete DHOrder))) GlobalOnlyDeleteState) :=
+    Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) GlobalOnlyDeleteState) :=
   globalDeleteRoute DHOrder "/api/dh-orders-global"
 
 private def _checkExplicitTenantDeleteCompiles :
-    HTTP.Route TestState (State.WithCtx (HTTP.Validated (Array (Deleteable.Delete DHOrder))) TestState) :=
+    Api.Route TestState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) TestState) :=
   tenantDeleteRoute DHOrder "/api/dh-orders-tenant"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -120,10 +120,10 @@ private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
         pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value
     } }
 
-private def deleteJson (router : HTTP.Router TestState) (state : TestState)
+private def deleteJson (router : Api.Router TestState) (state : TestState)
     (path : String) (body : String) : IO HTTP.Response :=
-  match router.routes.find? (fun r => r.method == "DELETE" && r.path == path) with
-  | some r => r.handle state { method := "DELETE", path, body }
+  match router.toHttpEndpoints.find? (fun e => e.method == "DELETE" && e.path == path) with
+  | some ep => ep.handler state { method := "DELETE", path, body }
   | none => throw <| IO.userError s!"no DELETE route for {path}"
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
@@ -146,8 +146,8 @@ private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
   discard <| db.execute
     "CREATE TABLE \"dh_global_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"code\" text NOT NULL UNIQUE)"
 
-private def buildTestRouter : HTTP.Router TestState :=
-  (HTTP.Router.empty : HTTP.Router TestState)
+private def buildTestRouter : Api.Router TestState :=
+  (Api.Router.empty : Api.Router TestState)
     |>.addRoute (deleteRoute DHOrder "/api/dh-orders")
     |>.addRoute (deleteRoute DHCustomer "/api/dh-customers")
     |>.addRoute (deleteRoute DHGlobalItem "/api/dh-global-items")
@@ -155,9 +155,9 @@ private def buildTestRouter : HTTP.Router TestState :=
 
 @[test "deleteRoute populates RouteMeta with DELETE method, operationId, schemas, errors, and permissions."]
 public def testDeleteRouteMetadata : IO Unit := do
-  let rOrder : HTTP.Route TestState _ := deleteRoute DHOrder "/api/dh-orders" (maxBatchSize := 2)
-  assertEq "method" rOrder.method "DELETE"
-  assertEq "operationId" rOrder.metadata.operationId (some "deleteDHOrder")
+  let rOrder : Api.Route TestState _ := deleteRoute DHOrder "/api/dh-orders" (maxBatchSize := 2)
+  assertEq "method" (rOrder.http?.map (·.method)) (some "DELETE")
+  assertEq "operationId" rOrder.operationId "deleteDHOrder"
   assertEq "batchable" rOrder.metadata.batchable true
   assertEq "transactional" rOrder.metadata.transactional true
   assertEq "tenantPermissions" rOrder.metadata.tenantPermissions ["dhorder:delete"]
@@ -167,11 +167,11 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertTrue "has versionConflict error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "versionConflict")))
   assertTrue "has foreignKeyViolation error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "foreignKeyViolation")))
 
-  let rGlobal : HTTP.Route TestState _ := deleteRoute DHGlobalItem "/api/dh-global-items"
+  let rGlobal : Api.Route TestState _ := deleteRoute DHGlobalItem "/api/dh-global-items"
   assertEq "global permissions" rGlobal.metadata.permissions ["dhglobalitem:delete"]
 
-  let router : HTTP.Router TestState :=
-    HTTP.Router.empty
+  let router : Api.Router TestState :=
+    Api.Router.empty
       |>.addRoute rOrder
       |>.addRoute rGlobal
   let spec ← IO.ofExcept <| AppFrame.SDK.ApiSpec.fromRouter router
@@ -250,4 +250,4 @@ public def testHttpDeleteFlow (db : AppFrame.SQLx.Db) : IO Unit := do
   assertEq "first deleted id" k0.id ord1.id
   assertEq "second deleted id" k1.id ord2.id
 
-end AppFrameTests.Repository.Deleteable.HTTP
+end AppFrameTests.Repository.Deleteable.Api

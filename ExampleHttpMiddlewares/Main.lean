@@ -18,23 +18,23 @@ private structure Caller where
   name : String
 
 /-- Extract `UserAgent` from the `user-agent` header. -/
-private def getUserAgent (req : HTTP.Request) : UserAgent :=
-  { value := req.header "user-agent" |>.getD "unknown" }
+private def getUserAgent (req : Api.Request) : UserAgent :=
+  { value := req.meta "user-agent" |>.getD "unknown" }
 
 /-- Extract `RequestId` from the `x-request-id` header. -/
-private def getRequestId (req : HTTP.Request) : RequestId :=
-  { value := req.header "x-request-id" |>.getD "missing" }
+private def getRequestId (req : Api.Request) : RequestId :=
+  { value := req.meta "x-request-id" |>.getD "missing" }
 
 /-- Log `RequestId`, HTTP method/path, and `UserAgent` before the handler runs. -/
 private def logContext (reqId : RequestId) (ua : UserAgent) (req : HTTP.Request) : IO Unit :=
   IO.println s!"[{reqId.value}] {req.method} {req.path} ({ua.value})"
 
 /-- Per-route extractor that checks `x-api-key` or short-circuits with `401`. -/
-private def requireApiKey {S : Type} (_ : S) (req : HTTP.Request) :
-    IO (Except HTTP.Response Caller) :=
-  match req.header "x-api-key" with
+private def requireApiKey {S : Type} (_ : S) (req : Api.Request) :
+    IO (Except Api.Response Caller) :=
+  match req.meta "x-api-key" with
   | some "secret" => pure (.ok { name := "admin" })
-  | _ => pure (.error (HTTP.Response.text "Unauthorized" (status := 401)))
+  | _ => pure (.error (Api.Response.text "Unauthorized" (status := 401)))
 
 /-- Handler that receives the middleware-extracted `UserAgent` directly. -/
 @[http_route text get "/user-agent"]
@@ -65,7 +65,7 @@ public def main : IO Unit := do
   IO.println s!"  curl http://{addr}/admin"
   IO.println s!"  curl -H 'X-Api-Key: secret' -H 'X-Request-Id: abc-123' http://{addr}/admin"
 
-  let router := HTTP.Router.empty
+  let router := Api.Router.empty
     |>.addRoute showUserAgent.route
     |>.addRoute showRequestId.route
     |>.addRoute showContext.route
@@ -75,5 +75,5 @@ public def main : IO Unit := do
     |>.withMiddleware (.provideRequest getRequestId)
 
   let server := HTTP.Server.new
-    |>.addEndpoints router.toEndpoints
+    |>.addEndpoints router.toHttpEndpoints
   server.serve addr

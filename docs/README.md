@@ -11,10 +11,11 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.Postgres` — `PgType`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Postgres.Column`, `deriving AppFrame.Postgres.Table`, and pure SQL DDL emission
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
 - `AppFrame.State` — `FromState`, `SetState`, and `WithCtx` dependency injection abstractions
-- `AppFrame.HTTP` — `hyper`-backed HTTP server, `@[http_route]`, and CPS request extraction
+- `AppFrame.Api` — transport-agnostic routing (`Api.Route`, `Api.Router`, `Api.Request`, `Api.Response`, `Api.Middleware`), `@[api_route]`, `@[api_error]`, and CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`)
+- `AppFrame.HTTP` — `hyper`-backed HTTP server, `@[http_route]`, and HTTP ↔ `Api` wire adapter (`toHttpEndpoint?`, `toHttpEndpoints`)
 - `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 (`AppFrame.SDK.Zod`), Draft 2020-12 JSON Schema (`AppFrame.SDK.JsonSchema`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
 - `AppFrame.SQLx` — `sqlx`-backed PostgreSQL `Db` handle (pool or transaction)
-- `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `HTTP`, `SQLx`, and `State`
+- `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `Api`, `SQLx`, and `State`
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
 - `ExampleBackend.InvoicingService` — an independently removable example service; core libraries and their tests do not depend on it
 
@@ -34,9 +35,9 @@ Documentation uses canonical declaration names; application code typically opens
 - [Hard Deleting, Concurrency Checks, and HTTP Delete Routes](deleting.md) — `deriving DbDeleteable`, `M.Delete` (`PK` / `PKV` / `PKT` / `PKTV`), `M.toDelete`, `planDelete`, and `deleteRoute`.
 - [Typed Query Projections](typed-query-projections.md) — `@[projection_of M]`, `@[db_relation]`, `QueryProjection`, and `db.queryInto` for static scalar and nested DTO projections without `Present`.
 - [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `SetState`, `WithCtx`), `SQLx.Db`, and `FFI.PgtestServer`.
-- [HTTP](http-server.md) — `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Route`/`Router`/`Endpoint` lifecycle, and custom parsers.
-- [Typed HTTP Error Handling](error-handling.md) — `HttpError`, `@[http_error]`, `deriving HttpError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
-- [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[http_not_batchable]` / `@[http_not_transactional]`, `Db` savepoints, and permissions behavior.
+- [API Routing and HTTP](http-server.md) — `@[api_route]`, `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Api.Route`/`Api.Router`/`HTTP.Endpoint` lifecycle, and custom parsers.
+- [Typed API Error Handling](error-handling.md) — `ApiError`, `@[api_error]`, `deriving ApiError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
+- [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[not_batchable]` / `@[not_transactional]`, `Db` savepoints, and permissions behavior.
 - [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
 - [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `@[test]` registration, `#collectTests`, `--unit` / `--db` / `--list` / filter flags, and how to add new unit and DB tests.
 

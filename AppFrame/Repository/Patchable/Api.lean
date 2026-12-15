@@ -6,23 +6,23 @@ public import AppFrame.Schema.Core
 public import AppFrame.Repository.Patchable
 public import AppFrame.Repository.Patchable.SQLx
 public import AppFrame.Repository.Authorization
-public import AppFrame.HTTP
+public import AppFrame.Api
 public import AppFrame.SQLx.Core
 
-namespace AppFrame.Repository.Patchable.HTTP
+namespace AppFrame.Repository.Patchable.Api
 
 open AppFrame.Repository.Patchable
 
-/-- Typed HTTP errors raised by `publicPatchRoute` and `patchRoute`. -/
-@[http_error emptyBatch 400 "Patch request must contain at least one record.",
-  http_error batchTooLarge 400,
-  http_error duplicateKey 400,
-  http_error emptyPatch 400,
-  http_error notFound 404,
-  http_error versionConflict 409,
-  http_error conflict 409,
-  http_error foreignKeyViolation 409]
-public inductive PatchHttpError where
+/-- Typed API errors raised by `publicPatchRoute` and `patchRoute`. -/
+@[api_error emptyBatch 400 "Patch request must contain at least one record.",
+  api_error batchTooLarge 400,
+  api_error duplicateKey 400,
+  api_error emptyPatch 400,
+  api_error notFound 404,
+  api_error versionConflict 409,
+  api_error conflict 409,
+  api_error foreignKeyViolation 409]
+public inductive PatchApiError where
   | emptyBatch
   | batchTooLarge (actual : Nat) (max : Nat)
   | duplicateKey (detail : String)
@@ -31,10 +31,10 @@ public inductive PatchHttpError where
   | versionConflict (detail : String)
   | conflict (message : String)
   | foreignKeyViolation (message : String)
-  deriving Repr, BEq, AppFrame.HTTP.HttpError
+  deriving Repr, BEq, AppFrame.Api.ApiError
 
-/-- Map a domain `PatchError` to a `PatchHttpError`. -/
-public def patchErrorToHttpError : PatchError → PatchHttpError
+/-- Map a domain `PatchError` to a `PatchApiError`. -/
+public def patchErrorToApiError : PatchError → PatchApiError
   | .emptyBatch => .emptyBatch
   | .batchTooLarge actual max => .batchTooLarge actual max
   | .duplicateKey detail => .duplicateKey detail
@@ -51,21 +51,13 @@ public def defaultPatchOperationId (M : Type) [Patchable M] : String :=
   | [] => "patch"
   | c :: rest => s!"patch{String.ofList (c.toUpper :: rest)}"
 
-private def patchRouteErrors : Array AppFrame.HTTP.RouteErrorSpec :=
-  let e1 := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.InvalidJsonError
-  let e2 := AppFrame.HTTP.HttpError.errorSpecs AppFrame.HTTP.ValidationFailedError
-  let e3 := AppFrame.HTTP.HttpError.errorSpecs PatchHttpError
-  AppFrame.HTTP.appendUniqueErrors (AppFrame.HTTP.appendUniqueErrors e1 e2) e3
+private def patchRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
+  let e1 := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.InvalidJsonError
+  let e2 := AppFrame.Api.ApiError.errorSpecs AppFrame.Api.ValidationFailedError
+  let e3 := AppFrame.Api.ApiError.errorSpecs PatchApiError
+  AppFrame.Api.appendUniqueErrors (AppFrame.Api.appendUniqueErrors e1 e2) e3
 
-/-- Build an unauthenticated composable `PATCH` `HTTP.Route` for a `Patchable` model `M`.
-Stage 1 decodes `Array (Patchable.Patch M)`, validates each element via `Validatable`,
-and checks batch preconditions (non-empty, `maxBatchSize`, duplicate keys, non-empty patches);
-the open `afterValidation` splice point allows post-validation guards (such as tenant/global
-authorization) to run before SQL execution; Stage 2 executes `db.patch` and returns
-`200 OK` with `Array (Patchable.Result M)` (or `404 Not Found` / `409 Conflict` on missing rows,
-version conflicts, or unique/FK violations).
-For authenticated routes, use `patchRoute` (requires `PatchAuthorizer S M`), or
-`AppFrame.UserService.Permissions.globalPatchRoute` / `tenantPatchRoute`. -/
+/-- Build an unauthenticated composable `Api.Route` (`PATCH`) for a `Patchable` model `M`. -/
 public def publicPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
@@ -75,44 +67,43 @@ public def publicPatchRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let _ := hPath
   let _ := hBatch
   let limits : PatchLimits := { maxBatchSize }
   let opId := operationId.getD (defaultPatchOperationId M)
   let validateMw :
-      AppFrame.HTTP.Middleware S
-        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
-    AppFrame.HTTP.Route.validateExcept fun _ req => do
+      AppFrame.Api.Middleware S
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route.validateExcept fun _ req => do
       match (req.json : Except String (Array (Patchable.Patch M))) with
       | .error err =>
-        return .error (AppFrame.HTTP.Response.badRequestJson err)
+        return .error (AppFrame.Api.Response.badRequestJson err)
       | .ok rawItems =>
         match AppFrame.Validation.each AppFrame.Validation.validate rawItems with
         | .errors errs =>
-          return .error (AppFrame.HTTP.Response.validationError errs)
+          return .error (AppFrame.Api.Response.validationError errs)
         | .ok validItems =>
           match checkBatchPreconditions (M := M) validItems limits with
           | .error err =>
-            return .error (AppFrame.HTTP.HttpError.toResponse (patchErrorToHttpError err))
+            return .error (AppFrame.Api.ApiError.toResponse (patchErrorToApiError err))
           | .ok () =>
             return .ok validItems
   let handleFn :
-      AppFrame.HTTP.Handler
-        (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+      AppFrame.Api.Handler
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
     fun w _req => do
       let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
       match ← AppFrame.SQLx.Db.patch (M := M) db w.ctx.val limits with
       | .ok results =>
-        return AppFrame.HTTP.Response.json results (status := 200)
+        return AppFrame.Api.Response.json results (status := 200)
       | .error err =>
-        return AppFrame.HTTP.HttpError.toResponse (patchErrorToHttpError err)
-  { method := "PATCH"
-    path
+        return AppFrame.Api.ApiError.toResponse (patchErrorToApiError err)
+  { operationId := opId
+    http? := some { method := "PATCH", path }
     middleware := validateMw
     handle := handleFn
     metadata := {
-      operationId := some opId
       batchable
       transactional
       bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Patchable.Patch M)))
@@ -120,7 +111,7 @@ public def publicPatchRoute (M : Type) (path : String)
       errors := patchRouteErrors
     } }
 
-/-- Build an authorized composable `PATCH` `HTTP.Route` for a `Patchable` model `M`,
+/-- Build an authorized composable `Api.Route` (`PATCH`) for a `Patchable` model `M`,
 dispatching authorization to the `PatchAuthorizer S M` instance for state `S`. -/
 public def patchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
@@ -132,7 +123,7 @@ public def patchRoute (M : Type) (path : String)
     (transactional : Bool := true)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let base := publicPatchRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -142,4 +133,4 @@ public def patchRoute (M : Type) (path : String)
     (hBatch := hBatch)
   AppFrame.Repository.withPatchAuthorizer M base
 
-end AppFrame.Repository.Patchable.HTTP
+end AppFrame.Repository.Patchable.Api

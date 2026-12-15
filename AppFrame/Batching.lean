@@ -5,17 +5,17 @@ public import Lean.Data.Json
 public import Std.Data.HashMap
 public import Std.Data.HashSet
 public import AppFrame.State.Core
-public import AppFrame.HTTP
+public import AppFrame.Api
 public import AppFrame.SQLx
-meta import AppFrame.HTTP.Attributes
+meta import AppFrame.Api.Attributes
 
 namespace AppFrame.Batching
 
 meta initialize
   -- A handler that takes a `Db` can read and write through the active transaction, so it is
-  -- safe inside a batch transaction block. Opt out explicitly with `@[http_not_transactional]`
+  -- safe inside a batch transaction block. Opt out explicitly with `@[not_transactional]`
   -- for routes that perform externally visible side effects.
-  AppFrame.HTTP.registerTransactionalCheck fun argTys => do
+  AppFrame.Api.registerTransactionalCheck fun argTys => do
     let mut hasDb := false
     for argTy in argTys do
       if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.SQLx.Db) then
@@ -133,18 +133,18 @@ public instance : Lean.ToJson BatchEntryResult where
 /-- Executor for `POST /api/batch` dispatching sub-requests by `operationId` and managing
 database transactions and savepoints via `SQLx.Db` and `State.SetState`. -/
 public structure BatchExecutor (S : Type) where
-  private routesByOpId : Std.HashMap String (AppFrame.HTTP.Route S S)
+  private routesByOpId : Std.HashMap String (AppFrame.Api.Route S S)
   options : BatchOptions := {}
 
 /-- Build a `BatchExecutor` from registered routes, rejecting duplicate `operationId`s. -/
-public def BatchExecutor.build {S : Type} (routes : Array (AppFrame.HTTP.Route S S))
+public def BatchExecutor.build {S : Type} (routes : Array (AppFrame.Api.Route S S))
     (options : BatchOptions := {}) : Except String (BatchExecutor S) := do
-  let mut map : Std.HashMap String (AppFrame.HTTP.Route S S) := {}
+  let mut map : Std.HashMap String (AppFrame.Api.Route S S) := {}
   for route in routes do
-    if let some opId := route.metadata.operationId then
-      if map.contains opId then
-        throw s!"Duplicate route operationId '{opId}'"
-      map := map.insert opId route
+    let opId := route.operationId
+    if map.contains opId then
+      throw s!"Duplicate route operationId '{opId}'"
+    map := map.insert opId route
   return { routesByOpId := map, options }
 
 private structure ValidateState where
@@ -202,57 +202,45 @@ private def excludedSubRequestHeader (name : String) : Bool :=
   lower == "host" ||
   lower == "accept"
 
-private def buildSubRequest (outerReq : AppFrame.HTTP.Request)
-    (route : AppFrame.HTTP.Route S S)
-    (query : String) (body? : Option Lean.Json) : AppFrame.HTTP.Request :=
-  let forwarded := outerReq.headers.filter fun (k, _) => !excludedSubRequestHeader k
-  let headers := forwarded.push ("accept", "application/json")
-  let (headers, bodyStr) := match body? with
-    | some json => (headers.push ("content-type", "application/json; charset=utf-8"), json.compress)
-    | none => (headers, "")
-  { method := route.method
-    path := route.path
-    query
-    headers
-    body := bodyStr }
+private def buildSubRequest (outerReq : AppFrame.Api.Request)
+    (opId : String) (query : String) (body? : Option Lean.Json) : AppFrame.Api.Request :=
+  let forwarded := outerReq.metadata.filter fun (k, _) => !excludedSubRequestHeader k
+  let metadata := forwarded.push ("accept", "application/json")
+  let body : AppFrame.Api.BodyContent := match body? with
+    | some j => .json j
+    | none => .empty
+  { operationId := some opId
+    metadata
+    query := AppFrame.Api.parseQueryString query
+    body
+    http? := none }
 
-private def containsCaseInsensitive (haystack needle : String) : Bool :=
-  ((haystack.toLower.splitOn needle.toLower).length > 1)
+private def decodeResponseBody (res : AppFrame.Api.Response) : Option Lean.Json :=
+  match res.body with
+  | .empty => none
+  | .json j => some j
+  | .text s => some (.str s)
 
-private def headerValue (headers : Array AppFrame.HTTP.Header) (name : String) : Option String :=
-  let target := name.toLower
-  headers.findSome? fun (k, v) =>
-    if k.toLower == target then some v else none
-
-private def decodeResponseBody (res : AppFrame.HTTP.Response) : Option Lean.Json :=
-  if res.body.isEmpty then
-    none
-  else
-    let contentType := headerValue res.headers "content-type" |>.getD ""
-    if containsCaseInsensitive contentType "json" then
-      match Lean.Json.parse res.body with
-      | .ok j => some j
-      | .error _ => some (.str res.body)
-    else
-      some (.str res.body)
+private def responseStatus (res : AppFrame.Api.Response) : UInt16 :=
+  (res.http?.map (·.status)).getD (if res.ok then 200 else 400)
 
 private def executeOperation {S : Type} (exec : BatchExecutor S)
-    (outerReq : AppFrame.HTTP.Request) (state : S)
+    (outerReq : AppFrame.Api.Request) (state : S)
     (id? : Option String) (opId query : String) (body? : Option Lean.Json) : IO BatchEntryResult := do
   let some route := exec.routesByOpId.get? opId
-    | return .request id? 400 (some (AppFrame.HTTP.JsonErrorResponse.mk "invalid_batch" s!"Unknown operationId '{opId}'." |> Lean.toJson))
-  let subReq := buildSubRequest outerReq route query body?
+    | return .request id? 400 (some (AppFrame.Api.JsonErrorResponse.mk "invalid_batch" s!"Unknown operationId '{opId}'." |> Lean.toJson))
+  let subReq := buildSubRequest outerReq opId query body?
   try
     let res ← route.toHandler state subReq
-    return .request id? res.status (decodeResponseBody res)
+    return .request id? (responseStatus res) (decodeResponseBody res)
   catch e =>
-    let errJson := AppFrame.HTTP.JsonErrorResponse.mk "internal_error" (toString e) |> Lean.toJson
+    let errJson := AppFrame.Api.JsonErrorResponse.mk "internal_error" (toString e) |> Lean.toJson
     return .request id? 500 (some errJson)
 
 private partial def executeTransaction {S : Type}
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.SetState S AppFrame.SQLx.Db]
-    (exec : BatchExecutor S) (outerReq : AppFrame.HTTP.Request) (state : S)
+    (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (id? : Option String) (ops : Array BatchEntry) : IO (BatchEntryResult × Bool) := do
   let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState state
   db.withTxIf fun activeTx => do
@@ -283,7 +271,7 @@ private partial def executeTransaction {S : Type}
 public def BatchExecutor.execute {S : Type}
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.SetState S AppFrame.SQLx.Db]
-    (exec : BatchExecutor S) (outerReq : AppFrame.HTTP.Request) (state : S)
+    (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (entries : Array BatchEntry) : IO (Except String (Array BatchEntryResult)) := do
   if let .error err := exec.validate entries then
     return .error err
@@ -298,39 +286,38 @@ public def BatchExecutor.execute {S : Type}
       results := results.push res
   return .ok results
 
-/-- Build the `POST <path>` `Route S S` (marked non-batchable and non-transactional). -/
+/-- Build the `POST <path>` `Api.Route S S` (marked non-batchable and non-transactional). -/
 public def BatchExecutor.toRoute {S : Type}
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.SetState S AppFrame.SQLx.Db]
-    (exec : BatchExecutor S) (path : String) : AppFrame.HTTP.Route S S :=
-  { method := "POST"
-    path
-    middleware := AppFrame.HTTP.Middleware.id
+    (exec : BatchExecutor S) (path : String) : AppFrame.Api.Route S S :=
+  { operationId := "batch"
+    http? := some { method := "POST", path }
+    middleware := AppFrame.Api.Middleware.id
     handle := fun state req => do
       let entries ← match (req.json : Except String (Array BatchEntry)) with
         | .error err =>
-          return AppFrame.HTTP.Response.badRequestJson err
+          return AppFrame.Api.Response.badRequestJson err
         | .ok entries => pure entries
       match ← exec.execute req state entries with
       | .error err =>
-        return AppFrame.HTTP.JsonErrorResponse.mk "invalid_batch" err
-          |> AppFrame.HTTP.Response.json (status := 400)
+        return AppFrame.Api.JsonErrorResponse.mk "invalid_batch" err
+          |> AppFrame.Api.Response.json (status := 400)
       | .ok results =>
-        return AppFrame.HTTP.Response.json results
+        return AppFrame.Api.Response.json results
     metadata := {
-      operationId := some "batch"
       batchable := false
       transactional := false
     } }
 
 /-- Register a `POST <path>` batch endpoint on `router` for all currently registered routes.
 Throws if any registered routes have duplicate `operationId`s. -/
-public def _root_.AppFrame.HTTP.Router.withBatching {S : Type}
+public def _root_.AppFrame.Api.Router.withBatching {S : Type}
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.SetState S AppFrame.SQLx.Db]
-    (router : AppFrame.HTTP.Router S)
+    (router : AppFrame.Api.Router S)
     (path : String)
-    (options : BatchOptions := {}) : IO (AppFrame.HTTP.Router S) := do
+    (options : BatchOptions := {}) : IO (AppFrame.Api.Router S) := do
   match BatchExecutor.build router.routes options with
   | .error err => throw <| IO.userError err
   | .ok exec => return router.addRoute (exec.toRoute path)

@@ -5,7 +5,7 @@ public import AppFrame.State
 public import AppFrame.HTTP
 public import AppFrame.SQLx
 public import AppFrame.Batching
-public import AppFrame.Repository.HTTP
+public import AppFrame.Repository.Api
 public import AppFrame.UserService
 public import AppFrame.UserService.Permissions
 public import ExampleBackend.InvoicingService.Operations
@@ -17,7 +17,7 @@ namespace ExampleBackend
 
 open InvoicingService
 open InvoicingService.Operations
-open AppFrame.Repository.HTTP (queryRoute insertRoute patchRoute mergeRoute deleteRoute)
+open AppFrame.Repository.Api (queryRoute insertRoute patchRoute mergeRoute deleteRoute)
 
 public structure AppState where
   db : SQLx.Db
@@ -25,14 +25,14 @@ public structure AppState where
   checker : UserService.Permissions.TenantChecker
   deriving State.Stateful
 
-@[http_route text get "/health", http_not_batchable]
+@[http_route text get "/health", not_batchable]
 public def health : String :=
   "ok"
 
 
 
-public def buildRouter : IO (HTTP.Router AppState) :=
-  (HTTP.Router.empty : HTTP.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState))
+public def buildRouter : IO (Api.Router AppState) :=
+  (Api.Router.empty : Api.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState))
     |>.addRoute (queryRoute Invoice "/api/invoices")
     |>.addRoute (queryRoute Customer "/api/customers")
     |>.addRoute (queryRoute InvoiceRow "/api/invoice-rows")

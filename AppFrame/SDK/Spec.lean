@@ -1,12 +1,12 @@
 module
 
-public import AppFrame.HTTP.Route
-public import AppFrame.HTTP.Router
+public import AppFrame.Api.Route
+public import AppFrame.Api.Router
 public import AppFrame.Schema.Registry
 
 namespace AppFrame.SDK
 
-open AppFrame.HTTP (Route RouteMeta Router)
+open AppFrame.Api (HttpBinding Route RouteMeta Router)
 open AppFrame.Schema (Schema SchemaRegistry SchemaRegistryError)
 
 /-- Errors raised when extracting an `ApiSpec` from routes and routers. -/
@@ -14,35 +14,38 @@ public inductive ApiSpecError where
   | schemaConflict (err : SchemaRegistryError)
   | duplicateOperationId
       (operationId : String)
-      (firstMethod : String)
-      (firstPath : String)
-      (secondMethod : String)
-      (secondPath : String)
+      (firstRoute : String)
+      (secondRoute : String)
   | duplicateErrorCode
       (code : String)
-      (method : String)
-      (path : String)
+      (route : String)
   deriving Repr, BEq
 
 public instance : ToString ApiSpecError where
   toString
     | .schemaConflict err => toString err
-    | .duplicateOperationId opId m1 p1 m2 p2 =>
-      s!"Duplicate operationId '{opId}' on routes '{m1} {p1}' and '{m2} {p2}'"
-    | .duplicateErrorCode code method path =>
-      s!"Duplicate error code '{code}' on route '{method} {path}'"
+    | .duplicateOperationId opId r1 r2 =>
+      s!"Duplicate operationId '{opId}' on routes '{r1}' and '{r2}'"
+    | .duplicateErrorCode code route =>
+      s!"Duplicate error code '{code}' on route '{route}'"
 
-/-- State-erased snapshot of a single HTTP route (method, path, and metadata). -/
+/-- State-erased snapshot of a single `Api.Route` (`operationId`, optional `http?` binding, and metadata). -/
 public structure RouteSpec where
-  method : String
-  path : String
+  operationId : String
+  http? : Option HttpBinding := none
   metadata : RouteMeta := {}
   deriving Repr, BEq, Inhabited
 
-/-- Build a `RouteSpec` from a `Route`. -/
+/-- Human-readable label for a `RouteSpec` (HTTP method+path when bound, otherwise `operationId`). -/
+public def RouteSpec.label (r : RouteSpec) : String :=
+  match r.http? with
+  | some h => s!"{h.method} {h.path}"
+  | none => r.operationId
+
+/-- Build a `RouteSpec` from an `Api.Route`. -/
 public def RouteSpec.ofRoute {SOut SIn : Type} (route : Route SOut SIn) : RouteSpec :=
-  { method := route.method
-    path := route.path
+  { operationId := route.operationId
+    http? := route.http?
     metadata := route.metadata }
 
 private def registerRouteMetaSchemas (reg : SchemaRegistry) (m : RouteMeta) :
@@ -86,19 +89,16 @@ public def empty : ApiSpec := {}
 /-- Add a single `RouteSpec`, checking for duplicate `operationId`s, duplicate error codes, and schema name conflicts. -/
 public def addRouteSpec (acc : ApiSpec) (spec : RouteSpec) :
     Except ApiSpecError ApiSpec := do
-  if let some opId := spec.metadata.operationId then
-    if let some existing := acc.routes.find? (fun r => r.metadata.operationId == some opId) then
-      throw (.duplicateOperationId
-        (operationId := opId)
-        (firstMethod := existing.method)
-        (firstPath := existing.path)
-        (secondMethod := spec.method)
-        (secondPath := spec.path))
+  if let some existing := acc.routes.find? (fun r => r.operationId == spec.operationId) then
+    throw (.duplicateOperationId
+      (operationId := spec.operationId)
+      (firstRoute := existing.label)
+      (secondRoute := spec.label))
   let mut seenCodes : Array String := #[]
   for errSpec in spec.metadata.errors do
     for v in errSpec.variants do
       if seenCodes.contains v.code then
-        throw (.duplicateErrorCode (code := v.code) (method := spec.method) (path := spec.path))
+        throw (.duplicateErrorCode (code := v.code) (route := spec.label))
       seenCodes := seenCodes.push v.code
   let registry ←
     match registerRouteMetaSchemas acc.registry spec.metadata with

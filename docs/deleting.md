@@ -59,12 +59,12 @@ let res ← db.executeDeletePlan plan
 Just like `queryRoute`, `insertRoute`, and `patchRoute`, `deleteRoute` stays decoupled from model modules and is mounted on the HTTP router:
 
 ```lean
-import AppFrame.Repository.HTTP
+import AppFrame.Repository.Api
 
-open AppFrame.Repository.HTTP (deleteRoute)
+open AppFrame.Repository.Api (deleteRoute)
 
-public def buildRouter : IO (HTTP.Router AppState) :=
-  (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
+public def buildRouter : IO (Api.Router AppState) :=
+  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
     |>.addRoute (deleteRoute Invoice "/api/invoices")
     |>.addRoute (deleteRoute Customer "/api/customers" (maxBatchSize := 500))
     |>.withMiddleware UserService.Permissions.authenticate
@@ -74,8 +74,8 @@ public def buildRouter : IO (HTTP.Router AppState) :=
 
 - **Validation & preconditions**: invalid JSON returns `400` (`invalidJson`), field validation failures return `422` (`validationFailed`), and empty batches, oversized batches, or duplicate keys return `400` (`emptyBatch`, `batchTooLarge`, `duplicateKey`).
 - **Missing rows & conflicts**: missing rows return `404` (`notFound`), while stale versions and foreign key violations (`23503`) return `409 Conflict` (`versionConflict`, `foreignKeyViolation`).
-- **Authorization**: dispatched by `DeleteAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:delete` (for example `invoice:delete`), dispatched via `DeleteOwnership M scope` emitted by `deriving DbDeleteable`. Use `UserService.Permissions.globalDeleteRoute`, `UserService.Permissions.tenantDeleteRoute`, or `AppFrame.Repository.HTTP.publicDeleteRoute` for explicit auth control.
-- **SDK generation**: `RouteMeta` populates `bodySchema` (`Array {Entity}PKTV` / `Array {Entity}PKT` / `Array {Entity}PKV` / `Array {Entity}PK`), `outputSchema` (`Array {Entity}PK`), and all `HttpError` variants automatically.
+- **Authorization**: dispatched by `DeleteAuthorizer S M` from the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:delete` (for example `invoice:delete`), dispatched via `DeleteOwnership M scope` emitted by `deriving DbDeleteable`. Use `UserService.Permissions.globalDeleteRoute`, `UserService.Permissions.tenantDeleteRoute`, or `AppFrame.Repository.Api.publicDeleteRoute` for explicit auth control.
+- **SDK generation**: `RouteMeta` populates `bodySchema` (`Array {Entity}PKTV` / `Array {Entity}PKT` / `Array {Entity}PKV` / `Array {Entity}PK`), `outputSchema` (`Array {Entity}PK`), and all `ApiError` variants automatically.
 
 ## Caveats and Current Scope
 

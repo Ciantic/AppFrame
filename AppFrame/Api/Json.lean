@@ -2,12 +2,12 @@ module
 
 public import Lean.Data.Json
 public import AppFrame.Validation.Core
-public import AppFrame.HTTP.Core
-public import AppFrame.HTTP.Helpers
-public import AppFrame.HTTP.Error
-public import AppFrame.HTTP.ErrorDeriving
+public import AppFrame.Api.Core
+public import AppFrame.Api.Helpers
+public import AppFrame.Api.Error
+public import AppFrame.Api.ErrorDeriving
 
-namespace AppFrame.HTTP
+namespace AppFrame.Api
 
 /-- Generic JSON error payload used by low-level transport helpers (e.g. batching). -/
 public structure JsonErrorResponse where
@@ -15,25 +15,25 @@ public structure JsonErrorResponse where
   message : String
   deriving Lean.ToJson
 
-/-- Typed HTTP error returned when a JSON request body fails to parse or decode. -/
-@[http_error invalidJson 400]
+/-- Typed API error returned when a JSON request body fails to parse or decode. -/
+@[api_error invalidJson 400]
 public inductive InvalidJsonError where
   | invalidJson (message : String)
-  deriving Repr, BEq, HttpError
+  deriving Repr, BEq, ApiError
 
-/-- Typed HTTP error returned when a decoded request body or query fails `Validatable`. -/
-@[http_error validationFailed 422]
+/-- Typed API error returned when a decoded request body or query fails `Validatable`. -/
+@[api_error validationFailed 422]
 public inductive ValidationFailedError where
   | validationFailed (details : Array AppFrame.Validation.ValidationError)
-  deriving Repr, BEq, HttpError
+  deriving Repr, BEq, ApiError
 
 /-- Construct a `400 Bad Request` JSON error response. -/
 public def Response.badRequestJson (message : String) : Response :=
-  InvalidJsonError.invalidJson message |> HttpError.toResponse
+  InvalidJsonError.invalidJson message |> ApiError.toResponse
 
 /-- Construct a `422 Unprocessable Entity` JSON validation error response. -/
 public def Response.validationError (errs : Array AppFrame.Validation.ValidationError) : Response :=
-  ValidationFailedError.validationFailed errs |> HttpError.toResponse
+  ValidationFailedError.validationFailed errs |> ApiError.toResponse
 
 /-- Parse `req.body` as JSON into `α`, short-circuiting with `400` on failure. -/
 public def withJsonBody {α : Type} [Lean.FromJson α] (req : Request) (k : α → IO Response) : IO Response :=
@@ -56,6 +56,6 @@ public instance (priority := low) {S I : Type} [Lean.FromJson I] [AppFrame.Valid
     FromRequestBody S I where
   withExtracted _ req k := withValidatedJsonBody req k
   bodySchema? := AppFrame.Schema.OptSchema.schema? I
-  errors := appendUniqueErrors (HttpError.errorSpecs InvalidJsonError) (HttpError.errorSpecs ValidationFailedError)
+  errors := appendUniqueErrors (ApiError.errorSpecs InvalidJsonError) (ApiError.errorSpecs ValidationFailedError)
 
-end AppFrame.HTTP
+end AppFrame.Api

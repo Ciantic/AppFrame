@@ -7,17 +7,17 @@ import AppFrame.HTTP
 public import AppFrame.SQLx
 import AppFrame.SDK
 import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Insertable.HTTP
+import AppFrame.Repository.Insertable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
 
-namespace AppFrameTests.Repository.Insertable.HTTP
+namespace AppFrameTests.Repository.Insertable.Api
 
 open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
-open AppFrame.Repository.Insertable.HTTP
+open AppFrame.Repository.Insertable.Api
 open AppFrame.UserService.Permissions
 open AppFrameTests.Harness
 
@@ -90,19 +90,19 @@ private structure GlobalOnlyInsertState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicInsertCompiles :
-    HTTP.Route NoAuthInsertState (State.WithCtx (HTTP.Validated (Array (Insertable.Insert IHPublicItem))) NoAuthInsertState) :=
+    Api.Route NoAuthInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHPublicItem))) NoAuthInsertState) :=
   publicInsertRoute IHPublicItem "/api/ih-public-items"
 
 private def _checkGlobalInsertCompiles :
-    HTTP.Route GlobalOnlyInsertState (State.WithCtx (HTTP.Validated (Array (Insertable.Insert IHGlobalItem))) GlobalOnlyInsertState) :=
+    Api.Route GlobalOnlyInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHGlobalItem))) GlobalOnlyInsertState) :=
   insertRoute IHGlobalItem "/api/ih-global-items"
 
 private def _checkExplicitGlobalInsertOnTenantCompiles :
-    HTTP.Route GlobalOnlyInsertState (State.WithCtx (HTTP.Validated (Array (Insertable.Insert IHOrder))) GlobalOnlyInsertState) :=
+    Api.Route GlobalOnlyInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHOrder))) GlobalOnlyInsertState) :=
   globalInsertRoute IHOrder "/api/ih-orders-global"
 
 private def _checkExplicitTenantInsertCompiles :
-    HTTP.Route TestState (State.WithCtx (HTTP.Validated (Array (Insertable.Insert IHOrder))) TestState) :=
+    Api.Route TestState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHOrder))) TestState) :=
   tenantInsertRoute IHOrder "/api/ih-orders-tenant"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -127,16 +127,16 @@ private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
         pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value
     } }
 
-private def postJson (router : HTTP.Router TestState) (state : TestState)
+private def postJson (router : Api.Router TestState) (state : TestState)
     (path : String) (body : String) : IO HTTP.Response :=
-  match router.routes.find? (fun r => r.method == "POST" && r.path == path) with
-  | some r => r.handle state { method := "POST", path, body }
+  match router.toHttpEndpoints.find? (fun e => e.method == "POST" && e.path == path) with
+  | some ep => ep.handler state { method := "POST", path, body }
   | none => throw <| IO.userError s!"no POST route for {path}"
 
 @[test "Insert routes expose metadata and emit Zod schemas from the API spec."]
 public def testRouteMetaAndSdk : IO Unit := do
-  let rOrder : HTTP.Route TestState _ := insertRoute IHOrder "/api/ih-orders" (maxBatchSize := 2)
-  assertEq "operationId" rOrder.metadata.operationId (some "insertIHOrder")
+  let rOrder : Api.Route TestState _ := insertRoute IHOrder "/api/ih-orders" (maxBatchSize := 2)
+  assertEq "operationId" rOrder.operationId "insertIHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
   assertTrue "tenantPermissions includes ihorder:insert"
@@ -144,16 +144,16 @@ public def testRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : HTTP.Route TestState _ := insertRoute IHGlobalItem "/api/ih-global-items"
+  let rGlobal : Api.Route TestState _ := insertRoute IHGlobalItem "/api/ih-global-items"
   assertTrue "permissions includes ihglobalitem:insert"
     (rGlobal.metadata.permissions.contains "ihglobalitem:insert")
 
-  let rPublic : HTTP.Route TestState _ := publicInsertRoute IHPublicItem "/api/ih-public-items"
+  let rPublic : Api.Route TestState _ := publicInsertRoute IHPublicItem "/api/ih-public-items"
   assertTrue "public route has no permissions"
     (rPublic.metadata.permissions.isEmpty && rPublic.metadata.tenantPermissions.isEmpty)
 
-  let router : HTTP.Router TestState :=
-    HTTP.Router.empty
+  let router : Api.Router TestState :=
+    Api.Router.empty
       |>.addRoute rOrder
       |>.addRoute (insertRoute IHMembership "/api/ih-memberships")
       |>.addRoute rGlobal
@@ -196,8 +196,8 @@ private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
   discard <| db.execute
     "CREATE TABLE \"ih_public_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"label\" text NOT NULL)"
 
-private def buildRouter : HTTP.Router TestState :=
-  HTTP.Router.empty
+private def buildRouter : Api.Router TestState :=
+  Api.Router.empty
     |>.addRoute (insertRoute IHCustomer "/api/ih-customers")
     |>.addRoute (insertRoute IHOrder "/api/ih-orders" (maxBatchSize := 2))
     |>.addRoute (insertRoute IHMembership "/api/ih-memberships")
@@ -302,4 +302,4 @@ public def testHttpPermissions (db : AppFrame.SQLx.Db) : IO Unit := do
   let rPub ← postJson router stTenant1 "/api/ih-public-items" pubBody
   assertEq "auth := none route is 201" rPub.status 201
 
-end AppFrameTests.Repository.Insertable.HTTP
+end AppFrameTests.Repository.Insertable.Api

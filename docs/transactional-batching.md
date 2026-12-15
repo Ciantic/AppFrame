@@ -17,13 +17,13 @@ private structure AppState where
 ```lean
 SQLx.withPool url fun pool => do
   let state : AppState := { db := pool }
-  let router ← HTTP.Router.empty
+  let router ← Api.Router.empty
     |>.addRoute createOrder.route
     |>.addRoute addOrderItem.route
     |>.addRoute listOrders.route
     |>.withBatching "/api/batch"
   let server := HTTP.Server.withState state
-    |>.addEndpoints router.toEndpoints
+    |>.addEndpoints router.toHttpEndpoints
   server.serve addr
 ```
 
@@ -31,7 +31,7 @@ SQLx.withPool url fun pool => do
 
 ## Compile-Time Safety and Opt-Outs
 
-`AppFrame.HTTP` has no dependency on `AppFrame.SQLx`. Instead, `AppFrame.Batching` registers a compile-time check via `HTTP.registerTransactionalCheck` so `@[http_route ...]` can record whether each route is safe to run inside a database transaction.
+`AppFrame.Api` has no dependency on `AppFrame.SQLx`. Instead, `AppFrame.Batching` registers a compile-time check via `Api.registerTransactionalCheck` so `@[api_route]` / `@[http_route ...]` can record whether each route is safe to run inside a database transaction.
 
 A route is marked `transactional := true` when its handler takes a `SQLx.Db`. Inside a `transaction` block, the batch executor swaps the active transaction into `AppState` via `SetState`, so the `Db` the handler receives runs in that transaction. Handlers with no database handle at all (like a health check) are rejected with `400 Bad Request` if someone puts them inside a `transaction` block.
 
@@ -39,9 +39,9 @@ Only that one field is swapped. A `Db` captured anywhere else, such as in a clos
 
 Every `@[http_route ...]` declaration also gets a default `operationId` equal to its unqualified Lean function name (such as `createOrder`). `Router.withBatching` indexes all registered routes by `operationId` and fails fast at startup if two routes have the same `operationId`. You can customize or opt out per route:
 
-- **`@[http_operation_id "customName"]`** — overrides the default `operationId` when two modules define functions with the same name.
-- **`@[http_not_batchable]`** — prevents the route from being called via `/api/batch` at all.
-- **`@[http_not_transactional]`** — allows the route at the root level of a batch, but forbids it inside `transaction` blocks (useful for endpoints with external side effects like sending emails or webhooks that cannot be rolled back).
+- **`@[operation_id "customName"]`** — overrides the default `operationId` when two modules define functions with the same name.
+- **`@[not_batchable]`** — prevents the route from being called via `/api/batch` at all.
+- **`@[not_transactional]`** — allows the route at the root level of a batch, but forbids it inside `transaction` blocks (useful for endpoints with external side effects like sending emails or webhooks that cannot be rolled back).
 
 ## Regular Batches, Transactions, and Savepoints
 
@@ -80,12 +80,12 @@ Before running any operations, `BatchExecutor` validates the whole payload (reje
 
 Two current limitations to keep in mind:
 
-- `Router.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. To authenticate `/api/batch` once and share the `Principal` with every sub-request, build an authenticated `HTTP.Router`, call `authed.withBatching "/api/batch"`, and mount it with `router.scope UserService.Permissions.authenticate authed`.
+- `Router.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. To authenticate `/api/batch` once and share the `Principal` with every sub-request, build an authenticated `Api.Router`, call `authed.withBatching "/api/batch"`, and mount it with `router.scope UserService.Permissions.authenticate authed`.
 - `@[tenant_permission]` checks see committed data only: `membershipTenantChecker` in [Membership.lean](../AppFrame/UserService/Permissions/Membership.lean) queries through the pool, so memberships changed earlier in the same transaction block are not taken into account. This is intentional; see [Permissions](permissions.md#practical-caveats).
 
 ## Runnable Example
 
-[ExampleTransactionalBatching/Main.lean](../ExampleTransactionalBatching/Main.lean) demonstrates a two-table (`orders`, `order_items`) service with `http_not_batchable`, `http_not_transactional`, `Validatable` failures, internal `db.withTx`, and ready-to-copy `curl` commands at the bottom of the file:
+[ExampleTransactionalBatching/Main.lean](../ExampleTransactionalBatching/Main.lean) demonstrates a two-table (`orders`, `order_items`) service with `not_batchable`, `not_transactional`, `Validatable` failures, internal `db.withTx`, and ready-to-copy `curl` commands at the bottom of the file:
 
 ```bash
 lake exe example-transactional-batching

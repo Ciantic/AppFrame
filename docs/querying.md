@@ -139,15 +139,15 @@ When executing `queryProjections`, `AppFrame.Repository.Queryable.SQLx` uses **b
 
 ## Optional HTTP Query `Route`s
 
-Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.HTTP`, `AppFrame.SQLx`, and authorization policies. When you want a `GET <path>?q=...` route for a model, call `queryRoute` at the service/HTTP layer (after `deriving instance Repository.Queryable.HasQueryGraph` if the model has includable relations) using `AppFrame.Repository.HTTP` (or `AppFrame.Repository.Queryable.HTTP`):
+Not every `DbQueryable` model should be exposed over HTTP, and pure model modules stay decoupled from `AppFrame.Api`, `AppFrame.HTTP`, `AppFrame.SQLx`, and authorization policies. When you want a `GET <path>?q=...` route for a model, call `queryRoute` at the service/API layer (after `deriving instance Repository.Queryable.HasQueryGraph` if the model has includable relations) using `AppFrame.Repository.Api` (or `AppFrame.Repository.Queryable.Api`):
 
 ```lean
-import AppFrame.Repository.HTTP
+import AppFrame.Repository.Api
 
-open AppFrame.Repository.HTTP (queryRoute)
+open AppFrame.Repository.Api (queryRoute)
 
-public def buildRouter : IO (HTTP.Router AppState) :=
-  (HTTP.Router.empty : HTTP.Router (State.WithCtx Principal AppState))
+public def buildRouter : IO (Api.Router AppState) :=
+  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
     |>.addRoute (queryRoute Invoice "/api/invoices")
     |>.addRoute (queryRoute Customer "/api/customers" (defaultLimit := 25) (maxLimit := 100))
     |>.withMiddleware UserService.Permissions.authenticate
@@ -164,14 +164,14 @@ public def invoiceQueryRoute {S : Type}
     [State.FromState S SQLx.Db]
     [State.FromState S UserService.Permissions.Principal]
     [UserService.Permissions.TenantPermissionChecker S] :
-    HTTP.Route S (State.WithCtx (HTTP.Validated (Query Invoice)) S) :=
+    Api.Route S (State.WithCtx (Api.Validated (Query Invoice)) S) :=
   queryRoute Invoice "/api/invoices"
 
-let authed := HTTP.Router.empty
+let authed := Api.Router.empty
   |>.addRoute invoiceQueryRoute
   |>.addRoute customerQueryRoute
 
-let router := HTTP.Router.empty
+let router := Api.Router.empty
   |>.scope UserService.Permissions.authenticate authed
 ```
 
@@ -186,7 +186,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
 - **Explicit modes and opt-out**:
   - `globalQueryRoute` (`AppFrame.UserService.Permissions`) forces global `{entity}:query` authorization even on a tenant-scoped model (only `[FromState S Principal]` is required).
   - `tenantQueryRoute` (`AppFrame.UserService.Permissions`) explicitly requires a tenant-scoped `TenantFilterable` model.
-  - `publicQueryRoute` (`AppFrame.Repository.HTTP`) creates an unauthenticated route (requires only `[FromState S SQLx.Db]`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
+  - `publicQueryRoute` (`AppFrame.Repository.Api`) creates an unauthenticated route (requires only `[FromState S SQLx.Db]`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
 - **Options**: pass `(operationId := some "...")` / `(graph := some customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata, or use `globalQueryRoute` / `tenantQueryRoute` with `(permission := some (Permission.of "billing" "query"))` to override the root permission.
 - **Model-level override**: `@[db_query_permission billing:query]` on the structure replaces `{entity}:query` for that model everywhere — its own route *and* every `include` relation that targets it. You can combine multiple permissions with `and` (or repeated `@[db_query_permission ...]` attributes) when a summary or join model spans multiple domains, since a route-level `(permission := ...)` only renames that one endpoint:
 
@@ -201,7 +201,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
 
   With that, `GET /api/customer-invoice-summaries` and `GET /api/customers?q={"include":{"invoiceSummary":{}}}` both require `customer:query` and `invoice:query` (deduplicated when the root and included model share a permission). Each permission is validated at compile time as lowercase `scope:action` with no duplicates; an explicit `(permission := ...)` on `globalQueryRoute`/`tenantQueryRoute` still wins over the model attribute.
 
-Under the hood, `queryRoute` composes `AppFrame.Repository.Queryable.HTTP.publicQueryRoute` with `AppFrame.Repository.withQueryAuthorizer`, while `globalQueryRoute` and `tenantQueryRoute` compose `publicQueryRoute` with `AppFrame.UserService.Permissions.withGlobalQueryAuth` and `withTenantQueryAuth`. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
+Under the hood, `queryRoute` composes `AppFrame.Repository.Queryable.Api.publicQueryRoute` with `AppFrame.Repository.withQueryAuthorizer`, while `globalQueryRoute` and `tenantQueryRoute` compose `publicQueryRoute` with `AppFrame.UserService.Permissions.withGlobalQueryAuth` and `withTenantQueryAuth`. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 
 ## Subquery-Backed Queryables (`@[db_subquery]`)
 

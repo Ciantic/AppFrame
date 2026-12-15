@@ -1,9 +1,9 @@
 module
 
-public import AppFrame.HTTP.Core
-public import AppFrame.HTTP.Route
+public import AppFrame.Api.Core
+public import AppFrame.Api.Route
 
-namespace AppFrame.HTTP
+namespace AppFrame.Api
 
 /-- A composable group of sealed routes sharing state type `S`. -/
 public structure Router (S : Type) where
@@ -34,8 +34,4 @@ public def Router.scope {SOut SIn : Type} (router : Router SOut)
     (mw : Middleware SOut SIn) (inner : Router SIn) : Router SOut :=
   router.addRoutes (inner.routes.map (fun r => r.withMiddleware mw |>.seal))
 
-/-- Lower all registered routes in `router` into server-ready `Endpoint S` values. -/
-public def Router.toEndpoints {S : Type} (router : Router S) : Array (Endpoint S) :=
-  router.routes.map (·.toEndpoint)
-
-end AppFrame.HTTP
+end AppFrame.Api

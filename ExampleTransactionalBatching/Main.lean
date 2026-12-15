@@ -62,11 +62,11 @@ private structure OrderItemResponse where
   amount : Int
   deriving Payload
 
-@[http_route text get "/health", http_not_batchable]
+@[http_route text get "/health", not_batchable]
 private def health : String :=
   "ok"
 
-@[http_route get "/server-info", http_not_transactional]
+@[http_route get "/server-info", not_transactional]
 private def serverInfo (db : SQLx.Db) : IO Lean.Json := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows
@@ -133,14 +133,14 @@ public def main : IO Unit := do
     let addr := "127.0.0.1:3000"
     IO.println s!"Listening on http://{addr}"
     IO.println "Routes:"
-    IO.println s!"  GET  http://{addr}/health          (http_not_batchable)"
-    IO.println s!"  GET  http://{addr}/server-info     (http_not_transactional)"
+    IO.println s!"  GET  http://{addr}/health          (not_batchable)"
+    IO.println s!"  GET  http://{addr}/server-info     (not_transactional)"
     IO.println s!"  POST http://{addr}/orders          (createOrder)"
     IO.println s!"  POST http://{addr}/order-items     (addOrderItem)"
     IO.println s!"  POST http://{addr}/orders/finalize (finalizeOrder)"
     IO.println s!"  GET  http://{addr}/orders          (listOrders)"
     IO.println s!"  POST http://{addr}/api/batch       (batch)"
-    let router ← HTTP.Router.empty
+    let router ← Api.Router.empty
       |>.addRoute health.route
       |>.addRoute serverInfo.route
       |>.addRoute createOrder.route
@@ -149,14 +149,14 @@ public def main : IO Unit := do
       |>.addRoute listOrders.route
       |>.withBatching "/api/batch"
     let server := HTTP.Server.withState state
-      |>.addEndpoints router.toEndpoints
+      |>.addEndpoints router.toHttpEndpoints
     server.serve addr
 
 /-
 Example curl commands (run against `lake exe example-transactional-batching`):
 
 1. Regular (non-transactional) batch — independent root operations run sequentially;
-   a failure in one entry (422) does not stop later entries, and `@[http_not_transactional]`
+   a failure in one entry (422) does not stop later entries, and `@[not_transactional]`
    endpoints like `serverInfo` are allowed at the root level:
 curl -sS -X POST http://127.0.0.1:3000/api/batch \
   -H "Content-Type: application/json" \

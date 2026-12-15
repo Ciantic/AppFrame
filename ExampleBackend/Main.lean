@@ -69,7 +69,7 @@ private def serve : IO Unit := do
     IO.println s!"  curl -H 'X-User: alice' 'http://{addr}/api/invoice-rows'"
 
     let server := HTTP.Server.withState state
-      |>.addEndpoints router.toEndpoints
+      |>.addEndpoints router.toHttpEndpoints
     server.serve addr
 
 public def main (args : List String) : IO Unit := do

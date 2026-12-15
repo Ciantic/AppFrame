@@ -6,7 +6,7 @@ public import AppFrame.SDK.Zod
 
 namespace AppFrame.SDK
 
-open AppFrame.HTTP (Router)
+open AppFrame.Api (HttpBinding Router)
 open AppFrame.Schema (NamedSchemaDef SchemaExpr SchemaRegistry)
 
 /-- Configuration options for emitting TypeScript SDK files (`types.ts`, `schemas.ts`, `operations.ts`, `index.ts`). -/
@@ -332,8 +332,8 @@ private def jsDocList (items : List String) : String :=
 /-- Render the JSDoc block for a generated operation: method/path plus the authentication and
 permission requirements recorded in `RouteMeta`. Applied to default *and* extension-emitted
 operations, so the documentation stays accurate even when an extension generates the code. -/
-private def operationJsDoc (r : RouteSpec) : String := Id.run do
-  let route := s!"{r.method.toUpper} {r.path}"
+private def operationJsDoc (r : RouteSpec) (binding : HttpBinding) : String := Id.run do
+  let route := s!"{binding.method.toUpper} {binding.path}"
   let heading := s!"`{jsDocEscape route}`"
   let mut sections : Array (Array String) := #[#[heading]]
   let mut access : Array String := #[]
@@ -398,7 +398,7 @@ private def resolveSchemaRef (timestampTarget : Zod.TimestampTarget) (localName 
       localDecl? := some s!"const {localName} = {Zod.renderRef other (timestampTarget := timestampTarget)};" }
 
 private def emitDefaultOperationFn (timestampTarget : Zod.TimestampTarget) (opId : String)
-    (r : RouteSpec) : TsRouteEmit := Id.run do
+    (r : RouteSpec) (binding : HttpBinding) : TsRouteEmit := Id.run do
   let mut localDecls : Array String := #[]
   let pushLocal (decls : Array String) (res : ResolvedSchemaRef) : Array String :=
     match res.localDecl? with
@@ -462,8 +462,8 @@ private def emitDefaultOperationFn (timestampTarget : Zod.TimestampTarget) (opId
   let mut bodyLines : Array String := #[
     s!"    kind: \"request\",",
     s!"    operationId: {jsonStr opId},",
-    s!"    method: {jsonStr r.method.toUpper},",
-    s!"    path: {jsonStr r.path},",
+    s!"    method: {jsonStr binding.method.toUpper},",
+    s!"    path: {jsonStr binding.path},",
     s!"    batchable: {batchableStr},",
     s!"    transactional: {transactionalStr},"
   ]
@@ -498,12 +498,11 @@ private def emitDefaultOperationFn (timestampTarget : Zod.TimestampTarget) (opId
 
 private def emitOperationsModule (spec : ApiSpec) (opts : TsOptions)
     (extensions : Array TsExtension) : String := Id.run do
-  let routes : Array (String × RouteSpec) :=
-    spec.routes.filterMap fun r =>
-      match r.metadata.operationId with
-      | some opId =>
-        if opts.excludeOperationIds.contains opId then none else some (opId, r)
-      | none => none
+  let routes : Array (String × RouteSpec × HttpBinding) :=
+    spec.routes.filterMap fun r => do
+      let binding ← r.http?
+      if opts.excludeOperationIds.contains r.operationId then none
+      else some (r.operationId, r, binding)
 
   let mut preamble : Array String := #[]
   if let some h := opts.zod.header then
@@ -513,12 +512,12 @@ private def emitOperationsModule (spec : ApiSpec) (opts : TsOptions)
     preamble := preamble.push "export {};"
     return (preamble.toList |> String.intercalate "\n") ++ "\n"
 
-  let emitted : Array TsRouteEmit := routes.map fun (opId, r) =>
+  let emitted : Array TsRouteEmit := routes.map fun (opId, r, binding) =>
     let emit :=
       match extensions.findSome? (fun ext => ext.emitRoute? spec opts opId r) with
       | some custom => custom
-      | none => emitDefaultOperationFn opts.zod.timestampTarget opId r
-    { emit with code := insertOperationDoc (operationJsDoc r) opId emit.code }
+      | none => emitDefaultOperationFn opts.zod.timestampTarget opId r binding
+    { emit with code := insertOperationDoc (operationJsDoc r binding) opId emit.code }
 
   let needsZod := emitted.any (·.usesZod)
   if needsZod then

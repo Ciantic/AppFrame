@@ -230,16 +230,17 @@ public def testOwnerTenantIds : IO Unit := do
 
 @[test "Permission extractors and request combinators."]
 public def testExtractorsAndCombinators : IO Unit := do
-  let publicEndpoint : AppFrame.HTTP.Endpoint Unit := publicHealth.route |>.toEndpoint
+  let publicEndpoint : AppFrame.HTTP.Endpoint Unit :=
+    (publicHealth.route (S := Unit)).toHttpEndpoint?.get!
   let publicRes ← publicEndpoint.handler () { method := "GET", path := "/perm-public-health" }
   assertEq "public route status" publicRes.status 200
   assertEq "public route body" publicRes.body "ok"
 
   let (state, authCalls, checkerCalls) ← mkMockState
   let withAuth {S SIn : Type} [AppFrame.UserService.Permissions.Authenticator S]
-      (r : AppFrame.HTTP.Route (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal S) SIn) :
+      (r : AppFrame.Api.Route (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal S) SIn) :
       AppFrame.HTTP.Endpoint S :=
-    r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
+    (r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
 
   let whoRoute : AppFrame.HTTP.Endpoint PermTestState := withAuth whoAmI.route
   assertEq "Principal 401" (← whoRoute.handler state { method := "GET", path := "/perm-who-am-i" }).status 401
@@ -248,7 +249,7 @@ public def testExtractorsAndCombinators : IO Unit := do
   assertEq "Principal authenticates once" (← authCalls.get) 1
 
   let optRoute : AppFrame.HTTP.Endpoint PermTestState :=
-    optionalWho.route |>.withMiddleware AppFrame.UserService.Permissions.authenticateOptional |>.toEndpoint
+    (optionalWho.route |>.withMiddleware AppFrame.UserService.Permissions.authenticateOptional |>.toHttpEndpoint?).get!
   assertEq "OptionalPrincipal anon status" (← optRoute.handler state { method := "GET", path := "/perm-optional-who" }).status 200
   assertEq "OptionalPrincipal auth status" (← optRoute.handler state { method := "GET", path := "/perm-optional-who", headers := #[("x-user", "alice")] }).status 200
 
@@ -320,7 +321,7 @@ public def testExtractorsAndCombinators : IO Unit := do
   assertEq "authenticate leaves permissions empty" authRoute.metadata.permissions []
   assertEq "authenticate records unauthorized error"
     (authRoute.metadata.errors.flatMap (fun s => s.variants.map (·.code))) #["unauthorized"]
-  let wrappedAuth : AppFrame.HTTP.Endpoint PermTestState := authRoute.toEndpoint
+  let wrappedAuth : AppFrame.HTTP.Endpoint PermTestState := authRoute.toHttpEndpoint?.get!
   assertEq "authenticate 401" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health" }).status 401
   assertEq "authenticate 200" (← wrappedAuth.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 200
 
@@ -332,7 +333,7 @@ public def testExtractorsAndCombinators : IO Unit := do
   assertEq "requirePerm sets permissions" permRoute.metadata.permissions [pPatch.value]
   assertEq "authenticate + requirePerm records forbidden and unauthorized errors"
     (permRoute.metadata.errors.flatMap (fun s => s.variants.map (·.code))) #["forbidden", "unauthorized"]
-  let wrappedPerm := permRoute.toEndpoint
+  let wrappedPerm := permRoute.toHttpEndpoint?.get!
   assertEq "requirePerm 401" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health" }).status 401
   assertEq "requirePerm 403" (← wrappedPerm.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "bob")] }).status 403
   authCalls.set 0
@@ -345,7 +346,7 @@ public def testExtractorsAndCombinators : IO Unit := do
   let permsRoute := publicHealth.route |>.withMiddleware authAndPerms
   assertEq "requirePerms sets requireAuth" permsRoute.metadata.requireAuth true
   assertEq "requirePerms sets permissions" permsRoute.metadata.permissions [pPatch.value, pQuery.value]
-  let wrappedPerms := permsRoute.toEndpoint
+  let wrappedPerms := permsRoute.toHttpEndpoint?.get!
   assertEq "requirePerms 403" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "admin")] }).status 403
   assertEq "requirePerms 200" (← wrappedPerms.handler state { method := "GET", path := "/perm-public-health", headers := #[("x-user", "alice")] }).status 200
 
@@ -355,11 +356,11 @@ public def testPermissionAttributes : IO Unit := do
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
-  let authedRouter := AppFrame.HTTP.Router.empty
+  let authedRouter := AppFrame.Api.Router.empty
     |>.addRoute attrGlobal.route
     |>.addRoute attrGlobalQuoted.route
     |>.addRoute attrTenant.route
-  let router := AppFrame.HTTP.Router.empty
+  let router := AppFrame.Api.Router.empty
     |>.scope AppFrame.UserService.Permissions.authenticate authedRouter
   let some scopedTenantRoute := router.routes[2]?
     | throw <| IO.userError "FAIL [Permissions]: expected scopedTenantRoute"
@@ -367,7 +368,7 @@ public def testPermissionAttributes : IO Unit := do
   assertEq "scoped attrTenant leaves global permissions empty" scopedTenantRoute.metadata.permissions []
   assertEq "scoped attrTenant sets tenantPermissions" scopedTenantRoute.metadata.tenantPermissions [pPatch.value]
   let server := AppFrame.HTTP.Server.withState state
-    |>.addEndpoints router.toEndpoints
+    |>.addEndpoints router.toHttpEndpoints
   let some attrGlobalRoute := server.endpoints[0]?
     | throw <| IO.userError "FAIL [Permissions]: expected attrGlobalRoute"
   let some attrGlobalQuotedRoute := server.endpoints[1]?
@@ -375,9 +376,9 @@ public def testPermissionAttributes : IO Unit := do
   let some attrTenantRoute := server.endpoints[2]?
     | throw <| IO.userError "FAIL [Permissions]: expected attrTenantRoute"
 
-  let _attrGlobalRoute : AppFrame.HTTP.Route
+  let _attrGlobalRoute : AppFrame.Api.Route
       (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
-      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated Unit)
+      (AppFrame.State.WithCtx (AppFrame.Api.Validated Unit)
         (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)) :=
     attrGlobal.route
   assertEq "attr global 401" (← attrGlobalRoute.handler state { method := "GET", path := "/perm-attr-global" }).status 401
@@ -389,9 +390,9 @@ public def testPermissionAttributes : IO Unit := do
   assertEq "attr global quoted 200" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "bob")] }).status 200
   assertEq "attr global quoted 403" (← attrGlobalQuotedRoute.handler state { method := "GET", path := "/perm-attr-global-quoted", headers := #[("x-user", "admin")] }).status 403
 
-  let _attrTenantRoute : AppFrame.HTTP.Route
+  let _attrTenantRoute : AppFrame.Api.Route
       (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)
-      (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array InvoicePatchInput × String × AppFrame.UserService.Permissions.Principal))
+      (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array InvoicePatchInput × String × AppFrame.UserService.Permissions.Principal))
         (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal PermTestState)) :=
     attrTenant.route
   assertEq "attr tenant 401 before body" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", body := "{bad" }).status 401
@@ -416,13 +417,13 @@ public def testApiKeyPermissions : IO Unit := do
   let t1Body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t1.value.value}\",\"note\":\"b\"}]"
   let mixedBody := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"a\"},\{\"tenantId\":\"{t2.value.value}\",\"note\":\"b\"}]"
 
-  let authedRouter := AppFrame.HTTP.Router.empty
+  let authedRouter := AppFrame.Api.Router.empty
     |>.addRoute attrGlobal.route
     |>.addRoute attrTenant.route
-  let router := AppFrame.HTTP.Router.empty
+  let router := AppFrame.Api.Router.empty
     |>.scope AppFrame.UserService.Permissions.authenticate authedRouter
   let server := AppFrame.HTTP.Server.withState state
-    |>.addEndpoints router.toEndpoints
+    |>.addEndpoints router.toHttpEndpoints
   let some attrGlobalRoute := server.endpoints[0]?
     | throw <| IO.userError "FAIL [Permissions]: expected attrGlobalRoute"
   let some attrTenantRoute := server.endpoints[1]?

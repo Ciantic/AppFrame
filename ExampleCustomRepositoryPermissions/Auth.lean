@@ -14,25 +14,25 @@ public structure UserSession where
   userId : UserId
   deriving BEq, Repr
 
-/-- Typed HTTP error returned when a request lacks a valid `x-user-id` header (`401 Unauthorized`). -/
-@[http_error unauthorized 401]
+/-- Typed API error returned when a request lacks a valid `x-user-id` header (`401 Unauthorized`). -/
+@[api_error unauthorized 401]
 public inductive UnauthorizedError where
   | unauthorized (message : String)
-  deriving Repr, BEq, HTTP.HttpError
+  deriving Repr, BEq, Api.ApiError
 
 /-- Middleware authenticating `x-user-id: <uuid>` into `State.WithCtx UserSession S`. -/
 public def authenticateHeader {S : Type} :
-    HTTP.Middleware S (State.WithCtx UserSession S) :=
-  HTTP.Middleware.provideExcept (fun _ req => do
-    match req.header "x-user-id" with
+    Api.Middleware S (State.WithCtx UserSession S) :=
+  Api.Middleware.provideExcept (fun _ req => do
+    match req.meta "x-user-id" with
     | none =>
-      return .error (HTTP.HttpError.toResponse (UnauthorizedError.unauthorized "Missing x-user-id header"))
+      return .error (Api.ApiError.toResponse (UnauthorizedError.unauthorized "Missing x-user-id header"))
     | some raw =>
       let trimmed := raw.trimAscii.toString
       match (Lean.fromJson? (Lean.Json.str trimmed) : Except String Primitives.UuidV7) with
       | .ok uuid => return .ok { userId := { value := uuid } }
       | .error _ =>
-        return .error (HTTP.HttpError.toResponse (UnauthorizedError.unauthorized "Invalid x-user-id header")))
+        return .error (Api.ApiError.toResponse (UnauthorizedError.unauthorized "Invalid x-user-id header")))
     |>.withMeta (fun m => { m with requireAuth := true })
     |>.withErrors UnauthorizedError
 

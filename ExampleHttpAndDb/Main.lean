@@ -58,10 +58,10 @@ public def main : IO Unit := do
     IO.println s!"  GET http://{addr}/health"
     IO.println s!"  GET http://{addr}/example-query"
     IO.println s!"  GET http://{addr}/db-info"
-    let router := HTTP.Router.empty
+    let router := Api.Router.empty
       |>.addRoute health.route
       |>.addRoute exampleQuery.route
       |>.addRoute dbInfo.route
     let server := HTTP.Server.withState state
-      |>.addEndpoints router.toEndpoints
+      |>.addEndpoints router.toHttpEndpoints
     server.serve addr

@@ -208,12 +208,12 @@ public def testHttpStateDi (db : AppFrame.SQLx.Db) : IO Unit := do
     dupA := 1
     dupB := 2
   }
-  let router := AppFrame.HTTP.Router.empty
+  let router := AppFrame.Api.Router.empty
     |>.addRoute testStaticText.route
     |>.addRoute testDbText.route
     |>.addRoute testDbJson.route
   let server := AppFrame.HTTP.Server.withState appState
-    |>.addEndpoints router.toEndpoints
+    |>.addEndpoints router.toHttpEndpoints
   let (r0, r1, r2) ← match server.endpoints.toList with
     | [a, b, c] => pure (a, b, c)
     | _ => throw <| IO.userError s!"FAIL [http di]: expected 3 endpoints, got {server.endpoints.size}"
@@ -270,7 +270,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
     dupA := 1
     dupB := 2
   }
-  let txRoute : AppFrame.HTTP.Endpoint TestAppState := testTxInsert.route |>.toEndpoint
+  let txRoute : AppFrame.HTTP.Endpoint TestAppState := (testTxInsert.route (S := TestAppState)).toHttpEndpoint?.get!
   let _ ← db.execute "DELETE FROM nest_test"
   let okRes ← txRoute.handler appState { method := "POST", path := "/sqlx-test-tx-insert", body := "top-ok" }
   assertEq "http tx top-ok" okRes.status 200
@@ -280,7 +280,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   assertEq "http tx top count" topRows.size 1
   expectCol "http tx top" topRows[0]! "label" ("top-ok" : String)
 
-  let noTxRoute : AppFrame.HTTP.Endpoint TestAppState := testTxNoTx.route |>.toEndpoint
+  let noTxRoute : AppFrame.HTTP.Endpoint TestAppState := (testTxNoTx.route (S := TestAppState)).toHttpEndpoint?.get!
   let _ ← db.execute "DELETE FROM nest_test"
   assertThrows "http tx no-tx-fail" do
     noTxRoute.handler appState { method := "POST", path := "/sqlx-test-tx-no-tx", body := "fail" }
@@ -289,7 +289,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   expectCol "http tx no-tx" noTxRows[0]! "id" (200 : Int32)
 
   let _ ← db.execute "DELETE FROM nest_test"
-  let batchRoute : AppFrame.HTTP.Endpoint TestBatchState := testTxInsert.route |>.toEndpoint
+  let batchRoute : AppFrame.HTTP.Endpoint TestBatchState := (testTxInsert.route (S := TestBatchState)).toHttpEndpoint?.get!
   db.withTx fun outerTx => do
     let _ ← outerTx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 10, .text "batch-outer"]
     let batchState : TestBatchState := { db := outerTx }

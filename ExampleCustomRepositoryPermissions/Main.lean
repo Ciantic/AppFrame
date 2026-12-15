@@ -62,7 +62,7 @@ public def main : IO Unit := do
     IO.println s!"  curl -X PATCH -H 'x-user-id: {aliceId.value.value}' -H 'Content-Type: application/json' -d '[\{\"id\":\"{bldgS1.value.value}\",\"estateId\":\"{estateNorth.value.value}\"}]' http://{addr}/api/buildings  # 403"
 
     let server := HTTP.Server.withState state
-      |>.addEndpoints buildRouter.toEndpoints
+      |>.addEndpoints buildRouter.toHttpEndpoints
     server.serve addr
 
 end ExampleCustomRepositoryPermissions

@@ -131,6 +131,7 @@ private def emitQuerySchemas (spec : ApiSpec) (opts : TsOptions) : TsSchemasEmit
 
 private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
     (r : RouteSpec) : Option TsRouteEmit := do
+  let binding ← r.http?
   let qr ← r.metadata.queryRoute
   let root ← qr.findEntity? qr.rootEntity
   let e := root.entityName
@@ -180,8 +181,8 @@ private def emitQueryRoute? (_spec : ApiSpec) (opts : TsOptions) (opId : String)
     #[
       "    kind: \"request\",",
       s!"    operationId: {jsonStr opId},",
-      s!"    method: {jsonStr r.method.toUpper},",
-      s!"    path: {jsonStr r.path},",
+      s!"    method: {jsonStr binding.method.toUpper},",
+      s!"    path: {jsonStr binding.path},",
       s!"    batchable: {batchableStr},",
       s!"    transactional: {transactionalStr},"
     ] ++

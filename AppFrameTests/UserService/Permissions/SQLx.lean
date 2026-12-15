@@ -8,7 +8,7 @@ import AppFrame.HTTP
 public import AppFrame.SQLx
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
-import AppFrame.Repository.HTTP
+import AppFrame.Repository.Api
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.UserService.Permissions.SQLx
@@ -99,7 +99,7 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
   }
 
   let dbRoute : AppFrame.HTTP.Endpoint DbPermTestState :=
-    patchDbInvoices.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
+    (patchDbInvoices.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
   let dbOk ← dbRoute.handler dbState {
     method := "PATCH", path := "/db-perm-invoices",
     headers := #[("x-user", "bob")],
@@ -122,7 +122,7 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
   assertEq "DB membership 401 unknown user" dbDeniedUnknownUser.status 401
 
   let attrDbRoute : AppFrame.HTTP.Endpoint DbPermTestState :=
-    attrTenantQuoted.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
+    (attrTenantQuoted.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
   assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
@@ -182,15 +182,15 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
   }
 
   let withAuth {SIn : Type}
-      (r : AppFrame.HTTP.Route
+      (r : AppFrame.Api.Route
         (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn) :=
-    r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toEndpoint
+    (r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
 
-  let insEp := withAuth (AppFrame.Repository.HTTP.insertRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let patEp := withAuth (AppFrame.Repository.HTTP.patchRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let mrgEp := withAuth (AppFrame.Repository.HTTP.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let delEp := withAuth (AppFrame.Repository.HTTP.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let qryEp := withAuth (AppFrame.Repository.HTTP.queryRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let insEp := withAuth (AppFrame.Repository.Api.insertRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let patEp := withAuth (AppFrame.Repository.Api.patchRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let mrgEp := withAuth (AppFrame.Repository.Api.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let delEp := withAuth (AppFrame.Repository.Api.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let qryEp := withAuth (AppFrame.Repository.Api.queryRoute AppFrame.UserService.ApiKey "/api/api-keys")
 
   let globalKeyBody := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"global-k\",\"keyHash\":\"h1\"}]"
   let tenantKeyBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k\",\"keyHash\":\"h2\"}]"
@@ -293,9 +293,9 @@ private instance : AppFrame.Repository.QueryAuthorizer
 
 @[test "Custom QueryAuthorizer overrides UserService low-priority default."]
 public def testHybridOverride : IO Unit := do
-  let route : AppFrame.HTTP.Route
+  let route : AppFrame.Api.Route
       (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) _ :=
-    AppFrame.Repository.HTTP.queryRoute HybridOverrideItem "/api/hybrid-items"
+    AppFrame.Repository.Api.queryRoute HybridOverrideItem "/api/hybrid-items"
   -- Custom instance leaves `permissions` empty (instead of UserService's `hybridoverrideitem:query`)
   assertEq "custom override clears default permissions" route.metadata.permissions []
 

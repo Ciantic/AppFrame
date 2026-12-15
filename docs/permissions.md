@@ -31,16 +31,16 @@ private def fooGlobal : FooResponse := ...
 @[http_route post "/foo-tenant", tenant_permission foo:bar]
 private def fooTenant (input : FooInput) : FooResponse := ...
 
-let authed := HTTP.Router.empty
+let authed := Api.Router.empty
   |>.addRoute fooGlobal.route
   |>.addRoute fooTenant.route
 
-let router := HTTP.Router.empty
+let router := Api.Router.empty
   |>.addRoute health.route
   |>.scope UserService.Permissions.authenticate authed
 
 let server := HTTP.Server.withState state
-  |>.addEndpoints router.toEndpoints
+  |>.addEndpoints router.toHttpEndpoints
 ```
 
 Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.Stateful` (or `State.FromState`) satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker db` queries `memberships.permissions` in PostgreSQL.
@@ -75,12 +75,12 @@ Permission metadata lives on `RouteMeta`, so the TypeScript SDK emitter sees it 
 
 `AppFrame.Repository` ([Authorization.lean](../AppFrame/Repository/Authorization.lean)) does not depend on `AppFrame.UserService`. Instead, `queryRoute`, `insertRoute`, `patchRoute`, `mergeRoute`, and `deleteRoute` dispatch authorization through state-driven typeclasses on `(S, M)`:
 
-- `QueryAuthorizer S M` — receives `QueryAuthContext M` (`query`, `graph`, `limits`) after `?q=` decoding and returns `IO (Except HTTP.Response (Query M))`, allowing policies to validate explicit filters (with `Query.filterValues`) or append scoping filters (`ctx.query |>.filter ...`) before SQL execution.
-- `InsertAuthorizer S M`, `PatchAuthorizer S M`, `MergeAuthorizer S M`, `DeleteAuthorizer S M` — receive the validated batch `Array M.Insert` / `Array M.Patch` / `Array M.Merge` / `Array M.Delete` and return `IO (Except HTTP.Response Unit)`.
+- `QueryAuthorizer S M` — receives `QueryAuthContext M` (`query`, `graph`, `limits`) after `?q=` decoding and returns `IO (Except Api.Response (Query M))`, allowing policies to validate explicit filters (with `Query.filterValues`) or append scoping filters (`ctx.query |>.filter ...`) before SQL execution.
+- `InsertAuthorizer S M`, `PatchAuthorizer S M`, `MergeAuthorizer S M`, `DeleteAuthorizer S M` — receive the validated batch `Array M.Insert` / `Array M.Patch` / `Array M.Merge` / `Array M.Delete` and return `IO (Except Api.Response Unit)`.
 
 When `AppFrame.UserService.Permissions` ([Repository.lean](../AppFrame/UserService/Permissions/Repository.lean)) is imported, it provides `(priority := low)` instances for any state `S` carrying `Principal` (plus `TenantPermissionChecker S` for tenant-owned models). To customize authorization:
 
-1. **Swap in a custom authenticator and policy**: mount your own `HTTP.Middleware AppState (State.WithCtx MySession AppState)` on the router and define `*Authorizer S M` instances requiring `[FromState S MySession]` (no `UserService` import needed).
+1. **Swap in a custom authenticator and policy**: mount your own `Api.Middleware AppState (State.WithCtx MySession AppState)` on the router and define `*Authorizer S M` instances requiring `[FromState S MySession]` (no `UserService` import needed).
 2. **Override a single model in a `UserService` app**: keep `UserService.Permissions.authenticate` and define a normal-priority `instance : QueryAuthorizer S MyModel` (or `InsertAuthorizer`, etc.); Lean picks it over `UserService`'s `(priority := low)` default.
 3. **One-off route overrides**: start from `publicQueryRoute` / `publicInsertRoute` / `publicPatchRoute` / `publicMergeRoute` / `publicDeleteRoute` and wrap with `AppFrame.Repository.authorizeQuery` or `AppFrame.Repository.authorizeRows` (or `UserService.Permissions.global*Route` / `tenant*Route`).
 

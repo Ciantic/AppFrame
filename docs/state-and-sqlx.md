@@ -41,13 +41,13 @@ private structure AppState where
     ref : IO.Ref (Std.HashMap String String)
 
   def withRequestCache {S : Type} :
-      AppFrame.HTTP.Middleware S (AppFrame.State.WithCtx RequestCache S) :=
-    AppFrame.HTTP.Middleware.provideIO fun _ _ => do
+      AppFrame.Api.Middleware S (AppFrame.State.WithCtx RequestCache S) :=
+    AppFrame.Api.Middleware.provideIO fun _ _ => do
       return { ref := ← IO.mkRef {} }
   ```
 
   Every downstream middleware, guard, and handler receives the same instance via `[FromState S RequestCache]`.
-- **Pull-based HTTP-scoped extraction (`FromRequest`)**: when a resource is only needed by individual handlers that ask for it as a parameter—and needs `try`/`finally` bracketing, access to `Request`, or typed HTTP error responses—implement `AppFrame.HTTP.FromRequest S α` directly (its CPS signature `S → Request → (α → IO Response) → IO Response` keeps the resource alive for the duration of the handler and can declare `errors : Array RouteErrorSpec`).
+- **Pull-based request-scoped extraction (`FromRequest`)**: when a resource is only needed by individual handlers that ask for it as a parameter—and needs `try`/`finally` bracketing, access to `Api.Request`, or typed API error responses—implement `AppFrame.Api.FromRequest S α` directly (its CPS signature `S → Api.Request → (α → IO Api.Response) → IO Api.Response` keeps the resource alive for the duration of the handler and can declare `errors : Array RouteErrorSpec`).
 - **Adding future non-HTTP DI entrypoints**: if you add another DI-driven runner (such as a background job worker, queue consumer, or CLI dispatcher), give it its own entrypoint-specific CPS extractor typeclass tailored to its context and result/error type (for example `FromJob S α` with `S → JobContext → (α → IO JobResult) → IO JobResult`) and bridge `FromState` at `low` priority in two lines:
 
   ```lean

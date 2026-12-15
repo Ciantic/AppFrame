@@ -6,7 +6,7 @@ AppFrame separates **target-neutral schema definitions** from **client emitters*
 - **`AppFrame.SDK`** ([AppFrame/SDK.lean](../AppFrame/SDK.lean)) contains the target emitters and HTTP route extraction:
   - **`AppFrame.SDK.Zod`** ([AppFrame/SDK/Zod.lean](../AppFrame/SDK/Zod.lean)) renders `SchemaExpr` and `SchemaRegistry` to **Zod v4** runtime schemas (`schemas.ts`).
   - **`AppFrame.SDK.JsonSchema`** ([AppFrame/SDK/JsonSchema.lean](../AppFrame/SDK/JsonSchema.lean)) compiles `SchemaExpr`, `SchemaRegistry`, and `ApiSpec` directly to Draft 2020-12 **JSON Schema** (`Lean.Json`).
-  - **`AppFrame.SDK.Spec`** ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)) extracts a state-erased `ApiSpec` (`SchemaRegistry` + `RouteSpec`s) from one or more `HTTP.Router`s.
+  - **`AppFrame.SDK.Spec`** ([AppFrame/SDK/Spec.lean](../AppFrame/SDK/Spec.lean)) extracts a state-erased `ApiSpec` (`SchemaRegistry` + `RouteSpec`s) from one or more `Api.Router`s.
   - **`AppFrame.SDK.TypeScript`** ([AppFrame/SDK/TypeScript.lean](../AppFrame/SDK/TypeScript.lean)) renders pure TypeScript types (`types.ts`) and emits typed TypeScript SDK files (`types.ts`, `schemas.ts`, `operations.ts`, `index.ts`).
 
 Lean-side validation lives in `AppFrame.Validation`, and JSON wire encoding/decoding lives in `Lean.ToJson` / `Lean.FromJson` (with wire helpers in [AppFrame/Json.lean](../AppFrame/Json.lean)).

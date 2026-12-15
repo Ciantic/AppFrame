@@ -45,7 +45,7 @@ private def createContactRoute (body : CreateContactInput) : ContactDto :=
 private def listContactsRoute : Array ContactDto :=
   #[]
 
-@[http_route post "/search", http_query_param query, http_body_param body]
+@[http_route post "/search", query_param query, body_param body]
 private def searchRoute (query : SearchQueryInput) (body : SearchBodyInput)
     (state : SdkTestState) : IO SearchOutput :=
   pure { ok := !query.search.isEmpty && body.count > 0 && !state.label.isEmpty }
@@ -56,10 +56,10 @@ private def pingRoute : String :=
 
 @[test "API spec extraction."]
 public def testApiSpecExtraction : IO Unit := do
-  let contactRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+  let contactRouter : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty
     |>.addRoute createContactRoute.route
     |>.addRoute listContactsRoute.route
-  let stateRouter : AppFrame.HTTP.Router SdkTestState := AppFrame.HTTP.Router.empty
+  let stateRouter : AppFrame.Api.Router SdkTestState := AppFrame.Api.Router.empty
     |>.addRoute searchRoute.route
     |>.addRoute pingRoute.route
 
@@ -107,49 +107,49 @@ public def testApiSpecExtraction : IO Unit := do
     (jsonSchemaStr.contains "\"#/$defs/EmailAddress\"")
 
   -- Duplicate operationId across routers is rejected
-  let dupRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "GET" "/dup"
-    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
-    |>.withOperationId "createContactRoute"
-  let dupRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute dupRoute
+  let dupRoute := AppFrame.Api.Route.ofHandler (S := Unit) "createContactRoute"
+    (fun _ _ => pure (AppFrame.Api.Response.text "ok"))
+    (http? := some { method := "GET", path := "/dup" })
+  let dupRouter : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty |>.addRoute dupRoute
   match AppFrame.SDK.ApiSpec.empty.addRouter contactRouter >>= (·.addRouter dupRouter) with
-  | .error (.duplicateOperationId opId m1 p1 m2 p2) =>
+  | .error (.duplicateOperationId opId r1 r2) =>
     assertEq "dup opId" opId "createContactRoute"
-    assertEq "dup first" (m1, p1) ("POST", "/contacts")
-    assertEq "dup second" (m2, p2) ("GET", "/dup")
+    assertEq "dup first" r1 "POST /contacts"
+    assertEq "dup second" r2 "GET /dup"
   | .error err => throw <| IO.userError s!"FAIL [dup opId]: wrong error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [dup opId]: expected duplicateOperationId error"
 
   -- Schema name conflict across routers is rejected
-  let conflictRoute := AppFrame.HTTP.Route.ofHandler (S := Unit) "POST" "/conflict"
-    (fun _ _ => pure (AppFrame.HTTP.Response.text "ok"))
-    |>.withOperationId "conflictOp"
+  let conflictRoute := AppFrame.Api.Route.ofHandler (S := Unit) "conflictOp"
+    (fun _ _ => pure (AppFrame.Api.Response.text "ok"))
+    (http? := some { method := "POST", path := "/conflict" })
     |>.withBodySchema (AppFrame.Schema.SchemaExpr.named "EmailAddress" .int)
-  let conflictRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute conflictRoute
+  let conflictRouter : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty |>.addRoute conflictRoute
   match AppFrame.SDK.ApiSpec.empty.addRouter contactRouter >>= (·.addRouter conflictRouter) with
   | .error (.schemaConflict (.nameConflict name _ _)) =>
     assertEq "router schema conflict name" name "EmailAddress"
   | .error err => throw <| IO.userError s!"FAIL [router conflict]: wrong error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [router conflict]: expected schemaConflict error"
 
-@[http_error notFound 404,
-  http_error alreadyExists 409 "Order already exists",
-  http_error unavailable 503]
+@[api_error notFound 404,
+  api_error alreadyExists 409 "Order already exists",
+  api_error unavailable 503]
 private inductive OrderError where
   | invalidOrder
   | notFound (orderId : String) (hint : Option String := none)
   | alreadyExists (orderId : String) (contact : AppFrame.Primitives.EmailAddress)
   | unavailable
-  deriving Repr, BEq, AppFrame.HTTP.HttpError
+  deriving Repr, BEq, AppFrame.Api.ApiError
 
-@[http_error rateLimited 429]
+@[api_error rateLimited 429]
 private inductive RateLimitError where
   | rateLimited (retryAfterSeconds : Nat)
-  deriving Repr, BEq, AppFrame.HTTP.HttpError
+  deriving Repr, BEq, AppFrame.Api.ApiError
 
-@[http_error notFound 404]
+@[api_error notFound 404]
 private inductive CollidingError where
   | notFound
-  deriving Repr, BEq, AppFrame.HTTP.HttpError
+  deriving Repr, BEq, AppFrame.Api.ApiError
 
 private structure OrderRequest where
   orderId : String
@@ -167,24 +167,24 @@ private structure SdkOptQuery where
   search : Option String := none
   deriving AppFrame.Payload
 
-@[http_route get "/sdk/items", http_query_param query]
+@[http_route get "/sdk/items", query_param query]
 private def sdkListItems (query : SdkOptQuery) : Array OrderDto :=
   let _ := query
   #[]
 
-@[http_route get "/sdk/health", http_not_batchable]
+@[http_route get "/sdk/health", not_batchable]
 private def sdkHealth : String :=
   "ok"
 
 @[test "Error schemas and conflicts."]
 public def testErrorSchemasAndConflicts : IO Unit := do
-  let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
-    AppFrame.HTTP.Middleware.guardAppError fun _ _ => pure (none : Option RateLimitError)
-  let route : AppFrame.HTTP.Route Unit _ := findOrderRoute.route
+  let rateLimitMw : AppFrame.Api.Middleware Unit Unit :=
+    AppFrame.Api.Middleware.guardAppError fun _ _ => pure (none : Option RateLimitError)
+  let route : AppFrame.Api.Route Unit _ := findOrderRoute.route
   let guardedRoute := route |>.withMiddleware rateLimitMw
 
   -- ApiSpec collects error schemas + nested dependencies (EmailAddress, ValidationError)
-  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+  let router : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty
     |>.addRoute guardedRoute
   let extracted ←
     match AppFrame.SDK.ApiSpec.fromRouter router with
@@ -202,34 +202,34 @@ public def testErrorSchemasAndConflicts : IO Unit := do
 
   -- Duplicate error code on the same route is rejected by ApiSpec
   let collidingRoute := route |>.withErrors CollidingError
-  let collidingRouter : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty |>.addRoute collidingRoute
+  let collidingRouter : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty |>.addRoute collidingRoute
   match AppFrame.SDK.ApiSpec.fromRouter collidingRouter with
-  | .error (.duplicateErrorCode code method path) =>
+  | .error (.duplicateErrorCode code routeLabel) =>
     assertEq "dup error code" code "notFound"
-    assertEq "dup error route" (method, path) ("POST", "/orders/find")
+    assertEq "dup error route" routeLabel "POST /orders/find"
   | .error err => throw <| IO.userError s!"FAIL [dup error code]: wrong error: {err}"
   | .ok _ => throw <| IO.userError "FAIL [dup error code]: expected duplicateErrorCode error"
 
 @[test "TS SDK emission."]
 public def testTsSdkEmission : IO Unit := do
-  let rateLimitMw : AppFrame.HTTP.Middleware Unit Unit :=
-    AppFrame.HTTP.Middleware.guardAppError fun _ _ => pure (none : Option RateLimitError)
-  let guardedOrderRoute := (findOrderRoute.route : AppFrame.HTTP.Route Unit _) |>.withMiddleware rateLimitMw
-  let fakeBatchRoute : AppFrame.HTTP.Route Unit Unit := {
-    method := "POST"
-    path := "/api/batch"
-    middleware := AppFrame.HTTP.Middleware.id
-    handle := fun _ _ => pure (AppFrame.HTTP.Response.text "ok")
-    metadata := { operationId := some "batch", batchable := false, transactional := false }
+  let rateLimitMw : AppFrame.Api.Middleware Unit Unit :=
+    AppFrame.Api.Middleware.guardAppError fun _ _ => pure (none : Option RateLimitError)
+  let guardedOrderRoute := (findOrderRoute.route : AppFrame.Api.Route Unit _) |>.withMiddleware rateLimitMw
+  let fakeBatchRoute : AppFrame.Api.Route Unit Unit := {
+    operationId := "batch"
+    http? := some { method := "POST", path := "/api/batch" }
+    middleware := AppFrame.Api.Middleware.id
+    handle := fun _ _ => pure (AppFrame.Api.Response.text "ok")
+    metadata := { batchable := false, transactional := false }
   }
-  let permMw : AppFrame.HTTP.Middleware Unit Unit :=
-    (AppFrame.HTTP.Middleware.id (S := Unit)).withMeta fun m =>
+  let permMw : AppFrame.Api.Middleware Unit Unit :=
+    (AppFrame.Api.Middleware.id (S := Unit)).withMeta fun m =>
       { m with
         requireAuth := true
         permissions := ["invoice:query"]
         tenantPermissions := ["invoice:query", "weird*/perm"] }
   let permissiveListRoute := sdkListItems.route |>.withMiddleware permMw
-  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+  let router : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty
     |>.addRoute guardedOrderRoute
     |>.addRoute permissiveListRoute
     |>.addRoute sdkHealth.route
@@ -287,19 +287,18 @@ public def testQueryableSdkPermissionEmission : IO Unit := do
     entityName := "SdkItem"
     fields := #[{ name := "id", scalarSchema := .string }]
   }
-  let queryRoute : AppFrame.HTTP.Route Unit Unit := {
-    method := "GET"
-    path := "/sdk/query-items"
-    middleware := AppFrame.HTTP.Middleware.id
-    handle := fun _ _ => pure (AppFrame.HTTP.Response.text "[]")
+  let queryRoute : AppFrame.Api.Route Unit Unit := {
+    operationId := "sdkItemQuery"
+    http? := some { method := "GET", path := "/sdk/query-items" }
+    middleware := AppFrame.Api.Middleware.id
+    handle := fun _ _ => pure (AppFrame.Api.Response.text "[]")
     metadata := {
-      operationId := some "sdkItemQuery"
       requireAuth := true
       tenantPermissions := ["sdk_item:query"]
       queryRoute := some { rootEntity := "SdkItem", entities := #[entity] }
     }
   }
-  let router : AppFrame.HTTP.Router Unit := AppFrame.HTTP.Router.empty
+  let router : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty
     |>.addRoute queryRoute
   let files ←
     match AppFrame.SDK.emitTs router

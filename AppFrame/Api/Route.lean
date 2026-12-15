@@ -1,14 +1,19 @@
 module
 
-public import AppFrame.HTTP.Core
+public import AppFrame.Api.Core
 public import AppFrame.Repository.Queryable.Schema
 public import AppFrame.Schema.Core
 
-namespace AppFrame.HTTP
+namespace AppFrame.Api
+
+/-- Optional HTTP transport binding (`method` and `path`) attached to an `Api.Route`. -/
+public structure HttpBinding where
+  method : String
+  path : String
+  deriving Repr, BEq, Inhabited
 
 /-- Route-level metadata that middlewares can inspect or update when attached to a `Route`. -/
 public structure RouteMeta where
-  operationId : Option String := none
   batchable : Bool := true
   transactional : Bool := false
   permissions : List String := []
@@ -123,19 +128,21 @@ public structure Validated (I : Type) where
   val : I
   deriving Repr, BEq
 
-/-- A composable HTTP route with an open splice point between its outer `middleware`
-(which adapts `SOut` into `SIn`, e.g. via validation) and its inner `handle`. -/
+/-- A composable transport-agnostic route with a required `operationId`, optional `http?` binding,
+and an open splice point between its outer `middleware` (which adapts `SOut` into `SIn`, e.g. via
+validation) and its inner `handle`. -/
 public structure Route (SOut : Type) (SIn : Type) where
-  method : String
-  path : String
+  operationId : String
+  http? : Option HttpBinding := none
   middleware : Middleware SOut SIn
   handle : Handler SIn
   metadata : RouteMeta := {}
 
 /-- Construct a `Route S S` from a plain `Handler S` with identity middleware. -/
-public def Route.ofHandler {S : Type} (method path : String) (handler : Handler S) : Route S S :=
-  { method
-    path
+public def Route.ofHandler {S : Type} (operationId : String) (handler : Handler S)
+    (http? : Option HttpBinding := none) : Route S S :=
+  { operationId
+    http?
     middleware := Middleware.id
     handle := handler }
 
@@ -192,7 +199,15 @@ public def Route.withAfterValidationGuard {SOut SIn I : Type}
 
 /-- Set the `operationId` on a `Route`. -/
 public def Route.withOperationId {SOut SIn : Type} (route : Route SOut SIn) (operationId : String) : Route SOut SIn :=
-  { route with metadata := { route.metadata with operationId := some operationId } }
+  { route with operationId }
+
+/-- Attach or override the HTTP transport binding (`method`, `path`) on a `Route`. -/
+public def Route.withHttp {SOut SIn : Type} (route : Route SOut SIn) (method path : String) : Route SOut SIn :=
+  { route with http? := some { method, path } }
+
+/-- Remove the HTTP transport binding from a `Route`. -/
+public def Route.withoutHttp {SOut SIn : Type} (route : Route SOut SIn) : Route SOut SIn :=
+  { route with http? := none }
 
 /-- Set whether a `Route` can be invoked inside a batch request. -/
 public def Route.withBatchable {SOut SIn : Type} (route : Route SOut SIn) (batchable : Bool) : Route SOut SIn :=
@@ -232,13 +247,7 @@ public def Route.seal {SOut SIn : Type} (route : Route SOut SIn) : Route SOut SO
     middleware := Middleware.id
     handle := route.toHandler }
 
-/-- Lower a `Route SOut SIn` into a server-ready `Endpoint SOut`. -/
-public def Route.toEndpoint {SOut SIn : Type} (route : Route SOut SIn) : Endpoint SOut :=
-  { method := route.method
-    path := route.path
-    handler := route.toHandler }
-
-/-- Marker wrapper for extracting a handler parameter from URL query parameters. -/
+/-- Marker wrapper for extracting a handler parameter from query parameters. -/
 public structure Query (α : Type) where
   val : α
   deriving Repr, BEq
@@ -358,9 +367,10 @@ public instance (priority := low) {Mode S R : Type}
 
 /-- Build a `Route S (WithCtx (Validated I) S)` from a plain Lean function `f : F` under `Mode`. -/
 public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
-    (method path : String) (f : F) : Route S (AppFrame.State.WithCtx (Validated I) S) :=
-  { method
-    path
+    (operationId : String) (f : F) (http? : Option HttpBinding := none) :
+    Route S (AppFrame.State.WithCtx (Validated I) S) :=
+  { operationId
+    http?
     middleware := Route.validateCps (ToRoute.validate (Mode := Mode) (F := F))
     handle := fun w req => ToRoute.handle (Mode := Mode) f w.inner req w.ctx.val
     metadata := {
@@ -372,12 +382,14 @@ public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
 
 /-- Build a plain-text `Route` from a function returning `String` or `IO String`. -/
 public def Route.text {S F I : Type} [ToRoute TextMode S F I]
-    (method path : String) (f : F) : Route S (AppFrame.State.WithCtx (Validated I) S) :=
-  Route.fromFn TextMode method path f
+    (operationId : String) (f : F) (http? : Option HttpBinding := none) :
+    Route S (AppFrame.State.WithCtx (Validated I) S) :=
+  Route.fromFn TextMode operationId f http?
 
 /-- Build a JSON `Route` from a function returning `α` or `IO α`. -/
 public def Route.json {S F I : Type} [ToRoute JsonMode S F I]
-    (method path : String) (f : F) : Route S (AppFrame.State.WithCtx (Validated I) S) :=
-  Route.fromFn JsonMode method path f
+    (operationId : String) (f : F) (http? : Option HttpBinding := none) :
+    Route S (AppFrame.State.WithCtx (Validated I) S) :=
+  Route.fromFn JsonMode operationId f http?
 
-end AppFrame.HTTP
+end AppFrame.Api

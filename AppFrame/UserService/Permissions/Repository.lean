@@ -1,23 +1,23 @@
 module
 
-public import AppFrame.Repository.HTTP
+public import AppFrame.Repository.Api
 public import AppFrame.UserService.Primitives.Permission
 public import AppFrame.UserService.Permissions.Core
-public import AppFrame.UserService.Permissions.HTTP
+public import AppFrame.UserService.Permissions.Api
 
 namespace AppFrame.UserService.Permissions
 
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
-open AppFrame.Repository.Queryable.HTTP
+open AppFrame.Repository.Queryable.Api
 open AppFrame.Repository.Insertable
-open AppFrame.Repository.Insertable.HTTP
+open AppFrame.Repository.Insertable.Api
 open AppFrame.Repository.Patchable
-open AppFrame.Repository.Patchable.HTTP
+open AppFrame.Repository.Patchable.Api
 open AppFrame.Repository.Mergeable
-open AppFrame.Repository.Mergeable.HTTP
+open AppFrame.Repository.Mergeable.Api
 open AppFrame.Repository.Deleteable
-open AppFrame.Repository.Deleteable.HTTP
+open AppFrame.Repository.Deleteable.Api
 
 private def appendUniquePerm (acc : List AppFrame.UserService.Permission)
     (p : AppFrame.UserService.Permission) : List AppFrame.UserService.Permission :=
@@ -32,14 +32,14 @@ private def addPermValue (perm : AppFrame.UserService.Permission)
   if existing.contains perm.value then existing else existing ++ [perm.value]
 
 public def withGlobalMeta (perms : List AppFrame.UserService.Permission)
-    (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
+    (m : AppFrame.Api.RouteMeta) : AppFrame.Api.RouteMeta :=
   let next := perms.foldl (fun acc p => { acc with permissions := addPermValue p acc.permissions }) m
-  next.addErrors (AppFrame.HTTP.HttpError.errorSpecs ForbiddenError)
+  next.addErrors (AppFrame.Api.ApiError.errorSpecs ForbiddenError)
 
 public def withTenantMeta (perms : List AppFrame.UserService.Permission)
-    (m : AppFrame.HTTP.RouteMeta) : AppFrame.HTTP.RouteMeta :=
+    (m : AppFrame.Api.RouteMeta) : AppFrame.Api.RouteMeta :=
   let next := perms.foldl (fun acc p => { acc with tenantPermissions := addPermValue p acc.tenantPermissions }) m
-  next.addErrors (AppFrame.HTTP.HttpError.errorSpecs ForbiddenError)
+  next.addErrors (AppFrame.Api.ApiError.errorSpecs ForbiddenError)
 
 private def extractBatchTenantIdsWith {R : Type} (extractOwner : R → Option Lean.Json)
     (items : Array R) : Option OwnerTenantSet :=
@@ -52,7 +52,7 @@ private def extractBatchTenantIdsWith {R : Type} (extractOwner : R → Option Le
 
 public def checkGlobalRowAuth {S R : Type} [AppFrame.State.FromState S Principal]
     (perm : AppFrame.UserService.Permission) (state : S) (_items : Array R) :
-    IO (Except AppFrame.HTTP.Response Unit) := do
+    IO (Except AppFrame.Api.Response Unit) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   if principal.hasPermission perm then
     return .ok ()
@@ -62,7 +62,7 @@ public def checkGlobalRowAuth {S R : Type} [AppFrame.State.FromState S Principal
 public def checkTenantRowAuth {S R : Type}
     [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractOwner : R → Option Lean.Json)
-    (state : S) (items : Array R) : IO (Except AppFrame.HTTP.Response Unit) := do
+    (state : S) (items : Array R) : IO (Except AppFrame.Api.Response Unit) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   let allowed ← match extractBatchTenantIdsWith extractOwner items with
     | none => pure (principal.hasPermission perm)
@@ -149,7 +149,7 @@ public def extractTopLevelTenantIds (M : Type) [Queryable M] (q : Query M) : Own
 public def authorizeGlobalQuery (M : Type) [Queryable M]
     {S : Type} [AppFrame.State.FromState S Principal]
     (graph : QueryGraph) (rootPerms : List AppFrame.UserService.Permission)
-    (state : S) (q : Query M) : IO (Except AppFrame.HTTP.Response (Query M)) := do
+    (state : S) (q : Query M) : IO (Except AppFrame.Api.Response (Query M)) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   let required := collectRequiredQueryPermissions M graph q (some rootPerms)
   if principal.hasAllPermissions required then
@@ -160,7 +160,7 @@ public def authorizeGlobalQuery (M : Type) [Queryable M]
 public def authorizeTenantQuery (M : Type) [Queryable M]
     {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
     (graph : QueryGraph) (rootPerms : List AppFrame.UserService.Permission)
-    (state : S) (q : Query M) : IO (Except AppFrame.HTTP.Response (Query M)) := do
+    (state : S) (q : Query M) : IO (Except AppFrame.Api.Response (Query M)) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   let required := collectRequiredQueryPermissions M graph q (some rootPerms)
   let tenants := extractTopLevelTenantIds M q
@@ -176,10 +176,10 @@ Requires the caller to hold the root model's effective query permissions (`permi
 query permissions globally. -/
 public def withGlobalQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     {S : Type} [AppFrame.State.FromState S Principal]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S))
     (graph? : Option QueryGraph := none)
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
   let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
   let rootPerms := match permission? with
     | some p => [p]
@@ -195,10 +195,10 @@ owner-tenant column (`eq` or `any`), and every missing permission is checked aga
 referenced tenant via `TenantPermissionChecker`. -/
 public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S))
     (graph? : Option QueryGraph := none)
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
   let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
   let rootPerms := match permission? with
     | some p => [p]
@@ -211,8 +211,8 @@ public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
 `.global` requires `[FromState S Principal]`, while `.tenant` also requires
 `[TenantPermissionChecker S]` and `[TenantFilterable M]`. -/
 public class AutoQueryAuth (M : Type) [Queryable M] (S : Type) (scope : QueryOwnershipScope) where
-  authorize : S → QueryAuthContext M → IO (Except AppFrame.HTTP.Response (Query M))
-  updateMeta : QueryGraph → AppFrame.HTTP.RouteMeta → AppFrame.HTTP.RouteMeta
+  authorize : S → QueryAuthContext M → IO (Except AppFrame.Api.Response (Query M))
+  updateMeta : QueryGraph → AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta
 
 public instance {M S : Type} [Queryable M]
     [AppFrame.State.FromState S Principal] :
@@ -252,7 +252,7 @@ public def globalQueryRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
   let base := publicQueryRoute M path
     (operationId := operationId)
     (defaultLimit := defaultLimit)
@@ -288,7 +288,7 @@ public def tenantQueryRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hLimits : 1 ≤ defaultLimit ∧ defaultLimit ≤ maxLimit := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Query M)) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
   let base := publicQueryRoute M path
     (operationId := operationId)
     (defaultLimit := defaultLimit)
@@ -312,18 +312,18 @@ public def defaultInsertPermission (M : Type) [Insertable M] : AppFrame.UserServ
 /-- Attach post-validation global insert authorization to an `Insertable` route. -/
 public def withGlobalInsertAuth (M : Type) [Insertable M]
     {S : Type} [AppFrame.State.FromState S Principal]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
   let perm := permission?.getD (defaultInsertPermission M)
   authorizeRows route (checkGlobalRowAuth perm) (updateMeta := withGlobalMeta [perm])
 
 /-- Attach post-validation tenant-scoped insert authorization to an `Insertable` route. -/
 public def withTenantInsertAuth (M : Type) [Insertable M]
     {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
   let perm := permission?.getD (defaultInsertPermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Insertable.extractOwnerTenantJson? (M := M)))
@@ -331,8 +331,8 @@ public def withTenantInsertAuth (M : Type) [Insertable M]
 
 /-- Typeclass dispatching `UserService` insert authorization based on `InsertOwnership M scope`. -/
 public class AutoInsertAuth (M : Type) [Insertable M] (S : Type) (scope : InsertOwnershipScope) where
-  authorize : S → Array (Insertable.Insert M) → IO (Except AppFrame.HTTP.Response Unit)
-  updateMeta : AppFrame.HTTP.RouteMeta → AppFrame.HTTP.RouteMeta
+  authorize : S → Array (Insertable.Insert M) → IO (Except AppFrame.Api.Response Unit)
+  updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta
 
 public instance {M S : Type} [Insertable M]
     [AppFrame.State.FromState S Principal] :
@@ -364,7 +364,7 @@ public def globalInsertRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
   let base := publicInsertRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -388,7 +388,7 @@ public def tenantInsertRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Insertable.Insert M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
   let base := publicInsertRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -407,18 +407,18 @@ public def defaultPatchPermission (M : Type) [Patchable M] : AppFrame.UserServic
 /-- Attach post-validation global patch authorization to a `Patchable` route. -/
 public def withGlobalPatchAuth (M : Type) [Patchable M]
     {S : Type} [AppFrame.State.FromState S Principal]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let perm := permission?.getD (defaultPatchPermission M)
   authorizeRows route (checkGlobalRowAuth perm) (updateMeta := withGlobalMeta [perm])
 
 /-- Attach post-validation tenant-scoped patch authorization to a `Patchable` route. -/
 public def withTenantPatchAuth (M : Type) [Patchable M]
     {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let perm := permission?.getD (defaultPatchPermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Patchable.extractOwnerTenantJson? (M := M)))
@@ -426,8 +426,8 @@ public def withTenantPatchAuth (M : Type) [Patchable M]
 
 /-- Typeclass dispatching `UserService` patch authorization based on `PatchOwnership M scope`. -/
 public class AutoPatchAuth (M : Type) [Patchable M] (S : Type) (scope : PatchOwnershipScope) where
-  authorize : S → Array (Patchable.Patch M) → IO (Except AppFrame.HTTP.Response Unit)
-  updateMeta : AppFrame.HTTP.RouteMeta → AppFrame.HTTP.RouteMeta
+  authorize : S → Array (Patchable.Patch M) → IO (Except AppFrame.Api.Response Unit)
+  updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta
 
 public instance {M S : Type} [Patchable M]
     [AppFrame.State.FromState S Principal] :
@@ -459,7 +459,7 @@ public def globalPatchRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let base := publicPatchRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -483,7 +483,7 @@ public def tenantPatchRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Patchable.Patch M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let base := publicPatchRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -502,18 +502,18 @@ public def defaultMergePermission (M : Type) [Mergeable M] : AppFrame.UserServic
 /-- Attach post-validation global merge authorization to a `Mergeable` route. -/
 public def withGlobalMergeAuth (M : Type) [Mergeable M]
     {S : Type} [AppFrame.State.FromState S Principal]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let perm := permission?.getD (defaultMergePermission M)
   authorizeRows route (checkGlobalRowAuth perm) (updateMeta := withGlobalMeta [perm])
 
 /-- Attach post-validation tenant-scoped merge authorization to a `Mergeable` route. -/
 public def withTenantMergeAuth (M : Type) [Mergeable M]
     {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let perm := permission?.getD (defaultMergePermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Mergeable.extractOwnerTenantJson? (M := M)))
@@ -521,8 +521,8 @@ public def withTenantMergeAuth (M : Type) [Mergeable M]
 
 /-- Typeclass dispatching `UserService` merge authorization based on `MergeOwnership M scope`. -/
 public class AutoMergeAuth (M : Type) [Mergeable M] (S : Type) (scope : MergeOwnershipScope) where
-  authorize : S → Array (Mergeable.Merge M) → IO (Except AppFrame.HTTP.Response Unit)
-  updateMeta : AppFrame.HTTP.RouteMeta → AppFrame.HTTP.RouteMeta
+  authorize : S → Array (Mergeable.Merge M) → IO (Except AppFrame.Api.Response Unit)
+  updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta
 
 public instance {M S : Type} [Mergeable M]
     [AppFrame.State.FromState S Principal] :
@@ -554,7 +554,7 @@ public def globalMergeRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let base := publicMergeRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -578,7 +578,7 @@ public def tenantMergeRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Mergeable.Merge M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let base := publicMergeRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -597,18 +597,18 @@ public def defaultDeletePermission (M : Type) [Deleteable M] : AppFrame.UserServ
 /-- Attach post-validation global delete authorization to a `Deleteable` route. -/
 public def withGlobalDeleteAuth (M : Type) [Deleteable M]
     {S : Type} [AppFrame.State.FromState S Principal]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let perm := permission?.getD (defaultDeletePermission M)
   authorizeRows route (checkGlobalRowAuth perm) (updateMeta := withGlobalMeta [perm])
 
 /-- Attach post-validation tenant-scoped delete authorization to a `Deleteable` route. -/
 public def withTenantDeleteAuth (M : Type) [Deleteable M]
     {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
-    (route : AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S))
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let perm := permission?.getD (defaultDeletePermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Deleteable.extractOwnerTenantJson? (M := M)))
@@ -616,8 +616,8 @@ public def withTenantDeleteAuth (M : Type) [Deleteable M]
 
 /-- Typeclass dispatching `UserService` delete authorization based on `DeleteOwnership M scope`. -/
 public class AutoDeleteAuth (M : Type) [Deleteable M] (S : Type) (scope : DeleteOwnershipScope) where
-  authorize : S → Array (Deleteable.Delete M) → IO (Except AppFrame.HTTP.Response Unit)
-  updateMeta : AppFrame.HTTP.RouteMeta → AppFrame.HTTP.RouteMeta
+  authorize : S → Array (Deleteable.Delete M) → IO (Except AppFrame.Api.Response Unit)
+  updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta
 
 public instance {M S : Type} [Deleteable M]
     [AppFrame.State.FromState S Principal] :
@@ -649,7 +649,7 @@ public def globalDeleteRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let base := publicDeleteRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
@@ -673,7 +673,7 @@ public def tenantDeleteRoute (M : Type) (path : String)
     (permission : Option AppFrame.UserService.Permission := none)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
-    AppFrame.HTTP.Route S (AppFrame.State.WithCtx (AppFrame.HTTP.Validated (Array (Deleteable.Delete M))) S) :=
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let base := publicDeleteRoute M path
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
