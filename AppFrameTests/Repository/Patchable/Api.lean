@@ -40,12 +40,14 @@ private structure PHPublicItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure PHCustomer where
   id : PHCustomerId
   tenantId : AppFrame.UserService.TenantId
   name : String
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure PHOrder where
   id : PHOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -153,8 +155,8 @@ public def testPatchRouteMetaAndSdk : IO Unit := do
   assertEq "operationId" rOrder.operationId "patchPHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
-  assertTrue "tenantPermissions includes phorder:patch"
-    (rOrder.metadata.tenantPermissions.contains "phorder:patch")
+  assertTrue "scopedPermissions includes phorder:patch"
+    (rOrder.metadata.scopedPermissions.contains "phorder:patch")
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 

@@ -11,6 +11,7 @@ public structure SellerId where
   value : Primitives.UuidV7
   deriving DbColumn
 
+@[db_write_guard (tenantId)]
 public structure Seller where
   id : SellerId
   tenantId : UserService.TenantId

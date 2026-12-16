@@ -21,7 +21,8 @@ public structure InvoiceId where
   value : Primitives.UuidV7
   deriving DbColumn
 
-@[db_order (number, issueDate, dueDate, totalAmount, createdAt, updatedAt),
+@[db_write_guard (tenantId),
+  db_order (number, issueDate, dueDate, totalAmount, createdAt, updatedAt),
   db_query_ops id (eq, any),
   db_query_ops tenantId (eq),
   db_query_ops number (eq, startsWith, iLike, isNull),

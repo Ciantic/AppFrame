@@ -227,7 +227,7 @@ public def testTsSdkEmission : IO Unit := do
       { m with
         requireAuth := true
         permissions := ["invoice:query"]
-        tenantPermissions := ["invoice:query", "weird*/perm"] }
+        scopedPermissions := ["invoice:query", "weird*/perm"] }
   let permissiveListRoute := sdkListItems.route |>.withMiddleware permMw
   let router : AppFrame.Api.Router Unit := AppFrame.Api.Router.empty
     |>.addRoute guardedOrderRoute
@@ -270,11 +270,11 @@ public def testTsSdkEmission : IO Unit := do
     (ops.contains "export function sdkHealth(options?: OperationOptions): HttpOperation<string, never, false, false>")
   assertTrue "non-batchable flag" (ops.contains "    batchable: false,")
   assertTrue "operation jsdoc documents auth and permissions"
-    (ops.contains "/**\n * `GET /sdk/items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Global permissions: `invoice:query`.\n * Tenant permissions: `invoice:query`, `weird*\\/perm` (held globally or in every owner tenant).\n */\nexport function sdkListItems")
+    (ops.contains "/**\n * `GET /sdk/items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Global permissions: `invoice:query`.\n * Scoped permissions: `invoice:query`, `weird*\\/perm` (held globally or for every target scope).\n */\nexport function sdkListItems")
   assertTrue "jsdoc escape keeps comment closed"
     (!(ops.contains "`weird*/perm`"))
   assertTrue "permission descriptor fields"
-    (ops.contains "    requireAuth: true,\n    permissions: [\"invoice:query\"],\n    tenantPermissions: [\"invoice:query\", \"weird*/perm\"],")
+    (ops.contains "    requireAuth: true,\n    permissions: [\"invoice:query\"],\n    scopedPermissions: [\"invoice:query\", \"weird*/perm\"],")
   assertTrue "public route jsdoc has no permission section"
     (ops.contains "/**\n * `GET /sdk/health`\n */\nexport function sdkHealth")
   assertTrue "index exports types" (files.indexTs.contains "export * from \"./types.ts\";")
@@ -294,7 +294,7 @@ public def testQueryableSdkPermissionEmission : IO Unit := do
     handle := fun _ _ => pure (AppFrame.Api.Response.text "[]")
     metadata := {
       requireAuth := true
-      tenantPermissions := ["sdk_item:query"]
+      scopedPermissions := ["sdk_item:query"]
       queryRoute := some { rootEntity := "SdkItem", entities := #[entity] }
     }
   }
@@ -313,8 +313,8 @@ public def testQueryableSdkPermissionEmission : IO Unit := do
   assertTrue "queryable schemas checks FieldSchemas<SdkItemFields>"
     (files.schemasTs.contains "} as const satisfies FieldSchemas<SdkItemFields>;")
   assertTrue "queryable route jsdoc attaches to generic function"
-    (ops.contains "/**\n * `GET /sdk/query-items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Tenant permissions: `sdk_item:query` (held globally or in every owner tenant).\n */\nexport function sdkItemQuery<")
+    (ops.contains "/**\n * `GET /sdk/query-items`\n *\n * Requires authentication (`401` when unauthenticated).\n * Scoped permissions: `sdk_item:query` (held globally or for every target scope).\n */\nexport function sdkItemQuery<")
   assertTrue "queryable route emits permission descriptor fields"
-    (ops.contains "    requireAuth: true,\n    tenantPermissions: [\"sdk_item:query\"],")
+    (ops.contains "    requireAuth: true,\n    scopedPermissions: [\"sdk_item:query\"],")
 
 end AppFrameTests.SDK.TypeScript

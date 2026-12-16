@@ -107,7 +107,7 @@ public structure InsertColumnSpec where
   pgType : PgTypeKind
   nullable : Bool := false
   primaryKey : Bool := false
-  isOwnerTenant : Bool := false
+  isWriteGuard : Bool := false
   hasDefaultSql : Bool := false
   defaultSql : Option String := none
   deriving Repr, BEq
@@ -132,7 +132,7 @@ public class Insertable (M : Type) where
   keyToString : Key → String
   toInsert : M → Insert
   extractKey? : Insert → Option Key
-  extractOwnerTenantJson? : Insert → Option Lean.Json
+  extractWriteGuardJson? : Insert → String → Option Lean.Json
   encodeRow : Insert → Array (Option SqlValue)
   decodeKey : SqlRow → Except String Key
   decodeRow : SqlRow → Except String M
@@ -160,15 +160,6 @@ public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.K
 
 public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
   Insertable.keyBeq
-
-/-- Whether an `Insertable` model has an owner-tenant column (`tenantId` or `ownerTenantId` with `PgTenantKey`). -/
-public inductive InsertOwnershipScope where
-  | global
-  | tenant
-  deriving Repr, BEq, DecidableEq
-
-/-- Type-level ownership scope of an `Insertable` model, emitted by `deriving DbInsertable`. -/
-public class InsertOwnership (M : Type) (scope : outParam InsertOwnershipScope) where
 
 public instance (priority := low) {M : Type} [Insertable M] : Coe M (Insertable.Insert M) where
   coe := Insertable.toInsert

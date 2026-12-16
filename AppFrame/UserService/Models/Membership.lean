@@ -15,7 +15,8 @@ open AppFrame.Repository.Deleteable
 
 namespace AppFrame.UserService
 
-@[db_query_ops userId (eq, any),
+@[db_write_guard (tenantId),
+  db_query_ops userId (eq, any),
   db_query_ops tenantId (eq, any)]
 public structure Membership where
   userId : UserId

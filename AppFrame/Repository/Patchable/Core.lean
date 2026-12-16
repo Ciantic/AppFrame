@@ -124,7 +124,7 @@ public class Patchable (M : Type) where
   entityName : String
   table : TableSchema
   pkColumns : List (String × PgTypeKind)
-  identityColumns : List (String × PgTypeKind)
+  writeGuardColumns : List (String × PgTypeKind)
   versionColumn : Option String
   patchColumns : List PatchColumnSpec
   Patch : Type
@@ -146,8 +146,9 @@ public class Patchable (M : Type) where
   extractKey : Patch → Key
   extractKeyFromResult : Result → Key
   extractKeyFromRow : M → Option Key
-  extractOwnerTenantJson? : Patch → Option Lean.Json
-  encodeIdentity : Patch → Array SqlValue
+  extractWriteGuardJson? : Patch → String → Option Lean.Json
+  encodePk : Patch → Array SqlValue
+  encodeWriteGuards : Patch → Array (Option SqlValue)
   encodeVersion? : Patch → Option SqlValue
   encodePatchCells : Patch → Array (Option SqlValue)
   decodeResult : SqlRow → Except String Result
@@ -188,15 +189,6 @@ public instance {M : Type} [Patchable M] : AppFrame.Schema.Schema (Patchable.Res
 
 public instance {M : Type} [Patchable M] : BEq (Patchable.Result M) :=
   Patchable.resultBeq
-
-/-- Whether a `Patchable` model has an owner-tenant column (`tenantId` or `ownerTenantId` with `PgTenantKey`). -/
-public inductive PatchOwnershipScope where
-  | global
-  | tenant
-  deriving Repr, BEq, DecidableEq
-
-/-- Type-level ownership scope of a `Patchable` model, emitted by `deriving DbPatchable`. -/
-public class PatchOwnership (M : Type) (scope : outParam PatchOwnershipScope) where
 
 /-- Schema for a nullable patch column (`Present (Option T)` / `Present DeletedAt`):
 renders as `nullable(inner)` inside an optional object field (`isOpt := true`), so Zod emits

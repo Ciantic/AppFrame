@@ -28,7 +28,7 @@ export type HttpOperation<
   readonly transactional: TTransactional;
   readonly requireAuth?: boolean;
   readonly permissions?: readonly string[];
-  readonly tenantPermissions?: readonly string[];
+  readonly scopedPermissions?: readonly string[];
   readonly id?: string;
   readonly query?: string;
   readonly body?: unknown;

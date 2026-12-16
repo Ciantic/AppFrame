@@ -60,50 +60,6 @@ public class Versioned (M : Type) extends AppFrame.Repository.Keys M where
   /-- Project the primary key out of a `PKV` value. -/
   pkOfPKV : PKV → PK
 
-/-- Extension of `Keys` for tenant-owned unversioned models (`tenantId` / `ownerTenantId` with `PgTenantKey`).
-
-`PKT` is the generated `{Model}PKT` structure (or alias to `{Model}PK` when the tenant column is
-already part of the primary key). -/
-public class TenantOwned (M : Type) extends AppFrame.Repository.Keys M where
-  /-- Column name of the owner-tenant field. -/
-  tenantColumn : String
-  /-- Primary key plus the owner-tenant column (`{Model}PKT`). -/
-  PKT : Type
-  pktToJson : Lean.ToJson PKT
-  pktFromJson : Lean.FromJson PKT
-  pktSchema : AppFrame.Schema.Schema PKT
-  pktBeq : BEq PKT
-  pktValidatable : AppFrame.Validation.Validatable PKT
-  /-- Decode a `PKT` value from a `RETURNING` row. -/
-  pktDecodeRow : AppFrame.Postgres.SqlRow → Except String PKT
-  /-- Extract the `PKT` value of a full model value. -/
-  pktExtract? : M → Option PKT
-  /-- Project the primary key out of a `PKT` value. -/
-  pkOfPKT : PKT → PK
-
-/-- Extension of `Keys.Versioned` for tenant-owned versioned models.
-
-`PKTV` is the generated `{Model}PKTV` structure (or alias to `{Model}PKV` when the tenant column
-is already part of the primary key). -/
-public class TenantVersioned (M : Type) extends AppFrame.Repository.Keys.Versioned M where
-  /-- Column name of the owner-tenant field. -/
-  tenantColumn : String
-  /-- Primary key plus owner-tenant and `version` columns (`{Model}PKTV`). -/
-  PKTV : Type
-  pktvToJson : Lean.ToJson PKTV
-  pktvFromJson : Lean.FromJson PKTV
-  pktvSchema : AppFrame.Schema.Schema PKTV
-  pktvBeq : BEq PKTV
-  pktvValidatable : AppFrame.Validation.Validatable PKTV
-  /-- Decode a `PKTV` value from a `RETURNING` row. -/
-  pktvDecodeRow : AppFrame.Postgres.SqlRow → Except String PKTV
-  /-- Extract the `PKTV` value of a full model value. -/
-  pktvExtract? : M → Option PKTV
-  /-- Project the primary key out of a `PKTV` value. -/
-  pkOfPKTV : PKTV → PK
-  /-- Project the `PKV` out of a `PKTV` value. -/
-  pkvOfPKTV : PKTV → PKV
-
 end Keys
 
 public instance {M : Type} [Keys M] : Lean.ToJson (Keys.PK M) := Keys.pkToJson
@@ -132,40 +88,9 @@ public instance {M : Type} [Keys.Versioned M] : BEq (Keys.Versioned.PKV M) :=
 public instance {M : Type} [Keys.Versioned M] : AppFrame.Validation.Validatable (Keys.Versioned.PKV M) :=
   Keys.Versioned.pkvValidatable
 
-public instance {M : Type} [Keys.TenantOwned M] : Lean.ToJson (Keys.TenantOwned.PKT M) :=
-  Keys.TenantOwned.pktToJson
-
-public instance {M : Type} [Keys.TenantOwned M] : Lean.FromJson (Keys.TenantOwned.PKT M) :=
-  Keys.TenantOwned.pktFromJson
-
-public instance {M : Type} [Keys.TenantOwned M] : AppFrame.Schema.Schema (Keys.TenantOwned.PKT M) :=
-  Keys.TenantOwned.pktSchema
-
-public instance {M : Type} [Keys.TenantOwned M] : BEq (Keys.TenantOwned.PKT M) :=
-  Keys.TenantOwned.pktBeq
-
-public instance {M : Type} [Keys.TenantOwned M] : AppFrame.Validation.Validatable (Keys.TenantOwned.PKT M) :=
-  Keys.TenantOwned.pktValidatable
-
-public instance {M : Type} [Keys.TenantVersioned M] : Lean.ToJson (Keys.TenantVersioned.PKTV M) :=
-  Keys.TenantVersioned.pktvToJson
-
-public instance {M : Type} [Keys.TenantVersioned M] : Lean.FromJson (Keys.TenantVersioned.PKTV M) :=
-  Keys.TenantVersioned.pktvFromJson
-
-public instance {M : Type} [Keys.TenantVersioned M] : AppFrame.Schema.Schema (Keys.TenantVersioned.PKTV M) :=
-  Keys.TenantVersioned.pktvSchema
-
-public instance {M : Type} [Keys.TenantVersioned M] : BEq (Keys.TenantVersioned.PKTV M) :=
-  Keys.TenantVersioned.pktvBeq
-
-public instance {M : Type} [Keys.TenantVersioned M] : AppFrame.Validation.Validatable (Keys.TenantVersioned.PKTV M) :=
-  Keys.TenantVersioned.pktvValidatable
-
-/-- Schema for an optional nullable key field (such as an optional `tenantId : Option TenantId`
-on `PKT`/`PKTV`): unwraps a top-level `.exactOptional` / `.optional` / `.nullable` wrapper
-into `.nullable` so that inside an optional object field (`isOpt := true`), Zod emits
-`z.exactOptional(<inner>.nullable())` — accepting both omission and explicit `null`. -/
+/-- Schema for an optional nullable key field: unwraps a top-level `.exactOptional` / `.optional` /
+`.nullable` wrapper into `.nullable` so that inside an optional object field (`isOpt := true`),
+Zod emits `z.exactOptional(<inner>.nullable())` — accepting both omission and explicit `null`. -/
 public def Keys.nullableKeySchema {α : Type} [AppFrame.Schema.Schema α] :
     AppFrame.Schema.SchemaExpr :=
   match AppFrame.Schema.Schema.schema α with
@@ -193,7 +118,6 @@ private structure KeyFieldInfo where
   tyStx : Lean.TSyntax `term
   isOption : Bool
   isVersion : Bool
-  isOwnerTenant : Bool
   deriving Inhabited
 
 private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
@@ -220,33 +144,24 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
       hasId := true
 
   let mut allInfos : Array KeyFieldInfo := #[]
-  let mut tenantCount : Nat := 0
   for fieldName in fields do
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (tyStx, innerShortName?, isOpt, isTenantKey) ←
+    let (tyStx, innerShortName?, isOpt) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let stx ← Lean.PrettyPrinter.delab body
           let (innerTy, isOpt) := unwrapOptionExpr body
           let short? := innerTy.getAppFn.constName?.map (·.getString!)
-          let tenantInst ← Lean.Meta.synthInstance?
-            (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
-          return (stx, short?, isOpt, tenantInst.isSome)
-    let isOwnerTenant := isTenantKey && (fieldName.toString == "tenantId" || fieldName.toString == "ownerTenantId")
-    if isOwnerTenant then
-      tenantCount := tenantCount + 1
+          return (stx, short?, isOpt)
     allInfos := allInfos.push {
       rawName := fieldName
       colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming fieldName.toString
       tyStx
       isOption := isOpt
       isVersion := innerShortName? == some "Version"
-      isOwnerTenant
     }
-  if tenantCount > 1 then
-    throwError "DbKeys: `{declName}` has multiple owner-tenant columns; at most one is supported"
 
   let isPkField (f : KeyFieldInfo) : Bool :=
     match pkOverride? with
@@ -400,7 +315,6 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
     )
   Lean.Elab.Command.elabCommand pkInstCmd
 
-  let ownerTenantInfo? := allInfos.find? (·.isOwnerTenant)
   let mkProjectArgs (infos : Array KeyFieldInfo) : Lean.Elab.Command.CommandElabM (Array (Lean.TSyntax `term)) := do
     let mut args : Array (Lean.TSyntax `term) := #[]
     for f in infos do
@@ -408,8 +322,7 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
       args := args.push (← `(k.$fId))
     return args
 
-  match versionInfo? with
-  | some vf =>
+  if let some vf := versionInfo? then
     let pkvInfos := pkInfos.push vf
     let pkvStructName := Lean.Name.mkSimple (flatName ++ "PKV")
     let pkvAbbrevName := relDeclName ++ `PKV
@@ -470,165 +383,6 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
           pkOfPKV := $pkOfPkvExpr
       )
     Lean.Elab.Command.elabCommand versInstCmd
-
-    if let some tf := ownerTenantInfo? then
-      let tenantInPk := pkInfos.any (fun pk => pk.rawName == tf.rawName)
-      let pktvStructName := Lean.Name.mkSimple (flatName ++ "PKTV")
-      let pktvAbbrevName := relDeclName ++ `PKTV
-      let pktvAbbrevId := Lean.mkIdent pktvAbbrevName
-      let (pktvDecodeExpr, pktvExtractExpr, pkOfPktvExpr, pkvOfPktvExpr) ←
-        if tenantInPk then
-          emitAbbrev pktvStructName pkvStructName
-          emitAbbrev pktvAbbrevName pkvAbbrevName
-          pure (pkvDecodeExpr, pkvExtractExpr, pkOfPkvExpr, ← `(fun (k : $pktvAbbrevId) => k))
-        else
-          let pktvInfos := (pkInfos.push tf).push vf
-          emitKeyStruct pktvStructName pktvInfos (flatName ++ "PKTV")
-          emitAbbrev pktvAbbrevName pktvStructName
-          let dec ← emitDecodeRow pktvInfos pktvAbbrevName
-          let ext ← emitExtract pktvInfos pktvAbbrevName
-          let pkArgs ← mkProjectArgs pkInfos
-          let pkvArgs ← mkProjectArgs pkvInfos
-          pure (dec, ext,
-            ← `(fun (k : $pktvAbbrevId) => (⟨$[$pkArgs],*⟩ : $pkAbbrevId)),
-            ← `(fun (k : $pktvAbbrevId) => (⟨$[$pkvArgs],*⟩ : $pkvAbbrevId)))
-      let tenantColLit := Lean.Syntax.mkStrLit tf.colName
-      let tvInstCmd ← if isPriv then
-        `(
-          instance : AppFrame.Repository.Keys.TenantVersioned $declId where
-            pkColumns := [$[$pkColLits],*]
-            PK := $pkAbbrevId
-            pkToJson := (inferInstance : Lean.ToJson $pkAbbrevId)
-            pkFromJson := (inferInstance : Lean.FromJson $pkAbbrevId)
-            pkSchema := (inferInstance : AppFrame.Schema.Schema $pkAbbrevId)
-            pkBeq := (inferInstance : BEq $pkAbbrevId)
-            pkValidatable := (inferInstance : AppFrame.Validation.Validatable $pkAbbrevId)
-            pkDecodeRow := $pkDecodeExpr
-            pkExtract? := $pkExtractExpr
-            versionColumn := $versionColLit
-            PKV := $pkvAbbrevId
-            pkvToJson := (inferInstance : Lean.ToJson $pkvAbbrevId)
-            pkvFromJson := (inferInstance : Lean.FromJson $pkvAbbrevId)
-            pkvSchema := (inferInstance : AppFrame.Schema.Schema $pkvAbbrevId)
-            pkvBeq := (inferInstance : BEq $pkvAbbrevId)
-            pkvValidatable := (inferInstance : AppFrame.Validation.Validatable $pkvAbbrevId)
-            pkvDecodeRow := $pkvDecodeExpr
-            pkvExtract? := $pkvExtractExpr
-            pkOfPKV := $pkOfPkvExpr
-            tenantColumn := $tenantColLit
-            PKTV := $pktvAbbrevId
-            pktvToJson := (inferInstance : Lean.ToJson $pktvAbbrevId)
-            pktvFromJson := (inferInstance : Lean.FromJson $pktvAbbrevId)
-            pktvSchema := (inferInstance : AppFrame.Schema.Schema $pktvAbbrevId)
-            pktvBeq := (inferInstance : BEq $pktvAbbrevId)
-            pktvValidatable := (inferInstance : AppFrame.Validation.Validatable $pktvAbbrevId)
-            pktvDecodeRow := $pktvDecodeExpr
-            pktvExtract? := $pktvExtractExpr
-            pkOfPKTV := $pkOfPktvExpr
-            pkvOfPKTV := $pkvOfPktvExpr
-        )
-      else
-        `(
-          public instance : AppFrame.Repository.Keys.TenantVersioned $declId where
-            pkColumns := [$[$pkColLits],*]
-            PK := $pkAbbrevId
-            pkToJson := (inferInstance : Lean.ToJson $pkAbbrevId)
-            pkFromJson := (inferInstance : Lean.FromJson $pkAbbrevId)
-            pkSchema := (inferInstance : AppFrame.Schema.Schema $pkAbbrevId)
-            pkBeq := (inferInstance : BEq $pkAbbrevId)
-            pkValidatable := (inferInstance : AppFrame.Validation.Validatable $pkAbbrevId)
-            pkDecodeRow := $pkDecodeExpr
-            pkExtract? := $pkExtractExpr
-            versionColumn := $versionColLit
-            PKV := $pkvAbbrevId
-            pkvToJson := (inferInstance : Lean.ToJson $pkvAbbrevId)
-            pkvFromJson := (inferInstance : Lean.FromJson $pkvAbbrevId)
-            pkvSchema := (inferInstance : AppFrame.Schema.Schema $pkvAbbrevId)
-            pkvBeq := (inferInstance : BEq $pkvAbbrevId)
-            pkvValidatable := (inferInstance : AppFrame.Validation.Validatable $pkvAbbrevId)
-            pkvDecodeRow := $pkvDecodeExpr
-            pkvExtract? := $pkvExtractExpr
-            pkOfPKV := $pkOfPkvExpr
-            tenantColumn := $tenantColLit
-            PKTV := $pktvAbbrevId
-            pktvToJson := (inferInstance : Lean.ToJson $pktvAbbrevId)
-            pktvFromJson := (inferInstance : Lean.FromJson $pktvAbbrevId)
-            pktvSchema := (inferInstance : AppFrame.Schema.Schema $pktvAbbrevId)
-            pktvBeq := (inferInstance : BEq $pktvAbbrevId)
-            pktvValidatable := (inferInstance : AppFrame.Validation.Validatable $pktvAbbrevId)
-            pktvDecodeRow := $pktvDecodeExpr
-            pktvExtract? := $pktvExtractExpr
-            pkOfPKTV := $pkOfPktvExpr
-            pkvOfPKTV := $pkvOfPktvExpr
-        )
-      Lean.Elab.Command.elabCommand tvInstCmd
-  | none =>
-    if let some tf := ownerTenantInfo? then
-      let tenantInPk := pkInfos.any (fun pk => pk.rawName == tf.rawName)
-      let pktStructName := Lean.Name.mkSimple (flatName ++ "PKT")
-      let pktAbbrevName := relDeclName ++ `PKT
-      let pktAbbrevId := Lean.mkIdent pktAbbrevName
-      let (pktDecodeExpr, pktExtractExpr, pkOfPktExpr) ←
-        if tenantInPk then
-          emitAbbrev pktStructName pkStructName
-          emitAbbrev pktAbbrevName pkAbbrevName
-          pure (pkDecodeExpr, pkExtractExpr, ← `(fun (k : $pktAbbrevId) => k))
-        else
-          let pktInfos := pkInfos.push tf
-          emitKeyStruct pktStructName pktInfos (flatName ++ "PKT")
-          emitAbbrev pktAbbrevName pktStructName
-          let dec ← emitDecodeRow pktInfos pktAbbrevName
-          let ext ← emitExtract pktInfos pktAbbrevName
-          let pkArgs ← mkProjectArgs pkInfos
-          pure (dec, ext, ← `(fun (k : $pktAbbrevId) => (⟨$[$pkArgs],*⟩ : $pkAbbrevId)))
-      let tenantColLit := Lean.Syntax.mkStrLit tf.colName
-      let tInstCmd ← if isPriv then
-        `(
-          instance : AppFrame.Repository.Keys.TenantOwned $declId where
-            pkColumns := [$[$pkColLits],*]
-            PK := $pkAbbrevId
-            pkToJson := (inferInstance : Lean.ToJson $pkAbbrevId)
-            pkFromJson := (inferInstance : Lean.FromJson $pkAbbrevId)
-            pkSchema := (inferInstance : AppFrame.Schema.Schema $pkAbbrevId)
-            pkBeq := (inferInstance : BEq $pkAbbrevId)
-            pkValidatable := (inferInstance : AppFrame.Validation.Validatable $pkAbbrevId)
-            pkDecodeRow := $pkDecodeExpr
-            pkExtract? := $pkExtractExpr
-            tenantColumn := $tenantColLit
-            PKT := $pktAbbrevId
-            pktToJson := (inferInstance : Lean.ToJson $pktAbbrevId)
-            pktFromJson := (inferInstance : Lean.FromJson $pktAbbrevId)
-            pktSchema := (inferInstance : AppFrame.Schema.Schema $pktAbbrevId)
-            pktBeq := (inferInstance : BEq $pktAbbrevId)
-            pktValidatable := (inferInstance : AppFrame.Validation.Validatable $pktAbbrevId)
-            pktDecodeRow := $pktDecodeExpr
-            pktExtract? := $pktExtractExpr
-            pkOfPKT := $pkOfPktExpr
-        )
-      else
-        `(
-          public instance : AppFrame.Repository.Keys.TenantOwned $declId where
-            pkColumns := [$[$pkColLits],*]
-            PK := $pkAbbrevId
-            pkToJson := (inferInstance : Lean.ToJson $pkAbbrevId)
-            pkFromJson := (inferInstance : Lean.FromJson $pkAbbrevId)
-            pkSchema := (inferInstance : AppFrame.Schema.Schema $pkAbbrevId)
-            pkBeq := (inferInstance : BEq $pkAbbrevId)
-            pkValidatable := (inferInstance : AppFrame.Validation.Validatable $pkAbbrevId)
-            pkDecodeRow := $pkDecodeExpr
-            pkExtract? := $pkExtractExpr
-            tenantColumn := $tenantColLit
-            PKT := $pktAbbrevId
-            pktToJson := (inferInstance : Lean.ToJson $pktAbbrevId)
-            pktFromJson := (inferInstance : Lean.FromJson $pktAbbrevId)
-            pktSchema := (inferInstance : AppFrame.Schema.Schema $pktAbbrevId)
-            pktBeq := (inferInstance : BEq $pktAbbrevId)
-            pktValidatable := (inferInstance : AppFrame.Validation.Validatable $pktAbbrevId)
-            pktDecodeRow := $pktDecodeExpr
-            pktExtract? := $pktExtractExpr
-            pkOfPKT := $pkOfPktExpr
-        )
-      Lean.Elab.Command.elabCommand tInstCmd
 
   return true
 

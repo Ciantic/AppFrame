@@ -76,7 +76,7 @@ private def addPermissions (perms : List AppFrame.UserService.Permission)
 
 private def addTenantPermissions (perms : List AppFrame.UserService.Permission)
     (m : AppFrame.Api.RouteMeta) : AppFrame.Api.RouteMeta :=
-  { m with tenantPermissions := appendUniquePerms m.tenantPermissions perms }
+  { m with scopedPermissions := appendUniquePerms m.scopedPermissions perms }
 
 /-- State-enriching `Middleware` that authenticates the caller (`401` if unauthenticated)
 and attaches `Principal` to state as `WithCtx Principal S`. -/

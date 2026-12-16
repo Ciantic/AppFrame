@@ -21,13 +21,18 @@ private def unwrapOptionExpr (ty : Lean.Expr) : Lean.Expr × Bool :=
   else
     (ty, false)
 
+private partial def nameToFlatString : Lean.Name → String
+  | .anonymous => ""
+  | .num n i => nameToFlatString n ++ "_" ++ toString i
+  | .str n s => if n.isAnonymous then s else nameToFlatString n ++ "_" ++ s
+
 private structure DeleteFieldInfo where
   rawName : Lean.Name
   colName : String
   fieldTyStx : Lean.TSyntax `term
   isOption : Bool
   isPk : Bool
-  isOwnerTenant : Bool
+  isWriteGuard : Bool
   isVersion : Bool
   deriving Inhabited
 
@@ -61,27 +66,26 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let naming : AppFrame.Postgres.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
   let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
     if fieldName.toString == "id" then
       hasId := true
 
-  let mut rawFields : Array (Lean.Name × Lean.TSyntax `term × Option String × Bool × Bool) := #[]
+  let mut rawFields : Array (Lean.Name × Lean.TSyntax `term × Option String × Bool) := #[]
   for fieldName in fields do
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, innerShortName?, isOpt, isTenantKey) ←
+    let (fieldTyStx, innerShortName?, isOpt) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
           let (innerTy, isOpt) := unwrapOptionExpr body
           let innerShort? := innerTy.getAppFn.constName?.map (·.getString!)
-          let tenantInst ← Lean.Meta.synthInstance?
-            (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
-          return (fieldStx, innerShort?, isOpt, tenantInst.isSome)
-    rawFields := rawFields.push (fieldName, fieldTyStx, innerShortName?, isOpt, isTenantKey)
+          return (fieldStx, innerShort?, isOpt)
+    rawFields := rawFields.push (fieldName, fieldTyStx, innerShortName?, isOpt)
 
   let isPkRaw (fieldName : Lean.Name) : Bool :=
     let rawStr := fieldName.toString
@@ -92,24 +96,21 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   -- Match `DbKeys` version selection: prefer field literally named `version` with `Version` type,
   -- otherwise first `Version`-typed field; excluded if it is part of the primary key.
   let versionCandidate? : Option Lean.Name :=
-    let byName := rawFields.find? (fun (fn, _, short?, _, _) => fn.toString == "version" && short? == some "Version")
+    let byName := rawFields.find? (fun (fn, _, short?, _) => fn.toString == "version" && short? == some "Version")
     let chosen := match byName with
       | some f => some f.1
-      | none => (rawFields.find? (fun (_, _, short?, _, _) => short? == some "Version")).map (·.1)
+      | none => (rawFields.find? (fun (_, _, short?, _) => short? == some "Version")).map (·.1)
     match chosen with
     | some vn => if isPkRaw vn then none else some vn
     | none => none
 
   let mut fieldInfos : Array DeleteFieldInfo := #[]
-  let mut tenantCount : Nat := 0
 
-  for (fieldName, fieldTyStx, _, isOpt, isTenantKey) in rawFields do
+  for (fieldName, fieldTyStx, _, isOpt) in rawFields do
     let rawStr := fieldName.toString
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
     let isPk := isPkRaw fieldName
-    let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
-    if isOwnerTenant then
-      tenantCount := tenantCount + 1
+    let isWriteGuard := wgFields.contains fieldName
     let isVersion := versionCandidate? == some fieldName
     fieldInfos := fieldInfos.push {
       rawName := fieldName
@@ -117,18 +118,16 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       fieldTyStx
       isOption := isOpt
       isPk
-      isOwnerTenant
+      isWriteGuard
       isVersion
     }
-
-  if tenantCount > 1 then
-    throwError "DbDeleteable: `{declName}` has multiple owner-tenant columns; at most one is supported"
 
   let pkFields := fieldInfos.filter (·.isPk)
   if pkFields.isEmpty then
     throwError "DbDeleteable: `{declName}` must have at least one primary key column"
 
-  let ownerTenantField? := fieldInfos.find? (·.isOwnerTenant)
+  let allWgFields := fieldInfos.filter (·.isWriteGuard)
+  let separateWgFields := fieldInfos.filter (fun f => f.isWriteGuard && !f.isPk)
   let versionField? := fieldInfos.find? (·.isVersion)
 
   if versionField?.isSome then
@@ -138,22 +137,6 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       pure inst.isSome
     if !hasVersioned then
       throwError "DbDeleteable requires `AppFrame.Repository.Keys.Versioned` instance on `{declName}` (add `deriving DbKeys`)"
-
-  if ownerTenantField?.isSome && versionField?.isNone then
-    let hasTenantOwned ← Lean.Elab.Command.liftTermElabM do
-      let inst ← Lean.Meta.synthInstance?
-        (← Lean.Meta.mkAppM ``AppFrame.Repository.Keys.TenantOwned #[Lean.mkConst declName])
-      pure inst.isSome
-    if !hasTenantOwned then
-      throwError "DbDeleteable requires `AppFrame.Repository.Keys.TenantOwned` instance on `{declName}` (add `deriving DbKeys`)"
-
-  if ownerTenantField?.isSome && versionField?.isSome then
-    let hasTenantVersioned ← Lean.Elab.Command.liftTermElabM do
-      let inst ← Lean.Meta.synthInstance?
-        (← Lean.Meta.mkAppM ``AppFrame.Repository.Keys.TenantVersioned #[Lean.mkConst declName])
-      pure inst.isSome
-    if !hasTenantVersioned then
-      throwError "DbDeleteable requires `AppFrame.Repository.Keys.TenantVersioned` instance on `{declName}` (add `deriving DbKeys`)"
 
   let declId := Lean.mkIdent declName
   let currNs ← Lean.getCurrNamespace
@@ -169,35 +152,90 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       userDeclName
 
   let keyAbbrevId := Lean.mkIdent (relDeclName ++ `PK)
-  let targetKeyAbbrevId :=
-    match ownerTenantField?.isSome, versionField?.isSome with
-    | true, true => Lean.mkIdent (relDeclName ++ `PKTV)
-    | true, false => Lean.mkIdent (relDeclName ++ `PKT)
-    | false, true => Lean.mkIdent (relDeclName ++ `PKV)
-    | false, false => keyAbbrevId
-
   let deleteAbbrevId := Lean.mkIdent (relDeclName ++ `Delete)
   let toDeleteId := Lean.mkIdent (relDeclName ++ `toDelete)
 
-  let deleteAbbrevCmd ← if isPriv then
-    `(private abbrev $deleteAbbrevId := $targetKeyAbbrevId)
+  if separateWgFields.isEmpty then
+    let targetKeyAbbrevId :=
+      if versionField?.isSome then Lean.mkIdent (relDeclName ++ `PKV) else keyAbbrevId
+    let deleteAbbrevCmd ← if isPriv then
+      `(private abbrev $deleteAbbrevId := $targetKeyAbbrevId)
+    else
+      `(public abbrev $deleteAbbrevId := $targetKeyAbbrevId)
+    Lean.Elab.Command.elabCommand deleteAbbrevCmd
   else
-    `(public abbrev $deleteAbbrevId := $targetKeyAbbrevId)
-  Lean.Elab.Command.elabCommand deleteAbbrevCmd
-
-  let mut identityFields : Array DeleteFieldInfo := pkFields
-  if let some tf := ownerTenantField? then
-    if !pkFields.any (fun pk => pk.rawName == tf.rawName) then
-      identityFields := identityFields.push tf
-
-  let mut targetFields : Array DeleteFieldInfo := identityFields
-  if let some vf := versionField? then
-    targetFields := targetFields.push vf
+    let flatName := nameToFlatString relDeclName
+    let deleteStructName := Lean.Name.mkSimple (flatName ++ "Delete")
+    let deleteStructId := Lean.mkIdent deleteStructName
+    let mut binders : Array (Lean.TSyntax ``Lean.Parser.Command.structExplicitBinder) := #[]
+    let mut schemaFields : Array (Lean.TSyntax `term) := #[]
+    for pk in pkFields do
+      let fId := Lean.mkIdent pk.rawName
+      let fTy := pk.fieldTyStx
+      let colLit := Lean.Syntax.mkStrLit pk.colName
+      if pk.isOption then
+        binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := none)))
+        schemaFields := schemaFields.push
+          (← `(($colLit, AppFrame.Repository.Keys.nullableKeySchema (α := $fTy), true)))
+      else
+        binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy)))
+        schemaFields := schemaFields.push
+          (← `(($colLit, AppFrame.Schema.Schema.schema $fTy, false)))
+    for wg in separateWgFields do
+      let fId := Lean.mkIdent wg.rawName
+      let fTy := wg.fieldTyStx
+      let optTy ← if wg.isOption then pure fTy else `(Option $fTy)
+      let colLit := Lean.Syntax.mkStrLit wg.colName
+      binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $optTy := none)))
+      schemaFields := schemaFields.push
+        (← `(($colLit, AppFrame.Repository.Keys.nullableKeySchema (α := $optTy), true)))
+    if let some vf := versionField? then
+      let fId := Lean.mkIdent vf.rawName
+      let fTy := vf.fieldTyStx
+      let colLit := Lean.Syntax.mkStrLit vf.colName
+      binders := binders.push (← `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy)))
+      schemaFields := schemaFields.push
+        (← `(($colLit, AppFrame.Schema.Schema.schema $fTy, false)))
+    let schemaNameLit := Lean.Syntax.mkStrLit (entityNameStr ++ "Delete")
+    let structCmd ← if isPriv then
+      `(
+        private structure $deleteStructId where
+          $binders:structExplicitBinder*
+          deriving Repr, BEq, Lean.ToJson, Lean.FromJson
+        deriving instance AppFrame.Validation.ValidateFields for $deleteStructId
+        private instance : AppFrame.Schema.Schema $deleteStructId where
+          schema := AppFrame.Schema.SchemaExpr.named $schemaNameLit
+            (AppFrame.Schema.SchemaExpr.object #[$schemaFields,*] none)
+        private abbrev $deleteAbbrevId := $deleteStructId
+      )
+    else
+      `(
+        public structure $deleteStructId where
+          $binders:structExplicitBinder*
+          deriving Repr, BEq, Lean.ToJson, Lean.FromJson
+        deriving instance AppFrame.Validation.ValidateFields for $deleteStructId
+        public instance : AppFrame.Schema.Schema $deleteStructId where
+          schema := AppFrame.Schema.SchemaExpr.named $schemaNameLit
+            (AppFrame.Schema.SchemaExpr.object #[$schemaFields,*] none)
+        public abbrev $deleteAbbrevId := $deleteStructId
+      )
+    Lean.Elab.Command.elabCommand structCmd
+    AppFrame.Deriving.tryDerive ``DecidableEq deleteStructId
+    AppFrame.Deriving.tryDerive ``Hashable deleteStructId
 
   let mId := Lean.mkIdent `m
   let mut toDeleteArgs : Array (Lean.TSyntax `term) := #[]
-  for f in targetFields do
+  for f in pkFields do
     let fId := Lean.mkIdent f.rawName
+    toDeleteArgs := toDeleteArgs.push (← `($mId.$fId))
+  for f in separateWgFields do
+    let fId := Lean.mkIdent f.rawName
+    if f.isOption then
+      toDeleteArgs := toDeleteArgs.push (← `($mId.$fId))
+    else
+      toDeleteArgs := toDeleteArgs.push (← `(some $mId.$fId))
+  if let some vf := versionField? then
+    let fId := Lean.mkIdent vf.rawName
     toDeleteArgs := toDeleteArgs.push (← `($mId.$fId))
   let toDeleteCmd ← if isPriv then
     `(
@@ -217,30 +255,40 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     extractKeyArgs := extractKeyArgs.push (← `(x.$pkId))
   let extractKeyExpr ← `(fun (x : $deleteAbbrevId) => (⟨$[$extractKeyArgs],*⟩ : $keyAbbrevId))
 
-  let extractTenantExpr ← match ownerTenantField? with
-    | some tf =>
-      let tfId := Lean.mkIdent tf.rawName
-      if tf.isOption then
-        `(fun x : $deleteAbbrevId => (x.$tfId).map Lean.toJson)
-      else
-        `(fun x : $deleteAbbrevId => some (Lean.toJson x.$tfId))
-    | none =>
-      `(fun _ : $deleteAbbrevId => (none : Option Lean.Json))
+  let extractWriteGuardExpr ←
+    if allWgFields.isEmpty then
+      `(fun (_ : $deleteAbbrevId) (_ : String) => (none : Option Lean.Json))
+    else
+      let mut alts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+      for wf in allWgFields do
+        let wfId := Lean.mkIdent wf.rawName
+        let colLit := Lean.Syntax.mkStrLit wf.colName
+        let rhs ←
+          if !wf.isPk || wf.isOption then
+            `((x.$wfId).map Lean.toJson)
+          else
+            `(some (Lean.toJson x.$wfId))
+        alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | $colLit => $rhs))
+      alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | _ => (none : Option Lean.Json)))
+      `(fun (x : $deleteAbbrevId) (col : String) => match col with $alts:matchAlt*)
 
   let mut pkColSpecs : Array (Lean.TSyntax `term) := #[]
+  let mut pkEncodes : Array (Lean.TSyntax `term) := #[]
   for pk in pkFields do
+    let pkId := Lean.mkIdent pk.rawName
     let colLit := Lean.Syntax.mkStrLit pk.colName
     let fTy := pk.fieldTyStx
     pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
+    pkEncodes := pkEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$pkId))
 
-  let mut identityColSpecs : Array (Lean.TSyntax `term) := #[]
-  let mut identityEncodes : Array (Lean.TSyntax `term) := #[]
-  for f in identityFields do
-    let fId := Lean.mkIdent f.rawName
-    let fTy := f.fieldTyStx
-    let colLit := Lean.Syntax.mkStrLit f.colName
-    identityColSpecs := identityColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    identityEncodes := identityEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$fId))
+  let mut wgColSpecs : Array (Lean.TSyntax `term) := #[]
+  let mut wgEncodes : Array (Lean.TSyntax `term) := #[]
+  for wg in separateWgFields do
+    let wgId := Lean.mkIdent wg.rawName
+    let fTy := wg.fieldTyStx
+    let colLit := Lean.Syntax.mkStrLit wg.colName
+    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
+    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Postgres.toSqlValue))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -271,7 +319,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
-        identityColumns := [$[$identityColSpecs],*]
+        writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
         Delete := $deleteAbbrevId
         Key := $keyAbbrevId
@@ -286,8 +334,9 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         keyToString k := (Lean.toJson k).compress
         extractKey := $extractKeyExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
-        extractOwnerTenantJson? := $extractTenantExpr
-        encodeIdentity x := #[$[$identityEncodes],*]
+        extractWriteGuardJson? := $extractWriteGuardExpr
+        encodePk x := #[$[$pkEncodes],*]
+        encodeWriteGuards x := #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         decodeKey := AppFrame.Repository.Keys.pkDecodeRow (M := $declId)
         decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
@@ -298,7 +347,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
-        identityColumns := [$[$identityColSpecs],*]
+        writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
         Delete := $deleteAbbrevId
         Key := $keyAbbrevId
@@ -313,22 +362,14 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         keyToString k := (Lean.toJson k).compress
         extractKey := $extractKeyExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
-        extractOwnerTenantJson? := $extractTenantExpr
-        encodeIdentity x := #[$[$identityEncodes],*]
+        extractWriteGuardJson? := $extractWriteGuardExpr
+        encodePk x := #[$[$pkEncodes],*]
+        encodeWriteGuards x := #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         decodeKey := AppFrame.Repository.Keys.pkDecodeRow (M := $declId)
         decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
-
-  let ownershipScopeIdent := Lean.mkIdent
-    (if ownerTenantField?.isSome then ``AppFrame.Repository.Deleteable.DeleteOwnershipScope.tenant
-     else ``AppFrame.Repository.Deleteable.DeleteOwnershipScope.global)
-  let ownershipCmd ← if isPriv then
-    `(@[expose] private instance : AppFrame.Repository.Deleteable.DeleteOwnership $declId $ownershipScopeIdent := {})
-  else
-    `(@[expose] public instance : AppFrame.Repository.Deleteable.DeleteOwnership $declId $ownershipScopeIdent := {})
-  Lean.Elab.Command.elabCommand ownershipCmd
   return true
 
 end

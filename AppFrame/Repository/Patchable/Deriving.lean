@@ -32,6 +32,7 @@ private partial def nameToFlatString : Lean.Name → String
 
 private inductive PatchFieldKind where
   | required
+  | writeGuardOpt
   | patchableNullable
   | patchableNonNull
   deriving BEq, Inhabited
@@ -42,7 +43,7 @@ private structure PatchFieldInfo where
   fieldTyStx : Lean.TSyntax `term
   isOption : Bool
   isPk : Bool
-  isOwnerTenant : Bool
+  isWriteGuard : Bool
   isVersion : Bool
   isUpdatedAt : Bool
   updatedAtDefaultSql? : Option String
@@ -80,27 +81,27 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let naming : AppFrame.Postgres.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
   let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
     if fieldName.toString == "id" then
       hasId := true
 
-  let mut rawFields : Array (Lean.Name × Lean.TSyntax `term × Option Lean.Name × Option String × Bool × Bool) := #[]
+  let mut rawFields : Array (Lean.Name × Lean.TSyntax `term × Option Lean.Name × Option String × Bool) := #[]
   for fieldName in fields do
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey) ←
+    let (fieldTyStx, innerConstName?, innerShortName?, isOpt) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
           let (innerTy, isOpt) := unwrapOptionExpr body
           let innerConstName? := innerTy.getAppFn.constName?
           let innerShort? := innerConstName?.map (·.getString!)
-          let tenantInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
-          return (fieldStx, innerConstName?, innerShort?, isOpt, tenantInst.isSome)
-    rawFields := rawFields.push (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey)
+          return (fieldStx, innerConstName?, innerShort?, isOpt)
+    rawFields := rawFields.push (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt)
 
   let isPkRaw (fieldName : Lean.Name) : Bool :=
     let rawStr := fieldName.toString
@@ -111,24 +112,21 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   -- Match `DbKeys` version selection: prefer field literally named `version` with `Version` type,
   -- otherwise first `Version`-typed field; excluded if it is part of the primary key.
   let versionCandidate? : Option Lean.Name :=
-    let byName := rawFields.find? (fun (fn, _, _, short?, _, _) => fn.toString == "version" && short? == some "Version")
+    let byName := rawFields.find? (fun (fn, _, _, short?, _) => fn.toString == "version" && short? == some "Version")
     let chosen := match byName with
       | some f => some f.1
-      | none => (rawFields.find? (fun (_, _, _, short?, _, _) => short? == some "Version")).map (·.1)
+      | none => (rawFields.find? (fun (_, _, _, short?, _) => short? == some "Version")).map (·.1)
     match chosen with
     | some vn => if isPkRaw vn then none else some vn
     | none => none
 
   let mut fieldInfos : Array PatchFieldInfo := #[]
-  let mut tenantCount : Nat := 0
 
-  for (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey) in rawFields do
+  for (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt) in rawFields do
     let rawStr := fieldName.toString
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
     let isPk := isPkRaw fieldName
-    let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
-    if isOwnerTenant then
-      tenantCount := tenantCount + 1
+    let isWriteGuard := wgFields.contains fieldName
 
     let isVersion := versionCandidate? == some fieldName
     let isUpdatedAt := innerShortName? == some "UpdatedAt"
@@ -141,8 +139,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let isNullable := isOpt || isDeletedAt
 
     let kind : PatchFieldKind :=
-      if isPk || isOwnerTenant || isVersion then
+      if isPk || isVersion then
         .required
+      else if isWriteGuard then
+        .writeGuardOpt
       else if isNullable then
         .patchableNullable
       else
@@ -154,7 +154,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       fieldTyStx
       isOption := isOpt
       isPk
-      isOwnerTenant
+      isWriteGuard
       isVersion
       isUpdatedAt
       updatedAtDefaultSql?
@@ -162,14 +162,11 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       kind
     }
 
-  if tenantCount > 1 then
-    throwError "DbPatchable: `{declName}` has multiple owner-tenant columns; at most one is supported"
-
   let pkFields := fieldInfos.filter (·.isPk)
   if pkFields.isEmpty then
     throwError "DbPatchable: `{declName}` must have at least one primary key column"
 
-  let patchableFields := fieldInfos.filter (·.kind != .required)
+  let patchableFields := fieldInfos.filter (fun f => f.kind == .patchableNullable || f.kind == .patchableNonNull)
   if patchableFields.isEmpty then
     throwError "DbPatchable: `{declName}` must have at least one patchable column"
 
@@ -211,6 +208,9 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy := none))
         else
           `(Lean.Parser.Command.structExplicitBinder| ($fId : $fTy))
+      | .writeGuardOpt =>
+        let optTy ← if f.isOption then pure fTy else `(Option $fTy)
+        `(Lean.Parser.Command.structExplicitBinder| ($fId : $optTy := none))
       | .patchableNullable | .patchableNonNull =>
         `(Lean.Parser.Command.structExplicitBinder|
           ($fId : AppFrame.Repository.Present $fTy := .absent))
@@ -254,6 +254,12 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         )
       else
         toJsonPairsStx ← `( ($colLit, Lean.toJson x.$fId) :: $toJsonPairsStx )
+    | .writeGuardOpt =>
+      toJsonPairsStx ← `(
+        (match x.$fId with
+         | some v => [($colLit, Lean.toJson v)]
+         | none => []) ++ $toJsonPairsStx
+      )
     | .patchableNullable | .patchableNonNull =>
       toJsonPairsStx ← `(
         AppFrame.Repository.Present.toJsonEntry $colLit x.$fId ++ $toJsonPairsStx
@@ -270,6 +276,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
               Except String $fTy))
         else
           `((AppFrame.Repository.Patchable.decodeRequiredField j $colLit : Except String $fTy))
+      | .writeGuardOpt =>
+        let optTy ← if f.isOption then pure fTy else `(Option $fTy)
+        `((AppFrame.Repository.Patchable.decodeNullableOptField j $colLit (none : $optTy) :
+            Except String $optTy))
       | .patchableNullable | .patchableNonNull =>
         `((AppFrame.Repository.Present.decodeField j $colLit :
             Except String (AppFrame.Repository.Present $fTy)))
@@ -290,6 +300,9 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           pure (← `(AppFrame.Repository.Patchable.nullablePatchSchema (α := $fTy)), Lean.mkIdent ``true)
         else
           pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``false)
+      | .writeGuardOpt =>
+        let optTy ← if f.isOption then pure fTy else `(Option $fTy)
+        pure (← `(AppFrame.Repository.Patchable.nullablePatchSchema (α := $optTy)), Lean.mkIdent ``true)
       | .patchableNonNull =>
         pure (← `(AppFrame.Schema.Schema.schema $fTy), Lean.mkIdent ``true)
       | .patchableNullable =>
@@ -332,6 +345,8 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let valStx ← match f.kind with
       | .required => `($mId.$fId)
+      | .writeGuardOpt =>
+        if f.isOption then `($mId.$fId) else `(some $mId.$fId)
       | .patchableNullable | .patchableNonNull => `(AppFrame.Repository.Present.absent)
     emptyPatchArgs := emptyPatchArgs.push valStx
   let emptyPatchCmd ← if isPriv then
@@ -357,36 +372,43 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     extractKeyArgs := extractKeyArgs.push (← `(x.$pkId))
   let extractKeyExpr ← `(fun (x : $patchStructId) => (⟨$[$extractKeyArgs],*⟩ : $keyAbbrevId))
 
-  let ownerTenantField? := fieldInfos.find? (·.isOwnerTenant)
-  let extractTenantExpr ← match ownerTenantField? with
-    | some tf =>
-      let tfId := Lean.mkIdent tf.rawName
-      if tf.isOption then
-        `(fun x : $patchStructId => (x.$tfId).map Lean.toJson)
-      else
-        `(fun x : $patchStructId => some (Lean.toJson x.$tfId))
-    | none =>
-      `(fun _ : $patchStructId => (none : Option Lean.Json))
+  let allWgFields := fieldInfos.filter (·.isWriteGuard)
+  let separateWgFields := fieldInfos.filter (fun f => f.isWriteGuard && !f.isPk)
+
+  let extractWriteGuardExpr ←
+    if allWgFields.isEmpty then
+      `(fun (_ : $patchStructId) (_ : String) => (none : Option Lean.Json))
+    else
+      let mut alts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+      for wf in allWgFields do
+        let wfId := Lean.mkIdent wf.rawName
+        let colLit := Lean.Syntax.mkStrLit wf.colName
+        let rhs ←
+          if !wf.isPk || wf.isOption then
+            `((x.$wfId).map Lean.toJson)
+          else
+            `(some (Lean.toJson x.$wfId))
+        alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | $colLit => $rhs))
+      alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | _ => (none : Option Lean.Json)))
+      `(fun (x : $patchStructId) (col : String) => match col with $alts:matchAlt*)
 
   let mut pkColSpecs : Array (Lean.TSyntax `term) := #[]
+  let mut pkEncodes : Array (Lean.TSyntax `term) := #[]
   for pk in pkFields do
+    let pkId := Lean.mkIdent pk.rawName
     let colLit := Lean.Syntax.mkStrLit pk.colName
     let fTy := pk.fieldTyStx
     pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
+    pkEncodes := pkEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$pkId))
 
-  let mut identityFields : Array PatchFieldInfo := pkFields
-  if let some tf := ownerTenantField? then
-    if !pkFields.any (fun pk => pk.rawName == tf.rawName) then
-      identityFields := identityFields.push tf
-
-  let mut identityColSpecs : Array (Lean.TSyntax `term) := #[]
-  let mut identityEncodes : Array (Lean.TSyntax `term) := #[]
-  for f in identityFields do
-    let fId := Lean.mkIdent f.rawName
-    let fTy := f.fieldTyStx
-    let colLit := Lean.Syntax.mkStrLit f.colName
-    identityColSpecs := identityColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    identityEncodes := identityEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$fId))
+  let mut wgColSpecs : Array (Lean.TSyntax `term) := #[]
+  let mut wgEncodes : Array (Lean.TSyntax `term) := #[]
+  for wg in separateWgFields do
+    let wgId := Lean.mkIdent wg.rawName
+    let fTy := wg.fieldTyStx
+    let colLit := Lean.Syntax.mkStrLit wg.colName
+    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
+    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Postgres.toSqlValue))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -459,7 +481,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
-        identityColumns := [$[$identityColSpecs],*]
+        writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
         patchColumns := [$[$patchColSpecs],*]
         Patch := $patchAbbrevId
@@ -481,8 +503,9 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         extractKey := $extractKeyExpr
         extractKeyFromResult := $extractKeyFromResExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
-        extractOwnerTenantJson? := $extractTenantExpr
-        encodeIdentity x := #[$[$identityEncodes],*]
+        extractWriteGuardJson? := $extractWriteGuardExpr
+        encodePk x := #[$[$pkEncodes],*]
+        encodeWriteGuards x := #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         encodePatchCells x := #[$[$encodePatchCells],*]
         decodeResult := $decodeResExpr
@@ -494,7 +517,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
-        identityColumns := [$[$identityColSpecs],*]
+        writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
         patchColumns := [$[$patchColSpecs],*]
         Patch := $patchAbbrevId
@@ -516,23 +539,15 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         extractKey := $extractKeyExpr
         extractKeyFromResult := $extractKeyFromResExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
-        extractOwnerTenantJson? := $extractTenantExpr
-        encodeIdentity x := #[$[$identityEncodes],*]
+        extractWriteGuardJson? := $extractWriteGuardExpr
+        encodePk x := #[$[$pkEncodes],*]
+        encodeWriteGuards x := #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         encodePatchCells x := #[$[$encodePatchCells],*]
         decodeResult := $decodeResExpr
         decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
-
-  let ownershipScopeIdent := Lean.mkIdent
-    (if ownerTenantField?.isSome then ``AppFrame.Repository.Patchable.PatchOwnershipScope.tenant
-     else ``AppFrame.Repository.Patchable.PatchOwnershipScope.global)
-  let ownershipCmd ← if isPriv then
-    `(@[expose] private instance : AppFrame.Repository.Patchable.PatchOwnership $declId $ownershipScopeIdent := {})
-  else
-    `(@[expose] public instance : AppFrame.Repository.Patchable.PatchOwnership $declId $ownershipScopeIdent := {})
-  Lean.Elab.Command.elabCommand ownershipCmd
   return true
 
 end

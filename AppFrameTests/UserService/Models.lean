@@ -55,7 +55,7 @@ public def testCoreModelsAndRelations : IO Unit := do
 
   let tenantSchema := AppFrame.Postgres.Table.schema AppFrame.UserService.Tenant
   assertTrue "Tenant Table"
-    (tenantSchema.name == "tenants" && tenantSchema.primaryKey == ["id"] && tenantSchema.ownerTenantColumn == none)
+    (tenantSchema.name == "tenants" && tenantSchema.primaryKey == ["id"] && tenantSchema.writeGuards.isEmpty)
   let membershipSchema := AppFrame.Postgres.Table.schema AppFrame.UserService.Membership
   assertTrue "Membership Table"
     (membershipSchema.name == "memberships" && membershipSchema.primaryKey == ["userId", "tenantId"] && membershipSchema.foreignKeys.length == 2)
@@ -102,7 +102,7 @@ public def testUserSession : IO Unit := do
   assertTrue "UserSession Table"
     (sessionSchema.name == "user_sessions" &&
      sessionSchema.primaryKey == ["id"] &&
-     sessionSchema.ownerTenantColumn == none &&
+     sessionSchema.writeGuards == ["userId"] &&
      sessionSchema.foreignKeys.length == 1)
 
 @[test "Zod and validation."]
@@ -151,11 +151,11 @@ public def testApiKeyModel : IO Unit := do
   assertTrue "ApiKey Table"
     (apiKeySchema.name == "api_keys" &&
      apiKeySchema.primaryKey == ["id"] &&
-     apiKeySchema.ownerTenantColumn == some "tenantId" &&
+     apiKeySchema.writeGuards == ["tenantId"] &&
      apiKeySchema.foreignKeys.length == 1)
   let tenantCol? := apiKeySchema.columns.find? (·.name == "tenantId")
-  assertTrue "ApiKey tenantId column is nullable owner tenant"
-    (tenantCol?.map (fun c => (c.nullable, c.isOwnerTenant)) == some (true, true))
+  assertTrue "ApiKey tenantId column is nullable write guard"
+    (tenantCol?.map (fun c => (c.nullable, c.isWriteGuard)) == some (true, true))
   let permCol? := apiKeySchema.columns.find? (·.name == "permissions")
   assertTrue "ApiKey permissions column is text[]"
     (permCol?.map (fun c => (c.pgType, c.nullable, c.defaultSql)) == some (.array .text, false, some "'{}'::text[]"))

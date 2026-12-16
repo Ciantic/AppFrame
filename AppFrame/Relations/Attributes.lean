@@ -139,10 +139,10 @@ private def parseForeignKeyConfigExpr? (e : Lean.Expr) :
     let indexExpr ← Lean.Meta.whnf
       (← Lean.Meta.mkAppM ``AppFrame.Relations.ForeignKeyConfig.index #[cfgExpr])
     let some index := parseBoolExpr? indexExpr | return none
-    let tenantScopedExpr ← Lean.Meta.whnf
-      (← Lean.Meta.mkAppM ``AppFrame.Relations.ForeignKeyConfig.tenantScoped #[cfgExpr])
-    let some tenantScoped := parseBoolExpr? tenantScopedExpr | return none
-    return some (some { onDelete, name, index, tenantScoped })
+    let guardScopedExpr ← Lean.Meta.whnf
+      (← Lean.Meta.mkAppM ``AppFrame.Relations.ForeignKeyConfig.guardScoped #[cfgExpr])
+    let some guardScoped := parseBoolExpr? guardScopedExpr | return none
+    return some (some { onDelete, name, index, guardScoped })
   return none
 
 private def unwrapOptionExpr (ty : Lean.Expr) : Lean.Expr × Bool :=

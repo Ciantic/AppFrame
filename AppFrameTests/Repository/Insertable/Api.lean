@@ -41,12 +41,14 @@ private structure IHPublicItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure IHCustomer where
   id : IHCustomerId
   tenantId : AppFrame.UserService.TenantId
   name : String
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure IHOrder where
   id : IHOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -58,6 +60,7 @@ private structure IHOrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure IHMembership where
   userId : IHUserId
   tenantId : AppFrame.UserService.TenantId
@@ -139,8 +142,8 @@ public def testRouteMetaAndSdk : IO Unit := do
   assertEq "operationId" rOrder.operationId "insertIHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
-  assertTrue "tenantPermissions includes ihorder:insert"
-    (rOrder.metadata.tenantPermissions.contains "ihorder:insert")
+  assertTrue "scopedPermissions includes ihorder:insert"
+    (rOrder.metadata.scopedPermissions.contains "ihorder:insert")
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
@@ -150,7 +153,7 @@ public def testRouteMetaAndSdk : IO Unit := do
 
   let rPublic : Api.Route TestState _ := publicInsertRoute IHPublicItem "/api/ih-public-items"
   assertTrue "public route has no permissions"
-    (rPublic.metadata.permissions.isEmpty && rPublic.metadata.tenantPermissions.isEmpty)
+    (rPublic.metadata.permissions.isEmpty && rPublic.metadata.scopedPermissions.isEmpty)
 
   let router : Api.Router TestState :=
     Api.Router.empty

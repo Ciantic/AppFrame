@@ -38,12 +38,14 @@ private structure MHPublicItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure MHCustomer where
   id : MHCustomerId
   tenantId : AppFrame.UserService.TenantId
   name : String
   deriving DbTable, DbKeys, DbMergeable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure MHOrder where
   id : MHOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -164,8 +166,8 @@ public def testMergeRouteMetaAndSdk : IO Unit := do
   assertEq "operationId" rOrder.operationId "mergeMHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
-  assertTrue "tenantPermissions includes mhorder:merge"
-    (rOrder.metadata.tenantPermissions.contains "mhorder:merge")
+  assertTrue "scopedPermissions includes mhorder:merge"
+    (rOrder.metadata.scopedPermissions.contains "mhorder:merge")
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 

@@ -12,7 +12,7 @@ private def testTableSchemasAndDdl : IO Unit := do
   let customerSchema := AppFrame.Postgres.Table.schema InvoicingService.Customer
   assertTrue "InvoicingService.Customer Table"
     (customerSchema.name == "customers" &&
-     customerSchema.ownerTenantColumn == some "tenantId" &&
+     customerSchema.writeGuards == ["tenantId"] &&
      customerSchema.uniqueConstraints == [["tenantId", "id"]])
 
   let invoiceSchema := AppFrame.Postgres.Table.schema InvoicingService.Invoice

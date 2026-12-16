@@ -42,83 +42,75 @@ private def renderDiagnosticSelect {M : Type} [Deleteable M]
     none
   let table := Deleteable.table M
   let pkCols := Deleteable.pkColumns M
-  let idCols := Deleteable.identityColumns M
-  if pkCols.isEmpty || idCols.isEmpty then
+  let wgCols := Deleteable.writeGuardColumns M
+  if pkCols.isEmpty then
     none
-  let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
+  let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
   if missingItems.size == 1 then
     let d ← missingItems[0]?
-    let idVals := Deleteable.encodeIdentity (M := M) d
+    let pkVals := Deleteable.encodePk (M := M) d
+    let wgVals := Deleteable.encodeWriteGuards (M := M) d
     let mut params : Array SqlValue := #[]
     let mut whereClauses : Array String := #[]
-    for ((col, _), v) in idCols.zip idVals.toList do
+    for ((col, _), v) in pkCols.zip pkVals.toList do
       if v == .null then
-        whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
+        whereClauses := whereClauses.push s!"_t.{quoteIdent col} IS NULL"
       else
         params := params.push v
-        whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
+        whereClauses := whereClauses.push s!"_t.{quoteIdent col} = ${params.size}"
+    for ((col, _), vOpt) in wgCols.zip wgVals.toList do
+      if let some v := vOpt then
+        if v == .null then
+          whereClauses := whereClauses.push s!"_t.{quoteIdent col} IS NULL"
+        else
+          params := params.push v
+          whereClauses := whereClauses.push s!"_t.{quoteIdent col} = ${params.size}"
     let whereSql := " AND ".intercalate whereClauses.toList
     return {
-      sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {whereSql}"
+      sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t WHERE {whereSql}"
       params
     }
   else
-    let encodedIds := missingItems.map (Deleteable.encodeIdentity (M := M))
-    let hasNull := encodedIds.any (fun row => row.any (· == .null))
-    match idCols with
-    | [(col, pgTy)] =>
-      if !hasNull then
-        let colVals := encodedIds.map fun row => row[0]?.getD .null
-        return {
-          sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE {quoteIdent col} = ANY($1::{pgTy.toSql}[])"
-          params := #[.array colVals (some pgTy)]
-        }
+    let encodedPks := missingItems.map (Deleteable.encodePk (M := M))
+    let encodedWgs := missingItems.map (Deleteable.encodeWriteGuards (M := M))
+    let mut params : Array SqlValue := #[]
+    let mut unnestArgs : Array String := #[]
+    let mut aliasCols : Array String := #[]
+    let mut joinPreds : Array String := #[]
+    let mut colIdx := 0
+    for (col, pgTy) in pkCols do
+      let alias := s!"k_{colIdx}"
+      let colVals := encodedPks.map fun row => row[colIdx]?.getD .null
+      params := params.push (.array colVals (some pgTy))
+      unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+      aliasCols := aliasCols.push (quoteIdent alias)
+      if colVals.any (· == .null) then
+        joinPreds := joinPreds.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
       else
-        let colVals := encodedIds.map fun row => row[0]?.getD .null
-        let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
-        return {
-          sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest($1::{pgTy.toSql}[]) AS _v(\"k_0\") ON _t.{quoteIdent col} IS NOT DISTINCT FROM _v.\"k_0\""
-          params := #[.array colVals (some pgTy)]
-        }
-    | _ =>
-      let mut params : Array SqlValue := #[]
-      let mut unnestArgs : Array String := #[]
-      if !hasNull then
-        let idColList := idCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-        let mut colIdx := 0
-        for (_, pgTy) in idCols do
-          let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
-          params := params.push (.array colVals (some pgTy))
-          unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
-          colIdx := colIdx + 1
-        let unnestSql := ", ".intercalate unnestArgs.toList
-        return {
-          sql := s!"SELECT {selectSql} FROM {quoteTable table} WHERE ({idColList}) IN (SELECT * FROM unnest({unnestSql}))"
-          params
-        }
-      else
-        let mut aliasCols : Array String := #[]
-        let mut joinPreds : Array String := #[]
-        let mut colIdx := 0
-        for (col, pgTy) in idCols do
-          let alias := s!"k_{colIdx}"
-          let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
-          params := params.push (.array colVals (some pgTy))
-          unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
-          aliasCols := aliasCols.push (quoteIdent alias)
-          if colVals.any (· == .null) then
-            joinPreds := joinPreds.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
-          else
-            joinPreds := joinPreds.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
-          colIdx := colIdx + 1
-        let unnestSql := ", ".intercalate unnestArgs.toList
-        let aliasSql := ", ".intercalate aliasCols.toList
-        let joinSql := " AND ".intercalate joinPreds.toList
-        let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
-        return {
-          sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest({unnestSql}) AS _v({aliasSql}) ON {joinSql}"
-          params
-        }
+        joinPreds := joinPreds.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
+      colIdx := colIdx + 1
+    let mut wgIdx := 0
+    for (col, pgTy) in wgCols do
+      let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
+      if hasPresent then
+        let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
+        let alias := s!"wg_{wgIdx}"
+        let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
+        params := params.push (.array colVals (some pgTy))
+        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+        aliasCols := aliasCols.push (quoteIdent alias)
+        if hasAbsent then
+          joinPreds := joinPreds.push s!"(_v.{quoteIdent alias} IS NULL OR _t.{quoteIdent col} = _v.{quoteIdent alias})"
+        else
+          joinPreds := joinPreds.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
+      wgIdx := wgIdx + 1
+    let unnestSql := ", ".intercalate unnestArgs.toList
+    let aliasSql := ", ".intercalate aliasCols.toList
+    let joinSql := " AND ".intercalate joinPreds.toList
+    return {
+      sql := s!"SELECT {tSelectSql} FROM {quoteTable table} AS _t JOIN unnest({unnestSql}) AS _v({aliasSql}) ON {joinSql}"
+      params
+    }
 
 /-- Render a parameterized PostgreSQL `DELETE ... RETURNING ...` statement.
 Single-row deletes emit `DELETE FROM ... WHERE ... RETURNING ...`;
@@ -131,10 +123,11 @@ public def renderDelete {M : Type} [Deleteable M]
     (limits : DeleteLimits := {}) : Except DeleteError DeleteRenderedSql := do
   checkBatchPreconditions (M := M) items limits
   let table := Deleteable.table M
-  let idCols := Deleteable.identityColumns M
+  let pkCols := Deleteable.pkColumns M
+  let wgCols := Deleteable.writeGuardColumns M
   let versionCol? := Deleteable.versionColumn M
-  if idCols.isEmpty then
-    throw (.sqlError s!"model '{Deleteable.entityName M}' has no identity columns")
+  if pkCols.isEmpty then
+    throw (.sqlError s!"model '{Deleteable.entityName M}' has no primary key columns")
   if returningCols.isEmpty then
     throw (.sqlError s!"model '{Deleteable.entityName M}' has no RETURNING columns")
 
@@ -143,11 +136,14 @@ public def renderDelete {M : Type} [Deleteable M]
   if items.size == 1 then
     let some item := items[0]?
       | throw (.sqlError "empty delete batch")
-    let idVals := Deleteable.encodeIdentity (M := M) item
-    if idVals.size != idCols.length then
-      throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
+    let pkVals := Deleteable.encodePk (M := M) item
+    if pkVals.size != pkCols.length then
+      throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
+    let wgVals := Deleteable.encodeWriteGuards (M := M) item
+    if wgVals.size != wgCols.length then
+      throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
     let mut whereClauses : Array String := #[]
-    for ((col, _), v) in idCols.zip idVals.toList do
+    for ((col, _), v) in pkCols.zip pkVals.toList do
       if v == .null then
         whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
       else
@@ -155,6 +151,15 @@ public def renderDelete {M : Type} [Deleteable M]
         if params.size > 65535 then
           throw (.sqlError "delete exceeds PostgreSQL 65535 bind-parameter limit")
         whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
+    for ((col, _), vOpt) in wgCols.zip wgVals.toList do
+      if let some v := vOpt then
+        if v == .null then
+          whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
+        else
+          params := params.push v
+          if params.size > 65535 then
+            throw (.sqlError "delete exceeds PostgreSQL 65535 bind-parameter limit")
+          whereClauses := whereClauses.push s!"{quoteIdent col} = ${params.size}"
     if let some vc := versionCol? then
       let some verVal := Deleteable.encodeVersion? (M := M) item
         | throw (.sqlError s!"model '{Deleteable.entityName M}' is versioned but encodeVersion? returned none")
@@ -168,20 +173,25 @@ public def renderDelete {M : Type} [Deleteable M]
     let sql := s!"DELETE FROM {quoteTable table} WHERE {whereSql} RETURNING {retSql}"
     return { sql, params }
   else
-    let mut encodedIds : Array (Array SqlValue) := Array.mkEmpty items.size
+    let mut encodedPks : Array (Array SqlValue) := Array.mkEmpty items.size
+    let mut encodedWgs : Array (Array (Option SqlValue)) := Array.mkEmpty items.size
     for item in items do
-      let idVals := Deleteable.encodeIdentity (M := M) item
-      if idVals.size != idCols.length then
-        throw (.sqlError s!"encoded identity length {idVals.size} does not match identity column count {idCols.length}")
-      encodedIds := encodedIds.push idVals
+      let pkVals := Deleteable.encodePk (M := M) item
+      if pkVals.size != pkCols.length then
+        throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
+      encodedPks := encodedPks.push pkVals
+      let wgVals := Deleteable.encodeWriteGuards (M := M) item
+      if wgVals.size != wgCols.length then
+        throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
+      encodedWgs := encodedWgs.push wgVals
 
     let mut unnestArgs : Array String := #[]
     let mut valuesCols : Array String := #[]
     let mut whereClauses : Array String := #[]
     let mut idx := 0
-    for (col, pgTy) in idCols do
+    for (col, pgTy) in pkCols do
       let alias := s!"k_{idx}"
-      let colVals := encodedIds.map fun row => row[idx]?.getD .null
+      let colVals := encodedPks.map fun row => row[idx]?.getD .null
       params := params.push (.array colVals (some pgTy))
       unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
       valuesCols := valuesCols.push (quoteIdent alias)
@@ -190,6 +200,22 @@ public def renderDelete {M : Type} [Deleteable M]
       else
         whereClauses := whereClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
       idx := idx + 1
+
+    let mut wgIdx := 0
+    for (col, pgTy) in wgCols do
+      let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
+      if hasPresent then
+        let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
+        let alias := s!"wg_{wgIdx}"
+        let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
+        params := params.push (.array colVals (some pgTy))
+        unnestArgs := unnestArgs.push s!"${params.size}::{pgTy.toSql}[]"
+        valuesCols := valuesCols.push (quoteIdent alias)
+        if hasAbsent then
+          whereClauses := whereClauses.push s!"(_v.{quoteIdent alias} IS NULL OR _t.{quoteIdent col} = _v.{quoteIdent alias})"
+        else
+          whereClauses := whereClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
+      wgIdx := wgIdx + 1
 
     if let some vc := versionCol? then
       let mut verVals : Array SqlValue := Array.mkEmpty items.size

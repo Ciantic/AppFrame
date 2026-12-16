@@ -341,9 +341,9 @@ private def operationJsDoc (r : RouteSpec) (binding : HttpBinding) : String := I
     access := access.push "Requires authentication (`401` when unauthenticated)."
   if !r.metadata.permissions.isEmpty then
     access := access.push s!"Global permissions: {jsDocList r.metadata.permissions}."
-  if !r.metadata.tenantPermissions.isEmpty then
+  if !r.metadata.scopedPermissions.isEmpty then
     access := access.push
-      s!"Tenant permissions: {jsDocList r.metadata.tenantPermissions} (held globally or in every owner tenant)."
+      s!"Scoped permissions: {jsDocList r.metadata.scopedPermissions} (held globally or for every target scope)."
   if !access.isEmpty then
     sections := sections.push access
   let content :=
@@ -363,9 +363,9 @@ public def permissionDescriptorFields (r : RouteSpec) : Array String := Id.run d
   if !r.metadata.permissions.isEmpty then
     let items := r.metadata.permissions.map jsonStr |> String.intercalate ", "
     fields := fields.push s!"permissions: [{items}],"
-  if !r.metadata.tenantPermissions.isEmpty then
-    let items := r.metadata.tenantPermissions.map jsonStr |> String.intercalate ", "
-    fields := fields.push s!"tenantPermissions: [{items}],"
+  if !r.metadata.scopedPermissions.isEmpty then
+    let items := r.metadata.scopedPermissions.map jsonStr |> String.intercalate ", "
+    fields := fields.push s!"scopedPermissions: [{items}],"
   return fields
 
 /-- Insert `doc` immediately above the `export function <opId>` declaration in `code`, so the

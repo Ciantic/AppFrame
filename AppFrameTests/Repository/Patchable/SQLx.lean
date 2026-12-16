@@ -31,6 +31,7 @@ private structure PDbOrg where
   name : String
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure PDbOrder where
   id : PDbOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -116,7 +117,7 @@ public def testSinglePatchAndVersionBump (db : Db) : IO Unit := do
   -- Chain second patch using returned version, clearing nullable `number` to NULL
   let p2 : PDbOrder.Patch := {
     id := res1.id
-    tenantId := tenant1
+    tenantId := some tenant1
     version := res1.version
     number := .present none
   }
@@ -170,8 +171,8 @@ public def testBatchPatchHeterogeneousAndRollback (db : Db) : IO Unit := do
 
   -- Now attempt a batch where one row has stale version (0 instead of 1): whole batch must roll back
   let staleBatch : Array PDbOrder.Patch := #[
-    { id := o0.id, tenantId := tenant1, version := { value := 1 }, total := .present 999 },
-    { id := o1.id, tenantId := tenant1, version := { value := 0 }, total := .present 888 }
+    { id := o0.id, tenantId := some tenant1, version := { value := 1 }, total := .present 999 },
+    { id := o1.id, tenantId := some tenant1, version := { value := 0 }, total := .present 888 }
   ]
   match ← db.patch (M := PDbOrder) staleBatch with
   | .error (.versionConflict _) => pure ()
@@ -193,7 +194,7 @@ public def testNotFoundCrossTenantAndUnversioned (db : Db) : IO Unit := do
 
   -- Missing row -> notFound
   match ← db.patchOne (M := PDbOrder) {
-      id := missingOrderId, tenantId := tenant1, version := { value := 0 }, total := .present 5
+      id := missingOrderId, tenantId := some tenant1, version := { value := 0 }, total := .present 5
     } with
   | .error (.notFound _) => pure ()
   | .error e => throw <| IO.userError s!"expected notFound for missing row, got {e}"
@@ -201,7 +202,7 @@ public def testNotFoundCrossTenantAndUnversioned (db : Db) : IO Unit := do
 
   -- Existing row id with wrong tenantId -> notFound (must not mutate or report versionConflict)
   match ← db.patchOne (M := PDbOrder) {
-      id := o.id, tenantId := tenant2, version := { value := 0 }, total := .present 5
+      id := o.id, tenantId := some tenant2, version := { value := 0 }, total := .present 5
     } with
   | .error (.notFound _) => pure ()
   | .error e => throw <| IO.userError s!"expected notFound for wrong tenantId, got {e}"
@@ -251,7 +252,7 @@ public def testConstraintErrorsAndSavepoints (db : Db) : IO Unit := do
     -- FK violation on order.orgId -> foreignKeyViolation inside nested savepoint
     let bogusOrgId : PDbOrgId := ⟨⟨"bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb"⟩⟩
     match ← tx.patchOne (M := PDbOrder) {
-        id := order.id, tenantId := tenant1, version := { value := 1 }, orgId := .present (some bogusOrgId)
+        id := order.id, tenantId := some tenant1, version := { value := 1 }, orgId := .present (some bogusOrgId)
       } with
     | .error (.foreignKeyViolation _) => pure ()
     | .error e => throw <| IO.userError s!"expected foreignKeyViolation, got {e}"

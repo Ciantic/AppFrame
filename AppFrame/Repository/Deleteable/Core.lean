@@ -104,13 +104,14 @@ public instance : LawfulFunctor DeletePlan where
     simp
 
 /-- Typeclass associating a `DbTable` model `M` with its derived delete identifier
-(`M.Delete`, aliasing `M.PK` / `M.PKV` / `M.PKT` / `M.PKTV`), its `Deleteable.Key M` (`M.PK`),
+(`M.Delete`, aliasing `M.PK`/`M.PKV` when there are no separate write guards, or a dedicated
+structure with optional separate write-guard fields), its `Deleteable.Key M` (`M.PK`),
 JSON/Schema/Validation instances, and SQL encoding/decoding. -/
 public class Deleteable (M : Type) where
   entityName : String
   table : TableSchema
   pkColumns : List (String × PgTypeKind)
-  identityColumns : List (String × PgTypeKind)
+  writeGuardColumns : List (String × PgTypeKind)
   versionColumn : Option String
   Delete : Type
   Key : Type
@@ -125,8 +126,9 @@ public class Deleteable (M : Type) where
   keyToString : Key → String
   extractKey : Delete → Key
   extractKeyFromRow : M → Option Key
-  extractOwnerTenantJson? : Delete → Option Lean.Json
-  encodeIdentity : Delete → Array SqlValue
+  extractWriteGuardJson? : Delete → String → Option Lean.Json
+  encodePk : Delete → Array SqlValue
+  encodeWriteGuards : Delete → Array (Option SqlValue)
   encodeVersion? : Delete → Option SqlValue
   decodeKey : SqlRow → Except String Key
   decodeRow : SqlRow → Except String M
@@ -154,14 +156,5 @@ public instance {M : Type} [Deleteable M] : AppFrame.Schema.Schema (Deleteable.K
 
 public instance {M : Type} [Deleteable M] : BEq (Deleteable.Key M) :=
   Deleteable.keyBeq
-
-/-- Whether a `Deleteable` model has an owner-tenant column (`tenantId` or `ownerTenantId` with `PgTenantKey`). -/
-public inductive DeleteOwnershipScope where
-  | global
-  | tenant
-  deriving Repr, BEq, DecidableEq
-
-/-- Type-level ownership scope of a `Deleteable` model, emitted by `deriving DbDeleteable`. -/
-public class DeleteOwnership (M : Type) (scope : outParam DeleteOwnershipScope) where
 
 end AppFrame.Repository.Deleteable

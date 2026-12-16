@@ -169,4 +169,57 @@ public def checkTenantPermissions {S : Type} [TenantPermissionChecker S]
           return false
   return true
 
+/-- Write-guard scope recognized by `AppFrame.UserService.Permissions`. -/
+public inductive GuardScope where
+  | global
+  | tenant
+  | user
+  | tenantUser
+  deriving Repr, BEq, DecidableEq
+
+/-- Whether `scope` is scoped (non-global). -/
+public def GuardScope.isScoped : GuardScope → Bool
+  | .global => false
+  | _ => true
+
+/-- Compile-time mapping from a model's `WriteGuards` column list to a `UserService` `GuardScope`.
+Unsupported write-guard combinations intentionally have no instance so misconfigured models
+fail at compile time. -/
+public class GuardScopeOf (guards : List String) (scope : outParam GuardScope) where
+
+public instance : GuardScopeOf [] .global where
+public instance : GuardScopeOf ["tenantId"] .tenant where
+public instance : GuardScopeOf ["userId"] .user where
+public instance : GuardScopeOf ["tenantId", "userId"] .tenantUser where
+public instance : GuardScopeOf ["userId", "tenantId"] .tenantUser where
+
+/-- Check whether `principal` has `perm` globally or matches `userId`. -/
+public def checkUserPermission (principal : Principal) (userId : AppFrame.UserService.UserId)
+    (perm : AppFrame.UserService.Permission) : Bool :=
+  principal.hasPermission perm || principal.userId? == some userId
+
+/-- Check whether `principal` has all `perms` globally, or matches every `userId` in `userIds`.
+If any permission is not global and `userIds` is empty, returns `false` (fail-closed). -/
+public def checkUserPermissions (principal : Principal) (userIds : Array AppFrame.UserService.UserId)
+    (perms : List AppFrame.UserService.Permission) : Bool :=
+  if principal.hasAllPermissions perms then
+    true
+  else
+    !userIds.isEmpty && userIds.all (fun uid => principal.userId? == some uid)
+
+/-- Check whether `principal` has all `perms` globally, or both matches every `userId` in `userIds`
+and holds every missing permission in every tenant of `ownerTenants`.
+If any permission is not global and either `ownerTenants` or `userIds` is empty, returns `false`. -/
+public def checkTenantUserPermissions {S : Type} [TenantPermissionChecker S]
+    (state : S) (principal : Principal) (ownerTenants : OwnerTenantSet)
+    (userIds : Array AppFrame.UserService.UserId)
+    (perms : List AppFrame.UserService.Permission) : IO Bool := do
+  if principal.hasAllPermissions perms then
+    return true
+  if ownerTenants.isEmpty || userIds.isEmpty then
+    return false
+  if !userIds.all (fun uid => principal.userId? == some uid) then
+    return false
+  checkTenantPermissions state principal ownerTenants perms
+
 end AppFrame.UserService.Permissions

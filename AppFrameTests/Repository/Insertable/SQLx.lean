@@ -31,6 +31,7 @@ private structure IDbOrg where
   name : String
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure IDbOrder where
   id : IDbOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -44,6 +45,7 @@ private structure IDbOrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure IDbMembership where
   userId : IDbUserId
   tenantId : AppFrame.UserService.TenantId

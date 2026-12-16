@@ -19,7 +19,8 @@ public structure ApiKeyId where
   value : AppFrame.Primitives.UuidV7
   deriving DbColumn
 
-@[db_order (name, createdAt),
+@[db_write_guard (tenantId),
+  db_order (name, createdAt),
   db_query_ops id (eq, any),
   db_query_ops tenantId (eq, any),
   db_query_ops name (eq, iLike)]

@@ -35,6 +35,7 @@ private structure MDbOrg where
   name : String
   deriving DbTable, DbKeys, DbInsertable, DbMergeable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure MDbOrder where
   id : MDbOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -48,6 +49,7 @@ private structure MDbOrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbInsertable, DbMergeable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure MDbTenantNote where
   id : MDbNoteId
   tenantId : AppFrame.UserService.TenantId

@@ -13,6 +13,7 @@ public structure InvoiceRowSentId where
   value : Primitives.UuidV7
   deriving DbColumn
 
+@[db_write_guard (tenantId)]
 public structure InvoiceRowSent where
   id : InvoiceRowSentId
   tenantId : UserService.TenantId

@@ -43,6 +43,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
   let naming : SchemaNaming := {}
   let tableName := SchemaNaming.formatTableName naming declName.getString!
   let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
 
   let relEntries := AppFrame.Relations.getDbRelationsFrom env declName
   let fkEntries := relEntries.filter fun e => e.foreignKey.isSome
@@ -55,19 +56,18 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
   let mut colStxs : Array (Lean.TSyntax `term) := #[]
   let mut hasId := false
-  let mut ownerTenantCol : Option String := none
+  let mut writeGuardCols : Array String := #[]
   let mut idCols : Array String := #[]
 
   for fieldName in fields do
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection {projName}"
-    let (fieldTyStx, innerTy, isTenantKey) ← Lean.Elab.Command.liftTermElabM do
+    let (fieldTyStx, innerTy) ← Lean.Elab.Command.liftTermElabM do
       Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
         let stx ← Lean.PrettyPrinter.delab body
         let (inner, _) := unwrapOption body
-        let tenantInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``PgTenantKey #[inner])
-        return (stx, inner, tenantInst.isSome)
+        return (stx, inner)
 
     let rawName := fieldName.toString
     let colName := SchemaNaming.formatColumnName naming rawName
@@ -75,12 +75,12 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     let isPkCol := match pkOverride? with
       | some pkFields => pkFields.contains fieldName
       | none => isId
-    let isOwnerTenant := isTenantKey && (rawName == "tenantId" || rawName == "ownerTenantId")
+    let isWriteGuard := wgFields.contains fieldName
 
     if isId then
       hasId := true
-    if isOwnerTenant && ownerTenantCol.isNone then
-      ownerTenantCol := some colName
+    if isWriteGuard then
+      writeGuardCols := writeGuardCols.push colName
 
     let innerConstName := innerTy.getAppFn.constName?
     let isFkCandidate := match innerConstName with
@@ -108,7 +108,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
     let colNameLit := Lean.Syntax.mkStrLit colName
     let isPkColIdent := Lean.mkIdent (if isPkCol then ``true else ``false)
-    let isOwnerIdent := Lean.mkIdent (if isOwnerTenant then ``true else ``false)
+    let isWgIdent := Lean.mkIdent (if isWriteGuard then ``true else ``false)
 
     let colStx ← `(
       { name := $colNameLit
@@ -116,7 +116,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
         nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
         primaryKey := $isPkColIdent
         unique := false
-        isOwnerTenant := $isOwnerIdent
+        isWriteGuard := $isWgIdent
         defaultSql := $defaultSqlStx
         generatedSql := none }
     )
@@ -128,14 +128,15 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     | none => if hasId then ["id"] else idCols.toList
   let pkStxs : Array (Lean.TSyntax `term) := pkCols.toArray.map Lean.quote
 
-  let ownerTenantStx ← match ownerTenantCol with
-    | some tc => `(some $(Lean.Syntax.mkStrLit tc))
-    | none => `(none)
+  let wgColList : List String := writeGuardCols.toList
+  let wgStxs : Array (Lean.TSyntax `term) := writeGuardCols.map Lean.quote
 
   let uniqueColLists : List (List String) :=
-    match ownerTenantCol, hasId with
-    | some tc, true => [[tc, "id"]]
-    | _, _ => []
+    if hasId && !wgColList.isEmpty then
+      let nonPkWgs := wgColList.filter fun c => !pkCols.contains c
+      if nonPkWgs.isEmpty then [] else [nonPkWgs ++ ["id"]]
+    else
+      []
   let uniqueStxs : Array (Lean.TSyntax `term) ← uniqueColLists.toArray.mapM fun uq => do
     let lits : Array (Lean.TSyntax `term) := uq.toArray.map Lean.quote
     `([$[$lits],*])
@@ -143,7 +144,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
   let selfMeta : AppFrame.Postgres.DbTableMeta :=
     { tableName
       primaryKey := pkCols
-      ownerTenantColumn := ownerTenantCol
+      writeGuards := wgColList
       uniqueConstraints := uniqueColLists
       fkColumns := fkColNames.toList }
 
@@ -169,15 +170,14 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     if !validTargets.any (colsMatchKey refCols ·) then
       throwError "DbTable: foreign key relation `{entry.constName}` on `{declName}` references `{refCols}` on `{entry.dstType}` (`{dstMeta.tableName}`), which is neither its primary key (`{dstMeta.primaryKey}`) nor a unique constraint (`{dstMeta.uniqueConstraints}`)"
 
-    if fkCfg.tenantScoped then
-      match ownerTenantCol, dstMeta.ownerTenantColumn with
-      | some srcTc, some dstTc =>
-        let hasTenantPair := entry.joinColumns.any fun (l, r) =>
-          SchemaNaming.formatColumnName naming l == srcTc &&
-          SchemaNaming.formatColumnName naming r == dstTc
-        if !hasTenantPair then
-          throwError "DbTable: foreign key relation `{entry.constName}` from tenant-scoped `{declName}` to tenant-scoped `{entry.dstType}` must include `({srcTc}, {dstTc})` in `joinColumns` (or set `tenantScoped := false`)"
-      | _, _ => pure ()
+    if fkCfg.guardScoped then
+      for dstWg in dstMeta.writeGuards do
+        if wgColList.contains dstWg then
+          let hasWgPair := entry.joinColumns.any fun (l, r) =>
+            SchemaNaming.formatColumnName naming l == dstWg &&
+            SchemaNaming.formatColumnName naming r == dstWg
+          if !hasWgPair then
+            throwError "DbTable: foreign key relation `{entry.constName}` from guard-scoped `{declName}` to guard-scoped `{entry.dstType}` must include `({dstWg}, {dstWg})` in `joinColumns` (or set `guardScoped := false`)"
 
     let localColLits : Array (Lean.TSyntax `term) := localCols.toArray.map Lean.quote
     let refTableLit := Lean.Syntax.mkStrLit dstMeta.tableName
@@ -208,10 +208,11 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
           { name := $tableNameLit
             columns := [$[$colStxs],*]
             primaryKey := [$[$pkStxs],*]
-            ownerTenantColumn := $ownerTenantStx
+            writeGuards := [$[$wgStxs],*]
             uniqueConstraints := [$[$uniqueStxs],*]
             indexes := [$[$idxStxs],*]
             foreignKeys := [$[$fkStxs],*] }
+      instance : AppFrame.Postgres.WriteGuards $declId [$[$wgStxs],*] where
     )
   else
     `(
@@ -220,10 +221,11 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
           { name := $tableNameLit
             columns := [$[$colStxs],*]
             primaryKey := [$[$pkStxs],*]
-            ownerTenantColumn := $ownerTenantStx
+            writeGuards := [$[$wgStxs],*]
             uniqueConstraints := [$[$uniqueStxs],*]
             indexes := [$[$idxStxs],*]
             foreignKeys := [$[$fkStxs],*] }
+      public instance : AppFrame.Postgres.WriteGuards $declId [$[$wgStxs],*] where
     )
   Lean.Elab.Command.elabCommand cmd
   Lean.modifyEnv fun env => AppFrame.Postgres.registerDbTableMeta env declName selfMeta

@@ -101,9 +101,6 @@ public instance [PgType α] : PgType (Option α) where
   pgType := PgType.pgType α
   nullable := true
 
-/-- Marker typeclass identifying a tenant key type (e.g. `TenantId`). -/
-public class PgTenantKey (α : Type) : Prop
-
 public instance : PgType String where pgType := .text
 public instance : PgType Bool where pgType := .boolean
 public instance : PgType Float where pgType := .float8

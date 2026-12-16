@@ -131,7 +131,7 @@ Generated TypeScript definitions are split across two modules so type-only consu
 
 ### Permissions in Generated Operations
 
-`RouteMeta` already records authentication and authorization requirements while routes are assembled: `authenticate` sets `requireAuth`, and `@[global_permission]` / `@[tenant_permission]` (or `requirePerm` / `requirePerms`) append `scope:action` strings to `permissions` and `tenantPermissions`. The TypeScript emitter mirrors that metadata into `operations.ts` so a frontend can see what a call needs without reading the Lean sources:
+`RouteMeta` already records authentication and authorization requirements while routes are assembled: `authenticate` sets `requireAuth`, and `@[global_permission]` / `@[tenant_permission]` (or `requirePerm` / `requirePerms` and repository authorizers) append `scope:action` strings to `permissions` and `scopedPermissions`. The TypeScript emitter mirrors that metadata into `operations.ts` so a frontend can see what a call needs without reading the Lean sources:
 
 ```ts
 /**
@@ -149,13 +149,13 @@ export function queryInvoice<...>(...): HttpOperation<...> {
     batchable: true,
     transactional: true,
     requireAuth: true,
-    tenantPermissions: ["invoice:query"],
+    scopedPermissions: ["invoice:query"],
     // ...
   };
 }
 ```
 
-The JSDoc block is emitted for every operation, including those produced by a `TsExtension` such as `AppFrame.Repository.Queryable.SDK`—the wrapper inserts it directly above the `export function` line, so it attaches to the function even when local schema `const`s come first. Descriptor fields (`requireAuth`, `permissions`, `tenantPermissions`) are emitted only when non-default, and the matching `HttpOperation` members are optional; that keeps public routes free of noise and lets hand-written descriptors in tests omit them.
+The JSDoc block is emitted for every operation, including those produced by a `TsExtension` such as `AppFrame.Repository.Queryable.SDK`—the wrapper inserts it directly above the `export function` line, so it attaches to the function even when local schema `const`s come first. Descriptor fields (`requireAuth`, `permissions`, `scopedPermissions`) are emitted only when non-default, and the matching `HttpOperation` members are optional; that keeps public routes free of noise and lets hand-written descriptors in tests omit them.
 
 Treat these as documentation and UI hints, not as a security boundary: the server decides access, and permissions are checked against committed data (see [Permissions](permissions.md)). Extensions that emit their own object literals should call `AppFrame.SDK.permissionDescriptorFields` to stay consistent.
 

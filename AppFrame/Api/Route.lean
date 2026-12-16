@@ -17,7 +17,7 @@ public structure RouteMeta where
   batchable : Bool := true
   transactional : Bool := false
   permissions : List String := []
-  tenantPermissions : List String := []
+  scopedPermissions : List String := []
   requireAuth : Bool := false
   querySchema : Option AppFrame.Schema.SchemaExpr := none
   bodySchema : Option AppFrame.Schema.SchemaExpr := none

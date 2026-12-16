@@ -16,8 +16,6 @@ public structure TenantId where
   value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
-public instance : AppFrame.Postgres.PgTenantKey TenantId where
-
 @[db_order (name),
   db_query_ops id (eq, any),
   db_query_ops name (eq, iLike)]

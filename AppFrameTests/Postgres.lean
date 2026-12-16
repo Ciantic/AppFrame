@@ -111,8 +111,6 @@ private structure FkTenantId where
   value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
-private instance : AppFrame.Postgres.PgTenantKey FkTenantId where
-
 private structure FkTenant where
   id : FkTenantId
   name : String
@@ -122,6 +120,7 @@ private structure FkCategoryId where
   value : AppFrame.Primitives.UuidV7
   deriving AppFrame.DbColumn
 
+@[db_write_guard (tenantId)]
 private structure FkCategory where
   id : FkCategoryId
   tenantId : FkTenantId

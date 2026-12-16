@@ -42,19 +42,10 @@ private inductive ColPresence where
   deriving BEq, Inhabited
 
 private def identityCols (M : Type) [Mergeable M] : List (String × PgTypeKind) :=
-  let pkCols := Mergeable.pkColumns M
-  match Mergeable.ownerTenantColumn M with
-  | some tc => if Mergeable.ownerTenantInPk M then pkCols else pkCols ++ [tc]
-  | none => pkCols
+  Mergeable.pkColumns M ++ Mergeable.separateWriteGuardColumns M
 
 private def encodeIdentity {M : Type} [Mergeable M] (item : Mergeable.Merge M) : Array SqlValue :=
-  let pkVals := Mergeable.encodePk (M := M) item
-  if Mergeable.ownerTenantInPk M then
-    pkVals
-  else
-    match Mergeable.encodeOwnerTenant? (M := M) item with
-    | some tv => pkVals.push tv
-    | none => pkVals
+  Mergeable.encodePk (M := M) item ++ Mergeable.encodeSeparateWriteGuards (M := M) item
 
 private def isArrayPgType : PgTypeKind → Bool
   | .array _ => true
@@ -173,8 +164,8 @@ private def encodeMergeColumnArray (spec : MergeColumnSpec)
 statement, binding one typed column array per active column.
 
 - Joins on primary key columns (`ON _t."pk" = _v."k_i"`).
-- For tenant-owned models whose tenant column is not part of the PK, guards updates with
-  `WHEN MATCHED AND _t."tenantId" = _v."tenant"` so cross-tenant collisions do not fall through
+- For models with separate (non-PK) write-guard columns, guards updates with
+  `WHEN MATCHED AND _t."col" = _v."wg_i"` so cross-guard collisions do not fall through
   to `INSERT` and roll back as `notFound`.
 - For versioned models, guards updates with `_v."ver" IS NOT NULL AND _t."version" = _v."ver"`
   (incrementing `"version" = _t."version" + 1`) and guards inserts with `_v."ver" IS NULL`.
@@ -189,9 +180,7 @@ public def renderMerge {M : Type} [Mergeable M]
   checkBatchPreconditions (M := M) merges limits
   let table := Mergeable.table M
   let pkCols := Mergeable.pkColumns M
-  let ownerTenantCol? := Mergeable.ownerTenantColumn M
-  let tenantInPk := Mergeable.ownerTenantInPk M
-  let separateTenantCol? := if tenantInPk then none else ownerTenantCol?
+  let separateWgCols := Mergeable.separateWriteGuardColumns M
   let versionCol? := Mergeable.versionColumn M
   let mergeCols := Mergeable.mergeColumns M
 
@@ -245,22 +234,28 @@ public def renderMerge {M : Type} [Mergeable M]
     insertValExprs := insertValExprs.push s!"_v.{quoteIdent alias}"
     pkIdx := pkIdx + 1
 
-  -- Separate owner-tenant column (guarded in WHEN MATCHED, inserted on WHEN NOT MATCHED, never updated)
-  if let some (tCol, tPgTy) := separateTenantCol? then
-    let mut tenantVals : Array SqlValue := Array.mkEmpty merges.size
+  -- Separate write-guard columns (guarded in WHEN MATCHED, inserted on WHEN NOT MATCHED, never updated)
+  if !separateWgCols.isEmpty then
+    let mut encodedWgs : Array (Array SqlValue) := Array.mkEmpty merges.size
     for item in merges do
-      let some tv := Mergeable.encodeOwnerTenant? (M := M) item
-        | throw (.sqlError s!"model '{Mergeable.entityName M}' is tenant-owned but encodeOwnerTenant? returned none")
-      tenantVals := tenantVals.push tv
-    params := params.push (.array tenantVals (some tPgTy))
-    unnestArgs := unnestArgs.push s!"${params.size}::{tPgTy.toSql}[]"
-    valuesCols := valuesCols.push (quoteIdent "tenant")
-    if tenantVals.any (· == .null) then
-      matchedGuards := matchedGuards.push s!"_t.{quoteIdent tCol} IS NOT DISTINCT FROM _v.{quoteIdent "tenant"}"
-    else
-      matchedGuards := matchedGuards.push s!"_t.{quoteIdent tCol} = _v.{quoteIdent "tenant"}"
-    insertColNames := insertColNames.push (quoteIdent tCol)
-    insertValExprs := insertValExprs.push s!"_v.{quoteIdent "tenant"}"
+      let wgVals := Mergeable.encodeSeparateWriteGuards (M := M) item
+      if wgVals.size != separateWgCols.length then
+        throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match separate write-guard column count {separateWgCols.length}")
+      encodedWgs := encodedWgs.push wgVals
+    let mut wgIdx := 0
+    for (wgCol, wgPgTy) in separateWgCols do
+      let alias := s!"wg_{wgIdx}"
+      let colVals := encodedWgs.map fun row => row[wgIdx]?.getD .null
+      params := params.push (.array colVals (some wgPgTy))
+      unnestArgs := unnestArgs.push s!"${params.size}::{wgPgTy.toSql}[]"
+      valuesCols := valuesCols.push (quoteIdent alias)
+      if colVals.any (· == .null) then
+        matchedGuards := matchedGuards.push s!"_t.{quoteIdent wgCol} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
+      else
+        matchedGuards := matchedGuards.push s!"_t.{quoteIdent wgCol} = _v.{quoteIdent alias}"
+      insertColNames := insertColNames.push (quoteIdent wgCol)
+      insertValExprs := insertValExprs.push s!"_v.{quoteIdent alias}"
+      wgIdx := wgIdx + 1
 
   -- Optimistic concurrency version column
   if let some vc := versionCol? then

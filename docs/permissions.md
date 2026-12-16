@@ -58,7 +58,7 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 ## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 
 - **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.DbColumn` transparent wrapper around a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).
-- **`OwnerTenantIds α`** extracts a deduplicated `OwnerTenantSet` of owner tenants from a payload. Built-in instances handle `TenantId`, `Array α`, `List α`, and `Option α`, and `deriving OwnerTenantIds` generates an instance from a structure's `tenantId` or `ownerTenantId` field (matching the same convention as `AppFrame.Postgres.Table`).
+- **`OwnerTenantIds α`** extracts a deduplicated `OwnerTenantSet` of owner tenants from a payload. Built-in instances handle `TenantId`, `Array α`, `List α`, and `Option α`, and `deriving OwnerTenantIds` generates an instance from a structure's `tenantId` or `ownerTenantId` field.
 - **Parameter extractors** (`Principal`, `OptionalPrincipal`, `Require`, `RequireAll`, `TenantAuthorized`, `TenantAuthorizedAll`) read `Principal` (or `OptionalPrincipal`) from state without re-authenticating—letting handlers receive the authenticated `Principal` or enforce permissions via parameter types when attributes aren't used.
 - **Middleware combinators** (`authenticate`, `authenticateOptional`, `requirePerm`, `requirePerms`) compose left-to-right via `Middleware.andThen` and attach to routes or groups via `route.withMiddleware` or `router.scope`.
 
@@ -69,7 +69,7 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 
 ## Generated SDK Documentation
 
-Permission metadata lives on `RouteMeta`, so the TypeScript SDK emitter sees it automatically: each generated operation gets a JSDoc block (`Requires authentication`, `Global permissions: ...`, `Tenant permissions: ...`) plus optional `requireAuth` / `permissions` / `tenantPermissions` descriptor fields. This is documentation and UI gating only—enforcement stays on the server. See [Schemas & Zod / TypeScript SDK](zod.md#permissions-in-generated-operations).
+Permission metadata lives on `RouteMeta`, so the TypeScript SDK emitter sees it automatically: each generated operation gets a JSDoc block (`Requires authentication`, `Global permissions: ...`, `Scoped permissions: ...`) plus optional `requireAuth` / `permissions` / `scopedPermissions` descriptor fields. This is documentation and UI gating only—enforcement stays on the server. See [Schemas & Zod / TypeScript SDK](zod.md#permissions-in-generated-operations).
 
 ## Custom Repository Authorization
 

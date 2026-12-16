@@ -176,7 +176,7 @@ public instance : LawfulFunctor MergePlan where
     funext row
     simp [MergeOutcome.map]
 
-/-- Metadata describing a non-key, non-tenant, non-version column included in `MERGE` statements. -/
+/-- Metadata describing a non-key, non-write-guard, non-version column included in `MERGE` statements. -/
 public structure MergeColumnSpec where
   name : String
   pgType : PgTypeKind
@@ -194,8 +194,7 @@ public class Mergeable (M : Type) where
   entityName : String
   table : TableSchema
   pkColumns : List (String × PgTypeKind)
-  ownerTenantColumn : Option (String × PgTypeKind)
-  ownerTenantInPk : Bool
+  separateWriteGuardColumns : List (String × PgTypeKind)
   versionColumn : Option String
   mergeColumns : List MergeColumnSpec
   Merge : Type
@@ -218,9 +217,9 @@ public class Mergeable (M : Type) where
   extractKey : Merge → Key
   extractKeyFromResult : Result → Key
   extractKeyFromRow : M → Option Key
-  extractOwnerTenantJson? : Merge → Option Lean.Json
+  extractWriteGuardJson? : Merge → String → Option Lean.Json
   encodePk : Merge → Array SqlValue
-  encodeOwnerTenant? : Merge → Option SqlValue
+  encodeSeparateWriteGuards : Merge → Array SqlValue
   encodeVersion? : Merge → Option SqlValue
   encodeMergeCells : Merge → Array (Option SqlValue)
   decodeResult : SqlRow → Except String Result
@@ -261,15 +260,6 @@ public instance {M : Type} [Mergeable M] : AppFrame.Schema.Schema (Mergeable.Res
 
 public instance {M : Type} [Mergeable M] : BEq (Mergeable.Result M) :=
   Mergeable.resultBeq
-
-/-- Whether a `Mergeable` model has an owner-tenant column (`tenantId` or `ownerTenantId` with `PgTenantKey`). -/
-public inductive MergeOwnershipScope where
-  | global
-  | tenant
-  deriving Repr, BEq, DecidableEq
-
-/-- Type-level ownership scope of a `Mergeable` model, emitted by `deriving DbMergeable`. -/
-public class MergeOwnership (M : Type) (scope : outParam MergeOwnershipScope) where
 
 public instance (priority := low) {M : Type} [Mergeable M] : Coe M (Mergeable.Merge M) where
   coe := Mergeable.toMerge

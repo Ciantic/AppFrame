@@ -366,7 +366,7 @@ public def testPermissionAttributes : IO Unit := do
     | throw <| IO.userError "FAIL [Permissions]: expected scopedTenantRoute"
   assertEq "scoped attrTenant sets requireAuth" scopedTenantRoute.metadata.requireAuth true
   assertEq "scoped attrTenant leaves global permissions empty" scopedTenantRoute.metadata.permissions []
-  assertEq "scoped attrTenant sets tenantPermissions" scopedTenantRoute.metadata.tenantPermissions [pPatch.value]
+  assertEq "scoped attrTenant sets scopedPermissions" scopedTenantRoute.metadata.scopedPermissions [pPatch.value]
   let server := AppFrame.HTTP.Server.withState state
     |>.addEndpoints router.toHttpEndpoints
   let some attrGlobalRoute := server.endpoints[0]?
@@ -437,5 +437,161 @@ public def testApiKeyPermissions : IO Unit := do
   assertEq "apiKey pre-resolved tenant skips checker" (← checkerCalls.get) 0
   assertEq "apiKey pre-resolved wrong tenant 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "tenant-key")], body := mixedBody }).status 403
   assertEq "apiKey pre-resolved empty tenants 403" (← attrTenantRoute.handler state { method := "PATCH", path := "/perm-attr-tenant", headers := #[("x-user", "tenant-key")], body := "[]" }).status 403
+
+section CompositeWriteGuards
+open AppFrame
+open AppFrame.Repository
+open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
+open AppFrame.Repository.Patchable
+open AppFrame.Repository.Mergeable
+open AppFrame.Repository.Deleteable
+
+@[db_write_guard (userId),
+  db_query_ops id (eq, any),
+  db_query_ops userId (eq, any)]
+private structure UserPref where
+  id : AppFrame.Primitives.UuidV7
+  userId : AppFrame.UserService.UserId
+  theme : String
+  deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbMergeable, DbDeleteable, BEq, Repr
+
+@[db_write_guard (tenantId, userId),
+  db_query_ops id (eq, any),
+  db_query_ops tenantId (eq, any),
+  db_query_ops userId (eq, any)]
+private structure PersonalNote where
+  id : AppFrame.Primitives.UuidV7
+  tenantId : AppFrame.UserService.TenantId
+  userId : AppFrame.UserService.UserId
+  body : String
+  deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbMergeable, DbDeleteable, BEq, Repr
+
+private def wgBobId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000511"⟩⟩
+private def wgAliceId : AppFrame.UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000512"⟩⟩
+private def wgNoteId1 : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000501"⟩
+private def wgNoteId2 : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-8000-000000000502"⟩
+
+private structure UserOnlyState where
+  principal : AppFrame.UserService.Permissions.Principal
+  deriving AppFrame.State.FromState
+
+private structure TenantUserState where
+  principal : AppFrame.UserService.Permissions.Principal
+  checker : AppFrame.UserService.Permissions.TenantChecker
+  deriving AppFrame.State.FromState
+
+@[test "User-only and composite tenant+user write guards enforce scoped query and row authorization."]
+public def testUserAndCompositeWriteGuardAuth : IO Unit := do
+  -- Verify WriteGuards instances
+  let _wgPref : AppFrame.Postgres.WriteGuards UserPref ["userId"] := inferInstance
+  let _wgNote : AppFrame.Postgres.WriteGuards PersonalNote ["tenantId", "userId"] := inferInstance
+
+  let bobState : UserOnlyState := {
+    principal := { subject := .user wgBobId (some "bob") }
+  }
+  let adminState : UserOnlyState := {
+    principal := {
+      subject := .user wgAliceId (some "admin")
+      permissions := #[
+        AppFrame.UserService.Permission.of "userpref" "query",
+        AppFrame.UserService.Permission.of "userpref" "patch",
+        AppFrame.UserService.Permission.of "personalnote" "query",
+        AppFrame.UserService.Permission.of "personalnote" "patch",
+        AppFrame.UserService.Permission.of "personalnote" "delete"
+      ]
+    }
+  }
+
+  -- UserPref (userId write guard): bob can query/patch his own rows, not alice's or unguarded
+  let prefQOwn := UserPref.query |>.filter (UserPref.cols.userId.eq wgBobId)
+  let prefQOther := UserPref.query |>.filter (UserPref.cols.userId.eq wgAliceId)
+  let prefQAll := UserPref.query
+  assertTrue "user guard allows own query"
+    ((← AppFrame.Repository.QueryAuthorizer.authorize bobState { query := prefQOwn, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "user guard rejects other user's query"
+    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobState { query := prefQOther, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "user guard rejects unfiltered query without global perm"
+    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobState { query := prefQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "user guard allows unfiltered query with global perm"
+    ((← AppFrame.Repository.QueryAuthorizer.authorize adminState { query := prefQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+
+  let ownPrefPatch : UserPref.Patch := { id := wgNoteId1, userId := some wgBobId, theme := .present "dark" }
+  let otherPrefPatch : UserPref.Patch := { id := wgNoteId1, userId := some wgAliceId, theme := .present "dark" }
+  let unguardedPrefPatch : UserPref.Patch := { id := wgNoteId1, theme := .present "dark" }
+  assertTrue "user guard allows own patch"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) bobState #[ownPrefPatch]).isOk)
+  assertTrue "user guard rejects other user's patch"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) bobState #[otherPrefPatch]).isOk)
+  assertTrue "user guard rejects unguarded patch without global perm"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) bobState #[unguardedPrefPatch]).isOk)
+  assertTrue "user guard allows unguarded patch with global perm"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) adminState #[unguardedPrefPatch]).isOk)
+
+  -- PersonalNote (tenantId + userId composite write guard)
+  let bobTenantState : TenantUserState := {
+    principal := { subject := .user wgBobId (some "bob") }
+    checker := {
+      hasPermission := fun p tid perm =>
+        pure (p.userId? == some wgBobId && tid == t1 &&
+          (perm == AppFrame.UserService.Permission.of "personalnote" "query" ||
+           perm == AppFrame.UserService.Permission.of "personalnote" "patch" ||
+           perm == AppFrame.UserService.Permission.of "personalnote" "delete"))
+    }
+  }
+  let adminTenantState : TenantUserState := {
+    principal := adminState.principal
+    checker := { hasPermission := fun _ _ _ => pure false }
+  }
+
+  let noteQOwn := PersonalNote.query
+    |>.filter (PersonalNote.cols.tenantId.eq t1)
+    |>.filter (PersonalNote.cols.userId.eq wgBobId)
+  let noteQWrongTenant := PersonalNote.query
+    |>.filter (PersonalNote.cols.tenantId.eq t2)
+    |>.filter (PersonalNote.cols.userId.eq wgBobId)
+  let noteQWrongUser := PersonalNote.query
+    |>.filter (PersonalNote.cols.tenantId.eq t1)
+    |>.filter (PersonalNote.cols.userId.eq wgAliceId)
+  let noteQAll := PersonalNote.query
+
+  assertTrue "composite guard allows matching tenant+user query"
+    ((← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQOwn, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "composite guard rejects wrong tenant query"
+    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQWrongTenant, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "composite guard rejects wrong user query"
+    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQWrongUser, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "composite guard rejects unfiltered query without global perm"
+    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+  assertTrue "composite guard allows unfiltered query with global perm"
+    ((← AppFrame.Repository.QueryAuthorizer.authorize adminTenantState { query := noteQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+
+  let ownNotePatch : PersonalNote.Patch := {
+    id := wgNoteId1, tenantId := some t1, userId := some wgBobId, body := .present "hi"
+  }
+  let wrongUserNotePatch : PersonalNote.Patch := {
+    id := wgNoteId1, tenantId := some t1, userId := some wgAliceId, body := .present "hi"
+  }
+  let unguardedNotePatch : PersonalNote.Patch := {
+    id := wgNoteId1, body := .present "hi"
+  }
+  assertTrue "composite guard allows own patch"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) bobTenantState #[ownNotePatch]).isOk)
+  assertTrue "composite guard rejects wrong user patch"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) bobTenantState #[wrongUserNotePatch]).isOk)
+  assertTrue "composite guard rejects unguarded patch without global perm"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) bobTenantState #[unguardedNotePatch]).isOk)
+  assertTrue "composite guard allows unguarded patch with global perm"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) adminTenantState #[unguardedNotePatch]).isOk)
+
+  -- Composite Delete SQL includes both write guards when present, or only the provided subset
+  let delBoth : PersonalNote.Delete := { id := wgNoteId1, tenantId := some t1, userId := some wgBobId }
+  let delTenantOnly : PersonalNote.Delete := { id := wgNoteId2, tenantId := some t1 }
+  let delPlan ← IO.ofExcept <| (planDelete (M := PersonalNote) #[delBoth, delTenantOnly]).mapError (IO.userError ∘ toString)
+  assertTrue "composite delete binds wg_0 (all present)" (delPlan.sql.contains "_t.\"tenantId\" = _v.\"wg_0\"")
+  assertTrue "composite delete binds wg_1 (mixed IS NULL OR)"
+    (delPlan.sql.contains "(_v.\"wg_1\" IS NULL OR _t.\"userId\" = _v.\"wg_1\")")
+
+end CompositeWriteGuards
 
 end AppFrameTests.UserService.Permissions

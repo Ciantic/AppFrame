@@ -19,7 +19,8 @@ public structure UserSessionId where
   value : AppFrame.Primitives.UuidV7
   deriving DbColumn
 
-@[db_order (createdAt, expiresAt),
+@[db_write_guard (userId),
+  db_order (createdAt, expiresAt),
   db_query_ops id (eq, any),
   db_query_ops userId (eq, any)]
 public structure UserSession where

@@ -31,7 +31,7 @@ public structure TableSchema where
   schemaName : String := "public"
   columns : List ColumnDef := []
   primaryKey : List String := []
-  ownerTenantColumn : Option String := none
+  writeGuards : List String := []
   rlsEnabled : Bool := false
   uniqueConstraints : List (List String) := []
   indexes : List Index := []
@@ -100,5 +100,9 @@ end SchemaNaming
 /-- Typeclass associating a Lean model type with its PostgreSQL `TableSchema`. -/
 public class Table (α : Type) where
   schema : TableSchema
+
+/-- Type-level write-guard column names of a model `M`, emitted by `deriving DbTable`
+(and by `deriving DbQueryable` for `@[db_subquery]` models). -/
+public class WriteGuards (M : Type) (guards : outParam (List String)) where
 
 end AppFrame.Postgres

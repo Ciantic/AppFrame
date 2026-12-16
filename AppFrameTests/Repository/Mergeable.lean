@@ -24,6 +24,7 @@ private structure MGlobalItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure MOrder where
   id : MOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -36,6 +37,7 @@ private structure MOrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbMergeable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure MMembership where
   userId : MUserId
   tenantId : AppFrame.UserService.TenantId
@@ -82,8 +84,8 @@ public def testMergeDerivingAndJson : IO Unit := do
   assertTrue "createdAt defaults to absent" (m.createdAt == .absent)
   assertTrue "updatedAt defaults to absent" (m.updatedAt == .absent)
   assertTrue "deletedAt defaults to {}" (m.deletedAt == {})
-  assertTrue "extractOwnerTenantJson? present"
-    (Mergeable.extractOwnerTenantJson? (M := MOrder) m == some (Lean.toJson tenant1))
+  assertTrue "extractWriteGuardJson? present"
+    (Mergeable.extractWriteGuardJson? (M := MOrder) m "tenantId" == some (Lean.toJson tenant1))
 
   let ts ← Std.Time.Timestamp.now
   let fullOrder : MOrder := {
@@ -220,7 +222,7 @@ public def testMergeSqlRendering : IO Unit := do
   assertTrue "starts with MERGE INTO" (sql.startsWith "MERGE INTO \"m_orders\" AS _t")
   assertTrue "uses USING unnest(...)" (sql.contains "USING unnest($1::uuid[], $2::uuid[], $3::int8[],")
   assertTrue "joins on PK only" (sql.contains "ON _t.\"id\" = _v.\"k_0\" WHEN MATCHED")
-  assertTrue "guards WHEN MATCHED with tenantId" (sql.contains "_t.\"tenantId\" = _v.\"tenant\"")
+  assertTrue "guards WHEN MATCHED with tenantId" (sql.contains "_t.\"tenantId\" = _v.\"wg_0\"")
   assertTrue "guards WHEN MATCHED with version" (sql.contains "_v.\"ver\" IS NOT NULL AND _t.\"version\" = _v.\"ver\"")
   assertTrue "guards WHEN NOT MATCHED with ver IS NULL" (sql.contains "WHEN NOT MATCHED AND _v.\"ver\" IS NULL THEN INSERT")
   assertTrue "increments version on update" (sql.contains "\"version\" = _t.\"version\" + 1")

@@ -24,6 +24,7 @@ private structure TGlobalItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure TOrder where
   id : TOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -36,6 +37,7 @@ private structure TOrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure TMembership where
   userId : TUserId
   tenantId : AppFrame.UserService.TenantId
@@ -71,7 +73,7 @@ public def testSinglePkInsertAndJson : IO Unit := do
   assertTrue "default tags is empty" (ins.tags == [])
   assertTrue "default id is absent" (ins.id == .absent)
   assertTrue "extractKey? is none when id omitted" ((Insertable.extractKey? (M := TOrder) ins).isNone)
-  assertTrue "extractOwnerTenantJson? present" (Insertable.extractOwnerTenantJson? (M := TOrder) ins == some (Lean.toJson tenant1))
+  assertTrue "extractWriteGuardJson? present" (Insertable.extractWriteGuardJson? (M := TOrder) ins "tenantId" == some (Lean.toJson tenant1))
 
   -- JSON round-trip with omitted optional/defaulted fields
   let minimalJson := Lean.Json.mkObj [("tenantId", Lean.toJson tenant1)]
@@ -237,8 +239,8 @@ public def testCompositePkAndNonTenant : IO Unit := do
   | .ok _ => throw <| IO.userError "expected composite duplicateKey, got ok"
 
   let g1 : TGlobalItem.Insert := { id := .present ⟨⟨"44444444-4444-7444-8444-444444444444"⟩⟩, code := "G1" }
-  assertTrue "non-tenant extractOwnerTenantJson? is none"
-    (Insertable.extractOwnerTenantJson? (M := TGlobalItem) g1 == none)
+  assertTrue "non-guarded extractWriteGuardJson? is none"
+    (Insertable.extractWriteGuardJson? (M := TGlobalItem) g1 "tenantId" == none)
 
 @[test "Explicit composite PKs feed the table schema and round-trip through RETURNING."]
 public def testExplicitPrimaryKey : IO Unit := do

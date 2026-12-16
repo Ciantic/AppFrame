@@ -30,7 +30,7 @@ public structure ForeignKeyConfig where
   onDelete : OnDeleteAction := .noAction
   name : Option String := none
   index : Bool := true
-  tenantScoped : Bool := true
+  guardScoped : Bool := true
   deriving Repr, BEq, DecidableEq
 
 public inductive Cardinality where

@@ -11,7 +11,7 @@ public structure ColumnDef where
   nullable : Bool := false
   primaryKey : Bool := false
   unique : Bool := false
-  isOwnerTenant : Bool := false
+  isWriteGuard : Bool := false
   defaultSql : Option String := none
   generatedSql : Option String := none
   deriving Repr, BEq
@@ -22,7 +22,7 @@ namespace ColumnDef
 public def of (α : Type) [PgType α] (name : String)
     (primaryKey : Bool := false)
     (unique : Bool := false)
-    (isOwnerTenant : Bool := false)
+    (isWriteGuard : Bool := false)
     (defaultSql : Option String := none)
     (generatedSql : Option String := none) : ColumnDef where
   name := name
@@ -30,7 +30,7 @@ public def of (α : Type) [PgType α] (name : String)
   nullable := PgType.nullable α
   primaryKey := primaryKey
   unique := unique
-  isOwnerTenant := isOwnerTenant
+  isWriteGuard := isWriteGuard
   defaultSql := defaultSql
   generatedSql := generatedSql
 

@@ -24,6 +24,7 @@ private structure DGlobalItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure DOrder where
   id : DOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -32,6 +33,7 @@ private structure DOrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbDeleteable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure DTenantNote where
   id : DGlobalItemId
   tenantId : AppFrame.UserService.TenantId
@@ -39,7 +41,7 @@ private structure DTenantNote where
   deletedAt : Primitives.DeletedAt := {}
   deriving DbTable, DbKeys, DbDeleteable, BEq, Repr
 
-@[db_primary_key (userId, tenantId)]
+@[db_primary_key (userId, tenantId), db_write_guard (tenantId)]
 private structure DMembership where
   userId : DUserId
   tenantId : AppFrame.UserService.TenantId
@@ -77,26 +79,22 @@ private def globalId1 : DGlobalItemId :=
 private def globalId2 : DGlobalItemId :=
   ⟨⟨"66666666-6666-7666-8666-666666666666"⟩⟩
 
-@[test "Keys.lean generates PKT / PKTV, deduplicates tenant in composite PK, and derives Validatable."]
-public def testKeysPktPktv : IO Unit := do
-  let pktv : DOrder.PKTV := { id := orderId1, tenantId := tenant1, version := { value := 3 } }
-  let d : DOrder.Delete := pktv
-  assertEq "PKTV projects to PK" (Keys.TenantVersioned.pkOfPKTV (M := DOrder) pktv).id orderId1
-  assertEq "PKTV projects to PKV" (Keys.TenantVersioned.pkvOfPKTV (M := DOrder) pktv).version.value 3
-  assertTrue "PKTV validates" (AppFrame.Validation.validate pktv).isOk
+@[test "Derived M.Delete includes optional write guards, deduplicates PK write guards, and derives Validatable."]
+public def testDeleteTypesAndValidation : IO Unit := do
+  let d : DOrder.Delete := { id := orderId1, tenantId := some tenant1, version := { value := 3 } }
+  assertEq "Delete extracts PK" (Deleteable.extractKey (M := DOrder) d).id orderId1
+  assertTrue "Delete validates" (AppFrame.Validation.validate d).isOk
 
-  let pkt : DTenantNote.PKT := { id := globalId1, tenantId := tenant1 }
-  let dNote : DTenantNote.Delete := pkt
-  assertEq "PKT projects to PK" (Keys.TenantOwned.pkOfPKT (M := DTenantNote) pkt).id globalId1
-  assertTrue "PKT validates" (AppFrame.Validation.validate dNote).isOk
-  assertTrue "Delete aliases PKTV" (d.id == orderId1)
+  let dNote : DTenantNote.Delete := { id := globalId1, tenantId := some tenant1 }
+  assertEq "DTenantNote.Delete extracts PK" (Deleteable.extractKey (M := DTenantNote) dNote).id globalId1
+  assertTrue "DTenantNote.Delete validates" (AppFrame.Validation.validate dNote).isOk
 
-  -- When tenantId is already part of composite PK, PKT aliases PK without duplicate fields
+  -- When tenantId is already part of composite PK, Delete aliases PK without duplicate fields
   let memPk : DMembership.PK := { userId := userId1, tenantId := tenant1 }
-  let memPkt : DMembership.PKT := memPk
-  let memDel : DMembership.Delete := memPkt
+  let memDel : DMembership.Delete := memPk
   assertEq "composite PK tenantId deduplicated" memDel.tenantId tenant1
-  assertEq "identityColumns count for DMembership" (Deleteable.identityColumns DMembership).length 2
+  assertEq "pkColumns count for DMembership" (Deleteable.pkColumns DMembership).length 2
+  assertEq "separate writeGuardColumns count for DMembership" (Deleteable.writeGuardColumns DMembership).length 0
 
 @[test "Derived M.Delete, M.toDelete, JSON round-trip, and required-field rejection."]
 public def testDeleteDerivingAndJson : IO Unit := do
@@ -110,7 +108,7 @@ public def testDeleteDerivingAndJson : IO Unit := do
   }
   let del := order.toDelete
   assertEq "toDelete id" del.id orderId1
-  assertEq "toDelete tenantId" del.tenantId tenant1
+  assertEq "toDelete tenantId" del.tenantId (some tenant1)
   assertEq "toDelete version" del.version.value 5
 
   let json := Lean.toJson del
@@ -129,8 +127,8 @@ public def testDeleteDerivingAndJson : IO Unit := do
     ("id", Lean.toJson orderId1),
     ("version", Lean.toJson (5 : Int))
   ]
-  assertTrue "missing tenantId rejected"
-    ((Lean.fromJson? missingTenant : Except String DOrder.Delete).toOption.isNone)
+  let decodedUnguarded ← IO.ofExcept <| (Lean.fromJson? missingTenant : Except String DOrder.Delete)
+  assertEq "omitted tenantId decodes to none" decodedUnguarded.tenantId none
 
   let nullVersion := Lean.Json.mkObj [
     ("id", Lean.toJson orderId1),
@@ -140,10 +138,10 @@ public def testDeleteDerivingAndJson : IO Unit := do
   assertTrue "null version rejected"
     ((Lean.fromJson? nullVersion : Except String DOrder.Delete).toOption.isNone)
 
-@[test "Single-row and batch DELETE SQL rendering ignores deletedAt and includes PK/tenant/version."]
+@[test "Single-row and batch DELETE SQL rendering ignores deletedAt and handles optional write guards."]
 public def testRenderDeleteSql : IO Unit := do
-  let d1 : DOrder.Delete := { id := orderId1, tenantId := tenant1, version := { value := 2 } }
-  let d2 : DOrder.Delete := { id := orderId2, tenantId := tenant1, version := { value := 7 } }
+  let d1 : DOrder.Delete := { id := orderId1, tenantId := some tenant1, version := { value := 2 } }
+  let d2 : DOrder.Delete := { id := orderId2, tenantId := some tenant1, version := { value := 7 } }
 
   let single ← IO.ofExcept <| (planDelete (M := DOrder) #[d1]).mapError (IO.userError ∘ toString)
   assertTrue "single DELETE FROM" (single.sql.startsWith "DELETE FROM \"d_orders\" WHERE ")
@@ -154,17 +152,26 @@ public def testRenderDeleteSql : IO Unit := do
   assertTrue "single ignores deletedAt" (!single.sql.contains "deletedAt")
   assertEq "single params count" single.params.size 3
 
+  let d1Unguarded : DOrder.Delete := { id := orderId1, version := { value := 2 } }
+  let singleUnguarded ← IO.ofExcept <| (planDelete (M := DOrder) #[d1Unguarded]).mapError (IO.userError ∘ toString)
+  assertTrue "unguarded single DELETE omits tenantId" (!singleUnguarded.sql.contains "\"tenantId\"")
+  assertEq "unguarded single params count" singleUnguarded.params.size 2
+
   let batch ← IO.ofExcept <| (planDelete (M := DOrder) #[d1, d2]).mapError (IO.userError ∘ toString)
   assertTrue "batch uses DELETE ... USING unnest(...)"
-    (batch.sql.contains "DELETE FROM \"d_orders\" AS _t USING unnest($1::uuid[], $2::uuid[], $3::int8[]) AS _v(\"k_0\", \"k_1\", \"ver\")")
+    (batch.sql.contains "DELETE FROM \"d_orders\" AS _t USING unnest($1::uuid[], $2::uuid[], $3::int8[]) AS _v(\"k_0\", \"wg_0\", \"ver\")")
   assertTrue "batch ignores deletedAt" (!batch.sql.contains "deletedAt")
   assertEq "batch params count (3 column arrays)" batch.params.size 3
   match batch.diagnoseMissing? batch.expectedKeys with
   | some diag =>
-    assertTrue "multi-row diagnostic uses unnest"
-      (diag.sql.contains "WHERE (\"id\", \"tenantId\") IN (SELECT * FROM unnest($1::uuid[], $2::uuid[]))")
+    assertTrue "multi-row diagnostic uses JOIN unnest"
+      (diag.sql.contains "JOIN unnest($1::uuid[], $2::uuid[]) AS _v(\"k_0\", \"wg_0\")")
     assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
   | none => throw <| IO.userError "expected diagnostic SQL for versioned delete model"
+
+  let mixedBatch ← IO.ofExcept <| (planDelete (M := DOrder) #[d1Unguarded, d2]).mapError (IO.userError ∘ toString)
+  assertTrue "mixed wg batch uses IS NULL OR equality"
+    (mixedBatch.sql.contains "(_v.\"wg_0\" IS NULL OR _t.\"tenantId\" = _v.\"wg_0\")")
 
   let gv1 : DGlobalVersioned.Delete := { id := globalId1, version := { value := 1 } }
   let gvPlan ← IO.ofExcept <| (planDelete (M := DGlobalVersioned) #[gv1]).mapError (IO.userError ∘ toString)
@@ -183,23 +190,23 @@ public def testDeletePreconditions : IO Unit := do
   | .error err => throw <| IO.userError s!"expected emptyBatch, got {err}"
   | .ok _ => throw <| IO.userError "expected emptyBatch, got ok"
 
-  let d1 : DOrder.Delete := { id := orderId1, tenantId := tenant1, version := { value := 0 } }
-  let d1Dup : DOrder.Delete := { id := orderId1, tenantId := tenant1, version := { value := 1 } }
+  let d1 : DOrder.Delete := { id := orderId1, tenantId := some tenant1, version := { value := 0 } }
+  let d1Dup : DOrder.Delete := { id := orderId1, tenantId := some tenant1, version := { value := 1 } }
   match planDelete (M := DOrder) #[d1, d1Dup] with
   | .error (.duplicateKey _) => pure ()
   | .error err => throw <| IO.userError s!"expected duplicateKey, got {err}"
   | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
 
-  let d2 : DOrder.Delete := { id := orderId2, tenantId := tenant1, version := { value := 0 } }
+  let d2 : DOrder.Delete := { id := orderId2, tenantId := some tenant1, version := { value := 0 } }
   match planDelete (M := DOrder) #[d1, d2] (limits := { maxBatchSize := 1 }) with
   | .error (.batchTooLarge 2 1) => pure ()
   | .error err => throw <| IO.userError s!"expected batchTooLarge, got {err}"
   | .ok _ => throw <| IO.userError "expected batchTooLarge, got ok"
 
-@[test "DeleteOwnership scope and Schema/Zod output for M.Delete."]
-public def testOwnershipAndSchema : IO Unit := do
-  let checkTenant : DeleteOwnership DOrder .tenant := inferInstance
-  let checkGlobal : DeleteOwnership DGlobalVersioned .global := inferInstance
+@[test "WriteGuards and Schema/Zod output for M.Delete."]
+public def testWriteGuardsAndSchema : IO Unit := do
+  let checkTenant : AppFrame.Postgres.WriteGuards DOrder ["tenantId"] := inferInstance
+  let checkGlobal : AppFrame.Postgres.WriteGuards DGlobalVersioned [] := inferInstance
   let _ := (checkTenant, checkGlobal)
 
   let s := AppFrame.Schema.Schema.schema DOrder.Delete

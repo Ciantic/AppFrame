@@ -58,7 +58,7 @@ private structure MergeFieldInfo where
   fieldTyStx : Lean.TSyntax `term
   isOption : Bool
   isPk : Bool
-  isOwnerTenant : Bool
+  isWriteGuard : Bool
   isVersion : Bool
   isCreatedAt : Bool
   isUpdatedAt : Bool
@@ -97,6 +97,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let naming : AppFrame.Postgres.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
   let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
@@ -105,21 +106,20 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
   let fkRelCols := AppFrame.Relations.getForeignKeyColumns env declName
 
-  let mut rawFields : Array (Lean.Name × Lean.TSyntax `term × Option Lean.Name × Option String × Bool × Bool) := #[]
+  let mut rawFields : Array (Lean.Name × Lean.TSyntax `term × Option Lean.Name × Option String × Bool) := #[]
   for fieldName in fields do
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey) ←
+    let (fieldTyStx, innerConstName?, innerShortName?, isOpt) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
           let (innerTy, isOpt) := unwrapOptionExpr body
           let innerConstName? := innerTy.getAppFn.constName?
           let innerShort? := innerConstName?.map (·.getString!)
-          let tenantInst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.PgTenantKey #[innerTy])
-          return (fieldStx, innerConstName?, innerShort?, isOpt, tenantInst.isSome)
-    rawFields := rawFields.push (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey)
+          return (fieldStx, innerConstName?, innerShort?, isOpt)
+    rawFields := rawFields.push (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt)
 
   let isPkRaw (fieldName : Lean.Name) : Bool :=
     let rawStr := fieldName.toString
@@ -130,25 +130,22 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   -- Match `DbKeys` / `DbPatchable` version selection: prefer field literally named `version`
   -- with `Version` type, otherwise first `Version`-typed field; excluded if part of primary key.
   let versionCandidate? : Option Lean.Name :=
-    let byName := rawFields.find? (fun (fn, _, _, short?, _, _) => fn.toString == "version" && short? == some "Version")
+    let byName := rawFields.find? (fun (fn, _, _, short?, _) => fn.toString == "version" && short? == some "Version")
     let chosen := match byName with
       | some f => some f.1
-      | none => (rawFields.find? (fun (_, _, _, short?, _, _) => short? == some "Version")).map (·.1)
+      | none => (rawFields.find? (fun (_, _, _, short?, _) => short? == some "Version")).map (·.1)
     match chosen with
     | some vn => if isPkRaw vn then none else some vn
     | none => none
 
   let mut fieldInfos : Array MergeFieldInfo := #[]
-  let mut tenantCount : Nat := 0
 
-  for (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt, isTenantKey) in rawFields do
+  for (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt) in rawFields do
     let rawStr := fieldName.toString
     let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
     let isPk := isPkRaw fieldName
-    let isOwnerTenant := isTenantKey && (rawStr == "tenantId" || rawStr == "ownerTenantId")
-    if isOwnerTenant then
-      tenantCount := tenantCount + 1
+    let isWriteGuard := wgFields.contains fieldName
 
     let isVersion := versionCandidate? == some fieldName
     let isCreatedAt := innerShortName? == some "CreatedAt"
@@ -177,7 +174,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       | none => pure none
 
     let kind : MergeFieldKind :=
-      if isPk || isOwnerTenant then
+      if isPk || isWriteGuard then
         if isOpt then .nullableOpt else .required
       else if isVersion then
         .versionOpt
@@ -196,7 +193,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       fieldTyStx
       isOption := isOpt
       isPk
-      isOwnerTenant
+      isWriteGuard
       isVersion
       isCreatedAt
       isUpdatedAt
@@ -204,9 +201,6 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       defaultSql?
       kind
     }
-
-  if tenantCount > 1 then
-    throwError "DbMergeable: `{declName}` has multiple owner-tenant columns; at most one is supported"
 
   let pkFields := fieldInfos.filter (·.isPk)
   if pkFields.isEmpty then
@@ -221,7 +215,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     if !hasVersioned then
       throwError "DbMergeable requires `AppFrame.Repository.Keys.Versioned` instance on `{declName}` (add `deriving DbKeys`)"
 
-  let mergeValueFields := fieldInfos.filter (fun f => !f.isPk && !f.isOwnerTenant && !f.isVersion)
+  let mergeValueFields := fieldInfos.filter (fun f => !f.isPk && !f.isWriteGuard && !f.isVersion)
   let hasUpdatable := mergeValueFields.any (fun f => !f.isCreatedAt) || versionField?.isSome
   if !hasUpdatable then
     throwError "DbMergeable: `{declName}` must have at least one updatable column"
@@ -423,7 +417,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     )
   Lean.Elab.Command.elabCommand toMergeCmd
 
-  -- 4. Keys, owner tenant, version, and merge cell encoders
+  -- 4. Keys, write guards, version, and merge cell encoders
   let keyAbbrevId := Lean.mkIdent (relDeclName ++ `PK)
   let resultAbbrevId :=
     if versionField?.isSome then Lean.mkIdent (relDeclName ++ `PKV) else keyAbbrevId
@@ -434,37 +428,33 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     extractKeyArgs := extractKeyArgs.push (← `(x.$pkId))
   let extractKeyExpr ← `(fun (x : $mergeStructId) => (⟨$[$extractKeyArgs],*⟩ : $keyAbbrevId))
 
-  let ownerTenantField? := fieldInfos.find? (·.isOwnerTenant)
-  let ownerTenantInPk : Bool :=
-    match ownerTenantField? with
-    | some tf => pkFields.any (fun pk => pk.rawName == tf.rawName)
-    | none => false
-  let ownerTenantInPkIdent := Lean.mkIdent (if ownerTenantInPk then ``true else ``false)
+  let allWgFields := fieldInfos.filter (·.isWriteGuard)
+  let separateWgFields := fieldInfos.filter (fun f => f.isWriteGuard && !f.isPk)
 
-  let extractTenantExpr ← match ownerTenantField? with
-    | some tf =>
-      let tfId := Lean.mkIdent tf.rawName
-      if tf.isOption then
-        `(fun x : $mergeStructId => (x.$tfId).map Lean.toJson)
-      else
-        `(fun x : $mergeStructId => some (Lean.toJson x.$tfId))
-    | none =>
-      `(fun _ : $mergeStructId => (none : Option Lean.Json))
+  let extractWriteGuardExpr ←
+    if allWgFields.isEmpty then
+      `(fun (_ : $mergeStructId) (_ : String) => (none : Option Lean.Json))
+    else
+      let mut alts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+      for wf in allWgFields do
+        let wfId := Lean.mkIdent wf.rawName
+        let colLit := Lean.Syntax.mkStrLit wf.colName
+        let rhs ← if wf.isOption then
+          `((x.$wfId).map Lean.toJson)
+        else
+          `(some (Lean.toJson x.$wfId))
+        alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | $colLit => $rhs))
+      alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | _ => (none : Option Lean.Json)))
+      `(fun (x : $mergeStructId) (col : String) => match col with $alts:matchAlt*)
 
-  let ownerTenantColExpr ← match ownerTenantField? with
-    | some tf =>
-      let colLit := Lean.Syntax.mkStrLit tf.colName
-      let fTy := tf.fieldTyStx
-      `(some ($colLit, AppFrame.Postgres.PgType.pgType $fTy))
-    | none =>
-      `((none : Option (String × AppFrame.Postgres.PgTypeKind)))
-
-  let encodeOwnerTenantExpr ← match ownerTenantField? with
-    | some tf =>
-      let tfId := Lean.mkIdent tf.rawName
-      `(fun (x : $mergeStructId) => some (AppFrame.Postgres.toSqlValue x.$tfId))
-    | none =>
-      `(fun (_ : $mergeStructId) => (none : Option AppFrame.Postgres.SqlValue))
+  let mut separateWgColSpecs : Array (Lean.TSyntax `term) := #[]
+  let mut separateWgEncodes : Array (Lean.TSyntax `term) := #[]
+  for wg in separateWgFields do
+    let wgId := Lean.mkIdent wg.rawName
+    let fTy := wg.fieldTyStx
+    let colLit := Lean.Syntax.mkStrLit wg.colName
+    separateWgColSpecs := separateWgColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
+    separateWgEncodes := separateWgEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$wgId))
 
   let mut pkColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut pkEncodes : Array (Lean.TSyntax `term) := #[]
@@ -559,8 +549,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
-        ownerTenantColumn := $ownerTenantColExpr
-        ownerTenantInPk := $ownerTenantInPkIdent
+        separateWriteGuardColumns := [$[$separateWgColSpecs],*]
         versionColumn := $versionColExpr
         mergeColumns := [$[$mergeColSpecs],*]
         Merge := $mergeAbbrevId
@@ -583,9 +572,9 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         extractKey := $extractKeyExpr
         extractKeyFromResult := $extractKeyFromResExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
-        extractOwnerTenantJson? := $extractTenantExpr
+        extractWriteGuardJson? := $extractWriteGuardExpr
         encodePk x := #[$[$pkEncodes],*]
-        encodeOwnerTenant? := $encodeOwnerTenantExpr
+        encodeSeparateWriteGuards x := #[$[$separateWgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         encodeMergeCells x := #[$[$encodeMergeCells],*]
         decodeResult := $decodeResExpr
@@ -597,8 +586,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         entityName := $entityNameLit
         table := AppFrame.Postgres.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
-        ownerTenantColumn := $ownerTenantColExpr
-        ownerTenantInPk := $ownerTenantInPkIdent
+        separateWriteGuardColumns := [$[$separateWgColSpecs],*]
         versionColumn := $versionColExpr
         mergeColumns := [$[$mergeColSpecs],*]
         Merge := $mergeAbbrevId
@@ -621,24 +609,15 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         extractKey := $extractKeyExpr
         extractKeyFromResult := $extractKeyFromResExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
-        extractOwnerTenantJson? := $extractTenantExpr
+        extractWriteGuardJson? := $extractWriteGuardExpr
         encodePk x := #[$[$pkEncodes],*]
-        encodeOwnerTenant? := $encodeOwnerTenantExpr
+        encodeSeparateWriteGuards x := #[$[$separateWgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         encodeMergeCells x := #[$[$encodeMergeCells],*]
         decodeResult := $decodeResExpr
         decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
-
-  let ownershipScopeIdent := Lean.mkIdent
-    (if ownerTenantField?.isSome then ``AppFrame.Repository.Mergeable.MergeOwnershipScope.tenant
-     else ``AppFrame.Repository.Mergeable.MergeOwnershipScope.global)
-  let ownershipCmd ← if isPriv then
-    `(@[expose] private instance : AppFrame.Repository.Mergeable.MergeOwnership $declId $ownershipScopeIdent := {})
-  else
-    `(@[expose] public instance : AppFrame.Repository.Mergeable.MergeOwnership $declId $ownershipScopeIdent := {})
-  Lean.Elab.Command.elabCommand ownershipCmd
   return true
 
 end

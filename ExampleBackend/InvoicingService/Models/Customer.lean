@@ -17,7 +17,8 @@ public structure CustomerId where
   value : Primitives.UuidV7
   deriving DbColumn
 
-@[db_order (name),
+@[db_write_guard (tenantId),
+  db_order (name),
   db_query_ops id (eq, any),
   db_query_ops tenantId (eq),
   db_query_ops name (eq, iLike)]

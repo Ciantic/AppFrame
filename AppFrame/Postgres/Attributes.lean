@@ -11,7 +11,7 @@ meta section
 public structure DbTableMeta where
   tableName : String
   primaryKey : List String
-  ownerTenantColumn : Option String
+  writeGuards : List String
   uniqueConstraints : List (List String)
   fkColumns : List String
   deriving Repr, BEq
@@ -33,6 +33,14 @@ public def registerDbTableMeta (env : Lean.Environment) (declName : Lean.Name)
 
 private initialize dbPrimaryKeyExt : Lean.EnvExtension (Lean.NameMap (Array Lean.Name)) ←
   Lean.registerEnvExtension (pure {})
+
+private initialize dbWriteGuardExt :
+    Lean.SimplePersistentEnvExtension (Lean.Name × Array Lean.Name) (Lean.NameMap (Array Lean.Name)) ←
+  Lean.registerSimplePersistentEnvExtension {
+    addImportedFn := fun entries =>
+      entries.foldl (fun m arr => arr.foldl (fun m' (n, fs) => m'.insert n fs) m) {}
+    addEntryFn := fun m (n, fs) => m.insert n fs
+  }
 
 private initialize dbTypeDefaultExt :
     Lean.SimplePersistentEnvExtension (Lean.Name × String) (Lean.NameMap String) ←
@@ -61,6 +69,11 @@ or `none` when the declaration uses the default name/type-based primary-key infe
 public def getDbPrimaryKeyFields (env : Lean.Environment) (declName : Lean.Name) :
     Option (Array Lean.Name) :=
   (dbPrimaryKeyExt.getState env).find? declName
+
+/-- Return the write-guard fields declared with `@[db_write_guard (...)]` for `declName`. -/
+public def getDbWriteGuardFields (env : Lean.Environment) (declName : Lean.Name) :
+    Array Lean.Name :=
+  (dbWriteGuardExt.getState env).find? declName |>.getD #[]
 
 /-- Return the PostgreSQL `DEFAULT` expression declared with `@[db_default "..."]` on `typeName`. -/
 public def getDbTypeDefault (env : Lean.Environment) (typeName : Lean.Name) : Option String :=
@@ -125,6 +138,7 @@ end
 
 namespace Attr
 syntax (name := db_primary_key) &"db_primary_key" "(" ident,+ ")" : attr
+syntax (name := db_write_guard) &"db_write_guard" "(" ident,+ ")" : attr
 declare_syntax_cat dbDefaultEntry
 syntax ident ":=" str : dbDefaultEntry
 syntax ident ":=" &"none" : dbDefaultEntry
@@ -162,6 +176,27 @@ meta initialize Lean.registerBuiltinAttribute {
       parsed := parsed.push fname
     Lean.modifyEnv fun env =>
       dbPrimaryKeyExt.modifyState env fun m => m.insert decl parsed
+}
+
+meta initialize Lean.registerBuiltinAttribute {
+  name := `db_write_guard
+  descr := "Declare the write-guard fields of a `structure` for `DbTable`, `DbQueryable`, `DbInsertable`, `DbPatchable`, `DbMergeable`, and `DbDeleteable`"
+  applicationTime := .afterTypeChecking
+  add := fun decl stx _kind => do
+    let env ← Lean.getEnv
+    if (dbWriteGuardExt.getState env).find? decl |>.isSome then
+      throwError "@[db_write_guard] may appear at most once on `{decl}`"
+    let argStxs := stx[2].getSepArgs
+    if argStxs.isEmpty then
+      throwError "@[db_write_guard] requires at least one field"
+    let mut parsed : Array Lean.Name := #[]
+    for arg in argStxs do
+      let fname := arg.getId
+      ensureStructField env decl fname "@[db_write_guard]"
+      if parsed.contains fname then
+        throwError "@[db_write_guard] duplicate field `{fname}` on `{decl}`"
+      parsed := parsed.push fname
+    Lean.modifyEnv fun env => dbWriteGuardExt.addEntry env (decl, parsed)
 }
 
 meta initialize Lean.registerBuiltinAttribute {

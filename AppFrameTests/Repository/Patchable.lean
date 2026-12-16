@@ -24,6 +24,7 @@ private structure PGlobalItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure POrder where
   id : POrderId
   tenantId : AppFrame.UserService.TenantId
@@ -36,6 +37,7 @@ private structure POrder where
   version : Primitives.Version := {}
   deriving DbTable, DbKeys, DbPatchable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure PMembership where
   userId : PUserId
   tenantId : AppFrame.UserService.TenantId
@@ -69,19 +71,19 @@ private def userId1 : PUserId :=
 private def globalId1 : PGlobalItemId :=
   ⟨⟨"55555555-5555-7555-8555-555555555555"⟩⟩
 
-@[test "Derived M.Patch keeps PK/tenant/version required, wraps other fields in Present, and supports M.emptyPatch."]
+@[test "Derived M.Patch keeps PK/version required, makes write guards optional, wraps other fields in Present, and supports M.emptyPatch."]
 public def testPatchDerivingAndJson : IO Unit := do
   let p : POrder.Patch := {
     id := orderId1
-    tenantId := tenant1
+    tenantId := some tenant1
     version := { value := 3 }
     total := .present 42
   }
   assertTrue "number defaults to absent" (p.number == .absent)
   assertTrue "tags defaults to absent" (p.tags == .absent)
   assertTrue "deletedAt defaults to absent" (p.deletedAt == .absent)
-  assertTrue "extractOwnerTenantJson? present"
-    (Patchable.extractOwnerTenantJson? (M := POrder) p == some (Lean.toJson tenant1))
+  assertTrue "extractWriteGuardJson? present"
+    (Patchable.extractWriteGuardJson? (M := POrder) p "tenantId" == some (Lean.toJson tenant1))
 
   let ts ← Std.Time.Timestamp.now
   let fullOrder : POrder := {
@@ -97,7 +99,7 @@ public def testPatchDerivingAndJson : IO Unit := do
   }
   let emptyP := fullOrder.emptyPatch
   assertTrue "emptyPatch copies id" (emptyP.id == orderId1)
-  assertTrue "emptyPatch copies tenantId" (emptyP.tenantId == tenant1)
+  assertTrue "emptyPatch copies tenantId" (emptyP.tenantId == some tenant1)
   assertTrue "emptyPatch copies version" (emptyP.version == { value := 3 })
   assertTrue "emptyPatch sets total absent" (emptyP.total == .absent)
   assertTrue "emptyPatch sets number absent" (emptyP.number == .absent)
@@ -135,6 +137,17 @@ public def testPatchDerivingAndJson : IO Unit := do
   | .ok _ => throw <| IO.userError "expected null on non-nullable field 'total' to be rejected"
   | .error _ => pure ()
 
+  -- Omitted optional write guard decodes to `none`
+  let unguardedJson := Lean.Json.mkObj [
+    ("id", Lean.toJson orderId1),
+    ("version", Lean.toJson ({ value := 0 } : Primitives.Version)),
+    ("total", Lean.toJson (10 : Int64))
+  ]
+  let decodedUnguarded ← match (Lean.fromJson? unguardedJson : Except String POrder.Patch) with
+    | .ok v => pure v
+    | .error e => throw <| IO.userError s!"unguarded decode failed: {e}"
+  assertEq "omitted tenantId decodes to none" decodedUnguarded.tenantId none
+
   -- Missing required version is rejected
   let missingVerJson := Lean.Json.mkObj [
     ("id", Lean.toJson orderId1),
@@ -149,7 +162,7 @@ public def testPatchDerivingAndJson : IO Unit := do
 public def testPatchValidation : IO Unit := do
   let okPatch : POrder.Patch := {
     id := orderId1
-    tenantId := tenant1
+    tenantId := some tenant1
     version := { value := 0 }
     total := .present 10
   }
@@ -159,7 +172,7 @@ public def testPatchValidation : IO Unit := do
 
   let badVer : POrder.Patch := {
     id := orderId1
-    tenantId := tenant1
+    tenantId := some tenant1
     version := { value := -1 }
     total := .present 10
   }
@@ -183,8 +196,8 @@ public def testPatchPreconditions : IO Unit := do
   | .error e => throw <| IO.userError s!"expected emptyBatch, got {e}"
   | .ok _ => throw <| IO.userError "expected emptyBatch, got ok"
 
-  let p1 : POrder.Patch := { id := orderId1, tenantId := tenant1, version := { value := 0 }, total := .present 1 }
-  let p2 : POrder.Patch := { id := orderId2, tenantId := tenant1, version := { value := 0 }, total := .present 2 }
+  let p1 : POrder.Patch := { id := orderId1, tenantId := some tenant1, version := { value := 0 }, total := .present 1 }
+  let p2 : POrder.Patch := { id := orderId2, tenantId := some tenant1, version := { value := 0 }, total := .present 2 }
   match planPatch (M := POrder) #[p1, p2] (limits := { maxBatchSize := 1 }) with
   | .error (.batchTooLarge 2 1) => pure ()
   | .error e => throw <| IO.userError s!"expected batchTooLarge, got {e}"
@@ -195,7 +208,7 @@ public def testPatchPreconditions : IO Unit := do
   | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
 
-  let emptyItem : POrder.Patch := { id := orderId1, tenantId := tenant1, version := { value := 0 } }
+  let emptyItem : POrder.Patch := { id := orderId1, tenantId := some tenant1, version := { value := 0 } }
   match planPatch (M := POrder) #[emptyItem] with
   | .error (.emptyPatch _) => pure ()
   | .error e => throw <| IO.userError s!"expected emptyPatch, got {e}"
@@ -205,7 +218,7 @@ public def testPatchPreconditions : IO Unit := do
 public def testPatchSqlPlanning : IO Unit := do
   let p1 : POrder.Patch := {
     id := orderId1
-    tenantId := tenant1
+    tenantId := some tenant1
     version := { value := 1 }
     total := .present 50
   }
@@ -219,9 +232,20 @@ public def testPatchSqlPlanning : IO Unit := do
   assertTrue "single-row checks version in WHERE" (plan1.sql.contains "\"version\" = $")
   assertTrue "single-row returns id and version" (plan1.sql.contains "RETURNING \"id\", \"version\"")
 
+  -- Unguarded single-row patch omits tenantId from WHERE
+  let p1Unguarded : POrder.Patch := {
+    id := orderId1
+    version := { value := 1 }
+    total := .present 50
+  }
+  let plan1Unguarded ← match planPatch (M := POrder) #[p1Unguarded] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"unguarded single plan failed: {e}"
+  assertTrue "unguarded single-row omits tenantId from WHERE" (!plan1Unguarded.sql.contains "\"tenantId\"")
+
   let p2 : POrder.Patch := {
     id := orderId2
-    tenantId := tenant1
+    tenantId := some tenant1
     version := { value := 2 }
     number := .present (some "INV-2")
     tags := .present ["a", "b,c"]
@@ -234,14 +258,21 @@ public def testPatchSqlPlanning : IO Unit := do
   assertTrue "multi-row uses CASE WHEN for mixed columns" (planBatch.sql.contains "CASE WHEN _v.\"m_")
   assertTrue "multi-row casts array column from text" (planBatch.sql.contains "::text[]")
   assertTrue "multi-row increments version" (planBatch.sql.contains "\"version\" = _t.\"version\" + 1")
-  -- Params: k_0, k_1, ver + mixed number (m, v) + mixed total (m, v) + mixed tags (m, v) = 9 column arrays
+  -- Params: k_0, wg_0, ver + mixed number (m, v) + mixed total (m, v) + mixed tags (m, v) = 9 column arrays
   assertEq "multi-row column-array param count" planBatch.params.size 9
   match planBatch.diagnoseMissing? planBatch.expectedKeys with
   | some diag =>
-    assertTrue "multi-row diagnostic uses unnest"
-      (diag.sql.contains "WHERE (\"id\", \"tenantId\") IN (SELECT * FROM unnest($1::uuid[], $2::uuid[]))")
+    assertTrue "multi-row diagnostic uses JOIN unnest"
+      (diag.sql.contains "JOIN unnest($1::uuid[], $2::uuid[]) AS _v(\"k_0\", \"wg_0\")")
     assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
   | none => throw <| IO.userError "expected diagnostic SQL for versioned patch model"
+
+  -- Mixed guarded + unguarded batch uses (_v."wg_0" IS NULL OR _t."tenantId" = _v."wg_0")
+  let planMixedWg ← match planPatch (M := POrder) #[p1Unguarded, p2] with
+    | .ok p => pure p
+    | .error e => throw <| IO.userError s!"mixed wg batch plan failed: {e}"
+  assertTrue "mixed wg batch uses IS NULL OR equality"
+    (planMixedWg.sql.contains "(_v.\"wg_0\" IS NULL OR _t.\"tenantId\" = _v.\"wg_0\")")
 
   -- Composite PK + tenantId deduplication (PMembership has userId + tenantId as PK)
   let pm : PMembership.Patch := { userId := userId1, tenantId := tenant1, role := .present "admin" }

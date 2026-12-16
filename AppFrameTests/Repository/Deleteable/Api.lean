@@ -40,12 +40,14 @@ private structure DHPublicItemId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq
 
+@[db_write_guard (tenantId)]
 private structure DHCustomer where
   id : DHCustomerId
   tenantId : AppFrame.UserService.TenantId
   name : String
   deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure DHOrder where
   id : DHOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -160,7 +162,7 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertEq "operationId" rOrder.operationId "deleteDHOrder"
   assertEq "batchable" rOrder.metadata.batchable true
   assertEq "transactional" rOrder.metadata.transactional true
-  assertEq "tenantPermissions" rOrder.metadata.tenantPermissions ["dhorder:delete"]
+  assertEq "scopedPermissions" rOrder.metadata.scopedPermissions ["dhorder:delete"]
   assertTrue "bodySchema present" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema present" rOrder.metadata.outputSchema.isSome
   assertTrue "has notFound error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "notFound")))
@@ -176,7 +178,7 @@ public def testDeleteRouteMetadata : IO Unit := do
       |>.addRoute rGlobal
   let spec ← IO.ofExcept <| AppFrame.SDK.ApiSpec.fromRouter router
   let zod := AppFrame.SDK.Zod.emitSchemasModule (reg := spec.registry)
-  assertTrue "Zod emits DHOrderPKTV" (zod.contains "DHOrderPKTVSchema")
+  assertTrue "Zod emits DHOrderDelete" (zod.contains "DHOrderDeleteSchema")
   assertTrue "Zod emits DHOrderPK" (zod.contains "DHOrderPKSchema")
 
 @[test db "HTTP deleteRoute handles 200, 400, 403, 404, 409, and global cross-tenant override."]

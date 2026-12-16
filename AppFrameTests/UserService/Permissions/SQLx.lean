@@ -265,15 +265,15 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
   assertEq "t1 re-insert 201" (← insEp.handler state { method := "POST", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantKeyBody }).status 201
   assertEq "t1 delete 200" (← delEp.handler state { method := "DELETE", path := "/api/api-keys", headers := #[("x-user", "t1")], body := tenantDeleteBody }).status 200
 
-  -- Verify ApiKey.PKT (Delete) schema renders optional tenantId as nullable (not double exactOptional)
-  let pktSchema := AppFrame.Schema.Schema.schema AppFrame.UserService.ApiKey.PKT
-  match pktSchema with
+  -- Verify ApiKey.Delete schema renders optional tenantId as nullable (not double exactOptional)
+  let delSchema := AppFrame.Schema.Schema.schema AppFrame.UserService.ApiKey.Delete
+  match delSchema with
   | .named _ (.object fields _) _ =>
     let tenantField? := fields.find? (fun (n, _, _) => n == "tenantId")
     match tenantField? with
     | some (_, .nullable _, true) => pure ()
-    | other => throw <| IO.userError s!"expected optional nullable tenantId in ApiKey.PKT schema, got {reprStr other}"
-  | other => throw <| IO.userError s!"expected named object schema for ApiKey.PKT, got {reprStr other}"
+    | other => throw <| IO.userError s!"expected optional nullable tenantId in ApiKey.Delete schema, got {reprStr other}"
+  | other => throw <| IO.userError s!"expected named object schema for ApiKey.Delete, got {reprStr other}"
 
 section HybridOverride
 open AppFrame

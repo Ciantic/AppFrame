@@ -30,6 +30,7 @@ private structure DDbOrg where
   name : String
   deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
 
+@[db_write_guard (tenantId)]
 private structure DDbOrder where
   id : DDbOrderId
   tenantId : AppFrame.UserService.TenantId
@@ -185,13 +186,13 @@ public def testVersionConflictNotFoundAndRollback (db : Db) : IO Unit := do
   assertEq "both rows preserved after versionConflict rollback" cnt1 2
 
   -- Wrong tenantId → .notFound and rollback
-  match ← db.delete (M := DDbOrder) #[good.toDelete, { stale.toDelete with tenantId := tenant2 }] with
+  match ← db.delete (M := DDbOrder) #[good.toDelete, { stale.toDelete with tenantId := some tenant2 }] with
   | .error (.notFound _) => pure ()
   | .error e => throw <| IO.userError s!"expected notFound for wrong tenant, got {e}"
   | .ok _ => throw <| IO.userError "expected notFound for wrong tenant, got ok"
 
   -- Missing id → .notFound
-  match ← db.deleteOne (M := DDbOrder) { id := missingOrderId, tenantId := tenant1, version := { value := 0 } } with
+  match ← db.deleteOne (M := DDbOrder) { id := missingOrderId, tenantId := some tenant1, version := { value := 0 } } with
   | .error (.notFound _) => pure ()
   | .error e => throw <| IO.userError s!"expected notFound for missing id, got {e}"
   | .ok _ => throw <| IO.userError "expected notFound for missing id, got ok"
