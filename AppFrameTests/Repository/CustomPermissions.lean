@@ -40,7 +40,7 @@ private structure CpEstate where
   name : String
   deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbDeleteable, BEq, Repr
 
-@[db_query_ops id (any, neq), db_query_ops estateId (eq, any)]
+@[db_query_ops { id : (any, neq), estateId : (eq, any) }]
 private structure CpBuilding where
   id : BuildingId
   estateId : EstateId

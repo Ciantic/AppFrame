@@ -23,21 +23,19 @@ public structure InvoiceId where
 
 @[db_write_guard (tenantId),
   db_order (number, issueDate, dueDate, totalAmount, createdAt, updatedAt),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq),
-  db_query_ops number (eq, startsWith, iLike, isNull),
-  db_query_ops customerId (eq, any, isNull),
-  db_query_ops sellerId (eq, isNull),
-  db_query_ops language (eq, isNull),
-  db_query_ops issueDate (eq, gte, lte, between, isNull),
-  db_query_ops dueDate (eq, gte, lte, between, isNull),
-  db_query_ops netAmount (eq, gt, gte, lt, lte, between),
-  db_query_ops taxAmount (eq, gt, gte, lt, lte, between),
-  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
-  db_query_ops notes (iLike, contains, isNull),
-  db_query_ops createdAt (gte, lte, between),
-  db_query_ops updatedAt (gte, lte),
-  db_query_ops deletedAt (isNull)]
+  db_query_ops {
+    id : (eq, any),
+    tenantId : (eq),
+    number : (eq, startsWith, iLike, isNull),
+    customerId : (eq, any, isNull),
+    sellerId, language : (eq, isNull),
+    issueDate, dueDate : (eq, gte, lte, between, isNull),
+    netAmount, taxAmount, totalAmount : (eq, gt, gte, lt, lte, between),
+    notes : (iLike, contains, isNull),
+    createdAt : (gte, lte, between),
+    updatedAt : (gte, lte),
+    deletedAt : (isNull)
+  }]
 public structure Invoice where
   id : InvoiceId
   tenantId : UserService.TenantId

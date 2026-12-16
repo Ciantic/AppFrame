@@ -17,8 +17,10 @@ public structure TenantId where
   deriving AppFrame.DbColumn
 
 @[db_order (name),
-  db_query_ops id (eq, any),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id : (eq, any),
+    name : (eq, iLike)
+  }]
 public structure Tenant where
   id : TenantId
   name : String

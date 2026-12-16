@@ -22,20 +22,23 @@ private structure OrderLineId where
   deriving DbColumn, BEq, DecidableEq
 
 @[db_order (name),
-  db_query_ops id (eq, any),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id : (eq, any),
+    name : (eq, iLike)
+  }]
 private structure Org where
   id : OrgId
   name : String
   deriving DbTable, DbQueryable, BEq, Repr
 
 @[db_order (total, number, createdAt),
-  db_query_ops id (eq, any),
-  db_query_ops orgId (eq, any),
-  db_query_ops number (eq, neq, startsWith, endsWith, contains, like, iLike, isNull),
-  db_query_ops total (eq, gt, gte, lt, lte, between),
-  db_query_ops tags (contains, overlaps, containsAll),
-  db_query_ops deletedAt (isNull)]
+  db_query_ops {
+    id, orgId : (eq, any),
+    number : (eq, neq, startsWith, endsWith, contains, like, iLike, isNull),
+    total : (eq, gt, gte, lt, lte, between),
+    tags : (contains, overlaps, containsAll),
+    deletedAt : (isNull)
+  }]
 private structure TestOrder where
   id : OrderId
   orgId : Option OrgId := none
@@ -47,9 +50,10 @@ private structure TestOrder where
   deriving DbTable, DbQueryable, BEq, Repr
 
 @[db_order (amount),
-  db_query_ops id (eq, any),
-  db_query_ops orderId (eq, any),
-  db_query_ops amount (eq, gte, lte)]
+  db_query_ops {
+    id, orderId : (eq, any),
+    amount : (eq, gte, lte)
+  }]
 private structure TestOrderLine where
   id : OrderLineId
   orderId : OrderId
@@ -295,9 +299,11 @@ public def testFromJsonWithIncludes : IO Unit := do
   assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
 
 @[db_order (orderCount, totalSum, tiebreaker := [orgId]),
-  db_query_ops orgId (eq, any),
-  db_query_ops orderCount (eq, gte),
-  db_query_ops totalSum (eq, gt, gte, lt, lte),
+  db_query_ops {
+    orgId : (eq, any),
+    orderCount : (eq, gte),
+    totalSum : (eq, gt, gte, lt, lte)
+  },
   db_subquery r#"
     SELECT o."orgId", COUNT(*) AS "orderCount", COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
     FROM "test_orders" o
@@ -310,7 +316,7 @@ private structure OrgOrderTotals where
   deriving AppFrame.Payload, DbQueryable, BEq, Repr
 
 @[db_order (tiebreaker := [orgId]),
-  db_query_ops orgId (eq),
+  db_query_ops { orgId : (eq) },
   db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
 private structure OrgOrderTotalsTiebreakerOnly where
   orgId : OrgId
@@ -318,7 +324,7 @@ private structure OrgOrderTotalsTiebreakerOnly where
   deriving AppFrame.Payload, DbQueryable, BEq, Repr
 
 @[db_order (totalSum, tiebreaker := []),
-  db_query_ops orgId (eq),
+  db_query_ops { orgId : (eq) },
   db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
 private structure OrgOrderTotalsNoTb where
   orgId : OrgId

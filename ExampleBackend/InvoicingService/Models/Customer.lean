@@ -19,9 +19,11 @@ public structure CustomerId where
 
 @[db_write_guard (tenantId),
   db_order (name),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id : (eq, any),
+    tenantId : (eq),
+    name : (eq, iLike)
+  }]
 public structure Customer where
   id : CustomerId
   tenantId : UserService.TenantId

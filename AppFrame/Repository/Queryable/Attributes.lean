@@ -47,7 +47,8 @@ end
 
 namespace Attr
 syntax (name := db_order) &"db_order" "(" ((&"tiebreaker" ":=" "[" ident,* "]") <|> ident),+ ")" : attr
-syntax (name := db_query_ops) &"db_query_ops" ident "(" ident,+ ")" : attr
+public syntax dbQueryEntry := ident,+ ":" "(" ident,+ ")"
+syntax (name := db_query_ops) &"db_query_ops" "{" dbQueryEntry,+,? "}" : attr
 syntax (name := db_subquery) &"db_subquery" str : attr
 syntax (name := db_query_permission) &"db_query_permission" ident ":" ident (&"and" ident ":" ident)* : attr
 end Attr
@@ -102,28 +103,29 @@ meta initialize Lean.registerBuiltinAttribute {
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `db_query_ops
-  descr := "Declare allowed `QueryOp` filter operators for a `structure` field in `deriving DbQueryable`"
+  descr := "Declare allowed filter operators for groups of fields in `deriving DbQueryable`"
   applicationTime := .afterTypeChecking
   add := fun decl stx _kind => do
     let env ← Lean.getEnv
-    let fieldName := stx[1].getId
-    ensureStructField env decl "db_query_ops" fieldName
-    let existing := (dbQueryOpsExt.getState env).find? decl |>.getD #[]
-    if existing.any (fun (f, _) => f == fieldName) then
-      throwError "@[db_query_ops] duplicate declaration for field `{fieldName}` on `{decl}`"
-    let opStxs := stx[3].getSepArgs
-    if opStxs.isEmpty then
-      throwError "@[db_query_ops] operator list for `{fieldName}` must not be empty"
-    let mut ops : Array QueryOp := #[]
-    for opStx in opStxs do
-      let opStr := opStx.getId.toString
-      let some op := QueryOp.fromWireName? opStr
-        | throwError "@[db_query_ops] unknown operator `{opStr}` on `{decl}.{fieldName}`"
-      if ops.contains op then
-        throwError "@[db_query_ops] duplicate operator `{opStr}` on `{decl}.{fieldName}`"
-      ops := ops.push op
+    let mut parsed := getDbQueryOps env decl
+    for entry in stx[2].getSepArgs do
+      let mut ops : Array QueryOp := #[]
+      for opStx in entry[3].getSepArgs do
+        let opStr := opStx.getId.toString
+        let some op := QueryOp.fromWireName? opStr
+          | throwErrorAt opStx "@[db_query_ops] unknown operator `{opStr}` on `{decl}`"
+        if ops.contains op then
+          throwErrorAt opStx "@[db_query_ops] duplicate operator `{opStr}` on `{decl}`"
+        ops := ops.push op
+      for field in entry[0].getSepArgs do
+        let fieldName := field.getId
+        Lean.withRef field do
+          ensureStructField env decl (attrName := "db_query_ops") (fieldName := fieldName)
+        if parsed.any (fun (f, _) => f == fieldName) then
+          throwErrorAt field "@[db_query_ops] duplicate declaration for field `{fieldName}` on `{decl}`"
+        parsed := parsed.push (fieldName, ops)
     Lean.modifyEnv fun env =>
-      dbQueryOpsExt.modifyState env fun m => m.insert decl (existing.push (fieldName, ops))
+      dbQueryOpsExt.modifyState env fun m => m.insert decl parsed
 }
 
 private partial def skipSqlTrivia : List Char → List Char

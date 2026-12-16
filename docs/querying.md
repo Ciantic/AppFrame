@@ -16,11 +16,13 @@ Opt in per model with `@[db_order ...]`, `@[db_query_ops ...]`, and `deriving Db
 
 ```lean
 @[db_order (number, totalAmount, createdAt),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq),
-  db_query_ops number (eq, startsWith, iLike, isNull),
-  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
-  db_query_ops deletedAt (isNull)]
+  db_query_ops {
+    id : (eq, any),
+    tenantId : (eq),
+    number : (eq, startsWith, iLike, isNull),
+    totalAmount : (eq, gt, gte, lt, lte, between),
+    deletedAt : (isNull)
+  }]
 public structure Invoice where
   id : InvoiceId
   tenantId : UserService.TenantId
@@ -30,6 +32,8 @@ public structure Invoice where
   deletedAt : Primitives.DeletedAt := {}
   deriving DbTable, DbQueryable
 ```
+
+When fields allow the same filters, list them together. For example, the [invoice model](../ExampleBackend/InvoicingService/Models/Invoice.lean) uses `issueDate, dueDate : (eq, gte, lte, between, isNull)` to give both dates the same operators. Each field can appear only once.
 
 `deriving DbQueryable` validates every operator against the column's PostgreSQL type and nullability at compile time (for example, `iLike` and `startsWith` require `.text`, `isNull` requires a nullable column, and `overlaps`/`containsAll` require an array column) and generates:
 
@@ -193,7 +197,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
 
   ```lean
   @[db_query_permission customer:query and invoice:query,
-    db_query_ops tenantId (eq, any),
+    db_query_ops { tenantId : (eq, any) },
     db_subquery r#"SELECT ..."#]
   public structure CustomerInvoiceSummary where
     tenantId : UserService.TenantId
@@ -210,9 +214,10 @@ Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP B
 
 ```lean
 @[db_order (invoiceCount, totalAmount, tiebreaker := [tenantId, customerId]),
-  db_query_ops tenantId (eq, any),
-  db_query_ops customerId (eq, any),
-  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
+  db_query_ops {
+    tenantId, customerId : (eq, any),
+    totalAmount : (eq, gt, gte, lt, lte, between)
+  },
   db_subquery r#"
     SELECT
       i."tenantId",

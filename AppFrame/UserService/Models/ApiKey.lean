@@ -21,9 +21,10 @@ public structure ApiKeyId where
 
 @[db_write_guard (tenantId),
   db_order (name, createdAt),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id, tenantId : (eq, any),
+    name : (eq, iLike)
+  }]
 public structure ApiKey where
   id : ApiKeyId
   tenantId : Option TenantId := none

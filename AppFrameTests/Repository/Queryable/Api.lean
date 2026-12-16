@@ -43,9 +43,10 @@ private structure QPublicItemId where
 
 @[db_write_guard (tenantId),
   db_order (name),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id, tenantId : (eq, any),
+    name : (eq, iLike)
+  }]
 private structure QCustomer where
   id : QCustomerId
   tenantId : AppFrame.UserService.TenantId
@@ -54,11 +55,12 @@ private structure QCustomer where
 
 @[db_write_guard (tenantId),
   db_order (number, total),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops customerId (eq, isNull),
-  db_query_ops number (eq, startsWith, iLike),
-  db_query_ops total (eq, gte, lte)]
+  db_query_ops {
+    id, tenantId : (eq, any),
+    customerId : (eq, isNull),
+    number : (eq, startsWith, iLike),
+    total : (eq, gte, lte)
+  }]
 private structure QInvoice where
   id : QInvoiceId
   tenantId : AppFrame.UserService.TenantId
@@ -69,10 +71,10 @@ private structure QInvoice where
 
 @[db_write_guard (tenantId),
   db_order (amount),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops invoiceId (eq, any),
-  db_query_ops amount (eq, gte, lte)]
+  db_query_ops {
+    id, tenantId, invoiceId : (eq, any),
+    amount : (eq, gte, lte)
+  }]
 private structure QInvoiceRow where
   id : QInvoiceRowId
   tenantId : AppFrame.UserService.TenantId
@@ -82,16 +84,20 @@ private structure QInvoiceRow where
   deriving DbTable, DbQueryable, BEq, Repr
 
 @[db_order (code),
-  db_query_ops id (eq, any),
-  db_query_ops code (eq, startsWith)]
+  db_query_ops {
+    id : (eq, any),
+    code : (eq, startsWith)
+  }]
 private structure QGlobalItem where
   id : QGlobalItemId
   code : String
   deriving DbTable, DbQueryable, BEq, Repr
 
 @[db_order (label),
-  db_query_ops id (eq, any),
-  db_query_ops label (eq, startsWith)]
+  db_query_ops {
+    id : (eq, any),
+    label : (eq, startsWith)
+  }]
 private structure QPublicItem where
   id : QPublicItemId
   label : String
@@ -117,9 +123,10 @@ private structure QPermChildId where
 
 @[db_write_guard (tenantId),
   db_order (label),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops label (eq),
+  db_query_ops {
+    id, tenantId : (eq, any),
+    label : (eq)
+  },
   db_query_permission billing:item]
 private structure QPermParent where
   id : QPermParentId
@@ -129,10 +136,10 @@ private structure QPermParent where
 
 @[db_write_guard (tenantId),
   db_order (note),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops parentId (eq, any),
-  db_query_ops note (eq, iLike),
+  db_query_ops {
+    id, tenantId, parentId : (eq, any),
+    note : (eq, iLike)
+  },
   db_query_permission billing:detail and billing:audit]
 private structure QPermChild where
   id : QPermChildId
@@ -143,9 +150,7 @@ private structure QPermChild where
 
 @[db_write_guard (tenantId),
   db_order (label),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops parentId (eq, any),
+  db_query_ops { id, tenantId, parentId : (eq, any) },
   db_query_permission billing:item,
   db_query_permission billing:summary]
 private structure QPermSameChild where
@@ -714,8 +719,10 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
 
 @[db_write_guard (tenantId),
   db_order (invoiceCount, tiebreaker := [tenantId]),
-  db_query_ops tenantId (eq, any),
-  db_query_ops invoiceCount (eq, gte),
+  db_query_ops {
+    tenantId : (eq, any),
+    invoiceCount : (eq, gte)
+  },
   db_subquery r#"
     SELECT "tenantId", COUNT(*) AS "invoiceCount"
     FROM "q_invoices"

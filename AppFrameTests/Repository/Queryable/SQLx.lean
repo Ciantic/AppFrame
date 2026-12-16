@@ -25,20 +25,23 @@ private structure QOrderLineId where
   deriving DbColumn, BEq, DecidableEq
 
 @[db_order (name),
-  db_query_ops id (eq, any),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id : (eq, any),
+    name : (eq, iLike)
+  }]
 private structure QOrg where
   id : QOrgId
   name : String
   deriving DbTable, DbQueryable, BEq, Repr
 
 @[db_order (total, number),
-  db_query_ops id (eq, any),
-  db_query_ops orgId (eq, any),
-  db_query_ops number (eq, startsWith, iLike, isNull),
-  db_query_ops total (eq, gt, gte, lt, lte, between),
-  db_query_ops tags (contains, overlaps, containsAll),
-  db_query_ops deletedAt (isNull)]
+  db_query_ops {
+    id, orgId : (eq, any),
+    number : (eq, startsWith, iLike, isNull),
+    total : (eq, gt, gte, lt, lte, between),
+    tags : (contains, overlaps, containsAll),
+    deletedAt : (isNull)
+  }]
 private structure QOrder where
   id : QOrderId
   orgId : Option QOrgId := none
@@ -49,9 +52,10 @@ private structure QOrder where
   deriving DbTable, DbQueryable, BEq, Repr
 
 @[db_order (amount),
-  db_query_ops id (eq, any),
-  db_query_ops orderId (eq, any),
-  db_query_ops amount (eq, gte, lte)]
+  db_query_ops {
+    id, orderId : (eq, any),
+    amount : (eq, gte, lte)
+  }]
 private structure QOrderLine where
   id : QOrderLineId
   orderId : QOrderId
@@ -399,9 +403,11 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
   assertTrue "projPlan p0.orgId stays absent" p0.orgId.isAbsent
 
 @[db_order (orderCount, totalSum, tiebreaker := [orgId]),
-  db_query_ops orgId (eq, any),
-  db_query_ops orderCount (eq, gte),
-  db_query_ops totalSum (eq, gt, gte, lt, lte),
+  db_query_ops {
+    orgId : (eq, any),
+    orderCount : (eq, gte),
+    totalSum : (eq, gt, gte, lt, lte)
+  },
   db_subquery r#"
     SELECT
       o."orgId" AS "orgId",

@@ -17,8 +17,10 @@ public structure RoleId where
   deriving DbColumn
 
 @[db_order (name),
-  db_query_ops id (eq, any),
-  db_query_ops name (eq, iLike)]
+  db_query_ops {
+    id : (eq, any),
+    name : (eq, iLike)
+  }]
 public structure Role where
   id : RoleId
   name : String

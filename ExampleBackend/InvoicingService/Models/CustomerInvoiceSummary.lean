@@ -14,12 +14,11 @@ namespace InvoicingService
 /-- Read-only aggregated invoice totals per `(tenantId, customerId)` backed by an inline SQL subquery. -/
 @[db_write_guard (tenantId),
   db_order (invoiceCount, totalAmount, tiebreaker := [tenantId, customerId]),
-  db_query_ops tenantId (eq, any),
-  db_query_ops customerId (eq, any),
-  db_query_ops invoiceCount (eq, gt, gte, lt, lte),
-  db_query_ops netAmount (eq, gt, gte, lt, lte, between),
-  db_query_ops taxAmount (eq, gt, gte, lt, lte, between),
-  db_query_ops totalAmount (eq, gt, gte, lt, lte, between),
+  db_query_ops {
+    tenantId, customerId : (eq, any),
+    invoiceCount : (eq, gt, gte, lt, lte),
+    netAmount, taxAmount, totalAmount : (eq, gt, gte, lt, lte, between)
+  },
   db_query_permission invoice:query and customer:query,
   db_subquery r#"
     SELECT

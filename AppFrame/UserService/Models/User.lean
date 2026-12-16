@@ -17,8 +17,10 @@ public structure UserId where
   deriving DbColumn
 
 @[db_order (userName),
-  db_query_ops id (eq, any),
-  db_query_ops userName (eq, iLike)]
+  db_query_ops {
+    id : (eq, any),
+    userName : (eq, iLike)
+  }]
 public structure User where
   id : UserId
   userName : String

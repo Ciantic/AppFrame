@@ -21,17 +21,18 @@ public structure InvoiceRowId where
 
 @[db_write_guard (tenantId),
   db_order (totalAmount, quantity, createdAt),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq),
-  db_query_ops invoiceId (eq, any),
-  db_query_ops description (iLike, contains, isNull),
-  db_query_ops quantity (eq, gt, gte, lt, lte, isNull),
-  db_query_ops unit (eq, isNull),
-  db_query_ops unitPrice (eq, gt, gte, lt, lte, isNull),
-  db_query_ops taxRate (eq, isNull),
-  db_query_ops netAmount (eq, gt, gte, lt, lte),
-  db_query_ops taxAmount (eq, gt, gte, lt, lte),
-  db_query_ops totalAmount (eq, gt, gte, lt, lte, between)]
+  db_query_ops {
+    id : (eq, any),
+    tenantId : (eq),
+    invoiceId : (eq, any),
+    description : (iLike, contains, isNull),
+    quantity : (eq, gt, gte, lt, lte, isNull),
+    unit : (eq, isNull),
+    unitPrice : (eq, gt, gte, lt, lte, isNull),
+    taxRate : (eq, isNull),
+    netAmount, taxAmount : (eq, gt, gte, lt, lte),
+    totalAmount : (eq, gt, gte, lt, lte, between)
+  }]
 public structure InvoiceRow where
   id : InvoiceRowId
   tenantId : UserService.TenantId

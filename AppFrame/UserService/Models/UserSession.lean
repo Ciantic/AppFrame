@@ -21,8 +21,7 @@ public structure UserSessionId where
 
 @[db_write_guard (userId),
   db_order (createdAt, expiresAt),
-  db_query_ops id (eq, any),
-  db_query_ops userId (eq, any)]
+  db_query_ops { id, userId : (eq, any) }]
 public structure UserSession where
   id : UserSessionId
   userId : UserId

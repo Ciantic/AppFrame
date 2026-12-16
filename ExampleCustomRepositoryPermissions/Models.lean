@@ -24,13 +24,13 @@ public structure UserId where
   value : Primitives.UuidV7
   deriving DbColumn, BEq, DecidableEq, Repr
 
-@[db_query_ops id (eq, any)]
+@[db_query_ops { id : (eq, any) }]
 public structure Estate where
   id : EstateId
   name : String
   deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbDeleteable, BEq, Repr
 
-@[db_query_ops id (eq, any), db_query_ops estateId (eq, any)]
+@[db_query_ops { id, estateId : (eq, any) }]
 public structure Building where
   id : BuildingId
   estateId : EstateId

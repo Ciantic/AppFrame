@@ -451,8 +451,7 @@ open AppFrame.Repository.Mergeable
 open AppFrame.Repository.Deleteable
 
 @[db_write_guard (userId),
-  db_query_ops id (eq, any),
-  db_query_ops userId (eq, any)]
+  db_query_ops { id, userId : (eq, any) }]
 private structure UserPref where
   id : AppFrame.Primitives.UuidV7
   userId : AppFrame.UserService.UserId
@@ -460,9 +459,7 @@ private structure UserPref where
   deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbMergeable, DbDeleteable, BEq, Repr
 
 @[db_write_guard (tenantId, userId),
-  db_query_ops id (eq, any),
-  db_query_ops tenantId (eq, any),
-  db_query_ops userId (eq, any)]
+  db_query_ops { id, tenantId, userId : (eq, any) }]
 private structure PersonalNote where
   id : AppFrame.Primitives.UuidV7
   tenantId : AppFrame.UserService.TenantId
