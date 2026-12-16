@@ -103,7 +103,7 @@ public def requirePerm {S : Type} [AppFrame.State.FromState S Principal]
     (perm : AppFrame.UserService.Permission) : AppFrame.Api.Middleware S S :=
   AppFrame.Api.Middleware.ofFn (fun next state req => do
     let principal : Principal := AppFrame.State.FromState.fromState state
-    if principal.hasPermission perm then
+    if principal.hasPermission (.global perm) then
       next state req
     else
       return forbiddenResponse)
@@ -116,7 +116,7 @@ public def requirePerms {S : Type} [AppFrame.State.FromState S Principal]
     (perms : List AppFrame.UserService.Permission) : AppFrame.Api.Middleware S S :=
   AppFrame.Api.Middleware.ofFn (fun next state req => do
     let principal : Principal := AppFrame.State.FromState.fromState state
-    if principal.hasAllPermissions perms then
+    if principal.hasAllPermissions (perms.map ScopedPermission.global) then
       next state req
     else
       return forbiddenResponse)
@@ -161,7 +161,7 @@ public instance {S : Type} {perm : AppFrame.UserService.Permission} [AppFrame.St
     AppFrame.Api.FromRequest S (Require perm) where
   withExtracted state _ k := do
     let principal : Principal := AppFrame.State.FromState.fromState state
-    if principal.hasPermission perm then
+    if principal.hasPermission (.global perm) then
       k { principal }
     else
       pure forbiddenResponse
@@ -176,7 +176,7 @@ public instance {S : Type} {perms : List AppFrame.UserService.Permission} [AppFr
     AppFrame.Api.FromRequest S (RequireAll perms) where
   withExtracted state _ k := do
     let principal : Principal := AppFrame.State.FromState.fromState state
-    if principal.hasAllPermissions perms then
+    if principal.hasAllPermissions (perms.map ScopedPermission.global) then
       k { principal }
     else
       pure forbiddenResponse

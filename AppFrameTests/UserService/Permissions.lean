@@ -185,13 +185,13 @@ public def testPermissionAndPrincipal : IO Unit := do
   assertEq "Permission fromJson"
     ((Lean.fromJson? (α := AppFrame.UserService.Permission) (Lean.Json.str "invoice:patch")).toOption) (some pPatch)
 
-  assertEq "Principal.hasPermission exact" (alice.hasPermission pPatch) true
-  assertEq "Principal.hasPermission case mismatch" (alice.hasPermission ⟨"Invoice:Patch"⟩) false
-  assertEq "Principal.hasPermission whitespace mismatch" (alice.hasPermission ⟨" invoice:patch "⟩) false
-  assertEq "Principal.hasPermission missing" (alice.hasPermission pInsert) false
-  assertEq "Principal.hasPermission empty" (alice.hasPermission ⟨"   "⟩) false
-  assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [pPatch, pQuery]) true
-  assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [pPatch, pInsert]) false
+  assertEq "Principal.hasPermission exact" (alice.hasPermission (.global pPatch)) true
+  assertEq "Principal.hasPermission case mismatch" (alice.hasPermission (.global ⟨"Invoice:Patch"⟩)) false
+  assertEq "Principal.hasPermission whitespace mismatch" (alice.hasPermission (.global ⟨" invoice:patch "⟩)) false
+  assertEq "Principal.hasPermission missing" (alice.hasPermission (.global pInsert)) false
+  assertEq "Principal.hasPermission empty" (alice.hasPermission (.global ⟨"   "⟩)) false
+  assertEq "Principal.hasAllPermissions ok" (alice.hasAllPermissions [.global pPatch, .global pQuery]) true
+  assertEq "Principal.hasAllPermissions missing" (alice.hasAllPermissions [.global pPatch, .global pInsert]) false
   assertEq "Principal.userId? user" alice.userId? (some (mkUserId "0010"))
   assertEq "Principal.apiKeyId? user" alice.apiKeyId? none
   assertEq "Principal.subjectId user" alice.subjectId "01950000-0000-7000-8000-000000000010"
@@ -200,9 +200,14 @@ public def testPermissionAndPrincipal : IO Unit := do
   assertEq "Principal.apiKeyId? apiKey" globalApiKey.apiKeyId? (some (mkApiKeyId "0040"))
   assertEq "Principal.subjectId apiKey" globalApiKey.subjectId "01950000-0000-7000-8000-000000000040"
   assertEq "Principal.displayName? apiKey" globalApiKey.displayName? (some "global-key")
-  assertEq "Principal.hasTenantPermission hit" (tenantApiKey.hasTenantPermission t1 pPatch) true
-  assertEq "Principal.hasTenantPermission wrong tenant" (tenantApiKey.hasTenantPermission t2 pPatch) false
-  assertEq "Principal.hasTenantPermission wrong perm" (tenantApiKey.hasTenantPermission t1 pInsert) false
+  assertEq "Principal.hasPermission tenant hit" (tenantApiKey.hasPermission (.tenant t1 pPatch)) true
+  assertEq "Principal.hasPermission tenant wrong tenant" (tenantApiKey.hasPermission (.tenant t2 pPatch)) false
+  assertEq "Principal.hasPermission tenant wrong perm" (tenantApiKey.hasPermission (.tenant t1 pInsert)) false
+  if let (some bobUid, some aliceUid) := (bob.userId?, alice.userId?) then
+    assertEq "Principal.hasPermission user own" (bob.hasPermission (.user bobUid pPatch)) true
+    assertEq "Principal.hasPermission user other" (bob.hasPermission (.user aliceUid pPatch)) false
+  else
+    throw <| IO.userError "expected user ids on bob and alice"
 
 @[test "`OwnerTenantIds` extraction and set operations."]
 public def testOwnerTenantIds : IO Unit := do

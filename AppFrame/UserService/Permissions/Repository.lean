@@ -46,7 +46,7 @@ public def checkGlobalRowAuth {S R : Type} [AppFrame.State.FromState S Principal
     (perm : AppFrame.UserService.Permission) (state : S) (_items : Array R) :
     IO (Except AppFrame.Api.Response Unit) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
-  if principal.hasPermission perm then
+  if principal.hasPermission (.global perm) then
     return .ok ()
   else
     return .error forbiddenResponse
@@ -204,7 +204,7 @@ public def authorizeGlobalQuery (M : Type) [Queryable M]
     (state : S) (q : Query M) : IO (Except AppFrame.Api.Response (Query M)) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   let required := collectRequiredQueryPermissions M graph q (some rootPerms)
-  if principal.hasAllPermissions required then
+  if principal.hasAllPermissions (required.map ScopedPermission.global) then
     return .ok q
   else
     return .error forbiddenResponse
