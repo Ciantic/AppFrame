@@ -31,8 +31,13 @@ public def registerDbTableMeta (env : Lean.Environment) (declName : Lean.Name)
     (tblMeta : DbTableMeta) : Lean.Environment :=
   dbTableMetaExt.addEntry env (declName, tblMeta)
 
-private initialize dbPrimaryKeyExt : Lean.EnvExtension (Lean.NameMap (Array Lean.Name)) ←
-  Lean.registerEnvExtension (pure {})
+private initialize dbPrimaryKeyExt :
+    Lean.SimplePersistentEnvExtension (Lean.Name × Array Lean.Name) (Lean.NameMap (Array Lean.Name)) ←
+  Lean.registerSimplePersistentEnvExtension {
+    addImportedFn := fun entries =>
+      entries.foldl (fun m arr => arr.foldl (fun m' (n, fs) => m'.insert n fs) m) {}
+    addEntryFn := fun m (n, fs) => m.insert n fs
+  }
 
 private initialize dbWriteGuardExt :
     Lean.SimplePersistentEnvExtension (Lean.Name × Array Lean.Name) (Lean.NameMap (Array Lean.Name)) ←
@@ -174,8 +179,7 @@ meta initialize Lean.registerBuiltinAttribute {
       if parsed.contains fname then
         throwError "@[db_primary_key] duplicate field `{fname}` on `{decl}`"
       parsed := parsed.push fname
-    Lean.modifyEnv fun env =>
-      dbPrimaryKeyExt.modifyState env fun m => m.insert decl parsed
+    Lean.modifyEnv fun env => dbPrimaryKeyExt.addEntry env (decl, parsed)
 }
 
 meta initialize Lean.registerBuiltinAttribute {

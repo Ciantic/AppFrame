@@ -27,7 +27,7 @@ private instance : AppFrame.Validation.Validatable InvoicePatchInput where
 
 private structure DbPermTestState where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
-  checker : AppFrame.UserService.Permissions.TenantChecker
+  checker : AppFrame.UserService.Permissions.PermissionChecker
   db : AppFrame.SQLx.Db
   deriving AppFrame.State.FromState
 
@@ -94,7 +94,7 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
 
   let dbState : DbPermTestState := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
-    checker := AppFrame.UserService.Permissions.membershipTenantChecker db
+    checker := AppFrame.UserService.Permissions.membershipPermissionChecker db
     db
   }
 
@@ -177,7 +177,7 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
 
   let state : DbPermTestState := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookup
-    checker := AppFrame.UserService.Permissions.membershipTenantChecker db
+    checker := AppFrame.UserService.Permissions.membershipPermissionChecker db
     db
   }
 

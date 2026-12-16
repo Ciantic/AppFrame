@@ -34,7 +34,7 @@ private structure OptionalTenantInput where
 
 private structure PermTestState where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
-  checker : AppFrame.UserService.Permissions.TenantChecker
+  checker : AppFrame.UserService.Permissions.PermissionChecker
   label : String
   deriving AppFrame.State.FromState
 
@@ -154,13 +154,11 @@ private def mkMockState : IO (PermTestState × IO.Ref Nat × IO.Ref Nat) := do
         authCalls.modify (· + 1)
         baseAuth.authenticate req
     }
-    checker := {
-      hasPermission := fun principal tid perm => do
-        checkerCalls.modify (· + 1)
-        if principal.userId? == bob.userId? && tid == t1 && (perm == pPatch || perm == pInsert) then
-          return true
-        return false
-    }
+    checker := AppFrame.UserService.Permissions.PermissionChecker.ofTenant fun principal tid perm => do
+      checkerCalls.modify (· + 1)
+      if principal.userId? == bob.userId? && tid == t1 && (perm == pPatch || perm == pInsert) then
+        return true
+      return false
     label := "perm-test"
   }
   pure (state, authCalls, checkerCalls)
@@ -474,11 +472,12 @@ private def wgNoteId2 : AppFrame.Primitives.UuidV7 := ⟨"01950000-0000-7000-800
 
 private structure UserOnlyState where
   principal : AppFrame.UserService.Permissions.Principal
+  checker : AppFrame.UserService.Permissions.PermissionChecker
   deriving AppFrame.State.FromState
 
 private structure TenantUserState where
   principal : AppFrame.UserService.Permissions.Principal
-  checker : AppFrame.UserService.Permissions.TenantChecker
+  checker : AppFrame.UserService.Permissions.PermissionChecker
   deriving AppFrame.State.FromState
 
 @[test "User-only and composite tenant+user write guards enforce scoped query and row authorization."]
@@ -487,8 +486,10 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   let _wgPref : AppFrame.Postgres.WriteGuards UserPref ["userId"] := inferInstance
   let _wgNote : AppFrame.Postgres.WriteGuards PersonalNote ["tenantId", "userId"] := inferInstance
 
+  let selfUserChecker := AppFrame.UserService.Permissions.PermissionChecker.ofTenant fun _ _ _ => pure false
   let bobState : UserOnlyState := {
     principal := { subject := .user wgBobId (some "bob") }
+    checker := selfUserChecker
   }
   let adminState : UserOnlyState := {
     principal := {
@@ -501,6 +502,7 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
         AppFrame.UserService.Permission.of "personalnote" "delete"
       ]
     }
+    checker := selfUserChecker
   }
 
   -- UserPref (userId write guard): bob can query/patch his own rows, not alice's or unguarded
@@ -531,17 +533,15 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   -- PersonalNote (tenantId + userId composite write guard)
   let bobTenantState : TenantUserState := {
     principal := { subject := .user wgBobId (some "bob") }
-    checker := {
-      hasPermission := fun p tid perm =>
-        pure (p.userId? == some wgBobId && tid == t1 &&
-          (perm == AppFrame.UserService.Permission.of "personalnote" "query" ||
-           perm == AppFrame.UserService.Permission.of "personalnote" "patch" ||
-           perm == AppFrame.UserService.Permission.of "personalnote" "delete"))
-    }
+    checker := AppFrame.UserService.Permissions.PermissionChecker.ofTenant fun p tid perm =>
+      pure (p.userId? == some wgBobId && tid == t1 &&
+        (perm == AppFrame.UserService.Permission.of "personalnote" "query" ||
+         perm == AppFrame.UserService.Permission.of "personalnote" "patch" ||
+         perm == AppFrame.UserService.Permission.of "personalnote" "delete"))
   }
   let adminTenantState : TenantUserState := {
     principal := adminState.principal
-    checker := { hasPermission := fun _ _ _ => pure false }
+    checker := { hasPermission := fun _ _ => pure false }
   }
 
   let noteQOwn := PersonalNote.query
@@ -591,6 +591,59 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   assertTrue "composite delete binds wg_0 (all present)" (delPlan.sql.contains "_t.\"tenantId\" = _v.\"wg_0\"")
   assertTrue "composite delete binds wg_1 (mixed IS NULL OR)"
     (delPlan.sql.contains "(_v.\"wg_1\" IS NULL OR _t.\"userId\" = _v.\"wg_1\")")
+
+private structure ScopedCheckerState where
+  principal : AppFrame.UserService.Permissions.Principal
+  checker : AppFrame.UserService.Permissions.PermissionChecker
+  deriving AppFrame.State.FromState
+
+@[test "PermissionChecker distinguishes member (tenantUser-only) from tenant-admin (tenant-wide) on composite write guards."]
+public def testScopedPermissionCheckerMatrix : IO Unit := do
+  let _wgfPref : WriteGuardsFilterable UserPref := inferInstance
+  let _wgfNote : WriteGuardsFilterable PersonalNote := inferInstance
+
+  let memberState : ScopedCheckerState := {
+    principal := { subject := .user wgBobId (some "bob") }
+    checker := {
+      hasPermission := fun _ sp =>
+        match sp with
+        | .tenantUser tid uid _ => pure (tid == t1 && uid == wgBobId)
+        | _ => pure false
+    }
+  }
+  let tenantAdminState : ScopedCheckerState := {
+    principal := { subject := .user wgAliceId (some "alice") }
+    checker := {
+      hasPermission := fun _ sp =>
+        match sp with
+        | .tenant tid _ => pure (tid == t1)
+        | .tenantUser tid _ _ => pure (tid == t1)
+        | _ => pure false
+    }
+  }
+
+  let ownRow : PersonalNote.Patch := { id := wgNoteId1, tenantId := some t1, userId := some wgBobId, body := .present "x" }
+  let tenantWideRow : PersonalNote.Patch := { id := wgNoteId1, tenantId := some t1, body := .present "x" }
+  let userWideRow : PersonalNote.Patch := { id := wgNoteId1, userId := some wgBobId, body := .present "x" }
+  let globalRow : PersonalNote.Patch := { id := wgNoteId1, body := .present "x" }
+
+  -- Member with tenantUser-only grant: only (some t1, some bobId) is allowed; omitting userId is rejected
+  assertTrue "member allows ownRow"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[ownRow]).isOk)
+  assertTrue "member rejects tenantWideRow (omitted userId)"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[tenantWideRow]).isOk)
+  assertTrue "member rejects userWideRow (omitted tenantId)"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[userWideRow]).isOk)
+  assertTrue "member rejects globalRow"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[globalRow]).isOk)
+
+  -- Tenant admin: allowed for ownRow and tenantWideRow, rejected for globalRow
+  assertTrue "tenantAdmin allows ownRow"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[ownRow]).isOk)
+  assertTrue "tenantAdmin allows tenantWideRow"
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[tenantWideRow]).isOk)
+  assertTrue "tenantAdmin rejects globalRow"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[globalRow]).isOk)
 
 end CompositeWriteGuards
 

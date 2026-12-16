@@ -15,7 +15,7 @@ open AppFrame
 private structure AppState where
   db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
-  checker : UserService.Permissions.TenantChecker
+  checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful
 
 private structure FooInput where
@@ -117,7 +117,7 @@ public def main : IO Unit := do
     let state : AppState := {
       db := pool
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser
-      checker := UserService.Permissions.membershipTenantChecker pool
+      checker := UserService.Permissions.membershipPermissionChecker pool
     }
 
     let addr := "127.0.0.1:3000"

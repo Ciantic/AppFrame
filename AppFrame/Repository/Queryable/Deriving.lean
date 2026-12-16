@@ -557,6 +557,15 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     else
       `(@[expose] public instance $wgInstId:ident : AppFrame.Postgres.WriteGuards $declId [$[$wgColStxs],*] where)
     Lean.Elab.Command.elabCommand wgCmd
+  let wgFieldInfos := fieldInfos.filter (·.isWriteGuard)
+  let allWriteGuardsFilterable := wgFieldInfos.all fun f => f.ops.contains .eq || f.ops.contains .any
+  if allWriteGuardsFilterable then
+    let wgfInstId := Lean.mkIdent (relDeclName ++ `instWriteGuardsFilterable)
+    let wgfCmd ← if isPriv then
+      `(@[expose] private instance $wgfInstId:ident : AppFrame.Repository.Queryable.WriteGuardsFilterable $declId where)
+    else
+      `(@[expose] public instance $wgfInstId:ident : AppFrame.Repository.Queryable.WriteGuardsFilterable $declId where)
+    Lean.Elab.Command.elabCommand wgfCmd
   return true
 
 meta initialize

@@ -56,7 +56,7 @@ private def serve : IO Unit := do
     let state : ExampleBackend.AppState := {
       db := pool
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser
-      checker := UserService.Permissions.membershipTenantChecker pool
+      checker := UserService.Permissions.membershipPermissionChecker pool
     }
 
     let router ← ExampleBackend.buildRouter

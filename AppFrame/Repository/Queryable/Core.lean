@@ -351,6 +351,10 @@ public class Queryable (M : Type) where
 public instance {M : Type} [Queryable M] : Lean.ToJson (Queryable.Projection M) where
   toJson := Queryable.projectionToJson
 
+/-- Marker class emitted by `deriving DbQueryable` when every write-guard column on `M`
+allows `eq` or `any` filtering (required for scoped query routes). -/
+public class WriteGuardsFilterable (M : Type) where
+
 /-- Typed filter expression for model `M`. -/
 public structure Filter (M : Type) where
   private mk ::

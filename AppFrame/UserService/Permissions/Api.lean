@@ -128,7 +128,7 @@ Reads `Principal` and `Api.Validated I` from state `S` without re-authenticating
 public def afterTenantPermWith {S I : Type}
     [AppFrame.State.FromState S Principal]
     [AppFrame.State.FromState S (AppFrame.Api.Validated I)]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractTenants : I → OwnerTenantSet) :
     AppFrame.Api.Middleware S S :=
   AppFrame.Api.Middleware.ofFn (fun next state req => do
@@ -147,7 +147,7 @@ Reads `Principal` and `Api.Validated I` from state `S` without re-authenticating
 public def afterTenantPerm {S I : Type}
     [AppFrame.State.FromState S Principal]
     [AppFrame.State.FromState S (AppFrame.Api.Validated I)]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     [OwnerTenantIds I]
     (perm : AppFrame.UserService.Permission) : AppFrame.Api.Middleware S S :=
   afterTenantPermWith (I := I) perm OwnerTenantIds.ownerTenantIds
@@ -190,7 +190,7 @@ public structure TenantAuthorized (perm : AppFrame.UserService.Permission) (I : 
   deriving Repr, BEq
 
 public instance {S I : Type} {perm : AppFrame.UserService.Permission}
-    [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [ScopedPermissionChecker S]
     [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Schema.OptSchema I] :
     AppFrame.Api.FromRequestBody S (TenantAuthorized perm I) where
   withExtracted state req k := do
@@ -216,7 +216,7 @@ public structure TenantAuthorizedAll (perms : List AppFrame.UserService.Permissi
   deriving Repr, BEq
 
 public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
-    [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal] [OwnerTenantIds I] [ScopedPermissionChecker S]
     [Lean.FromJson I] [AppFrame.Validation.Validatable I] [AppFrame.Schema.OptSchema I] :
     AppFrame.Api.FromRequestBody S (TenantAuthorizedAll perms I) where
   withExtracted state req k := do

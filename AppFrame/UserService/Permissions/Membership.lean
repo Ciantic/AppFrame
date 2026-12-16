@@ -19,14 +19,15 @@ public def getMembershipPermissions (db : AppFrame.SQLx.Db) (userId : AppFrame.U
   | .error err =>
     throw <| IO.userError s!"AppFrame.UserService.Permissions.getMembershipPermissions: invalid 'permissions' column: {err}"
 
-/-- Construct a `AppFrame.UserService.Permissions.TenantChecker` backed by `memberships.permissions` in PostgreSQL.
-Checks `memberships` for `.user` subjects and returns `false` for `.apiKey` subjects. -/
-public def membershipTenantChecker (db : AppFrame.SQLx.Db) : TenantChecker :=
-  { hasPermission := fun principal tenantId perm =>
-      match principal.subject with
-      | .user userId _ => do
-        let perms ← getMembershipPermissions db userId tenantId
-        return perms.contains perm
-      | .apiKey _ _ => return false }
+/-- Construct a `AppFrame.UserService.Permissions.PermissionChecker` backed by `memberships.permissions` in PostgreSQL.
+Checks `memberships` for `.user` subjects on `.tenant` / `.tenantUser`, matches `principal.userId?` on `.user`,
+and returns `false` for `.apiKey` subjects unless satisfied by global or pre-resolved `tenantPermissions`. -/
+public def membershipPermissionChecker (db : AppFrame.SQLx.Db) : PermissionChecker :=
+  PermissionChecker.ofTenant fun principal tenantId perm =>
+    match principal.subject with
+    | .user userId _ => do
+      let perms ← getMembershipPermissions db userId tenantId
+      return perms.contains perm
+    | .apiKey _ _ => return false
 
 end AppFrame.UserService.Permissions

@@ -97,7 +97,7 @@ AppFrameTests/
 └── UserService/
     ├── Models.lean            -- Tenant, User, Role, Membership, UserSession (no DB)
     ├── Permissions.lean       -- Pure/mock Permission, OwnerTenantIds, extractors, attributes (no DB)
-    └── Permissions/SQLx.lean  -- [db] membershipTenantChecker end-to-end against PgtestServer
+    └── Permissions/SQLx.lean  -- [db] membershipPermissionChecker end-to-end against PgtestServer
 
 ExampleBackend/InvoicingServiceTests/
 ├── Main.lean                  -- Standalone runner reusing AppFrameTests.Harness

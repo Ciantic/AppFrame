@@ -38,7 +38,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [API Routing and HTTP](http-server.md) — `@[api_route]`, `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Api.Route`/`Api.Router`/`HTTP.Endpoint` lifecycle, and custom parsers.
 - [Typed API Error Handling](error-handling.md) — `ApiError`, `@[api_error]`, `deriving ApiError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[not_batchable]` / `@[not_transactional]`, `Db` savepoints, and permissions behavior.
-- [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `membershipTenantChecker`, and route combinators.
+- [Permissions](permissions.md) — `@[global_permission]`, `@[tenant_permission]`, `OwnerTenantIds`, `Principal`, `ScopedPermissionChecker`, `membershipPermissionChecker`, and route combinators.
 - [Testing](testing.md) — `AppFrameTests` / `InvoicingServiceTests` layout, `@[test]` registration, `#collectTests`, `--unit` / `--db` / `--list` / filter flags, and how to add new unit and DB tests.
 
 ### Future Design Notes

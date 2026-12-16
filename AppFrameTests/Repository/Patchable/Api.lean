@@ -72,7 +72,7 @@ private structure PHPublicItem where
 private structure TestState where
   db : AppFrame.SQLx.Db
   principal : Principal
-  checker : TenantChecker
+  checker : PermissionChecker
   deriving AppFrame.State.FromState
 
 private structure NoAuthPatchState where
@@ -117,10 +117,8 @@ private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
     (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
   { db := db
     principal
-    checker := {
-      hasPermission := fun _ tid perm =>
-        pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value
-    } }
+    checker := PermissionChecker.ofTenant fun _ tid perm =>
+      pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value }
 
 private def patchJson (router : Api.Router TestState) (state : TestState)
     (path : String) (body : String) : IO HTTP.Response :=

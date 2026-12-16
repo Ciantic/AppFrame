@@ -81,7 +81,7 @@ Before running any operations, `BatchExecutor` validates the whole payload (reje
 Two current limitations to keep in mind:
 
 - `Router.withBatching` does not attach an outer authentication guard to `/api/batch` itself because `Batching` is decoupled from `AppFrame.UserService.Permissions`. To authenticate `/api/batch` once and share the `Principal` with every sub-request, build an authenticated `Api.Router`, call `authed.withBatching "/api/batch"`, and mount it with `router.scope UserService.Permissions.authenticate authed`.
-- `@[tenant_permission]` checks see committed data only: `membershipTenantChecker` in [Membership.lean](../AppFrame/UserService/Permissions/Membership.lean) queries through the pool, so memberships changed earlier in the same transaction block are not taken into account. This is intentional; see [Permissions](permissions.md#practical-caveats).
+- `@[tenant_permission]` checks see committed data only: `membershipPermissionChecker` in [Membership.lean](../AppFrame/UserService/Permissions/Membership.lean) queries through the pool, so memberships changed earlier in the same transaction block are not taken into account. This is intentional; see [Permissions](permissions.md#practical-caveats).
 
 ## Runnable Example
 

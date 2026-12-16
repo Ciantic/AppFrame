@@ -179,7 +179,7 @@ private structure GlobalOnlyState where
 private structure FullAppState where
   db : AppFrame.SQLx.Db
   auth : RequestAuthenticator
-  checker : TenantChecker
+  checker : PermissionChecker
   deriving AppFrame.State.Stateful
 
 private def _checkNoAuthRouteCompiles :
@@ -477,7 +477,7 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
   let state : FullAppState := {
     db := db
     auth := devHeaderAuthenticator lookupUser
-    checker := membershipTenantChecker db
+    checker := membershipPermissionChecker db
   }
 
   let authed := AppFrame.Api.Router.empty

@@ -52,39 +52,39 @@ public def checkGlobalRowAuth {S R : Type} [AppFrame.State.FromState S Principal
     return .error forbiddenResponse
 
 public def checkTenantRowAuth {S R : Type}
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractGuard : R → String → Option Lean.Json)
     (state : S) (items : Array R) : IO (Except AppFrame.Api.Response Unit) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   for item in items do
     let allowed ← match extractGuard item "tenantId" with
-      | none => pure (principal.hasPermission perm)
+      | none => checkScopedPermission state principal (.global perm)
       | some j =>
         match (Lean.fromJson? j : Except String AppFrame.UserService.TenantId) with
-        | .ok tid => checkTenantPermissions state principal (OwnerTenantSet.singleton tid) [perm]
+        | .ok tid => checkScopedPermission state principal (.tenant tid perm)
         | .error _ => pure false
     if !allowed then
       return .error forbiddenResponse
   return .ok ()
 
 public def checkUserRowAuth {S R : Type}
-    [AppFrame.State.FromState S Principal]
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractGuard : R → String → Option Lean.Json)
     (state : S) (items : Array R) : IO (Except AppFrame.Api.Response Unit) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   for item in items do
-    let allowed := match extractGuard item "userId" with
-      | none => principal.hasPermission perm
+    let allowed ← match extractGuard item "userId" with
+      | none => checkScopedPermission state principal (.global perm)
       | some j =>
         match (Lean.fromJson? j : Except String AppFrame.UserService.UserId) with
-        | .ok uid => checkUserPermission principal uid perm
-        | .error _ => false
+        | .ok uid => checkScopedPermission state principal (.user uid perm)
+        | .error _ => pure false
     if !allowed then
       return .error forbiddenResponse
   return .ok ()
 
 public def checkTenantUserRowAuth {S R : Type}
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (perm : AppFrame.UserService.Permission) (extractGuard : R → String → Option Lean.Json)
     (state : S) (items : Array R) : IO (Except AppFrame.Api.Response Unit) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
@@ -105,13 +105,13 @@ public def checkTenantUserRowAuth {S R : Type}
         | .error _ => .error ()
     let allowed ← match tidOpt, uidOpt with
       | .ok (some tid), .ok (some uid) =>
-        checkTenantUserPermissions state principal (OwnerTenantSet.singleton tid) #[uid] [perm]
+        checkScopedPermission state principal (.tenantUser tid uid perm)
       | .ok (some tid), .ok none =>
-        checkTenantPermissions state principal (OwnerTenantSet.singleton tid) [perm]
+        checkScopedPermission state principal (.tenant tid perm)
       | .ok none, .ok (some uid) =>
-        pure (checkUserPermission principal uid perm)
+        checkScopedPermission state principal (.user uid perm)
       | .ok none, .ok none =>
-        pure (principal.hasPermission perm)
+        checkScopedPermission state principal (.global perm)
       | _, _ => pure false
     if !allowed then
       return .error forbiddenResponse
@@ -210,32 +210,38 @@ public def authorizeGlobalQuery (M : Type) [Queryable M]
     return .error forbiddenResponse
 
 public def authorizeTenantQuery (M : Type) [Queryable M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (graph : QueryGraph) (rootPerms : List AppFrame.UserService.Permission)
     (state : S) (q : Query M) : IO (Except AppFrame.Api.Response (Query M)) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   let required := collectRequiredQueryPermissions M graph q (some rootPerms)
   let tenants := extractTopLevelTenantIds M q
-  let allowed ← checkTenantPermissions state principal tenants required
+  let allowed ←
+    if tenants.isEmpty then
+      checkScopedPermissions state principal (required.map ScopedPermission.global)
+    else
+      let checks := tenants.toList.flatMap fun tid => required.map (ScopedPermission.tenant tid)
+      checkScopedPermissions state principal checks
   if allowed then
     return .ok q
   else
     return .error forbiddenResponse
 
 public def authorizeUserQuery (M : Type) [Queryable M]
-    {S : Type} [AppFrame.State.FromState S Principal]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (graph : QueryGraph) (rootPerms : List AppFrame.UserService.Permission)
     (state : S) (q : Query M) : IO (Except AppFrame.Api.Response (Query M)) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
   let required := collectRequiredQueryPermissions M graph q (some rootPerms)
   let users := extractTopLevelUserIds M q
-  if checkUserPermissions principal users required then
+  let allowed ← checkUserPermissions state principal users required
+  if allowed then
     return .ok q
   else
     return .error forbiddenResponse
 
 public def authorizeTenantUserQuery (M : Type) [Queryable M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (graph : QueryGraph) (rootPerms : List AppFrame.UserService.Permission)
     (state : S) (q : Query M) : IO (Except AppFrame.Api.Response (Query M)) := do
   let principal : Principal := AppFrame.State.FromState.fromState state
@@ -245,9 +251,14 @@ public def authorizeTenantUserQuery (M : Type) [Queryable M]
   let allowed ←
     match !tenants.isEmpty, !users.isEmpty with
     | true, true => checkTenantUserPermissions state principal tenants users required
-    | true, false => checkTenantPermissions state principal tenants required
-    | false, true => pure (checkUserPermissions principal users required)
-    | false, false => pure (principal.hasAllPermissions required)
+    | true, false =>
+      let checks := tenants.toList.flatMap fun tid => required.map (ScopedPermission.tenant tid)
+      checkScopedPermissions state principal checks
+    | false, true =>
+      let checks := users.toList.flatMap fun uid => required.map (ScopedPermission.user uid)
+      checkScopedPermissions state principal checks
+    | false, false =>
+      checkScopedPermissions state principal (required.map ScopedPermission.global)
   if allowed then
     return .ok q
   else
@@ -270,7 +281,7 @@ public def withGlobalQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
 
 /-- Attach post-validation tenant-scoped query authorization to a `Query M` route. -/
 public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S))
     (graph? : Option QueryGraph := none)
     (permission? : Option AppFrame.UserService.Permission := none) :
@@ -281,6 +292,36 @@ public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     | none => defaultQueryPermissions M
   authorizeQuery route
     (fun state q => authorizeTenantQuery M effectiveGraph rootPerms state q)
+    (updateMeta := withScopedMeta rootPerms)
+
+/-- Attach post-validation user-scoped query authorization to a `Query M` route. -/
+public def withUserQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S))
+    (graph? : Option QueryGraph := none)
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
+  let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
+  let rootPerms := match permission? with
+    | some p => [p]
+    | none => defaultQueryPermissions M
+  authorizeQuery route
+    (fun state q => authorizeUserQuery M effectiveGraph rootPerms state q)
+    (updateMeta := withScopedMeta rootPerms)
+
+/-- Attach post-validation composite tenant+user query authorization to a `Query M` route. -/
+public def withTenantUserQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S))
+    (graph? : Option QueryGraph := none)
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
+  let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
+  let rootPerms := match permission? with
+    | some p => [p]
+    | none => defaultQueryPermissions M
+  authorizeQuery route
+    (fun state q => authorizeTenantUserQuery M effectiveGraph rootPerms state q)
     (updateMeta := withScopedMeta rootPerms)
 
 /-- Typeclass dispatching `UserService` query route authorization based on `GuardScope`. -/
@@ -295,22 +336,22 @@ public instance {M S : Type} [Queryable M]
     authorizeGlobalQuery M ctx.graph (defaultQueryPermissions M) state ctx.query
   updateMeta _ := withGlobalMeta (defaultQueryPermissions M)
 
-public instance {M S : Type} [Queryable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+public instance {M S : Type} [Queryable M] [WriteGuardsFilterable M]
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoQueryAuth M S .tenant where
   authorize state ctx :=
     authorizeTenantQuery M ctx.graph (defaultQueryPermissions M) state ctx.query
   updateMeta _ := withScopedMeta (defaultQueryPermissions M)
 
-public instance {M S : Type} [Queryable M]
-    [AppFrame.State.FromState S Principal] :
+public instance {M S : Type} [Queryable M] [WriteGuardsFilterable M]
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoQueryAuth M S .user where
   authorize state ctx :=
     authorizeUserQuery M ctx.graph (defaultQueryPermissions M) state ctx.query
   updateMeta _ := withScopedMeta (defaultQueryPermissions M)
 
-public instance {M S : Type} [Queryable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+public instance {M S : Type} [Queryable M] [WriteGuardsFilterable M]
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoQueryAuth M S .tenantUser where
   authorize state ctx :=
     authorizeTenantUserQuery M ctx.graph (defaultQueryPermissions M) state ctx.query
@@ -357,10 +398,10 @@ public def globalQueryRoute (M : Type) (path : String)
 /-- Build a tenant-scoped composable `GET` `HTTP.Route` for a tenant-guarded `Queryable` model `M`. -/
 public def tenantQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
-    [WriteGuards M ["tenantId"]]
+    [WriteGuards M ["tenantId"]] [WriteGuardsFilterable M]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.FromState S Principal]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -405,13 +446,35 @@ public def withGlobalInsertAuth (M : Type) [Insertable M]
 
 /-- Attach post-validation tenant-scoped insert authorization to an `Insertable` route. -/
 public def withTenantInsertAuth (M : Type) [Insertable M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
     AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
   let perm := permission?.getD (defaultInsertPermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Insertable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation user-scoped insert authorization to an `Insertable` route. -/
+public def withUserInsertAuth (M : Type) [Insertable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
+  let perm := permission?.getD (defaultInsertPermission M)
+  authorizeRows route
+    (checkUserRowAuth perm (Insertable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation composite tenant+user insert authorization to an `Insertable` route. -/
+public def withTenantUserInsertAuth (M : Type) [Insertable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
+  let perm := permission?.getD (defaultInsertPermission M)
+  authorizeRows route
+    (checkTenantUserRowAuth perm (Insertable.extractWriteGuardJson? (M := M)))
     (updateMeta := withScopedMeta [perm])
 
 /-- Typeclass dispatching `UserService` insert authorization based on `GuardScope`. -/
@@ -426,19 +489,19 @@ public instance {M S : Type} [Insertable M]
   updateMeta := withGlobalMeta [defaultInsertPermission M]
 
 public instance {M S : Type} [Insertable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoInsertAuth M S .tenant where
   authorize := checkTenantRowAuth (defaultInsertPermission M) (Insertable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultInsertPermission M]
 
 public instance {M S : Type} [Insertable M]
-    [AppFrame.State.FromState S Principal] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoInsertAuth M S .user where
   authorize := checkUserRowAuth (defaultInsertPermission M) (Insertable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultInsertPermission M]
 
 public instance {M S : Type} [Insertable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoInsertAuth M S .tenantUser where
   authorize := checkTenantUserRowAuth (defaultInsertPermission M) (Insertable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultInsertPermission M]
@@ -477,7 +540,7 @@ public def tenantInsertRoute (M : Type) (path : String)
     [WriteGuards M ["tenantId"]]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.FromState S Principal]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -512,13 +575,35 @@ public def withGlobalPatchAuth (M : Type) [Patchable M]
 
 /-- Attach post-validation tenant-scoped patch authorization to a `Patchable` route. -/
 public def withTenantPatchAuth (M : Type) [Patchable M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
     AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
   let perm := permission?.getD (defaultPatchPermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Patchable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation user-scoped patch authorization to a `Patchable` route. -/
+public def withUserPatchAuth (M : Type) [Patchable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
+  let perm := permission?.getD (defaultPatchPermission M)
+  authorizeRows route
+    (checkUserRowAuth perm (Patchable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation composite tenant+user patch authorization to a `Patchable` route. -/
+public def withTenantUserPatchAuth (M : Type) [Patchable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
+  let perm := permission?.getD (defaultPatchPermission M)
+  authorizeRows route
+    (checkTenantUserRowAuth perm (Patchable.extractWriteGuardJson? (M := M)))
     (updateMeta := withScopedMeta [perm])
 
 /-- Typeclass dispatching `UserService` patch authorization based on `GuardScope`. -/
@@ -533,19 +618,19 @@ public instance {M S : Type} [Patchable M]
   updateMeta := withGlobalMeta [defaultPatchPermission M]
 
 public instance {M S : Type} [Patchable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoPatchAuth M S .tenant where
   authorize := checkTenantRowAuth (defaultPatchPermission M) (Patchable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultPatchPermission M]
 
 public instance {M S : Type} [Patchable M]
-    [AppFrame.State.FromState S Principal] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoPatchAuth M S .user where
   authorize := checkUserRowAuth (defaultPatchPermission M) (Patchable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultPatchPermission M]
 
 public instance {M S : Type} [Patchable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoPatchAuth M S .tenantUser where
   authorize := checkTenantUserRowAuth (defaultPatchPermission M) (Patchable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultPatchPermission M]
@@ -584,7 +669,7 @@ public def tenantPatchRoute (M : Type) (path : String)
     [WriteGuards M ["tenantId"]]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.FromState S Principal]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -619,13 +704,35 @@ public def withGlobalMergeAuth (M : Type) [Mergeable M]
 
 /-- Attach post-validation tenant-scoped merge authorization to a `Mergeable` route. -/
 public def withTenantMergeAuth (M : Type) [Mergeable M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
     AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
   let perm := permission?.getD (defaultMergePermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Mergeable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation user-scoped merge authorization to a `Mergeable` route. -/
+public def withUserMergeAuth (M : Type) [Mergeable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
+  let perm := permission?.getD (defaultMergePermission M)
+  authorizeRows route
+    (checkUserRowAuth perm (Mergeable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation composite tenant+user merge authorization to a `Mergeable` route. -/
+public def withTenantUserMergeAuth (M : Type) [Mergeable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
+  let perm := permission?.getD (defaultMergePermission M)
+  authorizeRows route
+    (checkTenantUserRowAuth perm (Mergeable.extractWriteGuardJson? (M := M)))
     (updateMeta := withScopedMeta [perm])
 
 /-- Typeclass dispatching `UserService` merge authorization based on `GuardScope`. -/
@@ -640,19 +747,19 @@ public instance {M S : Type} [Mergeable M]
   updateMeta := withGlobalMeta [defaultMergePermission M]
 
 public instance {M S : Type} [Mergeable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoMergeAuth M S .tenant where
   authorize := checkTenantRowAuth (defaultMergePermission M) (Mergeable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultMergePermission M]
 
 public instance {M S : Type} [Mergeable M]
-    [AppFrame.State.FromState S Principal] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoMergeAuth M S .user where
   authorize := checkUserRowAuth (defaultMergePermission M) (Mergeable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultMergePermission M]
 
 public instance {M S : Type} [Mergeable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoMergeAuth M S .tenantUser where
   authorize := checkTenantUserRowAuth (defaultMergePermission M) (Mergeable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultMergePermission M]
@@ -691,7 +798,7 @@ public def tenantMergeRoute (M : Type) (path : String)
     [WriteGuards M ["tenantId"]]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.FromState S Principal]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -726,13 +833,35 @@ public def withGlobalDeleteAuth (M : Type) [Deleteable M]
 
 /-- Attach post-validation tenant-scoped delete authorization to a `Deleteable` route. -/
 public def withTenantDeleteAuth (M : Type) [Deleteable M]
-    {S : Type} [AppFrame.State.FromState S Principal] [TenantPermissionChecker S]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
     (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S))
     (permission? : Option AppFrame.UserService.Permission := none) :
     AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
   let perm := permission?.getD (defaultDeletePermission M)
   authorizeRows route
     (checkTenantRowAuth perm (Deleteable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation user-scoped delete authorization to a `Deleteable` route. -/
+public def withUserDeleteAuth (M : Type) [Deleteable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
+  let perm := permission?.getD (defaultDeletePermission M)
+  authorizeRows route
+    (checkUserRowAuth perm (Deleteable.extractWriteGuardJson? (M := M)))
+    (updateMeta := withScopedMeta [perm])
+
+/-- Attach post-validation composite tenant+user delete authorization to a `Deleteable` route. -/
+public def withTenantUserDeleteAuth (M : Type) [Deleteable M]
+    {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S))
+    (permission? : Option AppFrame.UserService.Permission := none) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
+  let perm := permission?.getD (defaultDeletePermission M)
+  authorizeRows route
+    (checkTenantUserRowAuth perm (Deleteable.extractWriteGuardJson? (M := M)))
     (updateMeta := withScopedMeta [perm])
 
 /-- Typeclass dispatching `UserService` delete authorization based on `GuardScope`. -/
@@ -747,19 +876,19 @@ public instance {M S : Type} [Deleteable M]
   updateMeta := withGlobalMeta [defaultDeletePermission M]
 
 public instance {M S : Type} [Deleteable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoDeleteAuth M S .tenant where
   authorize := checkTenantRowAuth (defaultDeletePermission M) (Deleteable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultDeletePermission M]
 
 public instance {M S : Type} [Deleteable M]
-    [AppFrame.State.FromState S Principal] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoDeleteAuth M S .user where
   authorize := checkUserRowAuth (defaultDeletePermission M) (Deleteable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultDeletePermission M]
 
 public instance {M S : Type} [Deleteable M]
-    [AppFrame.State.FromState S Principal] [TenantPermissionChecker S] :
+    [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoDeleteAuth M S .tenantUser where
   authorize := checkTenantUserRowAuth (defaultDeletePermission M) (Deleteable.extractWriteGuardJson? (M := M))
   updateMeta := withScopedMeta [defaultDeletePermission M]
@@ -798,7 +927,7 @@ public def tenantDeleteRoute (M : Type) (path : String)
     [WriteGuards M ["tenantId"]]
     [AppFrame.State.FromState S AppFrame.SQLx.Db]
     [AppFrame.State.FromState S Principal]
-    [TenantPermissionChecker S]
+    [ScopedPermissionChecker S]
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)

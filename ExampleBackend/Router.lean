@@ -22,7 +22,7 @@ open AppFrame.Repository.Api (queryRoute insertRoute patchRoute mergeRoute delet
 public structure AppState where
   db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
-  checker : UserService.Permissions.TenantChecker
+  checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful
 
 @[http_route text get "/health", not_batchable]

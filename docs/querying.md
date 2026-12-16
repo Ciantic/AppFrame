@@ -155,7 +155,7 @@ public def buildRouter : IO (Api.Router AppState) :=
 
 `queryRoute` is a plain Lean function, not a macro. The route's state type `S` and the instances it needs are resolved from the expected type at the use site, so it composes straight into a router pipeline and the same model can be exposed on several routers — or twice in the same one — without clashes.
 
-`queryRoute` checks at compile time that the model implements `Queryable`, that literal `path`s start with `/` and literal `defaultLimit`/`maxLimit` bounds satisfy `1 ≤ defaultLimit ≤ maxLimit` (via `by decide`), and that the router state satisfies the `QueryAuthorizer` for the model's `WriteGuards`.
+`queryRoute` checks at compile time that the model implements `Queryable`, that literal `path`s start with `/` and literal `defaultLimit`/`maxLimit` bounds satisfy `1 ≤ defaultLimit ≤ maxLimit` (via `by decide`), and that write-guarded models emit `WriteGuardsFilterable` (meaning every write-guard column allows `eq` or `any`).
 
 When you *do* want a reusable named route, bind the result in your own `def`: the signature supplies `S` and the instances, and `queryRoute` resolves against that expected type.
 
@@ -163,7 +163,7 @@ When you *do* want a reusable named route, bind the result in your own `def`: th
 public def invoiceQueryRoute {S : Type}
     [State.FromState S SQLx.Db]
     [State.FromState S UserService.Permissions.Principal]
-    [UserService.Permissions.TenantPermissionChecker S] :
+    [UserService.Permissions.ScopedPermissionChecker S] :
     Api.Route S (State.WithCtx (Api.Validated (Query Invoice)) S) :=
   queryRoute Invoice "/api/invoices"
 
@@ -175,17 +175,17 @@ let router := Api.Router.empty
   |>.scope UserService.Permissions.authenticate authed
 ```
 
-The binders are exactly the ones the route requires (see the authorization rules below): `[FromState S Db]` always, plus `[FromState S Principal]` when auth is enabled, plus `[TenantPermissionChecker S]` for tenant-scoped models.
+The binders are exactly the ones the route requires (see the authorization rules below): `[FromState S Db]` always, plus `[FromState S Principal]` when auth is enabled, plus `[ScopedPermissionChecker S]` for write-guarded models.
 
 ### Authorization Defaults and Explicit Modes
 
 Authentication and permissions are dispatched by `QueryAuthorizer S M` based on the router's state type `S` (see [Permissions](permissions.md#custom-repository-authorization)). When `AppFrame.UserService.Permissions` is imported and `S` carries `Principal`, `UserService` provides default `(priority := low)` authorization using `{entity}:query` (e.g. `invoice:query`, `invoicerow:query`), dispatched via `QueryOwnership M scope` emitted by `deriving DbQueryable`:
 
-- **Write-guarded models** (`@[db_write_guard (...)]` emitting `WriteGuards M [...]`) are dispatched at compile time by `AppFrame.UserService.Permissions`: `["tenantId"]` requires `[FromState S Principal]` and `[TenantPermissionChecker S]`, `["userId"]` requires `[FromState S Principal]`, and `["tenantId", "userId"]` requires both. Callers with global `{entity}:query` (and global `{target}:query` for every active `include`) can query across scopes; otherwise top-level (`AND`-level) `filters` must constrain the guard columns (`eq` or `any`), and every missing permission is checked against every referenced tenant/user (`403 Forbidden` if omitted or placed inside `or`).
-- **Non-tenant models** (`QueryOwnership M .global`) require `[FromState S Principal]` only (no `TenantPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
+- **Write-guarded models** (`@[db_write_guard (...)]` emitting `WriteGuards M [...]` and `WriteGuardsFilterable M`) are dispatched at compile time by `AppFrame.UserService.Permissions` (`["tenantId"]`, `["userId"]`, or `["tenantId", "userId"]`), requiring `[FromState S Principal]` and `[ScopedPermissionChecker S]`. Callers with global `{entity}:query` (and global `{target}:query` for every active `include`) can query across scopes; otherwise top-level (`AND`-level) `filters` must constrain the guard columns (`eq` or `any`), and every missing permission is checked against every referenced tenant/user (`403 Forbidden` if omitted or placed inside `or`).
+- **Unguarded models** (`WriteGuards M []`) require `[FromState S Principal]` only (no `ScopedPermissionChecker S` needed) and check global `{entity}:query` plus `{target}:query` for every active `include`.
 - **Explicit modes and opt-out**:
   - `globalQueryRoute` (`AppFrame.UserService.Permissions`) forces global `{entity}:query` authorization even on a tenant-scoped model (only `[FromState S Principal]` is required).
-  - `tenantQueryRoute` (`AppFrame.UserService.Permissions`) explicitly requires a `WriteGuards M ["tenantId"]` model.
+  - `tenantQueryRoute` (`AppFrame.UserService.Permissions`) explicitly requires `WriteGuards M ["tenantId"]` and `WriteGuardsFilterable M`.
   - `publicQueryRoute` (`AppFrame.Repository.Api`) creates an unauthenticated route (requires only `[FromState S SQLx.Db]`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
 - **Options**: pass `(operationId := some "...")` / `(graph := some customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata, or use `globalQueryRoute` / `tenantQueryRoute` with `(permission := some (Permission.of "billing" "query"))` to override the root permission.
 - **Model-level override**: `@[db_query_permission billing:query]` on the structure replaces `{entity}:query` for that model everywhere — its own route *and* every `include` relation that targets it. You can combine multiple permissions with `and` (or repeated `@[db_query_permission ...]` attributes) when a summary or join model spans multiple domains, since a route-level `(permission := ...)` only renames that one endpoint:

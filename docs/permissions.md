@@ -17,7 +17,7 @@ Import `AppFrame.UserService.Permissions` in services or executables that wire H
 private structure AppState where
   db : SQLx.Db
   auth : UserService.Permissions.RequestAuthenticator
-  checker : UserService.Permissions.TenantChecker
+  checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful
 
 private structure FooInput where
@@ -43,7 +43,7 @@ let server := HTTP.Server.withState state
   |>.addEndpoints router.toHttpEndpoints
 ```
 
-Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.Stateful` (or `State.FromState`) satisfies `Authenticator S` and `TenantPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipTenantChecker db` queries `memberships.permissions` in PostgreSQL.
+Both `RequestAuthenticator` and `PermissionChecker` are bridged automatically from `State.FromState`, so storing them as fields on `AppState` with `deriving State.Stateful` (or `State.FromState`) satisfies `Authenticator S` and `ScopedPermissionChecker S` (and delegates automatically through `State.WithCtx`). For development and tests, `devHeaderAuthenticator` reads a header (default `"x-user"`), and `membershipPermissionChecker db` queries `memberships.permissions` in PostgreSQL.
 
 ## `Principal`, `Subject`, and Pre-resolved Tenant Permissions
 
@@ -53,7 +53,9 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 - `permissions : Array Permission` — global permissions checked directly by `@[global_permission]` and as a fast-path for `@[tenant_permission]`.
 - `tenantPermissions : Array (TenantId × Array Permission)` — optional pre-resolved tenant-scoped permissions attached at authentication time (for example, by a tenant-scoped API key authenticator).
 
-`checkTenantPermission` and `checkTenantPermissions` satisfy checks from global `permissions` or pre-resolved `tenantPermissions` before consulting `TenantPermissionChecker`. `membershipTenantChecker` checks `memberships` for `.user` subjects and returns `false` (fail-closed) for `.apiKey` subjects unless satisfied by global or pre-resolved `tenantPermissions`.
+`checkScopedPermission`, `checkTenantPermission`, and `checkTenantPermissions` satisfy checks from global `permissions` (and pre-resolved `tenantPermissions` for `.tenant`) before consulting `ScopedPermissionChecker`. `membershipPermissionChecker` checks `memberships` for `.user` subjects on `.tenant` / `.tenantUser`, matches `principal.userId?` on `.user`, and returns `false` (fail-closed) for `.apiKey` subjects unless satisfied by global or pre-resolved `tenantPermissions`.
+
+For custom policies on models with composite `@[db_write_guard (tenantId, userId)]`, supply a `PermissionChecker` directly to distinguish `.tenant` (tenant-wide) from `.tenantUser` (member-on-own-row) permissions.
 
 ## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 
@@ -65,7 +67,7 @@ Both `RequestAuthenticator` and `TenantChecker` are bridged automatically from `
 ## Practical Caveats
 
 - If `OwnerTenantIds` extracts an empty `OwnerTenantSet` and the caller does not hold the permission globally, `@[tenant_permission]` returns `403 Forbidden`.
-- Permissions are checked against committed data, not the in-flight `/api/batch` transaction. `membershipTenantChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) is built once at startup with the pool-backed `SQLx.Db`, so a membership granted or revoked earlier in a transaction block does not affect `@[tenant_permission]` checks later in the same block. This is deliberate: what a batch may do is decided by what was true before it ran. Flows such as "create a tenant, then create resources in it" belong in a dedicated endpoint, or in separate root (non-transaction) batch entries, which commit one after another.
+- Permissions are checked against committed data, not the in-flight `/api/batch` transaction. `membershipPermissionChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) is built once at startup with the pool-backed `SQLx.Db`, so a membership granted or revoked earlier in a transaction block does not affect `@[tenant_permission]` checks later in the same block. This is deliberate: what a batch may do is decided by what was true before it ran. Flows such as "create a tenant, then create resources in it" belong in a dedicated endpoint, or in separate root (non-transaction) batch entries, which commit one after another.
 
 ## Generated SDK Documentation
 
@@ -78,7 +80,7 @@ Permission metadata lives on `RouteMeta`, so the TypeScript SDK emitter sees it 
 - `QueryAuthorizer S M` — receives `QueryAuthContext M` (`query`, `graph`, `limits`) after `?q=` decoding and returns `IO (Except Api.Response (Query M))`, allowing policies to validate explicit filters (with `Query.filterValues`) or append scoping filters (`ctx.query |>.filter ...`) before SQL execution.
 - `InsertAuthorizer S M`, `PatchAuthorizer S M`, `MergeAuthorizer S M`, `DeleteAuthorizer S M` — receive the validated batch `Array M.Insert` / `Array M.Patch` / `Array M.Merge` / `Array M.Delete` and return `IO (Except Api.Response Unit)`.
 
-When `AppFrame.UserService.Permissions` ([Repository.lean](../AppFrame/UserService/Permissions/Repository.lean)) is imported, it provides `(priority := low)` instances for any state `S` carrying `Principal` (plus `TenantPermissionChecker S` for tenant-owned models). To customize authorization:
+When `AppFrame.UserService.Permissions` ([Repository.lean](../AppFrame/UserService/Permissions/Repository.lean)) is imported, it provides `(priority := low)` instances for any state `S` carrying `Principal` (plus `ScopedPermissionChecker S` for write-guarded models). To customize authorization:
 
 1. **Swap in a custom authenticator and policy**: mount your own `Api.Middleware AppState (State.WithCtx MySession AppState)` on the router and define `*Authorizer S M` instances requiring `[FromState S MySession]` (no `UserService` import needed).
 2. **Override a single model in a `UserService` app**: keep `UserService.Permissions.authenticate` and define a normal-priority `instance : QueryAuthorizer S MyModel` (or `InsertAuthorizer`, etc.); Lean picks it over `UserService`'s `(priority := low)` default.
