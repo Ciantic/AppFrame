@@ -1,6 +1,7 @@
 module
 
 public meta import Lean
+meta import AppFrame.Repository.Queryable.Attributes
 public import AppFrame.Api.Core
 public import AppFrame.Api.Attributes
 public import AppFrame.UserService.Primitives.Permission
@@ -17,39 +18,18 @@ end Attr
 
 meta section
 
-private def isValidPermLiteral (s : String) : Bool :=
-  !s.any Char.isWhitespace &&
-  s == s.toLower &&
-  match s.splitOn ":" with
-  | [scope, action] => !scope.isEmpty && !action.isEmpty
-  | _ => false
-
 private def parsePermSpec (attrName : String) (stx : Lean.Syntax) : Lean.CoreM String := do
   let spec := stx[1]
-  if let some s := spec.isStrLit? then
-    if isValidPermLiteral s then
-      return s
-    else
-      throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
-  else if spec.getNumArgs == 1 then
-    match spec[0].isStrLit? with
-    | some s =>
-      if isValidPermLiteral s then
-        return s
-      else
-        throwError "@[{attrName}] invalid permission `{s}`; expected `scope:action`"
+  let literal? := spec.isStrLit? <|> (if spec.getNumArgs == 1 then spec[0].isStrLit? else none)
+  let value ← match literal? with
+    | some s => pure s
     | none =>
-      throwError "@[{attrName}] invalid permission syntax; expected `scope:action` or `\"scope:action\"`"
-  else if spec.getNumArgs == 3 then
-    let scope := spec[0].getId.toString
-    let action := spec[2].getId.toString
-    let s := s!"{scope}:{action}"
-    if isValidPermLiteral s then
-      return s
-    else
-      throwError "@[{attrName}] invalid permission `{scope}:{action}`; expected lowercase `scope:action` with no whitespace"
-  else
-    throwError "@[{attrName}] invalid permission syntax; expected `scope:action` or `\"scope:action\"`"
+      if spec.getNumArgs != 3 then
+        throwError "@[{attrName}] invalid permission syntax; expected `scope:action` or `\"scope:action\"`"
+      pure s!"{spec[0].getId}:{spec[2].getId}"
+  unless AppFrame.Repository.Queryable.isValidPermissionLiteral value do
+    throwError "@[{attrName}] invalid permission `{value}`; expected lowercase `scope:action` with no whitespace"
+  return value
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `global_permission

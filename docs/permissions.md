@@ -53,13 +53,33 @@ Both `RequestAuthenticator` and `PermissionChecker` are bridged automatically fr
 - `permissions : Array Permission` — global permissions checked directly by `@[global_permission]` and as a fast-path for `@[tenant_permission]`.
 - `tenantPermissions : Array (TenantId × Array Permission)` — optional pre-resolved tenant-scoped permissions attached at authentication time (for example, by a tenant-scoped API key authenticator).
 
-`checkScopedPermission`, `checkTenantPermission`, and `checkTenantPermissions` satisfy checks from global `permissions` (and pre-resolved `tenantPermissions` for `.tenant`) before consulting `ScopedPermissionChecker`. `membershipPermissionChecker` checks `memberships` for `.user` subjects on `.tenant` / `.tenantUser`, matches `principal.userId?` on `.user`, and returns `false` (fail-closed) for `.apiKey` subjects unless satisfied by global or pre-resolved `tenantPermissions`.
+## How UserService decides which rows a caller can access
 
-For custom policies on models with composite `@[db_write_guard (tenantId, userId)]`, supply a `PermissionChecker` directly to distinguish `.tenant` (tenant-wide) from `.tenantUser` (member-on-own-row) permissions.
+A guard identifies the rows an operation can touch. The permission names the action the caller may perform. For example, a filter on the caller's own `userId` limits the result to that user. The application still decides whether that user may read, change or delete those rows.
+
+The default repository policy derives a scope from the model's write guards. For `@[db_write_guard (tenantId, userId)]`, a scoped request must supply **both** values. Omitting either requires the global permission, even for a tenant administrator. To offer a tenant-wide operation on this model, supply an explicit [repository authorizer](#custom-repository-authorization) that enforces the tenant boundary. The same rule applies to queries and each row in a mutation batch.
+
+`checkScopedPermissions` first applies global grants and pre-resolved tenant grants. A tenant grant covers the caller's own composite rows in that tenant. A missing global grant fails immediately. The checker receives only distinct outstanding scoped requirements and must approve all of them.
+
+`membershipPermissionChecker` loads the user's memberships for the requested tenants in one SQL statement per checker call. For composite rows it also requires a matching user. API keys rely on grants attached at authentication. A user-only scope requires a global grant or an explicit application policy. For example, this checker lets users read and update their own preferences.
+
+```lean
+open AppFrame.UserService.Permissions
+
+private def preferenceChecker : PermissionChecker :=
+  PermissionChecker.ofSingle fun principal check =>
+    match check with
+    | .user uid perm =>
+      pure (principal.userId? == some uid &&
+        (perm.value == "userpref:query" || perm.value == "userpref:patch"))
+    | _ => pure false
+```
+
+Use `PermissionChecker.ofTenant` for a tenant lookup, or implement `PermissionChecker.checkAll` to resolve an array of checks together. Queries targeting several users are evaluated one user at a time to bound memory use. See the [policy tests](../AppFrameTests/UserService/Permissions.lean) for examples.
 
 ## `Permission`, `OwnerTenantIds`, Extractors, and Middlewares
 
-- **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.DbColumn` transparent wrapper around a lowercase `scope:action` string with no whitespace (`Permission.of`, `Permission.parse`).
+- **`UserService.Permission`** ([Permission.lean](../AppFrame/UserService/Primitives/Permission.lean)) is an `AppFrame.DbColumn` transparent wrapper around a lowercase `scope:action` string with no whitespace. Use `Permission.parse` for external input. `Permission.of` constructs a value from trusted parts without validating them.
 - **`OwnerTenantIds α`** extracts a deduplicated `OwnerTenantSet` of owner tenants from a payload. Built-in instances handle `TenantId`, `Array α`, `List α`, and `Option α`, and `deriving OwnerTenantIds` generates an instance from a structure's `tenantId` or `ownerTenantId` field.
 - **Parameter extractors** (`Principal`, `OptionalPrincipal`, `Require`, `RequireAll`, `TenantAuthorized`, `TenantAuthorizedAll`) read `Principal` (or `OptionalPrincipal`) from state without re-authenticating—letting handlers receive the authenticated `Principal` or enforce permissions via parameter types when attributes aren't used.
 - **Middleware combinators** (`authenticate`, `authenticateOptional`, `requirePerm`, `requirePerms`) compose left-to-right via `Middleware.andThen` and attach to routes or groups via `route.withMiddleware` or `router.scope`.
@@ -67,7 +87,9 @@ For custom policies on models with composite `@[db_write_guard (tenantId, userId
 ## Practical Caveats
 
 - If `OwnerTenantIds` extracts an empty `OwnerTenantSet` and the caller does not hold the permission globally, `@[tenant_permission]` returns `403 Forbidden`.
-- Permissions are checked against committed data, not the in-flight `/api/batch` transaction. `membershipPermissionChecker` ([Membership.lean](../AppFrame/UserService/Permissions/Membership.lean)) is built once at startup with the pool-backed `SQLx.Db`, so a membership granted or revoked earlier in a transaction block does not affect `@[tenant_permission]` checks later in the same block. This is deliberate: what a batch may do is decided by what was true before it ran. Flows such as "create a tenant, then create resources in it" belong in a dedicated endpoint, or in separate root (non-transaction) batch entries, which commit one after another.
+- The pool-backed membership checker reads committed data. It cannot see membership changes made earlier in the same transaction block. Concurrent commits can become visible between checks. A batch has no single permission snapshot. Allow pool capacity for membership lookups while transactions hold their connections.
+- A query can inherit scoped grants through an include only when every join preserves the same guard columns. A target's custom route authorizer runs only on its own route. If it enforces extra restrictions, keep that relation out of the query graph or enforce them in the root authorizer. See [query authorization](querying.md).
+- Row permissions alone cannot express which fields may be returned or changed. For credentials and membership grants, use purpose-specific operations that restrict the fields and actions available to the caller.
 
 ## Generated SDK Documentation
 

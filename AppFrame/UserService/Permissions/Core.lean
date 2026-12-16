@@ -59,19 +59,14 @@ public inductive ScopedPermission where
   | user (userId : AppFrame.UserService.UserId) (perm : AppFrame.UserService.Permission)
   | tenantUser (tenantId : AppFrame.UserService.TenantId) (userId : AppFrame.UserService.UserId)
       (perm : AppFrame.UserService.Permission)
-  deriving Repr, BEq
+  deriving Repr, BEq, Hashable
 
-/-- Check whether `p` satisfies a `ScopedPermission` from its in-memory identity and pre-resolved
-permissions (global `permissions`, pre-resolved `tenantPermissions`, and `userId?` placeholder for
-`.user` / `.tenantUser`). -/
+/-- Only explicit grants can satisfy a check without consulting the policy. -/
 public def Principal.hasPermission (p : Principal) : ScopedPermission → Bool
-  | .global perm => p.permissions.contains perm
+  | .global perm | .user _ perm => p.permissions.contains perm
   | .tenant tenantId perm =>
     p.permissions.contains perm ||
     p.tenantPermissions.any (fun (tid, perms) => tid == tenantId && perms.contains perm)
-  | .user userId perm =>
-    -- Placeholder until user-level permissions have backing data: global perm or matching userId.
-    p.permissions.contains perm || p.userId? == some userId
   | .tenantUser tenantId userId perm =>
     p.permissions.contains perm ||
     (p.userId? == some userId &&
@@ -140,94 +135,60 @@ public instance {α : Type} [OwnerTenantIds α] : OwnerTenantIds (Option α) whe
     | some x => OwnerTenantIds.ownerTenantIds x
     | none => OwnerTenantSet.empty
 
-/-- Concrete scoped permission checker value for application state `S`. -/
+/-- Resolve all outstanding scoped checks for one authorization decision. -/
 public structure PermissionChecker where
-  hasPermission : Principal → ScopedPermission → IO Bool
+  checkAll : Principal → Array ScopedPermission → IO Bool
 
-/-- Build a `PermissionChecker` from a tenant-level check `Principal → TenantId → Permission → IO Bool`,
-granting `.user` when `principal.hasPermission (.user uid perm)` and `.tenantUser` when both user and tenant match. -/
-public def PermissionChecker.ofTenant
-    (checkTenant : Principal → AppFrame.UserService.TenantId → AppFrame.UserService.Permission → IO Bool) :
+/-- Adapt a policy that evaluates one requirement at a time. -/
+public def PermissionChecker.ofSingle (check : Principal → ScopedPermission → IO Bool) :
     PermissionChecker :=
-  { hasPermission := fun principal sp =>
-      match sp with
-      | .global _ | .user _ _ => pure (principal.hasPermission sp)
-      | .tenant tid perm =>
-        if principal.hasPermission sp then
-          pure true
-        else
-          checkTenant principal tid perm
-      | .tenantUser tid uid perm => do
-        if principal.hasPermission sp then
-          return true
-        if principal.userId? != some uid then
-          return false
-        checkTenant principal tid perm }
+  { checkAll := fun principal checks => checks.allM (check principal) }
 
-/-- Typeclass for checking `ScopedPermission` against application state `S`. -/
+/-- A tenant grant also covers the caller's own rows in that tenant.
+User-only operations require a separate explicit policy. -/
+public def PermissionChecker.ofTenant
+    (checkTenant : Principal → TenantId → Permission → IO Bool) : PermissionChecker :=
+  ofSingle fun principal sp =>
+    match sp with
+    | .tenant tid perm => checkTenant principal tid perm
+    | .tenantUser tid uid perm =>
+      if principal.userId? == some uid then checkTenant principal tid perm else pure false
+    | _ => pure false
+
 public class ScopedPermissionChecker (S : Type) where
-  hasScopedPermission : S → Principal → ScopedPermission → IO Bool
+  checkAll : S → Principal → Array ScopedPermission → IO Bool
 
 public instance (priority := low) {S : Type} [AppFrame.State.FromState S PermissionChecker] :
     ScopedPermissionChecker S where
-  hasScopedPermission s principal sp :=
-    (AppFrame.State.FromState.fromState s : PermissionChecker).hasPermission principal sp
+  checkAll s := (AppFrame.State.FromState.fromState s : PermissionChecker).checkAll
 
 public instance (priority := 5) {E S : Type} [ScopedPermissionChecker S] :
     ScopedPermissionChecker (AppFrame.State.WithCtx E S) where
-  hasScopedPermission w principal sp :=
-    ScopedPermissionChecker.hasScopedPermission w.inner principal sp
+  checkAll w := ScopedPermissionChecker.checkAll w.inner
 
-/-- Check whether `principal` satisfies a single `ScopedPermission`, short-circuiting on global
-`principal.permissions` (and pre-resolved `principal.tenantPermissions` for `.tenant`) before
-consulting `ScopedPermissionChecker`. -/
-public def checkScopedPermission {S : Type} [ScopedPermissionChecker S]
-    (state : S) (principal : Principal) (sp : ScopedPermission) : IO Bool :=
-  match sp with
-  | .global _ | .tenant _ _ =>
-    if principal.hasPermission sp then
-      pure true
-    else
-      ScopedPermissionChecker.hasScopedPermission state principal sp
-  | .user _ perm | .tenantUser _ _ perm =>
-    if principal.hasPermission (.global perm) then
-      pure true
-    else
-      ScopedPermissionChecker.hasScopedPermission state principal sp
-
-/-- Check whether `principal` satisfies every `ScopedPermission` in `checks`. -/
+/-- Global grants are authoritative. Resolve each distinct remaining scoped requirement once. -/
 public def checkScopedPermissions {S : Type} [ScopedPermissionChecker S]
-    (state : S) (principal : Principal) (checks : List ScopedPermission) : IO Bool := do
+    (state : S) (principal : Principal) (checks : Array ScopedPermission) : IO Bool := do
+  let mut seen : Std.HashSet ScopedPermission := {}
+  let mut pending := #[]
   for sp in checks do
-    let allowed ← checkScopedPermission state principal sp
-    if !allowed then
-      return false
-  return true
+    if seen.contains sp then continue
+    seen := seen.insert sp
+    if principal.hasPermission sp then continue
+    if let .global _ := sp then return false
+    pending := pending.push sp
+  if pending.isEmpty then return true
+  ScopedPermissionChecker.checkAll state principal pending
 
-/-- Check whether `principal` has `perm` globally, in `principal.tenantPermissions`, or in `tenantId` via `ScopedPermissionChecker`. -/
-public def checkTenantPermission {S : Type} [ScopedPermissionChecker S]
-    (state : S) (principal : Principal) (tenantId : AppFrame.UserService.TenantId) (perm : AppFrame.UserService.Permission) : IO Bool :=
-  checkScopedPermission state principal (.tenant tenantId perm)
-
-/-- Check whether `principal` has every permission in `perms` globally, in `principal.tenantPermissions`, or across all owner tenants.
-Global and pre-resolved tenant permissions satisfy checks without invoking `ScopedPermissionChecker`.
-If any permission is not global and `ownerTenants` is empty, returns `false` (fail-closed). -/
+/-- Without any identified owners only a global grant can authorize the request. -/
 public def checkTenantPermissions {S : Type} [ScopedPermissionChecker S]
     (state : S) (principal : Principal) (ownerTenants : OwnerTenantSet)
-    (perms : List AppFrame.UserService.Permission) :
-    IO Bool := do
-  let missing := perms.filter (fun p => !principal.hasPermission (.global p))
-  if missing.isEmpty then
-    return true
+    (perms : List Permission) : IO Bool :=
   if ownerTenants.isEmpty then
-    return false
-  for tid in ownerTenants.toList do
-    for perm in missing do
-      if !principal.hasPermission (.tenant tid perm) then
-        let allowed ← ScopedPermissionChecker.hasScopedPermission state principal (.tenant tid perm)
-        if !allowed then
-          return false
-  return true
+    pure (principal.hasAllPermissions (perms.map ScopedPermission.global))
+  else
+    let checks := ownerTenants.toList.flatMap fun tid => perms.map (ScopedPermission.tenant tid)
+    checkScopedPermissions (state := state) (principal := principal) (checks := checks.toArray)
 
 /-- Write-guard scope recognized by `AppFrame.UserService.Permissions`. -/
 public inductive GuardScope where
@@ -252,42 +213,5 @@ public instance : GuardScopeOf ["tenantId"] .tenant where
 public instance : GuardScopeOf ["userId"] .user where
 public instance : GuardScopeOf ["tenantId", "userId"] .tenantUser where
 public instance : GuardScopeOf ["userId", "tenantId"] .tenantUser where
-
-/-- Check whether `principal` holds every permission in `perms` for all `userIds` via
-`ScopedPermissionChecker`. If any permission is not global and `userIds` is empty, returns `false`. -/
-public def checkUserPermissions {S : Type} [ScopedPermissionChecker S]
-    (state : S) (principal : Principal) (userIds : Array AppFrame.UserService.UserId)
-    (perms : List AppFrame.UserService.Permission) : IO Bool := do
-  let missing := perms.filter (fun p => !principal.hasPermission (.global p))
-  if missing.isEmpty then
-    return true
-  if userIds.isEmpty then
-    return false
-  for uid in userIds do
-    for perm in missing do
-      let allowed ← ScopedPermissionChecker.hasScopedPermission state principal (.user uid perm)
-      if !allowed then
-        return false
-  return true
-
-/-- Check whether `principal` holds every permission in `perms` for all `(tenantId, userId)` pairs
-via `ScopedPermissionChecker`. If any permission is not global and either `ownerTenants` or
-`userIds` is empty, returns `false`. -/
-public def checkTenantUserPermissions {S : Type} [ScopedPermissionChecker S]
-    (state : S) (principal : Principal) (ownerTenants : OwnerTenantSet)
-    (userIds : Array AppFrame.UserService.UserId)
-    (perms : List AppFrame.UserService.Permission) : IO Bool := do
-  let missing := perms.filter (fun p => !principal.hasPermission (.global p))
-  if missing.isEmpty then
-    return true
-  if ownerTenants.isEmpty || userIds.isEmpty then
-    return false
-  for tid in ownerTenants.toList do
-    for uid in userIds do
-      for perm in missing do
-        let allowed ← ScopedPermissionChecker.hasScopedPermission state principal (.tenantUser tid uid perm)
-        if !allowed then
-          return false
-  return true
 
 end AppFrame.UserService.Permissions

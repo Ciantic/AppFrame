@@ -204,7 +204,7 @@ public def testPermissionAndPrincipal : IO Unit := do
   assertEq "Principal.hasPermission tenant wrong tenant" (tenantApiKey.hasPermission (.tenant t2 pPatch)) false
   assertEq "Principal.hasPermission tenant wrong perm" (tenantApiKey.hasPermission (.tenant t1 pInsert)) false
   if let (some bobUid, some aliceUid) := (bob.userId?, alice.userId?) then
-    assertEq "Principal.hasPermission user own" (bob.hasPermission (.user bobUid pPatch)) true
+    assertEq "identity alone grants no action" (bob.hasPermission (.user bobUid pPatch)) false
     assertEq "Principal.hasPermission user other" (bob.hasPermission (.user aliceUid pPatch)) false
   else
     throw <| IO.userError "expected user ids on bob and alice"
@@ -491,7 +491,11 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   let _wgPref : AppFrame.Postgres.WriteGuards UserPref ["userId"] := inferInstance
   let _wgNote : AppFrame.Postgres.WriteGuards PersonalNote ["tenantId", "userId"] := inferInstance
 
-  let selfUserChecker := AppFrame.UserService.Permissions.PermissionChecker.ofTenant fun _ _ _ => pure false
+  let selfUserChecker := AppFrame.UserService.Permissions.PermissionChecker.ofSingle fun principal sp =>
+    match sp with
+    | .user uid perm => pure (principal.userId? == some uid &&
+        (perm.value == "userpref:query" || perm.value == "userpref:patch"))
+    | _ => pure false
   let bobState : UserOnlyState := {
     principal := { subject := .user wgBobId (some "bob") }
     checker := selfUserChecker
@@ -546,7 +550,7 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   }
   let adminTenantState : TenantUserState := {
     principal := adminState.principal
-    checker := { hasPermission := fun _ _ => pure false }
+    checker := { checkAll := fun _ _ => pure false }
   }
 
   let noteQOwn := PersonalNote.query
@@ -560,6 +564,11 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
     |>.filter (PersonalNote.cols.userId.eq wgAliceId)
   let noteQAll := PersonalNote.query
 
+  for partialQuery in [PersonalNote.query |>.filter (PersonalNote.cols.tenantId.eq t1),
+      PersonalNote.query |>.filter (PersonalNote.cols.userId.eq wgBobId)] do
+    let ctx : QueryAuthContext PersonalNote := { query := partialQuery, graph := QueryGraph.empty, limits := {} }
+    assertTrue "partial query requires global permission" (!(← QueryAuthorizer.authorize bobTenantState ctx).isOk)
+    assertTrue "global grant covers partial query" (← QueryAuthorizer.authorize adminTenantState ctx).isOk
   assertTrue "composite guard allows matching tenant+user query"
     ((← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQOwn, graph := QueryGraph.empty, limits := {} }).isOk)
   assertTrue "composite guard rejects wrong tenant query"
@@ -602,35 +611,43 @@ private structure ScopedCheckerState where
   checker : AppFrame.UserService.Permissions.PermissionChecker
   deriving AppFrame.State.FromState
 
-@[test "PermissionChecker distinguishes member (tenantUser-only) from tenant-admin (tenant-wide) on composite write guards."]
+@[test "Composite guards require complete ownership even with a tenant-wide policy."]
 public def testScopedPermissionCheckerMatrix : IO Unit := do
   let _wgfPref : WriteGuardsFilterable UserPref := inferInstance
   let _wgfNote : WriteGuardsFilterable PersonalNote := inferInstance
 
   let memberState : ScopedCheckerState := {
     principal := { subject := .user wgBobId (some "bob") }
-    checker := {
-      hasPermission := fun _ sp =>
-        match sp with
-        | .tenantUser tid uid _ => pure (tid == t1 && uid == wgBobId)
-        | _ => pure false
-    }
+    checker := AppFrame.UserService.Permissions.PermissionChecker.ofSingle fun _ sp =>
+      match sp with
+      | .tenantUser tid uid _ => pure (tid == t1 && uid == wgBobId)
+      | _ => pure false
   }
   let tenantAdminState : ScopedCheckerState := {
     principal := { subject := .user wgAliceId (some "alice") }
-    checker := {
-      hasPermission := fun _ sp =>
-        match sp with
-        | .tenant tid _ => pure (tid == t1)
-        | .tenantUser tid _ _ => pure (tid == t1)
-        | _ => pure false
-    }
+    checker := AppFrame.UserService.Permissions.PermissionChecker.ofSingle fun _ sp =>
+      match sp with
+      | .tenant tid _ => pure (tid == t1)
+      | .tenantUser tid _ _ => pure (tid == t1)
+      | _ => pure false
   }
 
   let ownRow : PersonalNote.Patch := { id := wgNoteId1, tenantId := some t1, userId := some wgBobId, body := .present "x" }
   let tenantWideRow : PersonalNote.Patch := { id := wgNoteId1, tenantId := some t1, body := .present "x" }
   let userWideRow : PersonalNote.Patch := { id := wgNoteId1, userId := some wgBobId, body := .present "x" }
   let globalRow : PersonalNote.Patch := { id := wgNoteId1, body := .present "x" }
+
+  let calls ← IO.mkRef (#[] : Array Nat)
+  let counting := { memberState with checker := { checkAll := fun _ checks => do
+    calls.modify (·.push checks.size)
+    return true } }
+  let rows := (Array.replicate 100 ownRow).push { ownRow with tenantId := some t2 }
+  assertTrue "authorize repeated rows" (← PatchAuthorizer.authorize (M := PersonalNote) counting rows).isOk
+  assertEq "one batch of two distinct requirements" (← calls.get) #[2]
+  for row in [userWideRow, tenantWideRow, globalRow] do
+    assertTrue "incomplete guards require explicit global grant"
+      (!(← PatchAuthorizer.authorize (M := PersonalNote) counting #[ownRow, row]).isOk)
+  assertEq "missing global grants cannot be delegated" (← calls.get) #[2]
 
   -- Member with tenantUser-only grant: only (some t1, some bobId) is allowed; omitting userId is rejected
   assertTrue "member allows ownRow"
@@ -642,11 +659,11 @@ public def testScopedPermissionCheckerMatrix : IO Unit := do
   assertTrue "member rejects globalRow"
     (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[globalRow]).isOk)
 
-  -- Tenant admin: allowed for ownRow and tenantWideRow, rejected for globalRow
+  -- Even a tenant-wide grant cannot implicitly relax a composite guard.
   assertTrue "tenantAdmin allows ownRow"
     ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[ownRow]).isOk)
-  assertTrue "tenantAdmin allows tenantWideRow"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[tenantWideRow]).isOk)
+  assertTrue "tenantAdmin needs global permission for partial guards"
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[tenantWideRow]).isOk)
   assertTrue "tenantAdmin rejects globalRow"
     (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[globalRow]).isOk)
 

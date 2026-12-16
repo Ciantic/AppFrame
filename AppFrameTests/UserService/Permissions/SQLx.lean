@@ -133,6 +133,19 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
   assertEq "DB apiKey scoped t2 403"
     (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "scoped-key")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
+  let pInsert := AppFrame.UserService.Permission.of "invoice" "insert"
+  let _ ← db.execute
+    "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
+    #[bobId, t2, #[pPatch, pInsert]]
+  let check := AppFrame.UserService.Permissions.checkScopedPermissions (state := dbState) (principal := bob)
+  assertTrue "membership grants are matched by tenant and action"
+    (← check #[.tenant t1 pPatch, .tenant t2 pPatch, .tenant t2 pInsert, .tenantUser t2 bobId pPatch])
+  assertTrue "one missing action denies the batch"
+    (!(← check #[.tenant t1 pInsert, .tenant t2 pInsert]))
+  assertTrue "identity alone grants no permission" (!(← check #[.user bobId pPatch]))
+  assertTrue "tenant membership does not cover another user's row"
+    (!(← check #[.tenantUser t1 (mkUserId "0021") pPatch]))
+
 @[test db "Optional tenant ApiKey CRUD permissions and SQL."]
 public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
   for stmt in [AppFrame.Postgres.Table.schema AppFrame.UserService.Tenant,

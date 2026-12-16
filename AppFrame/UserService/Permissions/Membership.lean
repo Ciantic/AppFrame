@@ -1,33 +1,38 @@
 module
 
-public import Lean.Data.Json
+import Std.Data.HashMap
+import Std.Data.HashSet
 public import AppFrame.UserService.Models
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.SQLx
 
 namespace AppFrame.UserService.Permissions
 
-/-- Query `memberships.permissions` for `(userId, tenantId)`. Returns `#[]` when no membership exists. -/
-public def getMembershipPermissions (db : AppFrame.SQLx.Db) (userId : AppFrame.UserService.UserId)
-    (tenantId : AppFrame.UserService.TenantId) : IO (Array AppFrame.UserService.Permission) := do
-  let rows ← db.query
-    "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
-    #[userId, tenantId]
-  let some row := rows[0]? | return #[]
-  match row.get "permissions" with
-  | .ok perms => return perms
-  | .error err =>
-    throw <| IO.userError s!"AppFrame.UserService.Permissions.getMembershipPermissions: invalid 'permissions' column: {err}"
-
-/-- Construct a `AppFrame.UserService.Permissions.PermissionChecker` backed by `memberships.permissions` in PostgreSQL.
-Checks `memberships` for `.user` subjects on `.tenant` / `.tenantUser`, matches `principal.userId?` on `.user`,
-and returns `false` for `.apiKey` subjects unless satisfied by global or pre-resolved `tenantPermissions`. -/
-public def membershipPermissionChecker (db : AppFrame.SQLx.Db) : PermissionChecker :=
-  PermissionChecker.ofTenant fun principal tenantId perm =>
-    match principal.subject with
-    | .user userId _ => do
-      let perms ← getMembershipPermissions db userId tenantId
-      return perms.contains perm
-    | .apiKey _ _ => return false
+/-- Fetch all required memberships in one statement. Keep the result local to this decision
+so subsequent requests and batch entries can observe committed permission changes. -/
+public def membershipPermissionChecker (db : AppFrame.SQLx.Db) : PermissionChecker where
+  checkAll principal checks := do
+    let some userId := principal.userId? | return false
+    let mut tenants : Std.HashSet TenantId := {}
+    for sp in checks do
+      match sp with
+      | .tenant tid _ => tenants := tenants.insert tid
+      | .tenantUser tid uid _ =>
+        if userId != uid then return false
+        tenants := tenants.insert tid
+      | _ => return false
+    if tenants.isEmpty then return true
+    let rows ← db.query
+      "SELECT \"tenantId\", \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = ANY($2)"
+      #[userId, tenants.toArray]
+    let mut grants : Std.HashMap TenantId (Array Permission) := {}
+    for row in rows do
+      let tid ← IO.ofExcept (row.get "tenantId")
+      let perms ← IO.ofExcept (row.get "permissions")
+      grants := grants.insert tid perms
+    return checks.all fun sp =>
+      match sp with
+      | .tenant tid perm | .tenantUser tid _ perm => (grants.getD tid #[]).contains perm
+      | _ => false
 
 end AppFrame.UserService.Permissions

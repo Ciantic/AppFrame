@@ -15,6 +15,7 @@ public import AppFrameTests.Harness
 namespace AppFrameTests.Repository.Queryable.Api
 
 open AppFrame
+open AppFrame.Repository (QueryAuthContext QueryAuthorizer)
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Queryable.Api
 open AppFrame.UserService.Permissions
@@ -268,10 +269,50 @@ public def testExtractTopLevelTenantIds : IO Unit := do
   assertEq "nested and" (extractTopLevelTenantIds QInvoice qNestedAnd) (OwnerTenantSet.singleton t1)
 
   let qOr := QInvoice.query |>.filter (Filter.or [c.tenantId.eq t1, c.number.eq "INV-1"])
-  assertEq "inside or ignored" (extractTopLevelTenantIds QInvoice qOr) OwnerTenantSet.empty
+  assertEq "inside or cannot establish ownership" (extractTopLevelTenantIds QInvoice qOr) OwnerTenantSet.empty
+
+  let qMixed := qOr |>.filter (c.tenantId.eq t1)
+  assertEq "guard under or invalidates scoped authorization" (extractTopLevelTenantIds QInvoice qMixed) OwnerTenantSet.empty
 
   let qNone := QInvoice.query |>.filter (c.number.eq "INV-1")
   assertEq "missing tenant" (extractTopLevelTenantIds QInvoice qNone) OwnerTenantSet.empty
+
+private structure IncludeState where
+  principal : Principal
+  checker : PermissionChecker
+  deriving AppFrame.State.FromState
+
+@[test "Scoped includes require every join to preserve the root guard."]
+public def testIncludeScope : IO Unit := do
+  let tid := mkTenantId "0001"
+  let state : IncludeState := {
+    principal := { subject := .user (mkUserId "0002") }
+    checker := PermissionChecker.ofTenant fun _ tenant _ => pure (tenant == tid)
+  }
+  let rel := { qInvoiceRowsRel with joinColumns := [("id", "invoiceId")] }
+  let q := QInvoice.query |>.filter (QInvoice.cols.tenantId.eq tid) |>.includeMany rel QInvoiceRow.query
+  let graph := QueryGraph.empty |>.addEdge rel
+  let ctx : QueryAuthContext QInvoice := { query := q, graph, limits := {} }
+  assertTrue "tenant grants alone cannot cross a missing guard"
+    (!(← QueryAuthorizer.authorize state ctx).isOk)
+  let elevated := { state with principal := { state.principal with
+    permissions := #[AppFrame.UserService.Permission.of "qinvoicerow" "query"] } }
+  assertTrue "global child permission covers a missing guard"
+    (← QueryAuthorizer.authorize elevated ctx).isOk
+  assertTrue "unknown include fails closed"
+    (!(← QueryAuthorizer.authorize elevated { ctx with graph := QueryGraph.empty }).isOk)
+  assertTrue "matching guard preserves scope"
+    (← QueryAuthorizer.authorize state { ctx with graph := HasQueryGraph.graph QInvoice }).isOk
+
+  let back : Relations.Relation QInvoiceRow QCustomer := {
+    name := "detail", cardinality := .many, includable := true
+    joinColumns := [("tenantId", "tenantId")]
+  }
+  let nested := QInvoice.query |>.filter (QInvoice.cols.tenantId.eq tid)
+    |>.includeMany rel (QInvoiceRow.query |>.includeMany back QCustomer.query)
+  let nestedCtx := { ctx with query := nested, graph := graph.addEdge back }
+  assertTrue "a descendant cannot recover a lost root guard"
+    (!(← QueryAuthorizer.authorize elevated nestedCtx).isOk)
 
 @[test "Collect required query permissions."]
 public def testCollectRequiredPermissions : IO Unit := do
@@ -279,20 +320,20 @@ public def testCollectRequiredPermissions : IO Unit := do
   let qBase := QInvoice.query
   assertEq "root only"
     (collectRequiredQueryPermissions QInvoice graph qBase)
-    [AppFrame.UserService.Permission.of "qinvoice" "query"]
+    (some [AppFrame.UserService.Permission.of "qinvoice" "query"])
 
   let qRef := QInvoice.query |>.includeRef qInvoiceCustomerRel (select := some [QCustomer.Field.id, QCustomer.Field.name])
   assertEq "with ref include"
     (collectRequiredQueryPermissions QInvoice graph qRef)
-    [AppFrame.UserService.Permission.of "qinvoice" "query",
-     AppFrame.UserService.Permission.of "qcustomer" "query"]
+    (some [AppFrame.UserService.Permission.of "qinvoice" "query",
+     AppFrame.UserService.Permission.of "qcustomer" "query"])
 
   let qBoth := qRef |>.includeMany qInvoiceRowsRel (QInvoiceRow.query |>.select [QInvoiceRow.Field.id, QInvoiceRow.Field.amount])
   assertEq "with ref and many include"
     (collectRequiredQueryPermissions QInvoice graph qBoth)
-    [AppFrame.UserService.Permission.of "qinvoice" "query",
+    (some [AppFrame.UserService.Permission.of "qinvoice" "query",
      AppFrame.UserService.Permission.of "qcustomer" "query",
-     AppFrame.UserService.Permission.of "qinvoicerow" "query"]
+     AppFrame.UserService.Permission.of "qinvoicerow" "query"])
 
 @[test "Model-level `@[db_query_permission]` overrides query permissions."]
 public def testModelQueryPermissionOverride : IO Unit := do
@@ -312,15 +353,15 @@ public def testModelQueryPermissionOverride : IO Unit := do
   let q := QPermParent.query |>.includeMany qPermParentChildrenRel QPermChild.query
   assertEq "include permissions from target model attribute"
     (collectRequiredQueryPermissions QPermParent (HasQueryGraph.graph QPermParent) q)
-    [AppFrame.UserService.Permission.mk "billing:item",
+    (some [AppFrame.UserService.Permission.mk "billing:item",
      AppFrame.UserService.Permission.mk "billing:detail",
-     AppFrame.UserService.Permission.mk "billing:audit"]
+     AppFrame.UserService.Permission.mk "billing:audit"])
 
   let qSame := QPermParent.query |>.includeMany qPermParentSameChildrenRel QPermSameChild.query
   assertEq "shared model permission deduplicates across include"
     (collectRequiredQueryPermissions QPermParent (HasQueryGraph.graph QPermParent) qSame)
-    [AppFrame.UserService.Permission.mk "billing:item",
-     AppFrame.UserService.Permission.mk "billing:summary"]
+    (some [AppFrame.UserService.Permission.mk "billing:item",
+     AppFrame.UserService.Permission.mk "billing:summary"])
 
   let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
     queryRoute QPermParent "/api/q-perm-parents"
