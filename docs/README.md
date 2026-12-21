@@ -43,6 +43,7 @@ Documentation uses canonical declaration names; application code typically opens
 
 ### Future Design Notes
 
+- [SQLite alongside PostgreSQL](future/sqlite.md) — Implementation plan for independent SQL builders, column defaults, Lean generators and tests across both databases.
 - [Navigations & Includes](future/navigations-and-includes.md) — Join keys on `Relation`, nested `IncludeTree`, and ergonomic accessors.
 - [`SchemaExpr` Improvements](future/schema-expr.md) — Field-level metadata, docstring extraction, recursive schemas, and lower-priority enhancements.
 - [WebSocket Transport](future/websocket.md) — Reusing `Api.Router` over persistent WebSocket connections with connection-time `Principal` injection.
