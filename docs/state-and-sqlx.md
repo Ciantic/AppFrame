@@ -4,7 +4,7 @@
 
 ## Native FFI Architecture (`appframe_ffi`)
 
-Rather than building and linking multiple separate Rust static libraries, `lakefile.lean` builds a single consolidated `staticlib` crate (`appframe_ffi` in `ffi/appframe_ffi`) that re-exports all `extern "C"` symbols. All Lean `@[extern]` declarations and raw transport types live in `AppFrame.FFI` (`AppFrame.FFI.HTTP`, `AppFrame.FFI.SQLx`, `AppFrame.FFI.RegEx`, `AppFrame.FFI.PgtestServer`), with higher-level Lean APIs layered on top:
+`lakefile.lean` builds a single Rust static library with HTTP and regex bindings. Downstream packages can disable SQLx as shown in [Adding a database dialect](dialects.md). The PostgreSQL test server is included in the root build. All Lean `@[extern]` declarations and raw transport types live in `AppFrame.FFI` (`AppFrame.FFI.HTTP`, `AppFrame.FFI.SQLx`, `AppFrame.FFI.RegEx`, `AppFrame.FFI.PgtestServer`), with higher-level Lean APIs layered on top:
 
 - `lean_ffi` — C/Rust FFI helpers (`LeanExternalClass`, `LeanShared` / `lean_mark_mt` for multi-threaded Tokio callbacks)
 - `hyper_ffi` — `hyper` HTTP runtime (`AppFrame.FFI.HTTP`), wrapped by `AppFrame.HTTP` (see [http-server.md](http-server.md))
@@ -12,21 +12,21 @@ Rather than building and linking multiple separate Rust static libraries, `lakef
 - `regex_ffi` — ECMA-262 regular expression matching exposed as `AppFrame.FFI.RegEx`
 - `pgtest_server_ffi` — Podman-backed PostgreSQL 18 test server exposed as `AppFrame.FFI.PgtestServer`
 
-`SQLx.Db` wraps an `Arc`-backed `LeanExternalClass` (`sqlx::PgPool`), and `HTTP.Server.serve` marks route closures multi-threaded via `LeanShared`, so extracting `SQLx.Db` from application state shares the pool across Tokio worker threads with no explicit clone FFI call.
+The SQLx driver wraps its pool in an `Arc`-backed `LeanExternalClass`, and `HTTP.Server.serve` marks route closures multi-threaded via `LeanShared`, so extracting `AppFrame.Db` from application state shares the pool across Tokio worker threads with no explicit clone FFI call.
 
 ## State and Dependency Injection (`AppFrame.State`)
 
 `AppFrame.State` ([AppFrame/State.lean](../AppFrame/State.lean)) separates how an application stores resources (`AppState`) from what each handler asks for:
 
 - **`FromState S α`** ([State/Core.lean](../AppFrame/State/Core.lean)) extracts a dependency `α` from `S` purely (`fromState : S → α`).
-- **`SetState S α`** replaces a dependency `α` inside `S` purely (`setState : S → α → S`), used by [transactional batching](transactional-batching.md) to swap an active transactional `SQLx.Db` into `AppState` (including through `WithCtx`).
+- **`SetState S α`** replaces a dependency `α` inside `S` purely (`setState : S → α → S`), used by [transactional batching](transactional-batching.md) to swap an active transactional `AppFrame.Db` into `AppState` (including through `WithCtx`).
 - **`WithCtx E S`** layers a per-request (or per-invocation) context value `E` on top of `S`, serving `FromState` and `SetState` for `E` at high priority while delegating all other dependencies to `S`.
 
 `deriving State.Stateful` ([State/Deriving.lean](../AppFrame/State/Deriving.lean)) generates both `FromState` and `SetState` instances for every non-dependent field whose type is **unique** in the structure (you can also derive `State.FromState` or `State.SetState` individually when you only want one direction). If a type appears more than once (for example, primary and read-replica pools), both fields are skipped so overlapping typeclass instances are never generated—wrap distinct roles in distinct structures instead.
 
 ```lean
 private structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.Stateful
 ```
 
@@ -57,13 +57,13 @@ private structure AppState where
 
   Every `AppState` field and `WithCtx` layer then works across HTTP and the new entrypoint automatically, while each entrypoint keeps full control over its own context, cleanup, and error model.
 
-## PostgreSQL Pools and Transactions (`AppFrame.SQLx`)
+## SQLx Pools and Transactions (`AppFrame.SQLx`)
 
-[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.withPool` (which opens a PostgreSQL or SQLite connection pool for a given `target : Sql.Target` and closes it in a `finally` block), parameterized `query` / `queryTyped` / `execute` taking `Array AppFrame.Sql.SqlValue`, and typed `Array AppFrame.Sql.SqlRow` results.
+[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.withPool` (which opens a PostgreSQL or SQLite connection pool for a given `target : Sql.Dialect` and closes it in a `finally` block). [AppFrame.Db](../AppFrame/Db.lean) provides parameterized `query` / `queryTyped` / `execute` taking `Array AppFrame.Sql.SqlValue`, and typed `Array AppFrame.Sql.SqlRow` results.
 
 Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Sql.ToSqlValue` (which coerces directly to `SqlValue` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Sql.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Sql.Column` (or `AppFrame.DbColumn`) generates both instances automatically.
 
-`SQLx.Db` is one type for both roles: a pool-backed handle and an active transaction (or `SAVEPOINT`) on one of its connections. `query` and `execute` behave identically in both cases, so a handler that receives a `Db` does not need to know whether it was reached through `POST /api/batch`.
+`AppFrame.Db` is one type for both roles: a pool-backed handle and an active transaction (or `SAVEPOINT`) on one of its connections. `query` and `execute` behave identically in both cases, so a handler that receives a `Db` does not need to know whether it was reached through `POST /api/batch`.
 
 The representation is private, so both pool and transaction lifecycles are always scoped:
 
@@ -81,5 +81,5 @@ The representation is private, so both pool and transaction lifecycles are alway
 ## Runnable Examples
 
 - `lake exe example-sqlx-minimal` ([ExampleSQLxMinimal/Main.lean](../ExampleSQLxMinimal/Main.lean)) — connects via `PgtestServer.start` (or `DATABASE_URL`) and runs a parameterized `Db.query`.
-- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — combines `HTTP`, `AppState`, and `SQLx.Db`.
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — combines `HTTP`, `AppState`, and `AppFrame.Db`.
 - See [http-server.md](http-server.md) for route definitions and [transactional-batching.md](transactional-batching.md) for `POST /api/batch`.

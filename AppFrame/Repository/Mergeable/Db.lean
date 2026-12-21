@@ -2,9 +2,9 @@ module
 
 public import AppFrame.Repository.Mergeable
 public import AppFrame.Planning
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
-namespace AppFrame.SQLx
+namespace AppFrame
 
 open AppFrame.Repository.Mergeable
 
@@ -64,4 +64,4 @@ public def Db.mergeOneReturning {M : Type} [Mergeable M] (self : Db)
     | some r => return .ok r
     | none => return .error (.sqlError s!"mergeOneReturning for '{Mergeable.entityName M}' returned no row")
 
-end AppFrame.SQLx
+end AppFrame

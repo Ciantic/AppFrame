@@ -3,7 +3,9 @@ module
 public import Lean.Data.Json
 public import AppFrame.Sql
 public import AppFrame.Planning
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
+import AppFrame.Sqlite
 
 namespace AppFrameTests.DbHarness
 
@@ -34,7 +36,7 @@ public def expectCol [AppFrame.Sql.FromSqlValue α] [BEq α]
       throw <| IO.userError s!"FAIL [{label}]: column '{col}' value mismatch (got {repr (row.getRaw? col)})"
 
 /-- Drop and recreate `tables` on `db` using the backend-appropriate DDL. -/
-public def resetTables (db : AppFrame.SQLx.Db) (tables : List AppFrame.Sql.TableSchema) : IO Unit := do
+public def resetTables (db : AppFrame.Db) (tables : List AppFrame.Sql.TableSchema) : IO Unit := do
   if db.target.backend == .sqlite then
     let _ ← db.execute "PRAGMA foreign_keys = OFF"
   try
@@ -42,7 +44,7 @@ public def resetTables (db : AppFrame.SQLx.Db) (tables : List AppFrame.Sql.Table
       let dropSql :=
         match db.target.backend with
         | .postgres => s!"DROP TABLE IF EXISTS \"{t.name}\" CASCADE"
-        | .sqlite => s!"DROP TABLE IF EXISTS \"{t.name}\""
+        | _ => s!"DROP TABLE IF EXISTS \"{t.name}\""
       let _ ← db.execute dropSql
   finally
     if db.target.backend == .sqlite then

@@ -1,8 +1,6 @@
 module
 
-public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Patchable.Core
+public import AppFrame.Dialect
 public import AppFrame.Postgres.Codec
 public import AppFrame.Postgres.Defaults
 
@@ -86,15 +84,15 @@ private def packColumnBind (spec : PatchColumnSpec) (cells : Array CellSource) :
         return .array colVals (some spec.sqlType)
       return (pgTy, .computed s!"array({spec.name})" resolveFn)
 
-private def buildDiagnostic {M : Type} [Patchable M]
-    (target : Target) (patches : Array (Patchable.Patch M)) (missingOrdinals : Array Nat) :
+private def buildDiagnostic (input : WriteInput PatchColumnSpec)
+    (target : Target) (patches : Array WriteRow) (missingOrdinals : Array Nat) :
     Except PlanError (Array Statement) := do
   let missingPatches := missingOrdinals.filterMap fun idx => patches[idx]?
   if missingPatches.isEmpty then
     return #[]
-  let table := Patchable.table M
-  let pkCols := Patchable.pkColumns M
-  let wgCols := Patchable.writeGuardColumns M
+  let table := input.table
+  let pkCols := input.pkColumns
+  let wgCols := input.guardColumns
   if pkCols.isEmpty then
     return #[]
   let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
@@ -102,8 +100,8 @@ private def buildDiagnostic {M : Type} [Patchable M]
     { alias := c, sqlType := ty, nullable := false }
   if missingPatches.size == 1 then
     let some p := missingPatches[0]? | return #[]
-    let pkVals := Patchable.encodePk (M := M) p
-    let wgVals := Patchable.encodeWriteGuards (M := M) p
+    let pkVals := p.pk
+    let wgVals := p.guards
     let mut binds : Array Bind := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in pkCols.zip pkVals.toList do
@@ -128,8 +126,8 @@ private def buildDiagnostic {M : Type} [Patchable M]
       resultColumns := resultCols
     }]
   else
-    let encodedPks := missingPatches.map (Patchable.encodePk (M := M))
-    let encodedWgs := missingPatches.map (Patchable.encodeWriteGuards (M := M))
+    let encodedPks := missingPatches.map (·.pk)
+    let encodedWgs := missingPatches.map (·.guards)
     let mut binds : Array Bind := #[]
     let mut unnestArgs : Array String := #[]
     let mut aliasCols : Array String := #[]
@@ -174,36 +172,16 @@ private def buildDiagnostic {M : Type} [Patchable M]
       resultColumns := resultCols
     }]
 
-private def reorderByKeys {α : Type} (expectedKeys : Array String)
-    (rows : Array (Option Nat × SqlRow)) (decodeWithKey : SqlRow → Except String (String × α)) :
-    Except String (Array α) := do
-  let mut byKey : Array (String × α) := Array.mkEmpty rows.size
-  for (_, row) in rows do
-    let (k, v) ← decodeWithKey row
-    if byKey.any (·.1 == k) then
-      throw s!"duplicate returned key '{k}' from patch"
-    byKey := byKey.push (k, v)
-  let mut ordered : Array α := Array.mkEmpty expectedKeys.size
-  for ek in expectedKeys do
-    match byKey.find? (·.1 == ek) with
-    | some (_, v) => ordered := ordered.push v
-    | none => throw s!"missing returned row for key '{ek}'"
-  return ordered
-
-private def buildPatchPlan {M α : Type} [Patchable M]
-    (target : Target)
-    (patches : Array (Patchable.Patch M))
-    (returningCols : List String)
-    (decodeWithKey : SqlRow → Except String (String × α))
-    (limits : PatchLimits := {}) : Except PatchError (PatchPlan α) := do
-  checkBatchPreconditions (M := M) patches limits
-  let table := Patchable.table M
-  let pkCols := Patchable.pkColumns M
-  let wgCols := Patchable.writeGuardColumns M
-  let patchCols := Patchable.patchColumns M
-  let versionCol? := Patchable.versionColumn M
-  let entityName := Patchable.entityName M
-  let resolver := Patchable.defaultResolver M
+public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
+    (patches : Array WriteRow) : Except PatchError WriteProgram := do
+  let returningCols := input.returningCols
+  let table := input.table
+  let pkCols := input.pkColumns
+  let wgCols := input.guardColumns
+  let patchCols := input.columns
+  let versionCol? := input.versionColumn
+  let entityName := input.entityName
+  let resolver := input.defaultResolver
   if pkCols.isEmpty then
     throw (.sqlError s!"model '{entityName}' has no primary key columns")
   if patchCols.isEmpty then
@@ -232,7 +210,7 @@ private def buildPatchPlan {M α : Type} [Patchable M]
 
   let mut encodedRows : Array (Array (Option SqlValue)) := Array.mkEmpty patches.size
   for item in patches do
-    let encoded := Patchable.encodePatchCells (M := M) item
+    let encoded := item.cells
     if encoded.size != patchCols.length then
       throw (.sqlError s!"encoded patch length {encoded.size} does not match patch column count {patchCols.length}")
     encodedRows := encodedRows.push encoded
@@ -290,10 +268,10 @@ private def buildPatchPlan {M α : Type} [Patchable M]
       if let some vc := versionCol? then
         setClauses := setClauses.push s!"{quoteIdent vc} = {quoteIdent vc} + 1"
 
-      let pkVals := Patchable.encodePk (M := M) item
+      let pkVals := item.pk
       if pkVals.size != pkCols.length then
         throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
-      let wgVals := Patchable.encodeWriteGuards (M := M) item
+      let wgVals := item.guards
       if wgVals.size != wgCols.length then
         throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
       let mut whereClauses : Array String := #[]
@@ -311,7 +289,7 @@ private def buildPatchPlan {M α : Type} [Patchable M]
             binds := binds.push (.const v)
             whereClauses := whereClauses.push s!"{quoteIdent col} = ${binds.size}"
       if let some vc := versionCol? then
-        let some verVal := Patchable.encodeVersion? (M := M) item
+        let some verVal := item.version
           | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
         binds := binds.push (.const verVal)
         whereClauses := whereClauses.push s!"{quoteIdent vc} = ${binds.size}"
@@ -331,11 +309,11 @@ private def buildPatchPlan {M α : Type} [Patchable M]
       let mut encodedPks : Array (Array SqlValue) := Array.mkEmpty patches.size
       let mut encodedWgs : Array (Array (Option SqlValue)) := Array.mkEmpty patches.size
       for item in patches do
-        let pkVals := Patchable.encodePk (M := M) item
+        let pkVals := item.pk
         if pkVals.size != pkCols.length then
           throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
         encodedPks := encodedPks.push pkVals
-        let wgVals := Patchable.encodeWriteGuards (M := M) item
+        let wgVals := item.guards
         if wgVals.size != wgCols.length then
           throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
         encodedWgs := encodedWgs.push wgVals
@@ -379,7 +357,7 @@ private def buildPatchPlan {M α : Type} [Patchable M]
       if let some vc := versionCol? then
         let mut verVals : Array SqlValue := Array.mkEmpty patches.size
         for item in patches do
-          let some verVal := Patchable.encodeVersion? (M := M) item
+          let some verVal := item.version
             | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
           verVals := verVals.push verVal
         binds := binds.push (.const (.array verVals (some .int64)))
@@ -451,47 +429,10 @@ private def buildPatchPlan {M α : Type} [Patchable M]
         resultColumns
       }
 
-  let expectedKeys := patches.map fun p =>
-    Patchable.keyToString (M := M) (Patchable.extractKey (M := M) p)
-  let isVersioned := versionCol?.isSome
-
   return {
-    plan := {
-      target
-      slots
-      defaultResolver := resolver
-      steps := #[.statement stmt]
-      expectedCount := patches.size
-      expectedKeys
-      extractRowKey? := some fun row => (·.1) <$> decodeWithKey row
-      hasVersionCheck := isVersioned
-      diagnostics? := if isVersioned then some (buildDiagnostic (M := M) target patches) else none
-      decodeResult := fun rows => reorderByKeys expectedKeys rows decodeWithKey
-    }
+    steps := #[.statement stmt]
+    slots
+    diagnostics? := if versionCol?.isSome then some (buildDiagnostic input target patches) else none
   }
-
-/-- Plan a PostgreSQL batch patch returning `Patchable.Result M`. -/
-public def planPatch {M : Type} [Patchable M]
-    (target : Target) (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
-    Except PatchError (PatchPlan (Patchable.Result M)) :=
-  let pkCols := (Patchable.pkColumns M).map (·.1)
-  let retCols := match Patchable.versionColumn M with
-    | some vc => pkCols ++ [vc]
-    | none => pkCols
-  buildPatchPlan target patches retCols (fun row => do
-    let res ← Patchable.decodeResult (M := M) row
-    let k := Patchable.keyToString (M := M) (Patchable.extractKeyFromResult (M := M) res)
-    return (k, res)) limits
-
-/-- Plan a PostgreSQL batch patch returning full `M` models via `RETURNING`. -/
-public def planPatchReturning {M : Type} [Patchable M]
-    (target : Target) (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
-    Except PatchError (PatchPlan M) :=
-  let allCols := (Patchable.table M).columns.map (·.name)
-  buildPatchPlan target patches allCols (fun row => do
-    let m ← Patchable.decodeRow (M := M) row
-    match Patchable.extractKeyFromRow (M := M) m with
-    | some k => return (Patchable.keyToString (M := M) k, m)
-    | none => throw s!"Could not extract key from patched '{Patchable.entityName M}' row") limits
 
 end AppFrame.Postgres.Patch

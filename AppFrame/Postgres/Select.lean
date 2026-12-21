@@ -1,9 +1,8 @@
 module
 
 public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Queryable.Core
-public import AppFrame.Repository.Queryable.Projection
+public import AppFrame.Postgres.Target
+public import AppFrame.Dialect
 public import AppFrame.Postgres.Codec
 
 namespace AppFrame.Postgres.Select
@@ -67,7 +66,7 @@ private def quoteSource (source : QuerySource) : Except PlanError String :=
   match source with
   | .table schema _ => .ok (quoteDmlTable schema)
   | .subquery name bsql _ =>
-    match bsql.postgres with
+    match bsql.forBackend .postgres with
     | some raw => do
       let sql ← normalizeSubquerySql name raw
       return s!"({sql}) AS {quoteIdent "__appframe_src"}"
@@ -395,11 +394,6 @@ public def compileChildTemplate (target : Target) (path : List String)
         outParams := outParams.push p
       return #[{ sql, binds := outParams.map Bind.const, resultColumns }]
   }
-
-/-- `SelectPlanner` callback for PostgreSQL. -/
-public def selectPlanner (target : Target) : SelectPlanner :=
-  fun source cols q extraCols limits =>
-    renderSelect target source cols q extraCols limits (applyDefaultLimit := true)
 
 /-- `ChildPlanner` callback for PostgreSQL. -/
 public def childPlanner (target : Target) : ChildPlanner :=

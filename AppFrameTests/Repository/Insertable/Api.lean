@@ -4,9 +4,10 @@ import Lean.Data.Json
 import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 import AppFrame.SDK
-import AppFrame.Repository.Insertable.SQLx
+import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Insertable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
@@ -88,17 +89,17 @@ private structure IHPublicItem where
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private structure TestState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   checker : PermissionChecker
   deriving AppFrame.State.FromState
 
 private structure NoAuthInsertState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure GlobalOnlyInsertState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   deriving AppFrame.State.FromState
 
@@ -131,7 +132,7 @@ private def mkPrincipal (perms : List String) : Principal :=
   { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
+private def mkTestState (db : AppFrame.Db) (principal : Principal)
     (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
   { db := db
     principal
@@ -182,7 +183,7 @@ public def testRouteMetaAndSdk : IO Unit := do
   assertTrue "Zod emits IHOrderInsert" (zod.contains "IHOrderInsertSchema")
   assertTrue "Zod emits IHMembershipPK" (zod.contains "IHMembershipPKSchema")
 
-private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
+private def setupTables (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
     Sql.Table.schema IHCustomer,
     Sql.Table.schema IHOrder,
@@ -192,7 +193,7 @@ private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
   ]
   discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_ih_global_items_code\" ON \"ih_global_items\" (\"code\")"
 
-private def buildRouter (target : Sql.Target) : IO (Api.Router TestState) := do
+private def buildRouter (target : Sql.Dialect) : IO (Api.Router TestState) := do
   let mut r : Api.Router TestState := Api.Router.empty
   r := r |>.addRoute (← unwrapRoute (insertRoute IHCustomer "/api/ih-customers" (target := target)))
   r := r |>.addRoute (← unwrapRoute (insertRoute IHOrder "/api/ih-orders" (target := target) (maxBatchSize := 2)))
@@ -202,7 +203,7 @@ private def buildRouter (target : Sql.Target) : IO (Api.Router TestState) := do
   pure r
 
 @[test db "HTTP inserts return 201 and map empty/oversized/duplicate/FK/validation failures to typed statuses."]
-public def testHttpInsertAndErrors (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testHttpInsertAndErrors (db : AppFrame.Db) : IO Unit := do
   setupTables db
   let router ← buildRouter db.target
   let st := mkTestState db (mkPrincipal []) [(tenant1, ["ihcustomer:insert", "ihorder:insert", "ihmembership:insert"])]
@@ -269,7 +270,7 @@ public def testHttpInsertAndErrors (db : AppFrame.SQLx.Db) : IO Unit := do
   assertTrue "conflict error code" (rMem2.body.contains "conflict")
 
 @[test db "Tenant, global, and auth-none routes enforce their insert permissions."]
-public def testHttpPermissions (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testHttpPermissions (db : AppFrame.Db) : IO Unit := do
   setupTables db
   let router ← buildRouter db.target
 

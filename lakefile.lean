@@ -4,11 +4,16 @@ open Lake DSL
 package AppFrame where
   version := v!"0.1.0"
 
+-- Downstream drivers can omit the SQLx adapter and its native database dependencies.
+private def includeSqlx := (get_config? sqlx) != some "false"
+
 extern_lib appframe_ffi pkg := do
+  let features := if !includeSqlx then #[] else
+    if pkg.isRoot then #["--features", "sqlx,test-server"] else #["--features", "sqlx"]
   Job.async do
     proc {
       cmd := "cargo"
-      args := #["build", "--frozen", "--quiet", "--release", "-p", "appframe_ffi"]
+      args := #["build", "--frozen", "--quiet", "--release", "-p", "appframe_ffi"] ++ features
       cwd := some pkg.dir
     }
     return pkg.dir / "target" / "release" / nameToStaticLib "appframe_ffi"

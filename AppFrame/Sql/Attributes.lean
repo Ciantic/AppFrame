@@ -184,14 +184,11 @@ public def defaultSpecToStx : DefaultSpec → Lean.Elab.Command.CommandElabM (Le
   | .common v => do
     let vStx ← defaultValueToStx v
     `(AppFrame.Sql.DefaultSpec.common $vStx)
-  | .byBackend pg sq => do
-    let pgStx ← match pg with
-      | some b => do let bStx ← defaultBranchToStx b; `(some $bStx)
-      | none => `(none)
-    let sqStx ← match sq with
-      | some b => do let bStx ← defaultBranchToStx b; `(some $bStx)
-      | none => `(none)
-    `(AppFrame.Sql.DefaultSpec.byBackend $pgStx $sqStx)
+  | .byBackend branches => do
+    let entries ← branches.toArray.mapM fun (id, branch) => do
+      let value ← defaultBranchToStx branch
+      `((AppFrame.Sql.Backend.mk $(Lean.Syntax.mkStrLit id.name), $value))
+    `(AppFrame.Sql.DefaultSpec.byBackend [$[$entries],*])
 
 /-- Convert an `Option DefaultSpec` into term syntax for metaprogramming / deriving. -/
 public def optDefaultSpecToStx : Option DefaultSpec → Lean.Elab.Command.CommandElabM (Lean.TSyntax `term)
@@ -327,27 +324,19 @@ private def parseDefaultSpec (declLabel : String) (expectedTy : Lean.Expr)
     let elems := entries.getElems
     if elems.isEmpty then
       throwErrorAt stx "@[db_default] `byBackend (...)` for {declLabel} requires at least one backend branch"
-    let mut pg? : Option DefaultBranch := none
-    let mut sq? : Option DefaultBranch := none
+    let mut branches : List (Backend × DefaultBranch) := []
     for entry in elems do
       match entry with
       | `(dbDefaultBranchEntry| $engStx:ident := $bval:dbDefaultVal) =>
         let eng := engStx.getId.toString
         let branch ← parseDefaultVal declLabel expectedTy (allowSql := true) bval
-        match eng with
-        | "postgres" =>
-          if pg?.isSome then
-            throwErrorAt engStx "@[db_default] duplicate `postgres` branch for {declLabel}"
-          pg? := some branch
-        | "sqlite" =>
-          if sq?.isSome then
-            throwErrorAt engStx "@[db_default] duplicate `sqlite` branch for {declLabel}"
-          sq? := some branch
-        | other =>
-          throwErrorAt engStx "@[db_default] unknown backend `{other}` for {declLabel}; expected `postgres` or `sqlite`"
+        let id : Backend := ⟨eng⟩
+        if (branches.lookup id).isSome then
+          throwErrorAt engStx "@[db_default] duplicate branch {eng} for {declLabel}"
+        branches := (id, branch) :: branches
       | _ =>
         throwErrorAt entry "@[db_default] invalid `byBackend` entry for {declLabel}"
-    return .byBackend pg? sq?
+    return .byBackend branches.reverse
   | _ =>
     throwErrorAt stx "@[db_default] invalid default specification for {declLabel}"
 

@@ -4,8 +4,8 @@ import Std.Data.HashMap
 import Std.Data.HashSet
 public import AppFrame.UserService.Models
 public import AppFrame.UserService.Permissions.Core
-public import AppFrame.Repository.Queryable.SQLx
-public import AppFrame.SQLx
+public import AppFrame.Repository.Queryable.Db
+public import AppFrame.Db
 
 namespace AppFrame.UserService.Permissions
 
@@ -15,7 +15,7 @@ open AppFrame.Repository.Queryable
 identically on PostgreSQL and SQLite. Deduplicates tenants and chunks against `min(200, bindBudget - 2)`
 so pagination and bind limits cannot silently drop a grant. Keep the result local to this decision
 so subsequent requests and batch entries observe committed permission changes. -/
-public def membershipPermissionChecker (db : AppFrame.SQLx.Db) : PermissionChecker where
+public def membershipPermissionChecker (db : AppFrame.Db) : PermissionChecker where
   checkAll principal checks := do
     let some userId := principal.userId? | return false
     let mut tenants : Std.HashSet TenantId := {}

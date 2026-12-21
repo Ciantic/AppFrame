@@ -2,9 +2,9 @@ module
 
 public import AppFrame.Repository.Queryable
 public import AppFrame.Planning
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
-namespace AppFrame.SQLx
+namespace AppFrame
 
 open AppFrame.Sql (PlanError)
 open AppFrame.Repository (RowFetcher)
@@ -47,4 +47,4 @@ public def Db.queryInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection M
   let plan ← liftPlanExcept <| q.planInto Dto (target := self.target) (limits := limits)
   self.executePlan plan
 
-end AppFrame.SQLx
+end AppFrame

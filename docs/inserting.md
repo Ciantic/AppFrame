@@ -104,7 +104,7 @@ To give a route a name, bind the result in your own `def`; the signature supplie
 
 ```lean
 public def invoiceInsertRoute {S : Type}
-    [State.FromState S SQLx.Db]
+    [State.FromState S AppFrame.Db]
     [State.FromState S UserService.Permissions.Principal]
     [UserService.Permissions.ScopedPermissionChecker S] :
     Api.Route S (State.WithCtx (Api.Validated (Array (Insertable.Insert Invoice))) S) :=

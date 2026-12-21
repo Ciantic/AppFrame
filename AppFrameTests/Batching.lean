@@ -4,7 +4,7 @@ import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
 import AppFrame.Batching
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
@@ -15,7 +15,7 @@ open AppFrameTests.Harness
 open AppFrameTests.DbHarness
 
 private structure TestBatchState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.Stateful
 
 private structure TestQueryInput where
@@ -51,18 +51,18 @@ private def batchStaticText : String :=
   "static-ok"
 
 @[http_route text get "/batch-test-db-text"]
-private def batchDbText (db : AppFrame.SQLx.Db) : IO String := do
+private def batchDbText (db : AppFrame.Db) : IO String := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows |>.compress
 
 @[http_route post "/batch/insert"]
-private def batchTxInsert (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+private def batchTxInsert (input : BatchItemInput) (db : AppFrame.Db) : IO String := do
   let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   return s!"inserted:{input.id}"
 
 @[http_route post "/batch/insert-custom", operation_id "customInsert"]
-private def batchTxInsertCustom (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+private def batchTxInsertCustom (input : BatchItemInput) (db : AppFrame.Db) : IO String := do
   let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   return s!"custom:{input.id}"
@@ -72,7 +72,7 @@ private def batchNotBatchable : String :=
   "no-batch"
 
 @[http_route post "/batch/not-transactional", not_transactional]
-private def batchNotTransactional (db : AppFrame.SQLx.Db) : IO String := do
+private def batchNotTransactional (db : AppFrame.Db) : IO String := do
   let rows ← db.query "SELECT 1 AS ok"
   return Lean.toJson rows |>.compress
 
@@ -83,25 +83,25 @@ private def batchEcho (req : AppFrame.Api.Request) (query : TestQueryInput) (bod
     label := body.label }
 
 @[api_route]
-private def batchApiOnly (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+private def batchApiOnly (input : BatchItemInput) (db : AppFrame.Db) : IO String := do
   let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   return s!"api-only:{input.id}"
 
 @[http_route post "/batch/inner-tx"]
-private def batchInnerTx (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String :=
+private def batchInnerTx (input : BatchItemInput) (db : AppFrame.Db) : IO String :=
   db.withTx fun inner => do
     let _ ← inner.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
       #[.int32 (Int32.ofInt input.id), .text input.label]
     return s!"inner:{input.id}"
 
 @[http_route post "/batch/throw"]
-private def batchThrow (input : BatchItemInput) (db : AppFrame.SQLx.Db) : IO String := do
+private def batchThrow (input : BatchItemInput) (db : AppFrame.Db) : IO String := do
   let _ ← db.execute "INSERT INTO batch_test (id, label) VALUES ($1, $2)"
     #[.int32 (Int32.ofInt input.id), .text input.label]
   throw <| IO.userError "boom-in-tx"
 
-private def mkBatchedRouter (db : AppFrame.SQLx.Db) :
+private def mkBatchedRouter (db : AppFrame.Db) :
     IO (TestBatchState × AppFrame.Api.Route TestBatchState TestBatchState) := do
   let rFail400 : AppFrame.Api.Route TestBatchState TestBatchState :=
     { operationId := "batchFail400"
@@ -132,12 +132,12 @@ private def mkBatchedRouter (db : AppFrame.SQLx.Db) :
     | throw <| IO.userError "FAIL [withBatching]: missing /$batch route"
   return (batchInitState, batchRoute)
 
-private def ensureBatchTable (db : AppFrame.SQLx.Db) : IO Unit := do
+private def ensureBatchTable (db : AppFrame.Db) : IO Unit := do
   let _ ← db.execute "DROP TABLE IF EXISTS batch_test"
   let _ ← db.execute "CREATE TABLE batch_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
 
 @[test db "Route metadata and dup rejection."]
-public def testRouteMetadataAndDupRejection (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testRouteMetadataAndDupRejection (db : AppFrame.Db) : IO Unit := do
   let rStatic := batchStaticText.route (S := TestBatchState)
   let rDbOnly := batchDbText.route (S := TestBatchState)
   let rTxOnly := batchTxInsert.route (S := TestBatchState)
@@ -161,7 +161,7 @@ public def testRouteMetadataAndDupRejection (db : AppFrame.SQLx.Db) : IO Unit :=
   assertTrue "/$batch metadata" (!batchRoute.metadata.batchable && !batchRoute.metadata.transactional && batchRoute.operationId == "batch")
 
 @[test db "Batch validation errors and per-operation forwarding."]
-public def testValidationAndForwarding (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testValidationAndForwarding (db : AppFrame.Db) : IO Unit := do
   let (batchInitState, batchRoute) ← mkBatchedRouter db
   let callBatch (body : String) (headers : Array AppFrame.HTTP.Header := #[]) := do
     let some ep := batchRoute.toHttpEndpoint?
@@ -202,7 +202,7 @@ public def testValidationAndForwarding (db : AppFrame.SQLx.Db) : IO Unit := do
   | _ => throw <| IO.userError s!"FAIL [batch echo parse]: {echoRes.body}"
 
 @[test db "Batch commit and rollback propagate to the database."]
-public def testCommitAndRollback (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testCommitAndRollback (db : AppFrame.Db) : IO Unit := do
   ensureBatchTable db
   let (batchInitState, batchRoute) ← mkBatchedRouter db
   let callBatch (body : String) := do
@@ -255,7 +255,7 @@ public def testCommitAndRollback (db : AppFrame.SQLx.Db) : IO Unit := do
   expectCol "batch rb row 0" rbRows[0]! "id" (14 : Int64)
 
 @[test db "Nested savepoint rollback preserves outer batch work."]
-public def testNestedSavepointRollback (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testNestedSavepointRollback (db : AppFrame.Db) : IO Unit := do
   ensureBatchTable db
   let (batchInitState, batchRoute) ← mkBatchedRouter db
   let callBatch (body : String) := do

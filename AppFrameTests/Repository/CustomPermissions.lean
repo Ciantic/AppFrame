@@ -4,12 +4,12 @@ import Lean.Data.Json
 import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
 import AppFrame.Repository.Api
-import AppFrame.Repository.Queryable.SQLx
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Patchable.SQLx
-import AppFrame.Repository.Deleteable.SQLx
+import AppFrame.Repository.Queryable.Db
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Patchable.Db
+import AppFrame.Repository.Deleteable.Db
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -63,7 +63,7 @@ private structure UserSession where
   deriving BEq, Repr
 
 private structure CustomAppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.Stateful
 
 private def unauthorizedResp : Api.Response :=
@@ -85,7 +85,7 @@ private def authenticateHeader : Api.Middleware CustomAppState (State.WithCtx Us
 private def dedupIds {α : Type} [BEq α] (xs : Array α) : Array α :=
   xs.foldl (fun acc x => if acc.contains x then acc else acc.push x) #[]
 
-private def requireEstateMembers (db : SQLx.Db) (userId : CpUserId) (estateIds : Array EstateId) :
+private def requireEstateMembers (db : AppFrame.Db) (userId : CpUserId) (estateIds : Array EstateId) :
     IO (Except Api.Response Unit) := do
   let unique := dedupIds estateIds
   if unique.isEmpty then
@@ -103,7 +103,7 @@ private def requireEstateMembers (db : SQLx.Db) (userId : CpUserId) (estateIds :
       return .error (forbiddenResp s!"not a member of estate {eid.value.value}")
   return .ok ()
 
-private def accessibleBuildingIds (db : SQLx.Db) (userId : CpUserId) : IO (Array BuildingId) := do
+private def accessibleBuildingIds (db : AppFrame.Db) (userId : CpUserId) : IO (Array BuildingId) := do
   let rows ← db.query
     "SELECT b.\"id\" FROM \"cp_buildings\" b
      WHERE EXISTS (SELECT 1 FROM \"cp_building_members\" bm WHERE bm.\"buildingId\" = b.\"id\" AND bm.\"userId\" = $1)
@@ -116,7 +116,7 @@ private def accessibleBuildingIds (db : SQLx.Db) (userId : CpUserId) : IO (Array
     | .error err => throw <| IO.userError err
   return ids
 
-private def requireBuildingAccess (db : SQLx.Db) (userId : CpUserId) (buildingIds : Array BuildingId) :
+private def requireBuildingAccess (db : AppFrame.Db) (userId : CpUserId) (buildingIds : Array BuildingId) :
     IO (Except Api.Response Unit) := do
   let unique := dedupIds buildingIds
   if unique.isEmpty then
@@ -140,10 +140,10 @@ private def requireBuildingAccess (db : SQLx.Db) (userId : CpUserId) (buildingId
 -- State-driven QueryAuthorizer for CpBuilding:
 -- 1. If `estateId` filter is present, require estate membership for every named estateId (`403` otherwise, `400` on invalid filter).
 -- 2. Otherwise, scope the query by appending `CpBuilding.cols.id.any allowed`.
-private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
     QueryAuthorizer S CpBuilding where
   authorize state ctx := do
-    let db : SQLx.Db := State.FromState.fromState state
+    let db : AppFrame.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ctx.query.filterValues EstateId "estateId" with
     | .error err => return .error (Api.Response.badRequestQuery err)
@@ -156,17 +156,17 @@ private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserS
       let scopedQuery := ctx.query |>.filter (CpBuilding.cols.id.any allowed.toList)
       return .ok scopedQuery
 
-private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
     InsertAuthorizer S CpBuilding where
   authorize state entries := do
-    let db : SQLx.Db := State.FromState.fromState state
+    let db : AppFrame.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     requireEstateMembers db session.userId (entries.map (·.estateId))
 
-private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
     PatchAuthorizer S CpBuilding where
   authorize state entries := do
-    let db : SQLx.Db := State.FromState.fromState state
+    let db : AppFrame.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ← requireBuildingAccess db session.userId (entries.map (·.id)) with
     | .error resp => return .error resp
@@ -177,10 +177,10 @@ private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserS
         | .absent => none
       requireEstateMembers db session.userId movedEstateIds
 
-private instance {S : Type} [State.FromState S SQLx.Db] [State.FromState S UserSession] :
+private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
     DeleteAuthorizer S CpBuilding where
   authorize state entries := do
-    let db : SQLx.Db := State.FromState.fromState state
+    let db : AppFrame.Db := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     requireBuildingAccess db session.userId (entries.map (·.id))
 
@@ -225,7 +225,7 @@ where
     | .ok _ => false
 
 @[test db postgres "Custom state-driven repository permissions without UserService."]
-public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
+public def testCustomPermissionsDb (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
     Sql.Table.schema CpEstate,
     Sql.Table.schema CpBuilding,
@@ -260,7 +260,7 @@ public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
       |>.addRoute (← unwrap (publicInsertRoute CpEstate "/api/estates" (target := db.target)))
       -- One-off inline closure via authorizeRows on publicDeleteRoute
       |>.addRoute (authorizeRows (← unwrap (publicDeleteRoute CpEstate "/api/estates" (target := db.target))) fun st entries => do
-        let db : SQLx.Db := State.FromState.fromState st
+        let db : AppFrame.Db := State.FromState.fromState st
         let sess : UserSession := State.FromState.fromState st
         requireEstateMembers db sess.userId (entries.map (·.id)))
       -- Policy-driven building routes via QueryAuthorizer / InsertAuthorizer / PatchAuthorizer / DeleteAuthorizer

@@ -109,11 +109,10 @@ private def validateDefaultSpecForKind (label : String) (spec : DefaultSpec) (ki
     Lean.CoreM Unit := do
   match spec with
   | .common dv => validateDefaultValueForKind label dv kind
-  | .byBackend pg? sq? =>
-    if let some (.value dv) := pg? then
-      validateDefaultValueForKind label dv kind
-    if let some (.value dv) := sq? then
-      validateDefaultValueForKind label dv kind
+  | .byBackend branches =>
+    for (_, branch) in branches do
+      if let .value dv := branch then
+        validateDefaultValueForKind label dv kind
 
 /-- Build an `IO SqlValue` action syntax calling `fnName`, wrapping through `wrapperChain`
 (outermost to innermost), validating with `Validatable` if available, and encoding with `toSqlValue`. -/
@@ -226,7 +225,9 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     if innerConstName.map (·.getString!) == some "Version" then
       match resolved? with
       | some { spec := .common (.integer 0), .. } => pure ()
-      | some { spec := .byBackend (some (.value (.integer 0))) (some (.value (.integer 0))), .. } => pure ()
+      | some { spec := .byBackend branches, .. } =>
+        unless branches.all (·.2 == .value (.integer 0)) do
+          throwError "DbTable: Version defaults must all be literal 0"
       | _ =>
         throwError "DbTable: `Version` field `{declName}.{fieldName}` must have initial default `literal 0`"
 
@@ -236,15 +237,17 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     -- Collect runtime `app` default resolver arms for this column
     if let some resolved := resolved? then
       let colIdxLit := Lean.Syntax.mkNumLit (toString colIdx)
-      for backend in #[Backend.postgres, Backend.sqlite] do
-        if let some (.value (.app fnName)) := resolved.spec.resolveFor backend then
-          let actionStx ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx
-          let alt ← match backend with
-            | .postgres =>
-              `(Lean.Parser.Term.matchAltExpr| | AppFrame.Sql.Backend.postgres, $colIdxLit => some ($actionStx))
-            | .sqlite =>
-              `(Lean.Parser.Term.matchAltExpr| | AppFrame.Sql.Backend.sqlite, $colIdxLit => some ($actionStx))
-          resolverAlts := resolverAlts.push alt
+      match resolved.spec with
+      | .common (.app fnName) =>
+        let action ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx
+        resolverAlts := resolverAlts.push (← `(Lean.Parser.Term.matchAltExpr| | _, $colIdxLit => some ($action)))
+      | .byBackend branches =>
+        for (id, branch) in branches do
+          if let .value (.app fnName) := branch then
+            let action ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx
+            let name := Lean.Syntax.mkStrLit id.name
+            resolverAlts := resolverAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $name, $colIdxLit => some ($action)))
+      | _ => pure ()
 
     let defaultSpecStx ← match resolved? with
       | some resolved =>
@@ -358,7 +361,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     else
       let fallbackAlt ← `(Lean.Parser.Term.matchAltExpr| | _, _ => none)
       let allAlts := resolverAlts.push fallbackAlt
-      `(fun backend colIdx => match backend, colIdx with $allAlts:matchAlt*)
+      `(fun backend colIdx => match backend.name, colIdx with $allAlts:matchAlt*)
 
   let tableNameLit := Lean.Syntax.mkStrLit tableName
   let declId := Lean.mkIdent declName

@@ -1,8 +1,6 @@
 module
 
-public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Insertable.Core
+public import AppFrame.Dialect
 public import AppFrame.Sqlite.Codec
 public import AppFrame.Sqlite.Defaults
 
@@ -28,17 +26,13 @@ private def makeEncodedSlotBind (slotIdx : Nat) (label : String) (sqlType : SqlT
       | throw s!"missing generated slot #{slotIdx} ({label})"
     encodeStorageValue v (some sqlType)
 
-private def buildInsertPlan {M α : Type} [Insertable M]
-    (target : Target)
-    (inserts : Array (Insertable.Insert M))
-    (returningCols : List String)
-    (decodeRow : SqlRow → Except String α)
-    (limits : InsertLimits := {}) : Except InsertError (InsertPlan α) := do
-  checkBatchPreconditions (M := M) inserts limits
-  let table := Insertable.table M
-  let cols := Insertable.insertColumns M
-  let entityName := Insertable.entityName M
-  let resolver := Insertable.defaultResolver M
+public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
+    (inserts : Array WriteRow) : Except InsertError WriteProgram := do
+  let returningCols := input.returningCols
+  let table := input.table
+  let cols := input.columns
+  let entityName := input.entityName
+  let resolver := input.defaultResolver
   if cols.isEmpty then
     throw (.sqlError s!"model '{entityName}' has no insertable columns")
   if returningCols.isEmpty then
@@ -77,7 +71,7 @@ private def buildInsertPlan {M α : Type} [Insertable M]
   for rowIdx in [:inserts.size] do
     let some item := inserts[rowIdx]?
       | throw (.sqlError "insert row index out of bounds")
-    let encoded := Insertable.encodeRow (M := M) item
+    let encoded := item.cells
     if encoded.size != cols.length then
       throw (.sqlError s!"encoded row length {encoded.size} does not match insert column count {cols.length}")
 
@@ -124,29 +118,8 @@ private def buildInsertPlan {M α : Type} [Insertable M]
     steps := steps.push (.statement { sql, binds, resultColumns } (rowIndex? := some rowIdx))
 
   return {
-    plan := {
-      target
-      slots
-      defaultResolver := resolver
-      steps
-      expectedCount := inserts.size
-      decodeResult := fun rows => do
-        if rows.size != inserts.size then
-          throw s!"SQLite insert returned {rows.size} rows, expected {inserts.size}"
-        rows.mapM fun (_, r) => decodeRow r
-    }
+    steps
+    slots
   }
-
-/-- Plan a SQLite batch insert returning primary keys (`Insertable.Key M`). -/
-public def planInsert {M : Type} [Insertable M]
-    (target : Target) (inserts : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
-    Except InsertError (InsertPlan (Insertable.Key M)) :=
-  buildInsertPlan target inserts (Insertable.table M).primaryKey (Insertable.decodeKey (M := M)) limits
-
-/-- Plan a SQLite batch insert returning full `M` models via `RETURNING`. -/
-public def planInsertReturning {M : Type} [Insertable M]
-    (target : Target) (inserts : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
-    Except InsertError (InsertPlan M) :=
-  buildInsertPlan target inserts ((Insertable.table M).columns.map (·.name)) (Insertable.decodeRow (M := M)) limits
 
 end AppFrame.Sqlite.Insert

@@ -5,11 +5,12 @@ import AppFrame
 import AppFrame.Planning
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
-import AppFrame.Repository.Insertable.SQLx
+public import AppFrame.Db
+import AppFrame.SQLx
+import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Insertable.Api
-import AppFrame.Repository.Patchable.SQLx
-import AppFrame.Repository.Mergeable.SQLx
+import AppFrame.Repository.Patchable.Db
+import AppFrame.Repository.Mergeable.Db
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -110,7 +111,7 @@ private structure DefClockItem where
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
 private structure DefHttpState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.FromState
 
 @[test "Pure planning, formatting, duplicate key, and empty patch never invoke app generators."]
@@ -119,8 +120,16 @@ public def testZeroGeneratorCallsOffline : IO Unit := do
   let item1 : DefItem.Insert := { label := "a" }
   let item2 : DefItem.Insert := { label := "b" }
 
-  for target in [Target.postgres, Target.sqlite] do
+  for target in [Dialect.postgres, Dialect.sqlite] do
     let plan ← IO.ofExcept <| (Planning.planInsert (M := DefItem) target #[item1, item2]).mapError (IO.userError ∘ toString)
+    match target.backend with
+    | .postgres =>
+      assertEq "PostgreSQL batch uses one statement" plan.statements.length 1
+      assertTrue "PostgreSQL packs rows with UNNEST" (plan.sql.contains "unnest(")
+    | .sqlite =>
+      assertEq "SQLite emits one statement per row" plan.statements.length 2
+      assertTrue "SQLite inserts use scalar binds" (plan.statements.all (·.sql.contains "VALUES"))
+    | _ => throw (IO.userError "unexpected test dialect")
     let _ := plan.format
     let _ := plan.statements
     assertEq s!"zero calls after planInsert on {target.backend}" (← genLogRef.get).size 0
@@ -270,6 +279,7 @@ public def testReceiptByBackendCallCounts (db : Db) : IO Unit := do
     assertThrows "direct SQL omitting required SQLite app-gen field fails" do
       discard <| db.execute "INSERT INTO \"def_receipts\" (\"id\", \"sampledAt\") VALUES ($1, $2)"
         #[.text "01950000-0000-7000-8000-000000000999", .text "s"]
+  | _ => throw (IO.userError "unexpected test dialect")
 
 @[test db "Unversioned merge discards generated insert candidate on update."]
 public def testUnversionedMergeDiscardsGeneratedOnUpdate (db : Db) : IO Unit := do

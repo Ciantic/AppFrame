@@ -12,7 +12,7 @@ import AppFrame.FFI.PgtestServer
 open AppFrame
 
 private structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.Stateful
 
 private structure CreateOrderInput where
@@ -67,26 +67,26 @@ private def health : String :=
   "ok"
 
 @[http_route get "/server-info", not_transactional]
-private def serverInfo (db : SQLx.Db) : IO Lean.Json := do
+private def serverInfo (db : AppFrame.Db) : IO Lean.Json := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows
 
 @[http_route post "/orders"]
-private def createOrder (db : SQLx.Db) (input : CreateOrderInput) : IO OrderResponse := do
+private def createOrder (db : AppFrame.Db) (input : CreateOrderInput) : IO OrderResponse := do
   let _ ← db.execute
     "INSERT INTO orders (id, customer, status) VALUES ($1, $2, 'DRAFT')"
     #[.text input.id, .text input.customer]
   pure { id := input.id, status := "DRAFT" }
 
 @[http_route post "/order-items"]
-private def addOrderItem (db : SQLx.Db) (input : AddOrderItemInput) : IO OrderItemResponse := do
+private def addOrderItem (db : AppFrame.Db) (input : AddOrderItemInput) : IO OrderItemResponse := do
   let _ ← db.execute
     "INSERT INTO order_items (id, order_id, description, amount) VALUES ($1, $2, $3, $4)"
     #[.text input.id, .text input.orderId, .text input.description, .int32 (Int32.ofInt input.amount)]
   pure { id := input.id, orderId := input.orderId, description := input.description, amount := input.amount }
 
 @[http_route post "/orders/finalize"]
-private def finalizeOrder (db : SQLx.Db) (input : FinalizeOrderInput) : IO OrderResponse :=
+private def finalizeOrder (db : AppFrame.Db) (input : FinalizeOrderInput) : IO OrderResponse :=
   db.withTx fun inner => do
     let affected ← inner.execute
       "UPDATE orders SET status = 'FINALIZED' WHERE id = $1"
@@ -96,7 +96,7 @@ private def finalizeOrder (db : SQLx.Db) (input : FinalizeOrderInput) : IO Order
     pure { id := input.orderId, status := "FINALIZED" }
 
 @[http_route get "/orders"]
-private def listOrders (db : SQLx.Db) : IO Lean.Json := do
+private def listOrders (db : AppFrame.Db) : IO Lean.Json := do
   let rows ← db.query
     "SELECT o.id, o.customer, o.status,
             COALESCE(
@@ -108,7 +108,7 @@ private def listOrders (db : SQLx.Db) : IO Lean.Json := do
      ORDER BY o.id"
   return Lean.toJson rows
 
-private def ensureSchema (db : SQLx.Db) : IO Unit := do
+private def ensureSchema (db : AppFrame.Db) : IO Unit := do
   let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS orders (
        id TEXT PRIMARY KEY,

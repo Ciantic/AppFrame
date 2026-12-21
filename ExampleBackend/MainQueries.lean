@@ -1,7 +1,9 @@
 module
 
+import AppFrame.SQLx
+
 import AppFrame
-import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Queryable.Db
 import ExampleBackend.InvoicingService
 import ExampleBackend.Mockdata
 import AppFrame.FFI.PgtestServer

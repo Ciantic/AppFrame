@@ -2,9 +2,9 @@ module
 
 public import AppFrame.Repository.Insertable
 public import AppFrame.Planning
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
-namespace AppFrame.SQLx
+namespace AppFrame
 
 open AppFrame.Repository.Insertable
 
@@ -64,4 +64,4 @@ public def Db.insertOneReturning {M : Type} [Insertable M] (self : Db)
     | some r => return .ok r
     | none => return .error (.sqlError s!"insertOneReturning for '{Insertable.entityName M}' returned no row")
 
-end AppFrame.SQLx
+end AppFrame

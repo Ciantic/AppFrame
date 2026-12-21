@@ -15,17 +15,6 @@ namespace AppFrame.Repository.Queryable
 open AppFrame.Sql (PlanError SqlRow SqlValue)
 open AppFrame.Repository (ChildTemplate RowFetcher Statement)
 
-/-- Backend callback compiling a root `SELECT` statement. -/
-public abbrev SelectPlanner :=
-  QuerySource → List ColMeta → RawQuery → List String → QueryLimits →
-    Except PlanError Statement
-
-/-- Backend callback compiling a split-query child `SELECT` template. -/
-public abbrev ChildPlanner :=
-  List String → QuerySource → List ColMeta → List (String × String) →
-    RawQuery → Bool → List String → QueryLimits →
-    Except PlanError ChildTemplate
-
 /-- Lift an `Except String α` into `IO α` using `IO.userError`. -/
 public def liftProjectionExcept {α : Type} : Except String α → IO α
   | .ok v => pure v

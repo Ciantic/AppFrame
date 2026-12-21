@@ -218,7 +218,7 @@ declaration name, and the runner's suite list all had to be edited together.
 * `#collectTests` generates the runner's suite lists from the environment,
   so `Main.lean` no longer lists suites by hand.
 
-DB tests take `(db : AppFrame.SQLx.Db)` and use `@[test db]`; `#collectTests`
+DB tests take `(db : AppFrame.Db)` and use `@[test db]`; `#collectTests`
 applies the database handle when building their closures. -/
 
 /-- Compile-time record produced by `@[test]`. -/
@@ -416,7 +416,7 @@ elab "#collectTests" : command => do
   let sqSuitesId := mkIdent `sqliteDbSuites
   let pgListId := mkIdent `postgresDbListSuites
   let sqListId := mkIdent `sqliteDbListSuites
-  let dbTy := mkIdent `AppFrame.SQLx.Db
+  let dbTy := mkIdent `AppFrame.Db
   elabCommand (← `(private def $unitSuitesId : List TestSuite := [$unitCases,*]))
   elabCommand (← `(private def $pgSuitesId ($dbId : $dbTy) : List TestSuite := [$pgCases,*]))
   elabCommand (← `(private def $sqSuitesId ($dbId : $dbTy) : List TestSuite := [$sqCases,*]))

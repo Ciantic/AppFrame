@@ -1,8 +1,6 @@
 module
 
-public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Mergeable.Core
+public import AppFrame.Dialect
 public import AppFrame.Postgres.Codec
 public import AppFrame.Postgres.Defaults
 
@@ -86,21 +84,21 @@ private def packColumnBind (spec : MergeColumnSpec) (cells : Array CellSource) :
         return .array colVals (some spec.sqlType)
       return (pgTy, .computed s!"array({spec.name})" resolveFn)
 
-private def identityCols (M : Type) [Mergeable M] : List (String × SqlTypeKind) :=
-  Mergeable.pkColumns M ++ Mergeable.separateWriteGuardColumns M
+private def identityCols (input : WriteInput MergeColumnSpec) : List (String × SqlTypeKind) :=
+  input.pkColumns ++ input.guardColumns
 
-private def encodeIdentity {M : Type} [Mergeable M] (item : Mergeable.Merge M) : Array SqlValue :=
-  Mergeable.encodePk (M := M) item ++ Mergeable.encodeSeparateWriteGuards (M := M) item
+private def encodeIdentity (item : WriteRow) : Array SqlValue :=
+  item.pk ++ item.separateGuards
 
-private def buildDiagnostic {M : Type} [Mergeable M]
-    (target : Target) (merges : Array (Mergeable.Merge M)) (missingOrdinals : Array Nat) :
+private def buildDiagnostic (input : WriteInput MergeColumnSpec)
+    (target : Target) (merges : Array WriteRow) (missingOrdinals : Array Nat) :
     Except PlanError (Array Statement) := do
   let missingMerges := missingOrdinals.filterMap fun idx => merges[idx]?
   if missingMerges.isEmpty then
     return #[]
-  let table := Mergeable.table M
-  let pkCols := Mergeable.pkColumns M
-  let idCols := identityCols M
+  let table := input.table
+  let pkCols := input.pkColumns
+  let idCols := identityCols input
   if pkCols.isEmpty || idCols.isEmpty then
     return #[]
   let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
@@ -108,7 +106,7 @@ private def buildDiagnostic {M : Type} [Mergeable M]
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
   if missingMerges.size == 1 then
     let some m := missingMerges[0]? | return #[]
-    let idVals := encodeIdentity (M := M) m
+    let idVals := encodeIdentity m
     let mut binds : Array Bind := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in idCols.zip idVals.toList do
@@ -126,7 +124,7 @@ private def buildDiagnostic {M : Type} [Mergeable M]
       resultColumns := resultCols
     }]
   else
-    let encodedIds := missingMerges.map (encodeIdentity (M := M))
+    let encodedIds := missingMerges.map (encodeIdentity)
     let hasNull := encodedIds.any (fun row => row.any (· == .null))
     match idCols with
     | [(col, sqlTy)] =>
@@ -178,41 +176,16 @@ private def buildDiagnostic {M : Type} [Mergeable M]
         resultColumns := resultCols
       }]
 
-private def decodeAction (row : SqlRow) : Except String MergeAction := do
-  let raw : String ← row.get mergeActionCol
-  MergeAction.fromSqlString raw
-
-private def reorderByKeys {α : Type} (expectedKeys : Array String)
-    (rows : Array (Option Nat × SqlRow))
-    (decodeWithKey : SqlRow → Except String (String × MergeOutcome α)) :
-    Except String (Array (MergeOutcome α)) := do
-  let mut byKey : Array (String × MergeOutcome α) := Array.mkEmpty rows.size
-  for (_, row) in rows do
-    let (k, v) ← decodeWithKey row
-    if byKey.any (·.1 == k) then
-      throw s!"duplicate returned key '{k}' from merge"
-    byKey := byKey.push (k, v)
-  let mut ordered : Array (MergeOutcome α) := Array.mkEmpty expectedKeys.size
-  for ek in expectedKeys do
-    match byKey.find? (·.1 == ek) with
-    | some (_, v) => ordered := ordered.push v
-    | none => throw s!"missing returned row for key '{ek}'"
-  return ordered
-
-private def buildMergePlan {M α : Type} [Mergeable M]
-    (target : Target)
-    (merges : Array (Mergeable.Merge M))
-    (returningCols : List String)
-    (decodeWithKey : SqlRow → Except String (String × MergeOutcome α))
-    (limits : MergeLimits := {}) : Except MergeError (MergePlan α) := do
-  checkBatchPreconditions (M := M) merges limits
-  let table := Mergeable.table M
-  let pkCols := Mergeable.pkColumns M
-  let separateWgCols := Mergeable.separateWriteGuardColumns M
-  let versionCol? := Mergeable.versionColumn M
-  let mergeCols := Mergeable.mergeColumns M
-  let entityName := Mergeable.entityName M
-  let resolver := Mergeable.defaultResolver M
+public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
+    (merges : Array WriteRow) : Except MergeError WriteProgram := do
+  let returningCols := input.returningCols
+  let table := input.table
+  let pkCols := input.pkColumns
+  let separateWgCols := input.guardColumns
+  let versionCol? := input.versionColumn
+  let mergeCols := input.columns
+  let entityName := input.entityName
+  let resolver := input.defaultResolver
 
   if pkCols.isEmpty then
     throw (.sqlError s!"model '{entityName}' has no primary key columns")
@@ -238,11 +211,11 @@ private def buildMergePlan {M α : Type} [Mergeable M]
   let mut encodedPks : Array (Array SqlValue) := Array.mkEmpty merges.size
   let mut encodedRows : Array (Array (Option SqlValue)) := Array.mkEmpty merges.size
   for item in merges do
-    let pkVals := Mergeable.encodePk (M := M) item
+    let pkVals := item.pk
     if pkVals.size != pkCols.length then
       throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
     encodedPks := encodedPks.push pkVals
-    let encoded := Mergeable.encodeMergeCells (M := M) item
+    let encoded := item.cells
     if encoded.size != mergeCols.length then
       throw (.sqlError s!"encoded merge length {encoded.size} does not match merge column count {mergeCols.length}")
     encodedRows := encodedRows.push encoded
@@ -258,7 +231,7 @@ private def buildMergePlan {M α : Type} [Mergeable M]
   for rowIdx in [:merges.size] do
     let some item := merges[rowIdx]? | throw (.sqlError "merge row index out of bounds")
     let row := encodedRows[rowIdx]!
-    let isVersionedUpdate := versionCol?.isSome && (Mergeable.encodeVersion? (M := M) item).isSome
+    let isVersionedUpdate := versionCol?.isSome && (item.version).isSome
     for colIdx in [:mergeCols.length] do
       let some spec := mergeCols[colIdx]? | throw (.sqlError "merge column index out of bounds")
       match row[colIdx]! with
@@ -317,7 +290,7 @@ private def buildMergePlan {M α : Type} [Mergeable M]
   if !separateWgCols.isEmpty then
     let mut encodedWgs : Array (Array SqlValue) := Array.mkEmpty merges.size
     for item in merges do
-      let wgVals := Mergeable.encodeSeparateWriteGuards (M := M) item
+      let wgVals := item.separateGuards
       if wgVals.size != separateWgCols.length then
         throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match separate write-guard column count {separateWgCols.length}")
       encodedWgs := encodedWgs.push wgVals
@@ -340,7 +313,7 @@ private def buildMergePlan {M α : Type} [Mergeable M]
   -- Optimistic concurrency version column
   if let some vc := versionCol? then
     let verVals := merges.map fun item =>
-      (Mergeable.encodeVersion? (M := M) item).getD .null
+      (item.version).getD .null
     binds := binds.push (.const (.array verVals (some .int64)))
     unnestArgs := unnestArgs.push s!"${binds.size}::int8[]"
     valuesCols := valuesCols.push (quoteIdent "ver")
@@ -475,49 +448,10 @@ private def buildMergePlan {M α : Type} [Mergeable M]
     s!"MERGE INTO {quoteDmlTable table} AS _t USING unnest({unnestSql}) AS _v({valuesColSql}) ON {onSql} WHEN MATCHED{matchedCondSql} THEN UPDATE SET {setSql} WHEN NOT MATCHED{notMatchedCondSql} THEN INSERT ({insertColsSql}) VALUES ({insertValsSql}) RETURNING {retSql}"
 
   let stmt : Statement := { sql, binds, resultColumns }
-  let expectedKeys := merges.map fun m =>
-    Mergeable.keyToString (M := M) (Mergeable.extractKey (M := M) m)
-  let isVersioned := versionCol?.isSome
-
   return {
-    plan := {
-      target
-      slots
-      defaultResolver := resolver
-      steps := #[.statement stmt]
-      expectedCount := merges.size
-      expectedKeys
-      extractRowKey? := some fun row => (·.1) <$> decodeWithKey row
-      hasVersionCheck := isVersioned
-      diagnostics? := if isVersioned then some (buildDiagnostic (M := M) target merges) else none
-      decodeResult := fun rows => reorderByKeys expectedKeys rows decodeWithKey
-    }
+    steps := #[.statement stmt]
+    slots
+    diagnostics? := if versionCol?.isSome then some (buildDiagnostic input target merges) else none
   }
-
-/-- Plan a PostgreSQL batch merge returning `MergeOutcome (Mergeable.Result M)`. -/
-public def planMerge {M : Type} [Mergeable M]
-    (target : Target) (merges : Array (Mergeable.Merge M)) (limits : MergeLimits := {}) :
-    Except MergeError (MergePlan (Mergeable.Result M)) :=
-  let pkCols := (Mergeable.pkColumns M).map (·.1)
-  let retCols := match Mergeable.versionColumn M with
-    | some vc => pkCols ++ [vc]
-    | none => pkCols
-  buildMergePlan target merges retCols (fun row => do
-    let action ← decodeAction row
-    let res ← Mergeable.decodeResult (M := M) row
-    let k := Mergeable.keyToString (M := M) (Mergeable.extractKeyFromResult (M := M) res)
-    return (k, { action, value := res })) limits
-
-/-- Plan a PostgreSQL batch merge returning `MergeOutcome M`. -/
-public def planMergeReturning {M : Type} [Mergeable M]
-    (target : Target) (merges : Array (Mergeable.Merge M)) (limits : MergeLimits := {}) :
-    Except MergeError (MergePlan M) :=
-  let allCols := (Mergeable.table M).columns.map (·.name)
-  buildMergePlan target merges allCols (fun row => do
-    let action ← decodeAction row
-    let m ← Mergeable.decodeRow (M := M) row
-    match Mergeable.extractKeyFromRow (M := M) m with
-    | some k => return (Mergeable.keyToString (M := M) k, { action, value := m })
-    | none => throw s!"Could not extract key from merged '{Mergeable.entityName M}' row") limits
 
 end AppFrame.Postgres.Merge

@@ -9,7 +9,7 @@ import AppFrame.FFI.PgtestServer
 open AppFrame
 
 structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.Stateful
 
 structure DbInfo where
@@ -26,15 +26,15 @@ def health : String :=
 -- Demonstrating direct dependency injection from AppState: `db` is either the pool or the
 -- transaction currently bound by `POST /api/batch`, and the handler does not care which.
 @[http_route text get "/example-query"]
-def exampleQuery (db : SQLx.Db) : IO String := do
+def exampleQuery (db : AppFrame.Db) : IO String := do
   let rows ← db.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #["Hello from HTTP + SQLx.Db!"]
+    #["Hello from HTTP + AppFrame.Db!"]
   return Lean.toJson rows |>.compress
 
 -- Dependency injection and request parameter
 @[http_route get "/db-info"]
-def dbInfo (req : HTTP.Request) (db : SQLx.Db) : IO DbInfo := do
+def dbInfo (req : HTTP.Request) (db : AppFrame.Db) : IO DbInfo := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   let schema :=
     match rows[0]? with

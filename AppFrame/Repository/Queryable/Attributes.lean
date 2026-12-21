@@ -143,8 +143,7 @@ meta initialize Lean.registerBuiltinAttribute {
     let argStxs := stx[2].getSepArgs
     if argStxs.isEmpty then
       throwError "@[db_subquery] requires at least one backend variant (e.g. `postgres := \"...\"`)"
-    let mut pg? : Option String := none
-    let mut sq? : Option String := none
+    let mut variants : List (AppFrame.Sql.Backend × String) := []
     for entry in argStxs do
       let engStx := entry[0]
       let eng := engStx.getId.toString
@@ -152,19 +151,12 @@ meta initialize Lean.registerBuiltinAttribute {
         | throwErrorAt entry "@[db_subquery] expected a string literal for `{eng}` on `{decl}`"
       if rawSql.trimAscii.isEmpty then
         throwErrorAt entry[2] "@[db_subquery] SQL for `{eng}` on `{decl}` must not be empty"
-      match eng with
-      | "postgres" =>
-        if pg?.isSome then
-          throwErrorAt engStx "@[db_subquery] duplicate `postgres` variant on `{decl}`"
-        pg? := some rawSql
-      | "sqlite" =>
-        if sq?.isSome then
-          throwErrorAt engStx "@[db_subquery] duplicate `sqlite` variant on `{decl}`"
-        sq? := some rawSql
-      | other =>
-        throwErrorAt engStx "@[db_subquery] unknown backend `{other}` on `{decl}`; expected `postgres` or `sqlite`"
+      let id : AppFrame.Sql.Backend := ⟨eng⟩
+      if (variants.lookup id).isSome then
+        throwErrorAt engStx "@[db_subquery] duplicate variant {eng} on {decl}"
+      variants := (id, rawSql) :: variants
     Lean.modifyEnv fun env =>
-      dbSubqueryExt.modifyState env fun m => m.insert decl { postgres := pg?, sqlite := sq? }
+      dbSubqueryExt.modifyState env fun m => m.insert decl { variants := variants.reverse }
 }
 
 /-- A permission literal must be lowercase `scope:action` with no whitespace, matching

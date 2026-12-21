@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.Sql
+public import AppFrame.Sqlite.Target
 public import AppFrame.Sqlite.Codec
 public import AppFrame.Sqlite.Defaults
 
@@ -37,7 +38,7 @@ public def emitColumn (tableName : String) (pkCols : List String) (c : ColumnDef
   let base := s!"{quoteIdent c.name} {physTy}"
   let genExpr? ← match c.generatedSql with
     | some bsql =>
-      match bsql.sqlite with
+      match bsql.forBackend .sqlite with
       | some expr => pure (some expr)
       | none =>
         throw (.unsupportedFeature .sqlite "generated column"
@@ -67,7 +68,7 @@ public def emitForeignKey (t : TableSchema) (fk : ForeignKey) : Except PlanError
     for colName in fk.columns do
       if let some col := t.columns.find? (·.name == colName) then
         if let some spec := col.defaultSpec then
-          if spec.requiresAppGeneration .sqlite then
+          if let .appGen _ := ← Defaults.resolve t.name colName spec then
             throw (.unsupportedFeature .sqlite "ON DELETE SET DEFAULT"
               s!"{t.name}.{colName} uses an application-generated default on SQLite and cannot use ON DELETE SET DEFAULT")
   let fkName := fk.name.getD s!"fk_{t.name}_{String.intercalate "_" fk.columns}"
@@ -78,7 +79,7 @@ public def emitIndex (tableName : String) (idx : Index) : Except PlanError Strin
   let idxName := idx.name.getD s!"ix_{tableName}_{String.intercalate "_" idx.columns}"
   let whereClause ← match idx.whereSql with
     | some bsql =>
-      match bsql.sqlite with
+      match bsql.forBackend .sqlite with
       | some cond => pure s!" WHERE {cond}"
       | none =>
         throw (.unsupportedFeature .sqlite "partial index"

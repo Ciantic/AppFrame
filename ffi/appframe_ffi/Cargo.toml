@@ -7,8 +7,12 @@ edition.workspace = true
 name = "appframe_ffi"
 crate-type = ["staticlib"]
 
+[features]
+sqlx = ["dep:sqlx_ffi"]
+test-server = ["dep:pgtest_server_ffi"]
+
 [dependencies]
 hyper_ffi = { path = "../hyper_ffi" }
-pgtest_server_ffi = { path = "../pgtest_server_ffi" }
+pgtest_server_ffi = { path = "../pgtest_server_ffi", optional = true }
 regex_ffi = { path = "../regex_ffi" }
-sqlx_ffi = { path = "../sqlx_ffi" }
+sqlx_ffi = { path = "../sqlx_ffi", optional = true }

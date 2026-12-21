@@ -2,9 +2,9 @@ module
 
 public import AppFrame.Repository.Deleteable
 public import AppFrame.Planning
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
-namespace AppFrame.SQLx
+namespace AppFrame
 
 open AppFrame.Repository.Deleteable
 
@@ -63,4 +63,4 @@ public def Db.deleteOneReturning {M : Type} [Deleteable M] (self : Db)
     | some r => return .ok r
     | none => return .error (.sqlError s!"deleteOneReturning for '{Deleteable.entityName M}' returned no row")
 
-end AppFrame.SQLx
+end AppFrame

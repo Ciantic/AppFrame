@@ -4,11 +4,12 @@ import Lean.Data.Json
 import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 import AppFrame.Batching
-import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Queryable.Db
 import AppFrame.Repository.Queryable.Api
-import AppFrame.Repository.Insertable.SQLx
+import AppFrame.Repository.Insertable.Db
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -176,16 +177,16 @@ deriving instance Repository.Queryable.HasQueryGraph for QInvoice, QPermParent
 
 -- Verify compile-time minimal state requirements:
 private structure NoAuthState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure GlobalOnlyState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   deriving AppFrame.State.FromState
 
 private structure FullAppState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   auth : RequestAuthenticator
   checker : PermissionChecker
   deriving AppFrame.State.Stateful
@@ -441,14 +442,14 @@ private def findRouteHandler {S : Type} (router : AppFrame.Api.Router S) (method
   | none => throw <| IO.userError s!"route not found: {method} {path}"
 
 @[http_route post "/api/q-public-items/create"]
-private def createPublicItem (db : AppFrame.SQLx.Db) (item : QPublicItem) : IO QPublicItem := do
+private def createPublicItem (db : AppFrame.Db) (item : QPublicItem) : IO QPublicItem := do
   let _ ← db.execute
     "INSERT INTO \"q_public_items\" (\"id\", \"label\") VALUES ($1, $2)"
     #[item.id, item.label]
   pure item
 
 @[test db "Derived query routes end to end."]
-public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testQueryRoutesDb (db : AppFrame.Db) : IO Unit := do
   let schemas : List Sql.TableSchema :=
     AppFrame.UserService.tables ++ [
       Sql.Table.schema QCustomer,

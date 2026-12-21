@@ -1,8 +1,6 @@
 module
 
-public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Insertable.Core
+public import AppFrame.Dialect
 public import AppFrame.Postgres.Codec
 public import AppFrame.Postgres.Defaults
 
@@ -85,17 +83,13 @@ private def packColumnBind (spec : InsertColumnSpec) (cells : Array CellSource) 
         return .array colVals (some spec.sqlType)
       return (pgTy, .computed s!"array({spec.name})" resolveFn)
 
-private def buildInsertPlan {M α : Type} [Insertable M]
-    (target : Target)
-    (inserts : Array (Insertable.Insert M))
-    (returningCols : List String)
-    (decodeRow : SqlRow → Except String α)
-    (limits : InsertLimits := {}) : Except InsertError (InsertPlan α) := do
-  checkBatchPreconditions (M := M) inserts limits
-  let table := Insertable.table M
-  let cols := Insertable.insertColumns M
-  let entityName := Insertable.entityName M
-  let resolver := Insertable.defaultResolver M
+public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
+    (inserts : Array WriteRow) : Except InsertError WriteProgram := do
+  let returningCols := input.returningCols
+  let table := input.table
+  let cols := input.columns
+  let entityName := input.entityName
+  let resolver := input.defaultResolver
   if cols.isEmpty then
     throw (.sqlError s!"model '{entityName}' has no insertable columns")
   if returningCols.isEmpty then
@@ -119,7 +113,7 @@ private def buildInsertPlan {M α : Type} [Insertable M]
 
   let mut encodedRows : Array (Array (Option SqlValue)) := Array.mkEmpty inserts.size
   for item in inserts do
-    let encoded := Insertable.encodeRow (M := M) item
+    let encoded := item.cells
     if encoded.size != cols.length then
       throw (.sqlError s!"encoded row length {encoded.size} does not match insert column count {cols.length}")
     encodedRows := encodedRows.push encoded
@@ -228,26 +222,8 @@ private def buildInsertPlan {M α : Type} [Insertable M]
       pure { sql, binds, resultColumns }
 
   return {
-    plan := {
-      target
-      slots
-      defaultResolver := resolver
-      steps := #[.statement stmt]
-      expectedCount := inserts.size
-      decodeResult := fun rows => rows.mapM fun (_, r) => decodeRow r
-    }
+    steps := #[.statement stmt]
+    slots
   }
-
-/-- Plan a PostgreSQL batch insert returning primary keys (`Insertable.Key M`). -/
-public def planInsert {M : Type} [Insertable M]
-    (target : Target) (inserts : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
-    Except InsertError (InsertPlan (Insertable.Key M)) :=
-  buildInsertPlan target inserts (Insertable.table M).primaryKey (Insertable.decodeKey (M := M)) limits
-
-/-- Plan a PostgreSQL batch insert returning full `M` models via `RETURNING`. -/
-public def planInsertReturning {M : Type} [Insertable M]
-    (target : Target) (inserts : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
-    Except InsertError (InsertPlan M) :=
-  buildInsertPlan target inserts ((Insertable.table M).columns.map (·.name)) (Insertable.decodeRow (M := M)) limits
 
 end AppFrame.Postgres.Insert

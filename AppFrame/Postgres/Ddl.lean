@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.Sql
+public import AppFrame.Postgres.Target
 public import AppFrame.Postgres.Codec
 public import AppFrame.Postgres.Defaults
 
@@ -24,7 +25,7 @@ public def emitColumn (tableName : String) (c : ColumnDef) : Except PlanError St
   let base := s!"{quoteIdent c.name} {pgTy.toSql}"
   let genExpr? ← match c.generatedSql with
     | some bsql =>
-      match bsql.postgres with
+      match bsql.forBackend .postgres with
       | some expr => pure (some expr)
       | none =>
         throw (.unsupportedFeature .postgres "generated column"
@@ -51,7 +52,7 @@ public def emitForeignKey (t : TableSchema) (fk : ForeignKey) : Except PlanError
     for colName in fk.columns do
       if let some col := t.columns.find? (·.name == colName) then
         if let some spec := col.defaultSpec then
-          if spec.requiresAppGeneration .postgres then
+          if let .appGen _ := ← Defaults.resolve t.name colName spec then
             throw (.unsupportedFeature .postgres "ON DELETE SET DEFAULT"
               s!"{t.name}.{colName} uses an application-generated default and cannot use ON DELETE SET DEFAULT")
   let fkName := fk.name.getD s!"fk_{t.name}_{String.intercalate "_" fk.columns}"
@@ -63,7 +64,7 @@ public def emitIndex (schemaName : Option String) (tableName : String) (idx : In
   let idxName := idx.name.getD s!"ix_{tableName}_{String.intercalate "_" idx.columns}"
   let whereClause ← match idx.whereSql with
     | some bsql =>
-      match bsql.postgres with
+      match bsql.forBackend .postgres with
       | some cond => pure s!" WHERE {cond}"
       | none =>
         throw (.unsupportedFeature .postgres "partial index"

@@ -1,8 +1,10 @@
 module
 
+import AppFrame.SQLx
+
 import AppFrame
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Patchable.SQLx
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Patchable.Db
 import ExampleBackend.InvoicingService
 import ExampleBackend.Mockdata
 import AppFrame.FFI.PgtestServer

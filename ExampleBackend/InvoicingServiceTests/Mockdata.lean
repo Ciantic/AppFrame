@@ -1,8 +1,8 @@
 module
 
 import ExampleBackend.Mockdata
-import AppFrame.Repository.Queryable.SQLx
-public import AppFrame.SQLx.Core
+import AppFrame.Repository.Queryable.Db
+public import AppFrame.Db
 public import AppFrameTests.Harness
 
 namespace ExampleBackend.InvoicingServiceTests.Mockdata
@@ -12,7 +12,7 @@ open AppFrame.Repository.Queryable
 open AppFrameTests.Harness
 open InvoicingService
 
-private def testSeed (db : SQLx.Db) : IO Unit := do
+private def testSeed (db : AppFrame.Db) : IO Unit := do
   let ids ← ExampleBackend.Mockdata.setupDb db
   let invoices ← db.queryModels (Invoice.query |>.filter (Invoice.cols.tenantId.eq ids.tenantId))
   assertEq "invoice count" invoices.size 3
@@ -34,7 +34,7 @@ private def testSeed (db : SQLx.Db) : IO Unit := do
     (Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1768039200)
   assertThrows "seeding existing IDs fails" (ExampleBackend.Mockdata.seedMockdata db)
 
-public def dbSuite (db : SQLx.Db) : TestSuite :=
+public def dbSuite (db : AppFrame.Db) : TestSuite :=
   { name := "InvoicingService.Mockdata"
     isDb := true
     cases := [{ name := "seed inserts", run := testSeed db }] }

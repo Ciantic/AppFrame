@@ -8,14 +8,14 @@ public import AppFrame.Planning
 public import AppFrame.Repository.Queryable.Schema
 public import AppFrame.Repository.Queryable.SDK
 public import AppFrame.Repository.Queryable
-public import AppFrame.Repository.Queryable.SQLx
+public import AppFrame.Repository.Queryable.Db
 public import AppFrame.Repository.Authorization
 public import AppFrame.Api
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
 namespace AppFrame.Repository.Queryable.Api
 
-open AppFrame.Sql (PlanError Target)
+open AppFrame.Sql (PlanError Dialect)
 open AppFrame.Repository.Queryable
 
 /-- Typed runtime API errors raised by query routes alongside `InvalidQueryError`. -/
@@ -103,7 +103,7 @@ public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
 
 /-- Validate `M` and every reachable `include` target in `graph` against `target`. -/
 public def validateQueryGraphForTarget (M : Type) [Queryable M] (graph : QueryGraph)
-    (target : Target) : Except PlanError Unit := do
+    (target : Dialect) : Except PlanError Unit := do
   let rootTableName := (Queryable.source M).name
   let effectiveGraph := graph.addModel M
   let mut queue : List String := [rootTableName]
@@ -127,8 +127,8 @@ public def validateQueryGraphForTarget (M : Type) [Queryable M] (graph : QueryGr
 Validates `M` and its entire reachable `include` graph against `target` at construction time. -/
 public def publicQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    (target : Target)
+    [AppFrame.State.FromState S AppFrame.Db]
+    (target : Dialect)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -165,7 +165,7 @@ public def publicQueryRoute (M : Type) (path : String)
   let handleFn :
       AppFrame.Api.Handler (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
     fun w _req => do
-      let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
+      let db : AppFrame.Db := AppFrame.State.FromState.fromState w.inner
       if db.target.backend != target.backend then
         return AppFrame.Api.ApiError.toResponse QueryRuntimeApiError.internalError
       match w.ctx.val.planProjections (target := db.target) (graph := effectiveGraph) (limits := limits) with
@@ -201,9 +201,9 @@ public def publicQueryRoute (M : Type) (path : String)
 dispatching authorization to the `QueryAuthorizer S M` instance for state `S`. -/
 public def queryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.Repository.QueryAuthorizer S M]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)

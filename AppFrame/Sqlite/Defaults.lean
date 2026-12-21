@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.Sql
+public import AppFrame.Sqlite.Target
 
 namespace AppFrame.Sqlite.Defaults
 

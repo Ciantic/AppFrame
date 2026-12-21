@@ -2,8 +2,8 @@ module
 
 public import AppFrame
 public import AppFrame.Planning
-public import AppFrame.SQLx
-import AppFrame.Repository.Insertable.SQLx
+public import AppFrame.Db
+import AppFrame.Repository.Insertable.Db
 public import AppFrame.UserService
 public import ExampleBackend.InvoicingService
 
@@ -12,7 +12,7 @@ namespace ExampleBackend.Mockdata
 open AppFrame
 open AppFrame.Sql
 open AppFrame.Repository.Insertable
-open AppFrame.SQLx
+open AppFrame
 open InvoicingService
 
 /-- Fixed UUIDs returned by `seedMockdata` so callers can query seeded records directly. -/

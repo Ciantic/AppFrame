@@ -6,14 +6,14 @@ public import AppFrame.Schema.Core
 public import AppFrame.Sql.Target
 public import AppFrame.Planning
 public import AppFrame.Repository.Patchable
-public import AppFrame.Repository.Patchable.SQLx
+public import AppFrame.Repository.Patchable.Db
 public import AppFrame.Repository.Authorization
 public import AppFrame.Api
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
 namespace AppFrame.Repository.Patchable.Api
 
-open AppFrame.Sql (PlanError Target)
+open AppFrame.Sql (PlanError Dialect)
 open AppFrame.Repository.Patchable
 
 /-- Typed API errors raised by `publicPatchRoute` and `patchRoute`. -/
@@ -70,8 +70,8 @@ private def patchRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
 /-- Build an unauthenticated composable `Api.Route` (`PATCH`) for a `Patchable` model `M` targeting `target`. -/
 public def publicPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    (target : Target)
+    [AppFrame.State.FromState S AppFrame.Db]
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -106,10 +106,10 @@ public def publicPatchRoute (M : Type) (path : String)
       AppFrame.Api.Handler
         (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
     fun w _req => do
-      let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
+      let db : AppFrame.Db := AppFrame.State.FromState.fromState w.inner
       if db.target.backend != target.backend then
         return AppFrame.Api.ApiError.toResponse PatchApiError.internalError
-      match ← AppFrame.SQLx.Db.patch (M := M) db w.ctx.val limits with
+      match ← AppFrame.Db.patch (M := M) db w.ctx.val limits with
       | .ok results =>
         return AppFrame.Api.Response.json results (status := 200)
       | .error err =>
@@ -132,9 +132,9 @@ public def publicPatchRoute (M : Type) (path : String)
 dispatching authorization to the `PatchAuthorizer S M` instance for state `S`. -/
 public def patchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.Repository.PatchAuthorizer S M]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)

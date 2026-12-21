@@ -6,14 +6,14 @@ public import AppFrame.Schema.Core
 public import AppFrame.Sql.Target
 public import AppFrame.Planning
 public import AppFrame.Repository.Insertable
-public import AppFrame.Repository.Insertable.SQLx
+public import AppFrame.Repository.Insertable.Db
 public import AppFrame.Repository.Authorization
 public import AppFrame.Api
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
 namespace AppFrame.Repository.Insertable.Api
 
-open AppFrame.Sql (PlanError Target)
+open AppFrame.Sql (PlanError Dialect)
 open AppFrame.Repository.Insertable
 
 /-- Typed API errors raised by `publicInsertRoute` and `insertRoute`. -/
@@ -61,8 +61,8 @@ private def insertRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
 /-- Build an unauthenticated composable `Api.Route` (`POST`) for an `Insertable` model `M` targeting `target`. -/
 public def publicInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    (target : Target)
+    [AppFrame.State.FromState S AppFrame.Db]
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -97,10 +97,10 @@ public def publicInsertRoute (M : Type) (path : String)
       AppFrame.Api.Handler
         (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
     fun w _req => do
-      let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
+      let db : AppFrame.Db := AppFrame.State.FromState.fromState w.inner
       if db.target.backend != target.backend then
         return AppFrame.Api.ApiError.toResponse InsertApiError.internalError
-      match ← AppFrame.SQLx.Db.insert (M := M) db w.ctx.val limits with
+      match ← AppFrame.Db.insert (M := M) db w.ctx.val limits with
       | .ok keys =>
         return AppFrame.Api.Response.json keys (status := 201)
       | .error err =>
@@ -123,9 +123,9 @@ public def publicInsertRoute (M : Type) (path : String)
 dispatching authorization to the `InsertAuthorizer S M` instance for state `S`. -/
 public def insertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.Repository.InsertAuthorizer S M]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)

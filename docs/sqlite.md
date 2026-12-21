@@ -8,15 +8,15 @@ AppFrame supports both **PostgreSQL** and **SQLite** from the same backend-agnos
    Models declare logical column types (`SqlTypeKind`), semantic defaults (`@[db_default ...]`), primary keys, write guards, and relations without importing PostgreSQL, SQLite, or SQLx. A model module that imports only `AppFrame` compiles independently of any database driver.
 2. **Isolated dialect backends (`AppFrame.Postgres`, `AppFrame.Sqlite`):**
    Each backend owns its own DDL emitter, value codec, default lowering, and query/write SQL planners. Neither backend imports the other.
-3. **Target-aware planning & execution (`AppFrame.Planning`, `AppFrame.SQLx`):**
-   Every `SQLx.Db` handle carries a read-only `target : Sql.Target` (backend + bind-parameter budget). Repository routes take an explicit `(target : Sql.Target)` at registration time, validate model capabilities up front, and verify `db.target` before executing any query or write.
+3. **Target-aware planning & execution (`AppFrame.Planning`, `AppFrame.Db`):**
+   Every `AppFrame.Db` handle carries a read-only `target : Sql.Dialect` with a compiler, backend identifier and bind budget. Repository routes take an explicit `(target : Sql.Dialect)` at registration time, validate model capabilities up front, and verify `db.target` before executing any query or write.
 
 ```lean
 import AppFrame
 import AppFrame.Planning
 import AppFrame.SQLx
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Queryable.Db
 
 -- Open an in-memory or file-backed SQLite database:
 SQLx.withPool "sqlite::memory:" (target := .sqlite) fun db => do
@@ -117,4 +117,4 @@ Attempting to emit DDL, plan a query, or register a route for any of these on `.
 
 ## Mixing PostgreSQL and SQLite in One App
 
-Because every `Db` handle carries its own `target : Sql.Target` and every repository route declares `(target := ...)`, an application can hold both a PostgreSQL pool and a SQLite pool (or multiple PostgreSQL pools) in its state, mounting routes bound to each target on the same `Api.Router`. Use `Router.addRouteE` to ergonomically thread `Except PlanError` route registration.
+Because every `Db` handle carries its own `target : Sql.Dialect` and every repository route declares `(target := ...)`, an application can hold both a PostgreSQL pool and a SQLite pool (or multiple PostgreSQL pools) in its state, mounting routes bound to each target on the same `Api.Router`. Use `Router.addRouteE` to ergonomically thread `Except PlanError` route registration.

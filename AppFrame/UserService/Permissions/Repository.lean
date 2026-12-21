@@ -9,7 +9,7 @@ public import AppFrame.UserService.Permissions.Api
 
 namespace AppFrame.UserService.Permissions
 
-open AppFrame.Sql (PlanError Target WriteGuards)
+open AppFrame.Sql (PlanError Dialect WriteGuards)
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Queryable.Api
@@ -271,9 +271,9 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
 /-- Build a globally-authenticated composable `GET` `HTTP.Route` for a `Queryable` model `M`. -/
 public def globalQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -307,10 +307,10 @@ public def globalQueryRoute (M : Type) (path : String)
 public def tenantQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
     [WriteGuards M ["tenantId"]] [WriteGuardsFilterable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -356,9 +356,9 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
 /-- Build a globally-authenticated composable `POST` `HTTP.Route` for an `Insertable` model `M`. -/
 public def globalInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -383,10 +383,10 @@ public def globalInsertRoute (M : Type) (path : String)
 public def tenantInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -425,9 +425,9 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
 /-- Build a globally-authenticated composable `PATCH` `HTTP.Route` for a `Patchable` model `M`. -/
 public def globalPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -452,10 +452,10 @@ public def globalPatchRoute (M : Type) (path : String)
 public def tenantPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -494,9 +494,9 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
 /-- Build a globally-authenticated composable `PUT` `HTTP.Route` for a `Mergeable` model `M`. -/
 public def globalMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -521,10 +521,10 @@ public def globalMergeRoute (M : Type) (path : String)
 public def tenantMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -563,9 +563,9 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
 /-- Build a globally-authenticated composable `DELETE` `HTTP.Route` for a `Deleteable` model `M`. -/
 public def globalDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -590,10 +590,10 @@ public def globalDeleteRoute (M : Type) (path : String)
 public def tenantDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)

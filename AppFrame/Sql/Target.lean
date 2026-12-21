@@ -2,21 +2,14 @@ module
 
 namespace AppFrame.Sql
 
-/-- Target SQL database engine. -/
-public inductive Backend where
-  | postgres
-  | sqlite
-  deriving Repr, BEq, DecidableEq
+/-- Stable, case-sensitive dialect identifier used by model attributes and compiled plans. -/
+public structure Backend where
+  name : String
+  deriving Repr, BEq, DecidableEq, Hashable
 
 namespace Backend
 
-public def name : Backend → String
-  | .postgres => "postgres"
-  | .sqlite => "sqlite"
-
-public def displayName : Backend → String
-  | .postgres => "PostgreSQL"
-  | .sqlite => "SQLite"
+public def displayName (b : Backend) : String := b.name
 
 public instance : ToString Backend where
   toString := name
@@ -30,14 +23,6 @@ public structure Target where
   deriving Repr, BEq, DecidableEq
 
 namespace Target
-
-/-- Default PostgreSQL target with 65,535 parameter bind budget. -/
-public def postgres : Target :=
-  { backend := .postgres, bindBudget := 65535 }
-
-/-- Default SQLite target with conservative 999 parameter bind budget. -/
-public def sqlite : Target :=
-  { backend := .sqlite, bindBudget := 999 }
 
 public instance : ToString Target where
   toString t := s!"{t.backend} (bindBudget := {t.bindBudget})"
@@ -83,18 +68,15 @@ end PlanError
 
 /-- Backend-specific raw SQL snippets keyed by engine. -/
 public structure BackendSql where
-  postgres : Option String := none
-  sqlite : Option String := none
+  variants : List (Backend × String)
   deriving Repr, BEq, DecidableEq
 
 namespace BackendSql
 
-public def forBackend (b : BackendSql) : Backend → Option String
-  | .postgres => b.postgres
-  | .sqlite => b.sqlite
+public def forBackend (b : BackendSql) (id : Backend) : Option String :=
+  b.variants.lookup id
 
-public def isEmpty (b : BackendSql) : Bool :=
-  b.postgres.isNone && b.sqlite.isNone
+public def isEmpty (b : BackendSql) : Bool := b.variants.isEmpty
 
 end BackendSql
 

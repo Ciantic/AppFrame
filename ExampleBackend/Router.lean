@@ -3,7 +3,8 @@ module
 public import AppFrame
 public import AppFrame.State
 public import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 public import AppFrame.Batching
 public import AppFrame.Repository.Api
 public import AppFrame.UserService
@@ -20,7 +21,7 @@ open InvoicingService.Operations
 open AppFrame.Repository.Api (queryRoute insertRoute patchRoute mergeRoute deleteRoute)
 
 public structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful
@@ -32,7 +33,7 @@ public def health : String :=
 
 
 public def buildRouter : IO (Api.Router AppState) := do
-  let t := Sql.Target.postgres
+  let t := Sql.Dialect.postgres
   let mut r : Api.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
   r ← r.addRouteE (queryRoute Invoice "/api/invoices" (target := t))
   r ← r.addRouteE (queryRoute Customer "/api/customers" (target := t))

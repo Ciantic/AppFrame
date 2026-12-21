@@ -6,12 +6,13 @@ import AppFrame.Planning
 import AppFrame.Sqlite
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
-import AppFrame.Repository.Queryable.SQLx
+public import AppFrame.Db
+import AppFrame.SQLx
+import AppFrame.Repository.Queryable.Db
 import AppFrame.Repository.Queryable.Api
-import AppFrame.Repository.Insertable.SQLx
+import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Insertable.Api
-import AppFrame.Repository.Patchable.SQLx
+import AppFrame.Repository.Patchable.Db
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -99,7 +100,7 @@ private structure SqVersioned where
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
 private structure SqRouteState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.FromState
 
 @[test "SQLite DDL and planner reject unsupported types, namespaces, RLS, and operators."]
@@ -260,7 +261,7 @@ public def testCompositeIncludeChunking (db : Db) : IO Unit := do
   ]
 
   -- Plan with tiny bindBudget := 6 so 5 composite parents (10 binds) MUST split into multiple chunks!
-  let tinyTarget : Target := { backend := .sqlite, bindBudget := 6 }
+  let tinyTarget : Dialect := { Dialect.sqlite with bindBudget := 6 }
   let q := SqCompParent.query
     |>.includeMany sqCompChildrenRel (
       SqCompChild.query

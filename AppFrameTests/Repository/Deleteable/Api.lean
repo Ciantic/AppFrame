@@ -4,11 +4,12 @@ import Lean.Data.Json
 import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 import AppFrame.SDK
 import AppFrame.Batching
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Deleteable.SQLx
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Deleteable.Db
 import AppFrame.Repository.Deleteable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
@@ -80,17 +81,17 @@ private structure DHPublicItem where
   deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
 
 private structure TestState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   checker : PermissionChecker
   deriving AppFrame.State.FromState
 
 private structure NoAuthDeleteState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure GlobalOnlyDeleteState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   deriving AppFrame.State.FromState
 
@@ -123,7 +124,7 @@ private def mkPrincipal (perms : List String) : Principal :=
   { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
+private def mkTestState (db : AppFrame.Db) (principal : Principal)
     (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
   { db := db
     principal
@@ -136,7 +137,7 @@ private def deleteJson (router : Api.Router TestState) (state : TestState)
   | some ep => ep.handler state { method := "DELETE", path, body }
   | none => throw <| IO.userError s!"no DELETE route for {path}"
 
-private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
+private def setupTables (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
     Sql.Table.schema DHCustomer,
     Sql.Table.schema DHOrder,
@@ -149,7 +150,7 @@ private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route S
   | .ok x => pure x
   | .error e => throw <| IO.userError s!"route error: {e}"
 
-private def buildTestRouter (target : Sql.Target) : IO (Api.Router TestState) := do
+private def buildTestRouter (target : Sql.Dialect) : IO (Api.Router TestState) := do
   let mut r : Api.Router TestState := Api.Router.empty
   r := r |>.addRoute (← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (target := target)))
   r := r |>.addRoute (← unwrapRoute (deleteRoute DHCustomer "/api/dh-customers" (target := target)))
@@ -184,7 +185,7 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertTrue "Zod emits DHOrderPK" (zod.contains "DHOrderPKSchema")
 
 @[test db "HTTP deleteRoute handles 200, 400, 403, 404, 409, and global cross-tenant override."]
-public def testHttpDeleteFlow (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testHttpDeleteFlow (db : AppFrame.Db) : IO Unit := do
   setupTables db
   let router ← buildTestRouter db.target
 

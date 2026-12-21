@@ -2,8 +2,8 @@ module
 
 import AppFrame
 import AppFrame.UserService
-public import AppFrame.SQLx.Core
-import AppFrame.Repository.Insertable.SQLx
+public import AppFrame.Db
+import AppFrame.Repository.Insertable.Db
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -12,7 +12,6 @@ namespace AppFrameTests.Repository.Insertable.SQLx
 open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
-open AppFrame.SQLx
 open AppFrameTests.Harness
 
 private structure IDbOrgId where

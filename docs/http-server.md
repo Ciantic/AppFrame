@@ -12,7 +12,7 @@ withExtracted : S → Api.Request → (α → IO Api.Response) → IO Api.Respon
 
 Using continuation-passing style instead of returning `Except Api.Response α` serves two purposes: custom `FromRequest` extractors can bracket scoped resources (`try`/`finally`) around the handler call, and extractors can short-circuit early with `400`, `401`, or `422` without invoking the handler.
 
-- **`FromRequest S α`** provides `Api.Request` (and `HTTP.Request` when invoked over HTTP, returning `400 httpContextRequired` if called without HTTP context) and bridges any `[AppFrame.State.FromState S α]` (such as `SQLx.Db`, config structs, or `WithCtx` middleware values).
+- **`FromRequest S α`** provides `Api.Request` (and `HTTP.Request` when invoked over HTTP, returning `400 httpContextRequired` if called without HTTP context) and bridges any `[AppFrame.State.FromState S α]` (such as `AppFrame.Db`, config structs, or `WithCtx` middleware values).
 - **`FromRequestBody S α`** defaults (at `low` priority) to decoding `req.body` (`Api.BodyContent`) with `Lean.FromJson α` and validating via `AppFrame.Validation.Validatable α`.
 - **`FromRequestQuery S α`** defaults (at `low` priority) to decoding `req.query` with `FromQuery α` and validating via `Validatable α`.
 
@@ -89,5 +89,5 @@ External modules like `AppFrame.UserService.Permissions` or `AppFrame.Batching` 
 ## Runnable Examples
 
 - `lake exe example-http-minimal` ([ExampleHttpMinimal/Main.lean](../ExampleHttpMinimal/Main.lean)) — stateless `Server.new`, `text`/`json` routes, query/body params, `Route.json`, and `Endpoint.getPure`.
-- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — `Server.withState` injecting `SQLx.Db`.
+- `lake exe example-http-and-db` ([ExampleHttpAndDb/Main.lean](../ExampleHttpAndDb/Main.lean)) — `Server.withState` injecting `AppFrame.Db`.
 - See [permissions.md](permissions.md) for route guards and [transactional-batching.md](transactional-batching.md) for `POST /api/batch`.

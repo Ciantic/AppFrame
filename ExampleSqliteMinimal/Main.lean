@@ -3,9 +3,9 @@ module
 import AppFrame
 import AppFrame.Planning
 import AppFrame.SQLx
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Patchable.SQLx
-import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Patchable.Db
+import AppFrame.Repository.Queryable.Db
 
 open AppFrame
 open AppFrame.Sql

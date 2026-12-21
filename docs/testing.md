@@ -148,11 +148,11 @@ end AppFrameTests.MyFeature
 
 ### Adding a DB test
 
-DB tests receive a `SQLx.Db` handle and use `@[test db]` (runs on both SQLite and PostgreSQL), `@[test db postgres]`, or `@[test db sqlite]`:
+DB tests receive a `AppFrame.Db` handle and use `@[test db]` (runs on both SQLite and PostgreSQL), `@[test db postgres]`, or `@[test db sqlite]`:
 
 ```lean
 @[test db "Queries return one row with the expected column."]
-public def testQuery (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testQuery (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [AppFrame.Sql.Table.schema MyModel]
   let rows ← db.query "SELECT 1 AS ok"
   expectCol "query" rows[0]! "ok" (1 : Int64)
@@ -167,5 +167,5 @@ public def testQuery (db : AppFrame.SQLx.Db) : IO Unit := do
 - **Empty filter matches fail loudly**: `runSuites` in [AppFrameTests/Harness.lean](../AppFrameTests/Harness.lean) throws an error if zero tests match a filter, so misspelled suite or case names cannot pass silently.
 - **Descriptions are not docstrings**: pass prose to `@[test "..."]`. A plain docstring on the declaration is still fine for editors, but the harness cannot export and re-read it from imported modules.
 - **`assertThrows` with `throw`**: Because `throw` is polymorphic in its return type, annotate `assertThrows (α := Unit) "label" do ...` when the action body ends in `throw`.
-- **Lean `module` visibility**: Test modules need `public import AppFrameTests.Harness` (and `public import AppFrame.SQLx` when a `Db` appears in a `public` signature). If a test module defines `public inductive` types to test deriving handlers (like [InductivePrimitives.lean](../AppFrameTests/InductivePrimitives.lean)), use `public import AppFrame`.
+- **Lean `module` visibility**: Test modules need `public import AppFrameTests.Harness` (and `public import AppFrame.Db` when a `Db` appears in a `public` signature). If a test module defines `public inductive` types to test deriving handlers (like [InductivePrimitives.lean](../AppFrameTests/InductivePrimitives.lean)), use `public import AppFrame`.
 - **Single-field literals**: Prefer angle-bracket notation (`⟨x⟩`, `⟨⟨x⟩⟩`) for single-field primitive/wrapper instances in tests, keeping `{}` only where default-value construction is specifically being tested.

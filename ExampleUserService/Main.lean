@@ -14,7 +14,7 @@ import AppFrame.UserService.Permissions
 open AppFrame
 
 private structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful

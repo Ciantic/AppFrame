@@ -4,7 +4,8 @@ import Lean.Data.Json
 import AppFrame.Primitives
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
@@ -15,14 +16,14 @@ open AppFrameTests.Harness
 open AppFrameTests.DbHarness
 
 private structure TestAppState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   label : String
   dupA : Nat
   dupB : Nat
   deriving AppFrame.State.FromState
 
 private structure TestBatchState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure TestDbPayload where
@@ -37,12 +38,12 @@ private def testStaticText : String :=
   "static-ok"
 
 @[http_route text get "/sqlx-test-db-text"]
-private def testDbText (db : AppFrame.SQLx.Db) : IO String := do
+private def testDbText (db : AppFrame.Db) : IO String := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows |>.compress
 
 @[http_route json post "/sqlx-test-db-json"]
-private def testDbJson (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) (label : String) : IO TestDbPayload := do
+private def testDbJson (req : AppFrame.HTTP.Request) (db : AppFrame.Db) (label : String) : IO TestDbPayload := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   let schema ← match rows[0]? with
     | some r =>
@@ -53,7 +54,7 @@ private def testDbJson (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) (la
   pure { label, method := req.method, path := req.path, schema }
 
 @[http_route text post "/sqlx-test-tx-insert"]
-private def testTxInsert (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) : IO String :=
+private def testTxInsert (req : AppFrame.HTTP.Request) (db : AppFrame.Db) : IO String :=
   db.withTx fun tx => do
     let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
       #[.int32 100, .text req.body]
@@ -63,7 +64,7 @@ private def testTxInsert (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) :
     return Lean.toJson rows |>.compress
 
 @[http_route text post "/sqlx-test-tx-no-tx"]
-private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) : IO String := do
+private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.Db) : IO String := do
   let _ ← db.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
     #[.int32 200, .text req.body]
   if req.body == "fail" then
@@ -71,12 +72,12 @@ private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) : I
   let rows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   return Lean.toJson rows |>.compress
 
-private def ensureNestTable (db : AppFrame.SQLx.Db) : IO Unit := do
+private def ensureNestTable (db : AppFrame.Db) : IO Unit := do
   let _ ← db.execute "DROP TABLE IF EXISTS nest_test"
   let _ ← db.execute "CREATE TABLE nest_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
 
 @[test db postgres "Basic query and schema."]
-public def testBasicQueryAndSchema (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testBasicQueryAndSchema (db : AppFrame.Db) : IO Unit := do
   let basicRows ← db.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
   assertEq "basic row count" basicRows.size 1
   let row0 := basicRows[0]!
@@ -92,7 +93,7 @@ public def testBasicQueryAndSchema (db : AppFrame.SQLx.Db) : IO Unit := do
   | .ok schema => assertTrue "schema starts with test_" (schema.startsWith "test_")
 
 @[test db postgres "Typed binds and execute."]
-public def testTypedBindsAndExecute (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testTypedBindsAndExecute (db : AppFrame.Db) : IO Unit := do
   let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS sqlx_runner_test (
       id INT4 PRIMARY KEY,
@@ -183,7 +184,7 @@ public def testTypedBindsAndExecute (db : AppFrame.SQLx.Db) : IO Unit := do
   expectCol "empty tags" emptyTagRows[0]! "tags" (#[] : Array String)
 
 @[test db "Transaction commit, rollback, and nesting."]
-public def testTransactions (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testTransactions (db : AppFrame.Db) : IO Unit := do
   let _ ← db.execute "DROP TABLE IF EXISTS tx_test"
   let _ ← db.execute "CREATE TABLE tx_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
   db.withTx fun tx => do
@@ -201,7 +202,7 @@ public def testTransactions (db : AppFrame.SQLx.Db) : IO Unit := do
   expectCol "tx select" txRows[0]! "label" ("committed" : String)
 
 @[test db postgres "HTTP state built from a database handle and nested transaction."]
-public def testHttpStateDi (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testHttpStateDi (db : AppFrame.Db) : IO Unit := do
   let appState : TestAppState := {
     db
     label := "runner-di"
@@ -239,12 +240,12 @@ public def testHttpStateDi (db : AppFrame.SQLx.Db) : IO Unit := do
     | .error err => throw <| IO.userError s!"FAIL [http di db json]: missing schema: {err}"
     | .ok s => assertTrue "http di db json schema" (s.startsWith "test_")
 
-  let directDb : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState appState
+  let directDb : AppFrame.Db := AppFrame.State.FromState.fromState appState
   let directRows ← directDb.query "SELECT current_schema()::text AS schema"
   assertEq "FromState Db direct" directRows.size 1
 
 @[test db "Nested Db transactions direct and HTTP."]
-public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testNestedTxDirectAndHttp (db : AppFrame.Db) : IO Unit := do
   ensureNestTable db
   db.withTx fun outer => do
     let _ ← outer.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "outer"]
@@ -315,7 +316,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
 
 -- Uses `@[test db postgres]` so `--unit` and SQLite-only runs skip PgtestServer startup.
 @[test db postgres "Isolated pools keep separate transactions and connections."]
-public def testIsolatedPools (_db : AppFrame.SQLx.Db) : IO Unit := do
+public def testIsolatedPools (_db : AppFrame.Db) : IO Unit := do
   let urlA ← AppFrame.FFI.PgtestServer.start
   let urlB ← AppFrame.FFI.PgtestServer.start
   AppFrame.SQLx.withPool urlA fun poolA =>

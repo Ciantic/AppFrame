@@ -1,8 +1,6 @@
 module
 
-public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Deleteable.Core
+public import AppFrame.Dialect
 public import AppFrame.Postgres.Codec
 
 namespace AppFrame.Postgres.Delete
@@ -21,15 +19,15 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
     out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
   return out
 
-private def buildDiagnostic {M : Type} [Deleteable M]
-    (target : Target) (items : Array (Deleteable.Delete M)) (missingOrdinals : Array Nat) :
+private def buildDiagnostic (input : WriteInput Unit)
+    (target : Target) (items : Array WriteRow) (missingOrdinals : Array Nat) :
     Except PlanError (Array Statement) := do
   let missingItems := missingOrdinals.filterMap fun idx => items[idx]?
   if missingItems.isEmpty then
     return #[]
-  let table := Deleteable.table M
-  let pkCols := Deleteable.pkColumns M
-  let wgCols := Deleteable.writeGuardColumns M
+  let table := input.table
+  let pkCols := input.pkColumns
+  let wgCols := input.guardColumns
   if pkCols.isEmpty then
     return #[]
   let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
@@ -37,8 +35,8 @@ private def buildDiagnostic {M : Type} [Deleteable M]
     { alias := c, sqlType := ty, nullable := false }
   if missingItems.size == 1 then
     let some d := missingItems[0]? | return #[]
-    let pkVals := Deleteable.encodePk (M := M) d
-    let wgVals := Deleteable.encodeWriteGuards (M := M) d
+    let pkVals := d.pk
+    let wgVals := d.guards
     let mut binds : Array Bind := #[]
     let mut whereClauses : Array String := #[]
     for ((col, _), v) in pkCols.zip pkVals.toList do
@@ -63,8 +61,8 @@ private def buildDiagnostic {M : Type} [Deleteable M]
       resultColumns := resultCols
     }]
   else
-    let encodedPks := missingItems.map (Deleteable.encodePk (M := M))
-    let encodedWgs := missingItems.map (Deleteable.encodeWriteGuards (M := M))
+    let encodedPks := missingItems.map (·.pk)
+    let encodedWgs := missingItems.map (·.guards)
     let mut binds : Array Bind := #[]
     let mut unnestArgs : Array String := #[]
     let mut aliasCols : Array String := #[]
@@ -109,34 +107,14 @@ private def buildDiagnostic {M : Type} [Deleteable M]
       resultColumns := resultCols
     }]
 
-private def reorderByKeys {α : Type} (expectedKeys : Array String)
-    (rows : Array (Option Nat × SqlRow)) (decodeWithKey : SqlRow → Except String (String × α)) :
-    Except String (Array α) := do
-  let mut byKey : Array (String × α) := Array.mkEmpty rows.size
-  for (_, row) in rows do
-    let (k, v) ← decodeWithKey row
-    if byKey.any (·.1 == k) then
-      throw s!"duplicate returned key '{k}' from delete"
-    byKey := byKey.push (k, v)
-  let mut ordered : Array α := Array.mkEmpty expectedKeys.size
-  for ek in expectedKeys do
-    match byKey.find? (·.1 == ek) with
-    | some (_, v) => ordered := ordered.push v
-    | none => throw s!"missing returned row for key '{ek}'"
-  return ordered
-
-private def buildDeletePlan {M α : Type} [Deleteable M]
-    (target : Target)
-    (items : Array (Deleteable.Delete M))
-    (returningCols : List String)
-    (decodeWithKey : SqlRow → Except String (String × α))
-    (limits : DeleteLimits := {}) : Except DeleteError (DeletePlan α) := do
-  checkBatchPreconditions (M := M) items limits
-  let table := Deleteable.table M
-  let pkCols := Deleteable.pkColumns M
-  let wgCols := Deleteable.writeGuardColumns M
-  let versionCol? := Deleteable.versionColumn M
-  let entityName := Deleteable.entityName M
+public def compileDelete (target : Target) (input : WriteInput Unit)
+    (items : Array WriteRow) : Except DeleteError WriteProgram := do
+  let returningCols := input.returningCols
+  let table := input.table
+  let pkCols := input.pkColumns
+  let wgCols := input.guardColumns
+  let versionCol? := input.versionColumn
+  let entityName := input.entityName
   if pkCols.isEmpty then
     throw (.sqlError s!"model '{entityName}' has no primary key columns")
   if returningCols.isEmpty then
@@ -149,10 +127,10 @@ private def buildDeletePlan {M α : Type} [Deleteable M]
     if items.size == 1 then
       let some item := items[0]?
         | throw (.sqlError "empty delete batch")
-      let pkVals := Deleteable.encodePk (M := M) item
+      let pkVals := item.pk
       if pkVals.size != pkCols.length then
         throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
-      let wgVals := Deleteable.encodeWriteGuards (M := M) item
+      let wgVals := item.guards
       if wgVals.size != wgCols.length then
         throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
       let mut whereClauses : Array String := #[]
@@ -170,7 +148,7 @@ private def buildDeletePlan {M α : Type} [Deleteable M]
             binds := binds.push (.const v)
             whereClauses := whereClauses.push s!"{quoteIdent col} = ${binds.size}"
       if let some vc := versionCol? then
-        let some verVal := Deleteable.encodeVersion? (M := M) item
+        let some verVal := item.version
           | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
         binds := binds.push (.const verVal)
         whereClauses := whereClauses.push s!"{quoteIdent vc} = ${binds.size}"
@@ -189,11 +167,11 @@ private def buildDeletePlan {M α : Type} [Deleteable M]
       let mut encodedPks : Array (Array SqlValue) := Array.mkEmpty items.size
       let mut encodedWgs : Array (Array (Option SqlValue)) := Array.mkEmpty items.size
       for item in items do
-        let pkVals := Deleteable.encodePk (M := M) item
+        let pkVals := item.pk
         if pkVals.size != pkCols.length then
           throw (.sqlError s!"encoded PK length {pkVals.size} does not match PK column count {pkCols.length}")
         encodedPks := encodedPks.push pkVals
-        let wgVals := Deleteable.encodeWriteGuards (M := M) item
+        let wgVals := item.guards
         if wgVals.size != wgCols.length then
           throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
         encodedWgs := encodedWgs.push wgVals
@@ -235,7 +213,7 @@ private def buildDeletePlan {M α : Type} [Deleteable M]
       if let some vc := versionCol? then
         let mut verVals : Array SqlValue := Array.mkEmpty items.size
         for item in items do
-          let some verVal := Deleteable.encodeVersion? (M := M) item
+          let some verVal := item.version
             | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
           verVals := verVals.push verVal
         binds := binds.push (.const (.array verVals (some .int64)))
@@ -256,41 +234,9 @@ private def buildDeletePlan {M α : Type} [Deleteable M]
         resultColumns
       }
 
-  let expectedKeys := items.map fun d =>
-    Deleteable.keyToString (M := M) (Deleteable.extractKey (M := M) d)
-  let isVersioned := versionCol?.isSome
-
   return {
-    plan := {
-      target
-      steps := #[.statement stmt]
-      expectedCount := items.size
-      expectedKeys
-      extractRowKey? := some fun row => (·.1) <$> decodeWithKey row
-      hasVersionCheck := isVersioned
-      diagnostics? := if isVersioned then some (buildDiagnostic (M := M) target items) else none
-      decodeResult := fun rows => reorderByKeys expectedKeys rows decodeWithKey
-    }
+    steps := #[.statement stmt]
+    diagnostics? := if versionCol?.isSome then some (buildDiagnostic input target items) else none
   }
-
-/-- Plan a PostgreSQL batch hard delete returning `Deleteable.Key M`. -/
-public def planDelete {M : Type} [Deleteable M]
-    (target : Target) (items : Array (Deleteable.Delete M)) (limits : DeleteLimits := {}) :
-    Except DeleteError (DeletePlan (Deleteable.Key M)) :=
-  let pkCols := (Deleteable.pkColumns M).map (·.1)
-  buildDeletePlan target items pkCols (fun row => do
-    let k ← Deleteable.decodeKey (M := M) row
-    return (Deleteable.keyToString (M := M) k, k)) limits
-
-/-- Plan a PostgreSQL batch hard delete returning full `M` models via `RETURNING`. -/
-public def planDeleteReturning {M : Type} [Deleteable M]
-    (target : Target) (items : Array (Deleteable.Delete M)) (limits : DeleteLimits := {}) :
-    Except DeleteError (DeletePlan M) :=
-  let allCols := (Deleteable.table M).columns.map (·.name)
-  buildDeletePlan target items allCols (fun row => do
-    let m ← Deleteable.decodeRow (M := M) row
-    match Deleteable.extractKeyFromRow (M := M) m with
-    | some k => return (Deleteable.keyToString (M := M) k, m)
-    | none => throw s!"Could not extract key from deleted '{Deleteable.entityName M}' row") limits
 
 end AppFrame.Postgres.Delete

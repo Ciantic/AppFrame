@@ -2,9 +2,9 @@ module
 
 import AppFrame
 import AppFrame.Planning
-public import AppFrame.SQLx.Core
-import AppFrame.Repository.Queryable.SQLx
-import AppFrame.Repository.Insertable.SQLx
+public import AppFrame.Db
+import AppFrame.Repository.Queryable.Db
+import AppFrame.Repository.Insertable.Db
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -14,7 +14,6 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Insertable
-open AppFrame.SQLx
 open AppFrameTests.Harness
 
 private structure QOrgId where

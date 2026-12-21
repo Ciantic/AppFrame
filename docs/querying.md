@@ -1,6 +1,6 @@
 # Querying, Wire Format, and Split-Query Includes
 
-`AppFrame.Repository.Queryable` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), target-aware SQL `SELECT` planning (`AppFrame.Planning` for PostgreSQL and SQLite), and batched split-query `include` execution on top of `AppFrame.Sql.Table` and `AppFrame.SQLx`.
+`AppFrame.Repository.Queryable` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), target-aware SQL `SELECT` planning (`AppFrame.Planning` for PostgreSQL and SQLite), and batched split-query `include` execution on top of `AppFrame.Sql.Table` and `AppFrame.Db`.
 
 ## Why One Shared Query AST
 
@@ -136,7 +136,7 @@ deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer
 
 `deriving instance Repository.Queryable.HasQueryGraph` walks all reachable `@[db_relation]` edges (from `AppFrame.Relations`) at compile time, using their already-validated `includable` and `joinColumns` metadata, and emits `HasQueryGraph`. Endpoints that want a narrower per-route relation allowlist can still pass a custom graph explicitly to `Query.fromJson? json customGraph`.
 
-When executing `queryProjections`, `AppFrame.Repository.Queryable.SQLx` uses **batched split queries** rather than SQL `JOIN`s:
+When executing `queryProjections`, `AppFrame.Repository.Queryable.Db` uses **batched split queries** rather than SQL `JOIN`s:
 - It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).
 - For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
 - When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.
@@ -165,7 +165,7 @@ When you *do* want a reusable named route, bind the result in your own `def`: th
 
 ```lean
 public def invoiceQueryRoute {S : Type}
-    [State.FromState S SQLx.Db]
+    [State.FromState S AppFrame.Db]
     [State.FromState S UserService.Permissions.Principal]
     [UserService.Permissions.ScopedPermissionChecker S] :
     Api.Route S (State.WithCtx (Api.Validated (Query Invoice)) S) :=
@@ -191,7 +191,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
 - **Explicit modes and opt-out**:
   - `globalQueryRoute` (`AppFrame.UserService.Permissions`) forces global `{entity}:query` authorization even on a tenant-scoped model (only `[FromState S Principal]` is required).
   - `tenantQueryRoute` (`AppFrame.UserService.Permissions`) explicitly requires `WriteGuards M ["tenantId"]` and `WriteGuardsFilterable M`.
-  - `publicQueryRoute` (`AppFrame.Repository.Api`) creates an unauthenticated route (requires only `[FromState S SQLx.Db]`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
+  - `publicQueryRoute` (`AppFrame.Repository.Api`) creates an unauthenticated route (requires only `[FromState S AppFrame.Db]`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
 - **Options**: pass `(operationId := some "...")` / `(graph := some customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata, or use `globalQueryRoute` / `tenantQueryRoute` with `(permission := some (Permission.of "billing" "query"))` to override the root permission.
 - **Model-level override**: `@[db_query_permission billing:query]` on the structure replaces `{entity}:query` for that model everywhere — its own route *and* every `include` relation that targets it. You can combine multiple permissions with `and` (or repeated `@[db_query_permission ...]` attributes) when a summary or join model spans multiple domains, since a route-level `(permission := ...)` only renames that one endpoint:
 
@@ -206,7 +206,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
 
   With that, `GET /api/customer-invoice-summaries` and `GET /api/customers?q={"include":{"invoiceSummary":{}}}` both require `customer:query` and `invoice:query` (deduplicated when the root and included model share a permission). Each permission is validated at compile time as lowercase `scope:action` with no duplicates; an explicit `(permission := ...)` on `globalQueryRoute`/`tenantQueryRoute` still wins over the model attribute.
 
-Under the hood, `queryRoute` composes `AppFrame.Repository.Queryable.Api.publicQueryRoute` with `AppFrame.Repository.withQueryAuthorizer`, while `globalQueryRoute` and `tenantQueryRoute` compose `publicQueryRoute` with `AppFrame.UserService.Permissions.withGlobalQueryAuth` and `withTenantQueryAuth`. Derived query routes use `SQLx.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
+Under the hood, `queryRoute` composes `AppFrame.Repository.Queryable.Api.publicQueryRoute` with `AppFrame.Repository.withQueryAuthorizer`, while `globalQueryRoute` and `tenantQueryRoute` compose `publicQueryRoute` with `AppFrame.UserService.Permissions.withGlobalQueryAuth` and `withTenantQueryAuth`. Derived query routes use `AppFrame.Db` and default to `batchable := true` and `transactional := true`, so they participate in `POST /api/batch` transactions with read-your-writes visibility.
 
 ## Subquery-Backed Queryables (`@[db_subquery]`)
 

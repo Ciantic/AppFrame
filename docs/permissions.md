@@ -15,7 +15,7 @@ Import `AppFrame.UserService.Permissions` in services or executables that wire H
 
 ```lean
 private structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful

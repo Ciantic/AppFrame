@@ -4,11 +4,12 @@ import Lean.Data.Json
 import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 import AppFrame.SDK
 import AppFrame.Batching
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Patchable.SQLx
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Patchable.Db
 import AppFrame.Repository.Patchable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
@@ -80,17 +81,17 @@ private structure PHPublicItem where
   deriving DbTable, DbKeys, DbPatchable, BEq, Repr
 
 private structure TestState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   checker : PermissionChecker
   deriving AppFrame.State.FromState
 
 private structure NoAuthPatchState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure GlobalOnlyPatchState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   deriving AppFrame.State.FromState
 
@@ -123,7 +124,7 @@ private def mkPrincipal (perms : List String) : Principal :=
   { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
+private def mkTestState (db : AppFrame.Db) (principal : Principal)
     (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
   { db := db
     principal
@@ -136,7 +137,7 @@ private def patchJson (router : Api.Router TestState) (state : TestState)
   | some ep => ep.handler state { method := "PATCH", path, body }
   | none => throw <| IO.userError s!"no PATCH route for {path}"
 
-private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
+private def setupTables (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
     Sql.Table.schema PHCustomer,
     Sql.Table.schema PHOrder
@@ -176,7 +177,7 @@ public def testPatchRouteMetaAndSdk : IO Unit := do
   assertTrue "Zod emits PHOrderPKV" (zod.contains "PHOrderPKVSchema")
 
 @[test db "patchRoute enforces tenant/global permissions and maps domain errors to HTTP status codes."]
-public def testPatchRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testPatchRouteHttp (db : AppFrame.Db) : IO Unit := do
   setupTables db
   let o1 ← match ← db.insertOneReturning (M := PHOrder) { tenantId := tenant1, number := some "P-1", total := 10 } with
     | .ok r => pure r

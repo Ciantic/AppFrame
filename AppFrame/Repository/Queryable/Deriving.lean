@@ -479,13 +479,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         | some tbFields => tbFields.map fun f => AppFrame.Sql.SchemaNaming.formatColumnName naming f.toString
         | none => if hasId then #["id"] else #[]
       let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
-      let pgStx ← match subSql.postgres with
-        | some s => `(some $(Lean.Syntax.mkStrLit s))
-        | none => `(none)
-      let sqStx ← match subSql.sqlite with
-        | some s => `(some $(Lean.Syntax.mkStrLit s))
-        | none => `(none)
-      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit { postgres := $pgStx, sqlite := $sqStx } [$[$tbLits],*])
+      let entries ← subSql.variants.toArray.mapM fun (id, sql) =>
+        `((AppFrame.Sql.Backend.mk $(Lean.Syntax.mkStrLit id.name), $(Lean.Syntax.mkStrLit sql)))
+      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit { variants := [$[$entries],*] } [$[$tbLits],*])
     | none =>
       match tiebreaker? with
       | some tbFields =>

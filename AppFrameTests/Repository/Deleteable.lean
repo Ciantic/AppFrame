@@ -1,5 +1,7 @@
 module
 
+import AppFrame.Postgres
+
 import AppFrame
 import AppFrame.Planning
 import AppFrame.SDK.Zod

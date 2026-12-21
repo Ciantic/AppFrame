@@ -1,9 +1,8 @@
 module
 
 public import AppFrame.Sql
-public import AppFrame.Repository.Plan
-public import AppFrame.Repository.Queryable.Core
-public import AppFrame.Repository.Queryable.Projection
+public import AppFrame.Sqlite.Target
+public import AppFrame.Dialect
 public import AppFrame.Sqlite.Codec
 
 namespace AppFrame.Sqlite.Select
@@ -67,7 +66,7 @@ private def quoteSource (source : QuerySource) : Except PlanError String :=
   match source with
   | .table schema _ => quoteTable schema
   | .subquery name bsql _ =>
-    match bsql.sqlite with
+    match bsql.forBackend .sqlite with
     | some raw => do
       let sql ← normalizeSubquerySql name raw
       return s!"({sql}) AS {quoteIdent "__appframe_src"}"
@@ -432,11 +431,6 @@ public def compileChildTemplate (target : Target) (path : List String)
         startIdx := endIdx
       return stmts
   }
-
-/-- `SelectPlanner` callback for SQLite. -/
-public def selectPlanner (target : Target) : SelectPlanner :=
-  fun source cols q extraCols limits =>
-    renderSelect target source cols q extraCols limits (applyDefaultLimit := true)
 
 /-- `ChildPlanner` callback for SQLite. -/
 public def childPlanner (target : Target) : ChildPlanner :=

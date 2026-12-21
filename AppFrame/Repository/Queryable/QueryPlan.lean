@@ -1,6 +1,7 @@
 module
 
 import all Init.System.ST
+public import AppFrame.Dialect
 public import AppFrame.Repository.Plan
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Graph
@@ -203,34 +204,35 @@ public instance : LawfulFunctor QueryPlan where
     cases decodeRows fetcher rows s <;> simp [Array.map_map]
 
 /-- Plan a `Query M` for full `M` row decoding using the supplied backend `SelectPlanner`. -/
-public def Query.planModelsWith {M : Type} [Queryable M] (q : Query M)
-    (target : Target) (selectPlanner : SelectPlanner)
+public def Query.planModels {M : Type} [Queryable M] (q : Query M)
+    (target : AppFrame.Sql.Dialect)
     (limits : QueryLimits := {}) : Except PlanError (QueryPlan M) := do
   if q.raw.select.isSome then
     .error (.invalidPlan "queryModels does not support partial `select`; use `queryProjections`")
   if !q.raw.includes.isEmpty then
     .error (.invalidPlan "queryModels does not support `include`; use `queryProjections`")
-  let root ← selectPlanner (Queryable.source M) (Queryable.columns M) q.raw [] limits
+  let root ← target.selectPlanner (Queryable.source M) (Queryable.columns M) q.raw [] limits
   return {
-    target
+    target := target.toTarget
     root
     decodeRows := fun _ rows =>
       rows.mapM (fun r => liftPlanExcept (@Queryable.decodeRow M _ r))
   }
 
 /-- Plan a `Query M` for dynamic `Queryable.Projection M` decoding using the supplied backend planners. -/
-public def Query.planProjectionsWith {M : Type} [Queryable M] (q : Query M)
-    (target : Target) (selectPlanner : SelectPlanner) (childPlanner : ChildPlanner)
+public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
+    (target : AppFrame.Sql.Dialect)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
     Except PlanError (QueryPlan (Queryable.Projection M)) := do
+  let childPlanner := target.childPlanner target.toTarget
   let src := Queryable.source M
   let cols := Queryable.columns M
   let extraCols ← collectJoinColsForIncludes src.name graph q.raw.includes
-  let root ← selectPlanner src cols q.raw extraCols limits
+  let root ← target.selectPlanner src cols q.raw extraCols limits
   let includes ← planIncludesForTable childPlanner graph limits 0 [] src.name q.raw.includes
   let requestedSelect := q.raw.select.getD (cols.map (·.name))
   return {
-    target
+    target := target.toTarget
     root
     includes
     decodeRows := fun fetcher parentRows => do
@@ -243,21 +245,22 @@ public def Query.planProjectionsWith {M : Type} [Queryable M] (q : Query M)
   }
 
 /-- Plan a `Query M` for static DTO projection (`@[projection_of M]`) using the supplied backend planners. -/
-public def Query.planIntoWith {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
-    (q : Query M) (target : Target) (selectPlanner : SelectPlanner) (childPlanner : ChildPlanner)
+public def Query.planInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
+    (q : Query M) (target : AppFrame.Sql.Dialect)
     (limits : QueryLimits := {}) : Except PlanError (QueryPlan Dto) := do
   if q.raw.select.isSome then
     .error (.invalidPlan "queryInto does not support manual `select`; the DTO defines the projected columns")
+  let childPlanner := target.childPlanner target.toTarget
   let allowedRels := QueryProjection.relationNames M Dto
   for (relName, _) in q.raw.includes do
     if !(allowedRels.contains relName) then
       .error (.invalidPlan s!"queryInto: include '{relName}' is not a relation field on DTO")
   let effRaw := q.raw.withSelect (some (QueryProjection.selectCols M Dto))
-  let root ← selectPlanner (Queryable.source M) (Queryable.columns M) effRaw
+  let root ← target.selectPlanner (Queryable.source M) (Queryable.columns M) effRaw
     (QueryProjection.extraJoinCols M Dto) limits
   let includes ← QueryProjection.planIncludes (M := M) (Dto := Dto) childPlanner limits 0 [] q.raw.includes
   return {
-    target
+    target := target.toTarget
     root
     includes
     decodeRows := fun fetcher parentRows =>

@@ -1,5 +1,7 @@
 module
 
+import AppFrame.Postgres
+
 import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.State

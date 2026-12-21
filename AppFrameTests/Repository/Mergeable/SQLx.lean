@@ -2,9 +2,9 @@ module
 
 import AppFrame
 import AppFrame.UserService
-public import AppFrame.SQLx.Core
-import AppFrame.Repository.Insertable.SQLx
-import AppFrame.Repository.Mergeable.SQLx
+public import AppFrame.Db
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Mergeable.Db
 import AppFrameTests.DbHarness
 public import AppFrameTests.Harness
 
@@ -14,7 +14,6 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Mergeable
-open AppFrame.SQLx
 open AppFrame.Sql (toSqlValue)
 open AppFrameTests.Harness
 

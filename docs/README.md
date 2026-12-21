@@ -9,7 +9,7 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.Sql` — backend-agnostic SQL abstraction: `Target`, `Backend`, `PlanError`, `SqlType`/`SqlTypeKind`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `SqlRow`, semantic `@[db_default ...]`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Sql.Column`, and `deriving AppFrame.Sql.Table`
 - `AppFrame.Postgres` — isolated PostgreSQL backend (codecs, DDL emission, query and write planners)
 - `AppFrame.Sqlite` — isolated SQLite backend (`STRICT` DDL, codecs, query and write planners)
-- `AppFrame.Planning` — target-aware dispatch (`emitSchemaStatements`, `renderSelect`, `planInsert`/`planPatch`/`planMerge`/`planDelete`, `Query.planModels`/`planProjections`/`planInto`)
+- `AppFrame.Planning` — typed validation and compilation through a supplied dialect (`emitSchemaStatements`, `renderSelect`, `planInsert`/`planPatch`/`planMerge`/`planDelete`, `Query.planModels`/`planProjections`/`planInto`)
 - `AppFrame` — primitives, `AppFrame.Schema` (target-neutral schema AST & registry), `AppFrame.Payload` / `AppFrame.Transparent` / `AppFrame.DbTable` / `AppFrame.DbColumn` composite derivers, JSON serialization, validation, and relations (zero dependency on Postgres, SQLite, or SQLx)
 - `AppFrame.Repository` — repository layer: `AppFrame.Repository.Keys` (`DbKeys` deriving: nominal `M.PK` / `M.PKV` key structures), `AppFrame.Repository.Queryable` (type-safe query builder, `DbQueryable` deriving, `Query ↔ JSON` wire format, `QueryGraph`, and typed projections), `AppFrame.Repository.Insertable` (`DbInsertable` deriving, multi-row inserts, constraint classification, and `insertRoute`), `AppFrame.Repository.Patchable` (`DbPatchable` deriving, single/batch updates, optimistic concurrency, and `patchRoute`), `AppFrame.Repository.Mergeable` (`DbMergeable` deriving, full-record upsert, optimistic concurrency, and `mergeRoute`), and `AppFrame.Repository.Deleteable` (`DbDeleteable` deriving, single/batch hard deletes, optimistic concurrency, and `deleteRoute`)
 - `AppFrame.FFI` — thin `@[extern]` native bindings (`HTTP`, `SQLx`, `RegEx`, `PgtestServer`)
@@ -17,8 +17,10 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.Api` — transport-agnostic routing (`Api.Route`, `Api.Router`, `Api.Request`, `Api.Response`, `Api.Middleware`), `@[api_route]`, `@[api_error]`, and CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`)
 - `AppFrame.HTTP` — `hyper`-backed HTTP server, `@[http_route]`, and HTTP ↔ `Api` wire adapter (`toHttpEndpoint?`, `toHttpEndpoints`)
 - `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 (`AppFrame.SDK.Zod`), Draft 2020-12 JSON Schema (`AppFrame.SDK.JsonSchema`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
-- `AppFrame.SQLx` — `sqlx`-backed PostgreSQL and SQLite `Db` handle (pool or transaction) with shared write-plan and default-generator execution
-- `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `Api`, `SQLx`, and `State`
+- `AppFrame.Dialect` — pure schema, query and write compilation contracts
+- `AppFrame.Db` — shared driver interface, transactions, result decoding and write execution
+- `AppFrame.SQLx` — PostgreSQL and SQLite connection pools and SQLx driver adapter
+- `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `Api`, `Db`, and `State`
 - `AppFrame.UserService` — `Tenant`, `User`, `Role`, `Membership`, `UserSession`, `ApiKey`, and opt-in endpoint permissions (`AppFrame.UserService.Permissions`)
 - `ExampleBackend.InvoicingService` — an independently removable PostgreSQL example service; core libraries and their tests do not depend on it
 
@@ -26,6 +28,7 @@ Documentation uses canonical declaration names; application code typically opens
 
 ## Contents
 
+- [Adding a database dialect](dialects.md) — pure compilers, drivers and a standalone test package.
 - [Deriving and JSON](deriving-and-json.md) — `AppFrame.Payload`, `AppFrame.Transparent`, `AppFrame.DbTable` / `AppFrame.DbColumn`, transparent JSON, `tryDerive`, and scalar JSON instances.
 - [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
 - [Schemas & Zod / TypeScript SDK](zod.md) — `AppFrame.Schema` neutral AST & registry, `AppFrame.SDK.Zod`, `ApiSpec`, and TypeScript SDK emission.
@@ -38,7 +41,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Merging (Full-Record Upsert), Optimistic Concurrency, and HTTP Put Routes](merging.md) — `deriving DbMergeable`, `M.Merge`, `M.toMerge`, `MergeOutcome` / `MergeAction`, `planMerge`, and `mergeRoute`.
 - [Hard Deleting, Concurrency Checks, and HTTP Delete Routes](deleting.md) — `deriving DbDeleteable`, `M.Delete` (with optional write guards), `M.toDelete`, `planDelete`, and `deleteRoute`.
 - [Typed Query Projections](typed-query-projections.md) — `@[projection_of M]`, `@[db_relation]`, `QueryProjection`, and `db.queryInto` for static scalar and nested DTO projections without `Present`.
-- [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `SetState`, `WithCtx`), `SQLx.Db`, and `FFI.PgtestServer`.
+- [State, SQLx, and Native FFI](state-and-sqlx.md) — `appframe_ffi`, `State` (`FromState`, `SetState`, `WithCtx`), `AppFrame.Db`, and `FFI.PgtestServer`.
 - [API Routing and HTTP](http-server.md) — `@[api_route]`, `@[http_route]`, CPS request extraction (`FromRequest`, `FromRequestBody`, `FromRequestQuery`), `Api.Route`/`Api.Router`/`HTTP.Endpoint` lifecycle, and custom parsers.
 - [Typed API Error Handling](error-handling.md) — `ApiError`, `@[api_error]`, `deriving ApiError`, `Except` handlers, `RouteMeta.errors` accumulation, and Zod error schema emission.
 - [Transactional Batching](transactional-batching.md) — `POST /api/batch`, `operationId` dispatch, `@[not_batchable]` / `@[not_transactional]`, `Db` savepoints, and permissions behavior.

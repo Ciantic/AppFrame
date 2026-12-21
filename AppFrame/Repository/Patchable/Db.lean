@@ -2,9 +2,9 @@ module
 
 public import AppFrame.Repository.Patchable
 public import AppFrame.Planning
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
-namespace AppFrame.SQLx
+namespace AppFrame
 
 open AppFrame.Repository.Patchable
 
@@ -64,4 +64,4 @@ public def Db.patchOneReturning {M : Type} [Patchable M] (self : Db)
     | some r => return .ok r
     | none => return .error (.sqlError s!"patchOneReturning for '{Patchable.entityName M}' returned no row")
 
-end AppFrame.SQLx
+end AppFrame

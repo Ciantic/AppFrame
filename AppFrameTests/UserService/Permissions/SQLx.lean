@@ -5,11 +5,12 @@ import AppFrame
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 import AppFrame.Repository.Api
-import AppFrame.Repository.Insertable.SQLx
+import AppFrame.Repository.Insertable.Db
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
 
@@ -30,7 +31,7 @@ private instance : AppFrame.Validation.Validatable InvoicePatchInput where
 private structure DbPermTestState where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
   checker : AppFrame.UserService.Permissions.PermissionChecker
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure AuthResponse where
@@ -58,7 +59,7 @@ private def mkApiKeyId (suffix : String) : AppFrame.UserService.ApiKeyId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
 @[test db "Membership tenant checker."]
-public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testMembershipTenantChecker (db : AppFrame.Db) : IO Unit := do
   let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
   let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
   let t1 := mkTenantId "0001"
@@ -148,7 +149,7 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
     (!(← check #[.tenantUser t1 (mkUserId "0021") pPatch]))
 
 @[test db "Optional tenant ApiKey CRUD permissions and SQL."]
-public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testOptionalTenantApiKeyCrud (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
     AppFrame.Sql.Table.schema AppFrame.UserService.Tenant,
     AppFrame.Sql.Table.schema AppFrame.UserService.ApiKey

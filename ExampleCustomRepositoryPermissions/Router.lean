@@ -3,7 +3,8 @@ module
 public import AppFrame
 public import AppFrame.State
 public import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 public import AppFrame.Repository.Api
 public import ExampleCustomRepositoryPermissions.Models
 public import ExampleCustomRepositoryPermissions.Auth
@@ -15,7 +16,7 @@ open AppFrame
 open AppFrame.Repository.Api (queryRoute publicInsertRoute insertRoute patchRoute deleteRoute)
 
 public structure AppState where
-  db : SQLx.Db
+  db : AppFrame.Db
   deriving State.Stateful
 
 @[http_route text get "/health", not_batchable]

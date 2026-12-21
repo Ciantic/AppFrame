@@ -1,7 +1,7 @@
 module
 
 public import AppFrame.HTTP
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 -- Registers the transactional-route check that infers `transactional` from a `Db` parameter.
 import AppFrame.Batching
 public import ExampleBackend.InvoicingService.Models.Invoice
@@ -25,7 +25,7 @@ Wire shape of the request body:
 ["01950000-0000-7000-8000-000000000001", "01950000-0000-7000-8000-000000000002"]
 ``` -/
 @[http_route post "/api/invoices/send"]
-public def sendInvoices (_db : SQLx.Db) (invoiceIds : Array InvoiceId) :
+public def sendInvoices (_db : AppFrame.Db) (invoiceIds : Array InvoiceId) :
     Array InvoiceSentId :=
   -- Placeholder ids; replaced by the real `InvoiceSent` rows once sending is implemented.
   invoiceIds.map fun _ =>

@@ -4,10 +4,11 @@ import Lean.Data.Json
 import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
-public import AppFrame.SQLx
+public import AppFrame.Db
+import AppFrame.Postgres
 import AppFrame.SDK
 import AppFrame.Batching
-import AppFrame.Repository.Mergeable.SQLx
+import AppFrame.Repository.Mergeable.Db
 import AppFrame.Repository.Mergeable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
@@ -78,17 +79,17 @@ private structure MHPublicItem where
   deriving DbTable, DbKeys, DbMergeable, BEq, Repr
 
 private structure TestState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   checker : PermissionChecker
   deriving AppFrame.State.FromState
 
 private structure NoAuthMergeState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   deriving AppFrame.State.FromState
 
 private structure GlobalOnlyMergeState where
-  db : AppFrame.SQLx.Db
+  db : AppFrame.Db
   principal : Principal
   deriving AppFrame.State.FromState
 
@@ -133,7 +134,7 @@ private def mkPrincipal (perms : List String) : Principal :=
   { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (db : AppFrame.SQLx.Db) (principal : Principal)
+private def mkTestState (db : AppFrame.Db) (principal : Principal)
     (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
   { db := db
     principal
@@ -146,7 +147,7 @@ private def putJson (router : Api.Router TestState) (state : TestState)
   | some ep => ep.handler state { method := "PUT", path, body }
   | none => throw <| IO.userError s!"no PUT route for {path}"
 
-private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
+private def setupTables (db : AppFrame.Db) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
     Sql.Table.schema MHCustomer,
     Sql.Table.schema MHOrder
@@ -188,7 +189,7 @@ public def testMergeRouteMetaAndSdk : IO Unit := do
   assertTrue "Zod emits MHOrderPKV" (zod.contains "MHOrderPKVSchema")
 
 @[test db "mergeRoute enforces tenant/global permissions and maps domain errors to HTTP status codes."]
-public def testMergeRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
+public def testMergeRouteHttp (db : AppFrame.Db) : IO Unit := do
   setupTables db
   let router : Api.Router TestState :=
     Api.Router.empty

@@ -6,14 +6,14 @@ public import AppFrame.Schema.Core
 public import AppFrame.Sql.Target
 public import AppFrame.Planning
 public import AppFrame.Repository.Mergeable
-public import AppFrame.Repository.Mergeable.SQLx
+public import AppFrame.Repository.Mergeable.Db
 public import AppFrame.Repository.Authorization
 public import AppFrame.Api
-public import AppFrame.SQLx.Core
+public import AppFrame.Db
 
 namespace AppFrame.Repository.Mergeable.Api
 
-open AppFrame.Sql (PlanError Target)
+open AppFrame.Sql (PlanError Dialect)
 open AppFrame.Repository.Mergeable
 
 /-- Typed API errors raised by `publicMergeRoute` and `mergeRoute`. -/
@@ -67,8 +67,8 @@ private def mergeRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
 /-- Build an unauthenticated composable `Api.Route` (`PUT`) for a `Mergeable` model `M` targeting `target`. -/
 public def publicMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    (target : Target)
+    [AppFrame.State.FromState S AppFrame.Db]
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -103,10 +103,10 @@ public def publicMergeRoute (M : Type) (path : String)
       AppFrame.Api.Handler
         (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
     fun w _req => do
-      let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState w.inner
+      let db : AppFrame.Db := AppFrame.State.FromState.fromState w.inner
       if db.target.backend != target.backend then
         return AppFrame.Api.ApiError.toResponse MergeApiError.internalError
-      match ← AppFrame.SQLx.Db.merge (M := M) db w.ctx.val limits with
+      match ← AppFrame.Db.merge (M := M) db w.ctx.val limits with
       | .ok results =>
         return AppFrame.Api.Response.json results (status := 200)
       | .error err =>
@@ -129,9 +129,9 @@ public def publicMergeRoute (M : Type) (path : String)
 dispatching authorization to the `MergeAuthorizer S M` instance for state `S`. -/
 public def mergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.Repository.MergeAuthorizer S M]
-    (target : Target)
+    (target : Dialect)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)

@@ -6,7 +6,7 @@ public import Std.Data.HashMap
 public import Std.Data.HashSet
 public import AppFrame.State.Core
 public import AppFrame.Api
-public import AppFrame.SQLx
+public import AppFrame.Db
 meta import AppFrame.Api.Attributes
 
 namespace AppFrame.Batching
@@ -18,7 +18,7 @@ meta initialize
   AppFrame.Api.registerTransactionalCheck fun argTys => do
     let mut hasDb := false
     for argTy in argTys do
-      if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.SQLx.Db) then
+      if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.Db) then
         hasDb := true
     return hasDb
 
@@ -131,7 +131,7 @@ public instance : Lean.ToJson BatchEntryResult where
   toJson := encodeBatchEntryResult
 
 /-- Executor for `POST /api/batch` dispatching sub-requests by `operationId` and managing
-database transactions and savepoints via `SQLx.Db` and `State.SetState`. -/
+database transactions and savepoints via `AppFrame.Db` and `State.SetState`. -/
 public structure BatchExecutor (S : Type) where
   private routesByOpId : Std.HashMap String (AppFrame.Api.Route S S)
   options : BatchOptions := {}
@@ -238,11 +238,11 @@ private def executeOperation {S : Type} (exec : BatchExecutor S)
     return .request id? 500 (some errJson)
 
 private partial def executeTransaction {S : Type}
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    [AppFrame.State.SetState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
+    [AppFrame.State.SetState S AppFrame.Db]
     (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (id? : Option String) (ops : Array BatchEntry) : IO (BatchEntryResult × Bool) := do
-  let db : AppFrame.SQLx.Db := AppFrame.State.FromState.fromState state
+  let db : AppFrame.Db := AppFrame.State.FromState.fromState state
   db.withTxIf fun activeTx => do
     let txState := AppFrame.State.SetState.setState state activeTx
     let mut results : Array BatchEntryResult := Array.mkEmpty ops.size
@@ -269,8 +269,8 @@ private partial def executeTransaction {S : Type}
 
 /-- Validate and execute a batch of entries sequentially against `state`. -/
 public def BatchExecutor.execute {S : Type}
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    [AppFrame.State.SetState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
+    [AppFrame.State.SetState S AppFrame.Db]
     (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (entries : Array BatchEntry) : IO (Except String (Array BatchEntryResult)) := do
   if let .error err := exec.validate entries then
@@ -288,8 +288,8 @@ public def BatchExecutor.execute {S : Type}
 
 /-- Build the `POST <path>` `Api.Route S S` (marked non-batchable and non-transactional). -/
 public def BatchExecutor.toRoute {S : Type}
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    [AppFrame.State.SetState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
+    [AppFrame.State.SetState S AppFrame.Db]
     (exec : BatchExecutor S) (path : String) : AppFrame.Api.Route S S :=
   { operationId := "batch"
     http? := some { method := "POST", path }
@@ -313,8 +313,8 @@ public def BatchExecutor.toRoute {S : Type}
 /-- Register a `POST <path>` batch endpoint on `router` for all currently registered routes.
 Throws if any registered routes have duplicate `operationId`s. -/
 public def _root_.AppFrame.Api.Router.withBatching {S : Type}
-    [AppFrame.State.FromState S AppFrame.SQLx.Db]
-    [AppFrame.State.SetState S AppFrame.SQLx.Db]
+    [AppFrame.State.FromState S AppFrame.Db]
+    [AppFrame.State.SetState S AppFrame.Db]
     (router : AppFrame.Api.Router S)
     (path : String)
     (options : BatchOptions := {}) : IO (AppFrame.Api.Router S) := do
