@@ -21,7 +21,7 @@ namespace InvoicingService
     netAmount, taxAmount, totalAmount : (eq, gt, gte, lt, lte, between)
   },
   db_query_permission invoice:query and customer:query,
-  db_subquery (AppFrame.Sql.Backend.postgres := r#"
+  db_subquery (reads := [Invoice], AppFrame.Sql.Backend.postgres := r#"
     SELECT
       i."tenantId",
       i."customerId",

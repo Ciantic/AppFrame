@@ -17,7 +17,11 @@ private initialize dbOrderTiebreakerExt : Lean.EnvExtension (Lean.NameMap (Array
 private initialize dbQueryOpsExt : Lean.EnvExtension (Lean.NameMap (Array (Lean.Name × Array QueryOp))) ←
   Lean.registerEnvExtension (pure {})
 
-private initialize dbSubqueryExt : Lean.EnvExtension (Lean.NameMap AppFrame.Sql.BackendSql) ←
+public structure SubquerySpec where
+  reads : Array Lean.Ident
+  sql : AppFrame.Sql.BackendSql
+
+private initialize dbSubqueryExt : Lean.EnvExtension (Lean.NameMap SubquerySpec) ←
   Lean.registerEnvExtension (pure {})
 
 private initialize dbQueryPermissionExt : Lean.EnvExtension (Lean.NameMap (Array String)) ←
@@ -35,8 +39,8 @@ public def getDbOrderTiebreaker (env : Lean.Environment) (declName : Lean.Name) 
 public def getDbQueryOps (env : Lean.Environment) (declName : Lean.Name) : Array (Lean.Name × Array QueryOp) :=
   (dbQueryOpsExt.getState env).find? declName |>.getD #[]
 
-/-- Return the `@[db_subquery (...)]` backend SQL variants recorded for `declName`, if any. -/
-public def getDbSubquery (env : Lean.Environment) (declName : Lean.Name) : Option AppFrame.Sql.BackendSql :=
+/-- Return the `@[db_subquery (...)]` table dependencies and backend SQL variants recorded for `declName`, if any. -/
+public def getDbSubquery (env : Lean.Environment) (declName : Lean.Name) : Option SubquerySpec :=
   (dbSubqueryExt.getState env).find? declName
 
 /-- Return the `@[db_query_permission ...]` overrides recorded for `declName`, if any. -/
@@ -51,7 +55,7 @@ public syntax dbQueryEntry := ident,+ ":" "(" ident,+ ")"
 syntax (name := db_query_ops) &"db_query_ops" "{" dbQueryEntry,+,? "}" : attr
 declare_syntax_cat dbSubqueryEntry
 syntax ident ":=" str : dbSubqueryEntry
-syntax (name := db_subquery) &"db_subquery" "(" dbSubqueryEntry,+ ")" : attr
+syntax (name := db_subquery) &"db_subquery" "(" (&"reads" ":=" "[" ident,* "]" ",")? dbSubqueryEntry,+ ")" : attr
 syntax (name := db_query_permission) &"db_query_permission" ident ":" ident (&"and" ident ":" ident)* : attr
 end Attr
 
@@ -140,7 +144,9 @@ meta initialize Lean.registerBuiltinAttribute {
       throwError "@[db_subquery] can only be applied to a `structure` (`{decl}`)"
     if (dbSubqueryExt.getState env).find? decl |>.isSome then
       throwError "@[db_subquery] may appear at most once on `{decl}`"
-    let argStxs := stx[2].getSepArgs
+    let reads : Array Lean.Ident :=
+      if stx[2].isNone then #[] else stx[2][3].getSepArgs.map fun id => ⟨id⟩
+    let argStxs := stx[3].getSepArgs
     if argStxs.isEmpty then
       throwError "@[db_subquery] requires at least one backend variant (e.g. `postgres := \"...\"`)"
     let mut variants : List (AppFrame.Sql.Backend × String) := []
@@ -155,7 +161,7 @@ meta initialize Lean.registerBuiltinAttribute {
         throwErrorAt engStx "@[db_subquery] duplicate variant {id.displayName} on {decl}"
       variants := (id, rawSql) :: variants
     Lean.modifyEnv fun env =>
-      dbSubqueryExt.modifyState env fun m => m.insert decl { variants := variants.reverse }
+      dbSubqueryExt.modifyState env fun m => m.insert decl { reads, sql := { variants := variants.reverse } }
 }
 
 /-- A permission literal must be lowercase `scope:action` with no whitespace, matching

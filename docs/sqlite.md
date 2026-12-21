@@ -71,7 +71,7 @@ Subquery-backed `DbQueryable` models declare per-backend SQL explicitly:
 ```lean
 @[db_order (totalSum, tiebreaker := [orgId]),
   db_query_ops { orgId : (eq, any), totalSum : (gte, lte) },
-  db_subquery (
+  db_subquery (reads := [Order],
     postgres := "SELECT \"orgId\", COALESCE(SUM(\"total\"), 0)::BIGINT AS \"totalSum\" FROM \"orders\" GROUP BY \"orgId\"",
     sqlite   := "SELECT \"orgId\", COALESCE(SUM(\"total\"), 0) AS \"totalSum\" FROM \"orders\" GROUP BY \"orgId\""
   )]

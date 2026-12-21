@@ -310,7 +310,7 @@ public def testFromJsonWithIncludes : IO Unit := do
     orderCount : (eq, gte),
     totalSum : (eq, gt, gte, lt, lte)
   },
-  db_subquery (AppFrame.Sql.Backend.postgres := r#"
+  db_subquery (reads := [TestOrder], AppFrame.Sql.Backend.postgres := r#"
     SELECT o."orgId", COUNT(*) AS "orderCount", COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
     FROM "test_orders" o
     GROUP BY o."orgId";
@@ -331,7 +331,7 @@ private structure OrgOrderTotalsTiebreakerOnly where
 
 @[db_order (totalSum, tiebreaker := []),
   db_query_ops { orgId : (eq) },
-  db_subquery (AppFrame.Sql.Backend.postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
+  db_subquery (reads := [TestOrder], AppFrame.Sql.Backend.postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
 private structure OrgOrderTotalsNoTb where
   orgId : OrgId
   totalSum : Int64 := 0
@@ -349,9 +349,12 @@ private def orgTotalsRel : Relations.Relation Org OrgOrderTotals :=
 
 @[test "Subquery Queryable SQL, primary key tie-breaker, relations, and wire round-trip."]
 public def testSubqueryQueryable : IO Unit := do
-  -- Subquery source stores BackendSql and tiebreaker
+  let .subquery _ _ omitted _ := Queryable.source OrgOrderTotalsTiebreakerOnly
+    | throw <| IO.userError "expected subquery without declared dependencies"
+  assertEq "omitted reads defaults to an empty list" omitted []
   match Queryable.source OrgOrderTotals with
-  | .subquery name sql tb =>
+  | .subquery name sql reads tb =>
+    assertEq "subquery dependencies" reads [Sql.Table.schema TestOrder]
     assertTrue "source name is OrgOrderTotals" (name == "OrgOrderTotals")
     assertTrue "postgres SQL present" (sql.forBackend .postgres |>.isSome)
     assertTrue "tiebreaker from @[db_order]" (tb == ["orgId"])

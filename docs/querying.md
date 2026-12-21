@@ -193,7 +193,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
   ```lean
   @[db_query_permission customer:query and invoice:query,
     db_query_ops { tenantId : (eq, any) },
-    db_subquery (postgres := r#"SELECT ..."#)]
+    db_subquery (reads := [Invoice], postgres := r#"SELECT ..."#)]
   public structure CustomerInvoiceSummary where
     tenantId : UserService.TenantId
     ...
@@ -205,7 +205,7 @@ Under the hood, `queryRoute` composes `AppFrame.Repository.Queryable.Api.publicQ
 
 ## Subquery-Backed Queryables (`@[db_subquery]`)
 
-Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP BY` summaries, and multi-table reporting projections can derive `DbQueryable` directly from an inline SQL subquery using `@[db_subquery (postgres := "...", sqlite := "...")]`, without deriving `DbTable` or `DbInsertable`:
+Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP BY` summaries, and multi-table reporting projections can derive `DbQueryable` directly from an inline SQL subquery using `@[db_subquery (reads := [Invoice], postgres := "...", sqlite := "...")]`, without deriving `DbTable` or `DbInsertable`:
 
 ```lean
 @[db_order (invoiceCount, totalAmount, tiebreaker := [tenantId, customerId]),
@@ -213,7 +213,7 @@ Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP B
     tenantId, customerId : (eq, any),
     totalAmount : (eq, gt, gte, lt, lte, between)
   },
-  db_subquery (postgres := r#"
+  db_subquery (reads := [Invoice], postgres := r#"
     SELECT
       i."tenantId",
       i."customerId",
@@ -232,7 +232,9 @@ public structure CustomerInvoiceSummary where
   deriving AppFrame.Payload, DbQueryable
 ```
 
-For [service databases](service-databases.md), add an entry such as `.subquery CustomerInvoiceSummary (reads := [Invoice])` to the service schema so route registration can check placement.
+The optional `reads` list names the table models used across backend variants. Omitting it is equivalent to `reads := []` and skips table dependency checks for that subquery. Lean checks that each model has a `Sql.Table` instance. AppFrame does not infer dependencies from SQL text.
+
+For [service databases](service-databases.md), register `.subquery CustomerInvoiceSummary` once. Schema validation checks the declared dependencies against the tables on that database.
 
 At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `queryRoute`, tenant-scoped `Permissions`, and SDK schema generation.
 

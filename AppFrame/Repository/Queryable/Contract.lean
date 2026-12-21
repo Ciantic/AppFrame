@@ -307,22 +307,22 @@ public structure ColMeta where
   decodeSqlToJson : SqlValue → Except String Lean.Json
 
 /-- The SQL `FROM` source of a `Queryable` model: either a logical table
-or an inline SQL subquery (`@[db_subquery (postgres := "...", ...)]`). -/
+or an inline SQL subquery (`@[db_subquery (reads := [Invoice], postgres := "...", ...)]`). -/
 public inductive QuerySource where
   | table (schema : TableSchema) (tiebreakerOverride : Option (List String) := none)
-  | subquery (name : String) (sql : BackendSql) (tiebreaker : List String := [])
+  | subquery (name : String) (sql : BackendSql) (reads : List TableSchema) (tiebreaker : List String := [])
   deriving Repr, BEq
 
 namespace QuerySource
 
 public def name : QuerySource → String
   | .table s _ => s.name
-  | .subquery n _ _ => n
+  | .subquery n _ _ _ => n
 
 public def tiebreaker : QuerySource → List String
   | .table s none => s.primaryKey
   | .table _ (some tb) => tb
-  | .subquery _ _ tb => tb
+  | .subquery _ _ _ tb => tb
 
 end QuerySource
 

@@ -65,7 +65,7 @@ public def normalizeSubquerySql (modelName : String) (raw : String) : Except Pla
 private def quoteSource (source : QuerySource) : Except PlanError String :=
   match source with
   | .table schema _ => quoteTable schema
-  | .subquery name bsql _ =>
+  | .subquery name bsql _ _ =>
     match bsql.forBackend .sqlite with
     | some raw => do
       let sql ← normalizeSubquerySql name raw

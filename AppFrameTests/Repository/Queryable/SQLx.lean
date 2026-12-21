@@ -399,7 +399,7 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     orderCount : (eq, gte),
     totalSum : (eq, gt, gte, lt, lte)
   },
-  db_subquery (
+  db_subquery (reads := [QOrder],
     AppFrame.Sql.Backend.postgres := r#"
       SELECT
         o."orgId" AS "orgId",

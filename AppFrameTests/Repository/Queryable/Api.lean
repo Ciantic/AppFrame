@@ -728,7 +728,7 @@ public def testQueryRoutesDb (db : AppFrame.Db) : IO Unit := do
     tenantId : (eq, any),
     invoiceCount : (eq, gte)
   },
-  db_subquery (
+  db_subquery (reads := [QInvoice],
     AppFrame.Sql.Backend.postgres := r#"
       SELECT "tenantId", COUNT(*) AS "invoiceCount"
       FROM "q_invoices"

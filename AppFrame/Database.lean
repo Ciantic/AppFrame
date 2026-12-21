@@ -114,7 +114,7 @@ public def RouteDatabase.checkSubquery {S : Type} (self : RouteDatabase S)
   if let some result := self.definition then
     let schema ← result.mapError Sql.PlanError.invalidPlan
     let declared := schema.objects.any fun
-      | .querySource other _ => other == source
+      | .querySource other => other == source
       | .tableSchema _ => false
     unless declared do
       throw (.invalidPlan s!"Undeclared SQL subquery '{source.name}' for {self.key}")

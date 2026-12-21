@@ -12,7 +12,7 @@ namespace InvoicingService
 public opaque schema : ServiceSchema := .of [
   .table Customer,
   .table Invoice,
-  .subquery CustomerInvoiceSummary (reads := [Invoice])
+  .subquery CustomerInvoiceSummary
 ]
 
 public abbrev InvoiceDb := DbFor schema .postgres
@@ -71,7 +71,7 @@ let r ← r.addRouteE (queryRoute Invoice "/api/invoices"
   (database := .service InvoicingService.schema))
 ```
 
-Registration checks tables and subqueries reachable through includes. A `.subquery` entry gets its SQL source from the model's `Queryable` instance. Supply the tables it reads explicitly because AppFrame does not parse the SQL. `Database.schema BusinessDb` returns the complete validated definition. Only the table entries contribute to DDL.
+Registration checks tables and subqueries reachable through includes. A `.subquery` entry gets both the SQL and its table dependencies from the model's `Queryable` instance. To enable table dependency checks, declare `reads := [Invoice]` alongside the SQL as in [CustomerInvoiceSummary](../ExampleBackend/InvoicingService/Models/CustomerInvoiceSummary.lean). AppFrame checks that the database includes the declared tables. It does not parse the SQL to check whether the list is complete. `Database.schema BusinessDb` returns the complete validated definition. Only the table entries contribute to DDL.
 
 For a single runtime-selected `Db`, use `(database := .single db.target)` and, for batching, declare `instance : DatabaseState AppState := .single _`. This explicit adapter uses the state's unique `Db` and skips service composition checks.
 

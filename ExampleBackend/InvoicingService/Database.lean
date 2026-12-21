@@ -16,7 +16,7 @@ public opaque schema : ServiceSchema := .of [
   .table InvoiceSent,
   .table InvoiceRowSent,
   .table Translation,
-  .subquery CustomerInvoiceSummary (reads := [Invoice])
+  .subquery CustomerInvoiceSummary
 ]
 
 public abbrev InvoiceDb := DbFor schema .postgres

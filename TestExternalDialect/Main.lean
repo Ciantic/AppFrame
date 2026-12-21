@@ -23,7 +23,7 @@ private structure Note where
   label : String
   deriving DbTable, DbKeys, DbQueryable, DbInsertable, DbPatchable, DbMergeable, DbDeleteable
 
-@[db_subquery (probe := "READ notes")]
+@[db_subquery (reads := [Note], probe := "READ notes")]
 private structure Summary where
   id : String
   deriving Payload, DbQueryable
@@ -33,7 +33,7 @@ private def relation : Relations.Relation Note Summary :=
 
 private def sourceName : QuerySource → Except PlanError String
   | .table schema _ => .ok s!"READ {schema.name}"
-  | .subquery name sql _ => match sql.forBackend probe with
+  | .subquery name sql _ _ => match sql.forBackend probe with
     | some text => .ok text
     | none => .error (.missingSubqueryVariant probe name)
 

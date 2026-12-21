@@ -474,14 +474,16 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     `(fun x : $orderEnumId => match x with $orderToNameFullAlts:matchAlt*)
 
   let sourceStx ← match subquery? with
-    | some subSql =>
+    | some spec =>
       let tbColNames : Array String := match tiebreaker? with
         | some tbFields => tbFields.map fun f => AppFrame.Sql.SchemaNaming.formatColumnName naming f.toString
         | none => if hasId then #["id"] else #[]
       let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
-      let entries ← subSql.variants.toArray.mapM fun (id, sql) =>
+      let reads ← spec.reads.mapM fun model => `(AppFrame.Sql.Table.schema $model:ident)
+      let entries ← spec.sql.variants.toArray.mapM fun (id, sql) =>
         `((AppFrame.Sql.Backend.mk $(Lean.Syntax.mkStrLit id.name), $(Lean.Syntax.mkStrLit sql)))
-      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit { variants := [$[$entries],*] } [$[$tbLits],*])
+      `(AppFrame.Repository.Queryable.QuerySource.subquery (name := $entityNameLit)
+          (sql := { variants := [$[$entries],*] }) (reads := [$[$reads],*]) (tiebreaker := [$[$tbLits],*]))
     | none =>
       match tiebreaker? with
       | some tbFields =>
