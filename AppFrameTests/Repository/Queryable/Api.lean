@@ -454,7 +454,7 @@ private def createPublicItem (db : AppFrame.Db) (item : QPublicItem) : IO QPubli
 @[test db "Derived query routes end to end."]
 public def testQueryRoutesDb (db : AppFrame.Db) : IO Unit := do
   let schemas : List Sql.TableSchema :=
-    AppFrame.UserService.tables ++ [
+    AppFrame.UserService.schema.tables ++ [
       Sql.Table.schema QCustomer,
       Sql.Table.schema QInvoice,
       Sql.Table.schema QInvoiceRow,

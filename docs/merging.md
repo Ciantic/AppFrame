@@ -69,8 +69,8 @@ open AppFrame.Repository.Api (mergeRoute)
 
 public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (mergeRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
-  let r ← r.addRouteE (mergeRoute Translation "/api/translations" (database := .service InvoicingService.Schema))
+  let r ← r.addRouteE (mergeRoute Invoice "/api/invoices" (database := .service InvoicingService.schema))
+  let r ← r.addRouteE (mergeRoute Translation "/api/translations" (database := .service InvoicingService.schema))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 

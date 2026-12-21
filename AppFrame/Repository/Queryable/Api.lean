@@ -119,7 +119,7 @@ public def validateQueryGraphForTarget {S : Type} (M : Type) [Queryable M] (grap
       if let some gt := effectiveGraph.findTable? tbl then
         match gt.source with
         | .table table _ => database.checkTable table
-        | .subquery name _ _ => database.checkSubquery name
+        | .subquery .. => database.checkSubquery gt.source
         AppFrame.Planning.validateQuerySource database.target gt.source gt.columns
         for rel in effectiveGraph.relationsFrom tbl do
           if !visited.contains rel.dstTable then

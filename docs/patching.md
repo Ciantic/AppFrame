@@ -72,8 +72,8 @@ open AppFrame.Repository.Api (patchRoute)
 
 public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (patchRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
-  let r ← r.addRouteE (patchRoute Customer "/api/customers" (database := .service InvoicingService.Schema) (maxBatchSize := 500))
+  let r ← r.addRouteE (patchRoute Invoice "/api/invoices" (database := .service InvoicingService.schema))
+  let r ← r.addRouteE (patchRoute Customer "/api/customers" (database := .service InvoicingService.schema) (maxBatchSize := 500))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 

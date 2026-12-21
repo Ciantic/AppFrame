@@ -8,23 +8,17 @@ open AppFrame
 
 namespace InvoicingService
 
-public def tables : List Sql.TableSchema := [
-  Sql.Table.schema Seller,
-  Sql.Table.schema Customer,
-  Sql.Table.schema Invoice,
-  Sql.Table.schema InvoiceRow,
-  Sql.Table.schema InvoiceSent,
-  Sql.Table.schema InvoiceRowSent,
-  Sql.Table.schema Translation
+public opaque schema : ServiceSchema := .of [
+  .table Seller,
+  .table Customer,
+  .table Invoice,
+  .table InvoiceRow,
+  .table InvoiceSent,
+  .table InvoiceRowSent,
+  .table Translation,
+  .subquery CustomerInvoiceSummary (reads := [Invoice])
 ]
 
-public inductive Schema
-
-public instance : ServiceSchema Schema where
-  tables := InvoicingService.tables
-  subqueries := [((Repository.Queryable.Queryable.source CustomerInvoiceSummary).name,
-    [Sql.Table.schema Invoice])]
-
-public abbrev InvoiceDb := DbFor Schema .postgres
+public abbrev InvoiceDb := DbFor schema .postgres
 
 end InvoicingService

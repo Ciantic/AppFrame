@@ -24,8 +24,8 @@ private def testServiceRoutes (db : Db) (ids : ExampleBackend.Mockdata.SeedIds) 
       h.path == "/api/invoices" && h.method == "GET")
     | throw <| IO.userError "missing invoice query"
   assertTrue "query declares both dependencies"
-    (query.metadata.databaseKeys.contains ``InvoicingService.Schema &&
-     query.metadata.databaseKeys.contains ``UserService.Schema)
+    (query.metadata.databaseKeys.contains ``InvoicingService.schema &&
+     query.metadata.databaseKeys.contains ``UserService.schema)
   let exec ← IO.ofExcept (Batching.BatchExecutor.build router.routes)
   let body := Lean.toJson #[ids.invoice1Id, ids.invoice2Id]
   let results ← IO.ofExcept (← exec.execute (outerReq := {}) (state := state)

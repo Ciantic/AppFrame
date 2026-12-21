@@ -51,7 +51,7 @@ public def membershipPermissionChecker (db : AppFrame.Db) : PermissionChecker wh
 
 /-- Resolve memberships on the same connection as the operation inside a batch. -/
 @[instance_reducible] public def ScopedPermissionChecker.memberships (S : Type) {b : Sql.Backend}
-    [binding : DatabaseBinding S UserService.Schema b] : ScopedPermissionChecker S where
+    [binding : DatabaseBinding S UserService.schema b] : ScopedPermissionChecker S where
   databaseKeys := [binding.key]
   checkAll state := (membershipPermissionChecker (binding.get state).db).checkAll
 

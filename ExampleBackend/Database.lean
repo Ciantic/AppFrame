@@ -8,6 +8,6 @@ namespace ExampleBackend
 
 /-- Invoice foreign keys reference tenants, so both services share one pool. -/
 public abbrev BusinessDb := AppFrame.Database `business .postgres
-  [AppFrame.UserService.Schema, InvoicingService.Schema]
+  [AppFrame.UserService.schema, InvoicingService.schema]
 
 end ExampleBackend

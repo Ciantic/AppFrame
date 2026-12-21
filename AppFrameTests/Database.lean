@@ -7,52 +7,48 @@ import AppFrame.FFI.PgtestServer
 import AppFrame.HTTP
 import AppFrame.Postgres
 import AppFrame.Sqlite
-public import AppFrame.Db
+public import AppFrame.Database
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.Database
 
 open AppFrame AppFrame.Batching AppFrameTests.Harness
 
-private inductive Orders
-private inductive Audit
-public inductive Reports
-private inductive Cache
-
-private instance : ServiceSchema Orders := { tables := [{ name := "orders" }] }
-private instance : ServiceSchema Audit := { tables := [{
+private opaque orders : ServiceSchema := .of [.tableSchema { name := "orders" }]
+private opaque audit : ServiceSchema := .of [.tableSchema {
   name := "audit"
   foreignKeys := [{ columns := ["order_id"], refTable := "orders", refColumns := ["id"] }]
-}] }
-private instance : ServiceSchema Reports := { tables := [{ name := "reports" }] }
-private instance : ServiceSchema Cache := { tables := [] }
+}]
+public opaque reports : ServiceSchema := .of [.tableSchema { name := "reports" }]
+private opaque cacheSchema : ServiceSchema := .of []
+private opaque missing : ServiceSchema := .of []
 
-private abbrev Business := Database `business .postgres [Orders, Audit]
-private abbrev OrderDb := DbFor Orders .postgres
+private abbrev Business := Database `business .postgres [orders, audit]
+private abbrev OrderDb := DbFor orders .postgres
 
 private structure AppState where
-  reporting : Database `reporting .postgres [Reports]
+  reporting : Database `reporting .postgres [reports]
   business : Business
-  cache : Database `cache .sqlite [Cache]
+  cache : Database `cache .sqlite [cacheSchema]
   deriving State.Stateful, DatabaseState
 
-/-- error: duplicate service AppFrameTests.Database.Reports on first and second -/
+/-- error: duplicate service AppFrameTests.Database.reports on first and second -/
 #guard_msgs in
 private structure DuplicateSchema where
-  first : Database `first .postgres [Reports]
-  second : Database `second .postgres [Reports]
+  first : Database `first .postgres [reports]
+  second : Database `second .postgres [reports]
   deriving State.Stateful, DatabaseState
 
 /-- error: duplicate database slot on first and second -/
 #guard_msgs in
 private structure DuplicateSlot where
-  first : Database `same .postgres [Orders]
-  second : Database `same .postgres [Reports]
+  first : Database `same .postgres [orders]
+  second : Database `same .postgres [reports]
   deriving State.Stateful, DatabaseState
 
 private example : True := by
-  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor Orders .sqlite))
-  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor Unit .postgres))
+  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor orders .sqlite))
+  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor missing .sqlite))
   trivial
 
 @[api_route]
@@ -61,26 +57,26 @@ private def writeOrder (db : OrderDb) : IO String := do
   return "written"
 
 @[api_route]
-private def auditOrder (db : DbFor Audit .postgres) : IO String := do
+private def auditOrder (db : DbFor audit .postgres) : IO String := do
   let rows ← db.query "SELECT id FROM placement_test WHERE id = 1"
   return toString rows.size
 
 @[api_route]
-private def failAudit (_db : DbFor Audit .postgres) : IO String :=
+private def failAudit (_db : DbFor audit .postgres) : IO String :=
   throw <| IO.userError "rollback"
 
 @[api_route]
-private def writeReport (db : DbFor Reports .postgres) : IO String := do
+private def writeReport (db : DbFor reports .postgres) : IO String := do
   discard <| db.execute "INSERT INTO placement_test VALUES (2)"
   return "reported"
 
 @[api_route]
-private def writeCache (db : DbFor Cache .sqlite) : IO String := do
+private def writeCache (db : DbFor cacheSchema .sqlite) : IO String := do
   discard <| db.execute "INSERT INTO placement_test VALUES (3)"
   return "cached"
 
 @[api_route]
-private def crossDatabase (_orders : OrderDb) (_reports : DbFor Reports .postgres) : String :=
+private def crossDatabase (_orders : OrderDb) (_reports : DbFor reports .postgres) : String :=
   "standalone"
 
 private def tx (ops : Array BatchEntry) := BatchEntry.transaction none false ops
@@ -92,17 +88,17 @@ public def testPlacement (reporting : Db) : IO Unit := do
   SQLx.withPool url fun business => do
     SQLx.withPool "sqlite::memory:" (target := .sqlite) fun cache => do
       assertTrue "backend mismatch" (Database.ofDb (slot := `business) (backend := .postgres)
-        (schemas := [Orders, Audit]) cache).toOption.isNone
+        (schemas := [orders, audit]) cache).toOption.isNone
       assertTrue "missing FK target" (Database.ofDb (slot := `split) (backend := .postgres)
-        (schemas := [Audit]) business).toOption.isNone
+        (schemas := [audit]) business).toOption.isNone
       assertTrue "duplicate table" (Database.ofDb (slot := `duplicate) (backend := .postgres)
-        (schemas := [Orders, Orders]) business).toOption.isNone
+        (schemas := [orders, orders]) business).toOption.isNone
       let state : AppState := {
         reporting := ← IO.ofExcept (Database.ofDb reporting)
         business := ← IO.ofExcept (Database.ofDb business)
         cache := ← IO.ofExcept (Database.ofDb cache) }
       let ctx : State.WithCtx String AppState := ⟨"request", state⟩
-      let source : RouteDatabase (State.WithCtx String AppState) := .service Orders
+      let source : RouteDatabase (State.WithCtx String AppState) := .service orders
       assertTrue "missing route table" (source.checkTable { name := "reports" }).toOption.isNone
       assertEq "composed schema" ((← IO.ofExcept (Database.tables Business)).map (·.name)) ["orders", "audit"]
       for db in [reporting, business, cache] do

@@ -116,4 +116,4 @@ Attempting to emit DDL, plan a query, or register a route for any of these on `.
 
 ## Mixing PostgreSQL and SQLite in One App
 
-Give each pool its own typed field and derive `State.Stateful, DatabaseState`. Mount a repository route with `(database := .service Cache.Schema)` to use the dialect and current session for that service. See [Choosing a database for a service](service-databases.md) for a layout with SQLite and two PostgreSQL pools.
+Give each pool its own typed field and derive `State.Stateful, DatabaseState`. Mount a repository route with `(database := .service Cache.schema)` to use the dialect and current session for that service. See [Choosing a database for a service](service-databases.md) for a layout with SQLite and two PostgreSQL pools.

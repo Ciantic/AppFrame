@@ -56,10 +56,10 @@ Adding `deriving AppFrame.Sql.Table` ([AppFrame/Sql/Deriving/Table.lean](../AppF
 open AppFrame
 
 -- Inspect DDL for UserService tables
-#eval Postgres.Ddl.emitSchema AppFrame.UserService.tables
+#eval Postgres.Ddl.emitSchema AppFrame.UserService.schema.tables
 ```
 
-You can inspect the full generated schema from the CLI with `./schema.sh` (`lake exe example-backend --schema`), or see `UserService.tables` applied directly to a database at startup in [ExampleUserService/Main.lean](../ExampleUserService/Main.lean).
+You can inspect the full generated schema from the CLI with `./schema.sh` (`lake exe example-backend --schema`), or see `UserService.schema.tables` applied directly to a database at startup in [ExampleUserService/Main.lean](../ExampleUserService/Main.lean).
 
 ## Current Limitations
 

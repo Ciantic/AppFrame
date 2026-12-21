@@ -76,7 +76,7 @@ public def main : IO Unit := do
       match schemaRows[0]? with
       | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
       | none => "public"
-    let stmts ← match UserService.tables.map ({ · with schemaName := some schema })
+    let stmts ← match UserService.schema.tables.map ({ · with schemaName := some schema })
         |> Postgres.Ddl.emitSchemaStatements with
       | .ok stmts => pure stmts
       | .error err => throw <| IO.userError s!"DDL error: {err}"

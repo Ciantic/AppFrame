@@ -68,17 +68,30 @@ private def testTableSchemasAndDdl : IO Unit := do
 
 private def testBusinessSchema : IO Unit := do
   let tables ← IO.ofExcept (Database.tables BusinessDb)
-  let expected ← IO.ofExcept (Planning.emitSchema .postgres (UserService.tables ++ InvoicingService.tables))
+  let expected ← IO.ofExcept (Planning.emitSchema .postgres (UserService.schema.tables ++ InvoicingService.schema.tables))
   let ddl ← IO.ofExcept (Planning.emitSchema (Database.dialect BusinessDb) tables)
   assertEq "combined service DDL" ddl expected
   assertTrue "invoicing requires tenants"
-    (Database.tables (Database `isolated .postgres [InvoicingService.Schema])).toOption.isNone
+    (Database.tables (Database `isolated .postgres [InvoicingService.schema])).toOption.isNone
+
+private def testSchemaObjects : IO Unit := do
+  let summary := SchemaObject.subquery InvoicingService.CustomerInvoiceSummary
+    (reads := [InvoicingService.Invoice])
+  let validate := fun (objects : List SchemaObject) =>
+    (ServiceSchema.of objects).validate (slot := `example) (defaultSchema := some "public")
+  assertEq "only tables contribute DDL" InvoicingService.schema.tables.length 7
+  assertTrue "missing subquery dependency" (validate [summary]).toOption.isNone
+  assertTrue "table declared as subquery"
+    (validate [.subquery InvoicingService.Invoice (reads := [])]).toOption.isNone
+  let business ← IO.ofExcept (Database.schema BusinessDb)
+  assertTrue "duplicate subquery" (validate (business.objects ++ [summary])).toOption.isNone
 
 public def suite : TestSuite := {
   name := "InvoicingService.Postgres"
   cases := [
     { name := "tableSchemasAndDdl", run := testTableSchemasAndDdl },
-    { name := "businessSchema", run := testBusinessSchema }
+    { name := "businessSchema", run := testBusinessSchema },
+    { name := "schemaObjects", run := testSchemaObjects }
   ]
 }
 

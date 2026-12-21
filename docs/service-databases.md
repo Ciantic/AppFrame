@@ -4,20 +4,23 @@ A PostgreSQL query in `sendInvoices` needs the pool that contains invoices. Two 
 
 ## Declare what the operation needs
 
-A service schema is a group of tables. It can span SQL namespaces, and several services can contribute tables to the same namespace. Give the group a unique Lean type in a module that imports models and can be imported by operations.
+A service declares its tables and subqueries together. Each entry takes a Lean model, so renaming a model or dropping its table instance produces a compile error. Here is a shortened version of the [invoicing declaration](../ExampleBackend/InvoicingService/Database.lean).
 
 ```lean
 namespace InvoicingService
 
-public inductive Schema
+public opaque schema : ServiceSchema := .of [
+  .table Customer,
+  .table Invoice,
+  .subquery CustomerInvoiceSummary (reads := [Invoice])
+]
 
-public instance : AppFrame.ServiceSchema Schema where
-  tables := InvoicingService.tables
-
-public abbrev InvoiceDb := AppFrame.DbFor Schema .postgres
+public abbrev InvoiceDb := DbFor schema .postgres
 
 end InvoicingService
 ```
+
+The same value identifies the service in handler signatures and supplies its database objects at runtime. Use `opaque` to give the declaration a distinct identity even if another service has exactly the same objects. The service schema groups application models independently of SQL namespaces.
 
 A helper can now use PostgreSQL syntax and parameter binding directly.
 
@@ -36,18 +39,18 @@ Import `AppFrame.State`, `AppFrame.Database.Deriving` and the concrete dialect m
 
 ```lean
 public abbrev BusinessDb := Database `business .postgres
-  [UserService.Schema, InvoicingService.Schema]
+  [UserService.schema, InvoicingService.schema]
 
 public structure AppState where
-  reporting : Database `reporting .postgres [Reports.Schema]
+  reporting : Database `reporting .postgres [Reports.schema]
   business : BusinessDb
-  cache : Database `cache .sqlite [Cache.Schema]
+  cache : Database `cache .sqlite [Cache.schema]
   deriving State.Stateful, DatabaseState
 ```
 
 Here `Reports` and `Cache` stand for other services. The [example backend](../ExampleBackend/Router.lean) only needs the business field. It keeps invoicing with users because [Invoice.tenantRel](../ExampleBackend/InvoicingService/Models/Invoice.lean) references the tenant table. Adding a third service to that list leaves `InvoiceDb` unchanged.
 
-`State.Stateful` generates field getters and setters. `DatabaseState` proves membership of each marker in its field's list and derives the corresponding binding. It rejects duplicate slot names and duplicate placement of a marker. A handler requesting a missing service or the wrong backend fails to compile when mounted. Use concrete state structures and named marker types. Each marker has one placement per application state.
+`State.Stateful` generates field getters and setters. `DatabaseState` proves that each named schema belongs to its field and derives the corresponding binding. It rejects duplicate slot names and repeated placement of the same schema. A handler requesting a missing service or the wrong backend fails to compile when mounted.
 
 Wrap pools at startup, inside their lifetime.
 
@@ -65,10 +68,10 @@ Pass the service selection to any repository route builder. The binding supplies
 
 ```lean
 let r ← r.addRouteE (queryRoute Invoice "/api/invoices"
-  (database := .service InvoicingService.Schema))
+  (database := .service InvoicingService.schema))
 ```
 
-Registration checks tables reachable through includes. For `@[db_subquery]`, list the source name and the tables read by its SQL in `ServiceSchema.subqueries`. The [invoice summary](../ExampleBackend/InvoicingService/Database.lean) shows how to obtain the source name from `Queryable.source`. AppFrame does not parse the SQL to infer additional dependencies.
+Registration checks tables and subqueries reachable through includes. A `.subquery` entry gets its SQL source from the model's `Queryable` instance. Supply the tables it reads explicitly because AppFrame does not parse the SQL. `Database.schema BusinessDb` returns the complete validated definition. Only the table entries contribute to DDL.
 
 For a single runtime-selected `Db`, use `(database := .single db.target)` and, for batching, declare `instance : DatabaseState AppState := .single _`. This explicit adapter uses the state's unique `Db` and skips service composition checks.
 
@@ -76,6 +79,6 @@ For a single runtime-selected `Db`, use `(database := .single db.target)` and, f
 
 A transaction block can mix operations from several services on the same field. The executor replaces that field with the active transaction. Every binding reads the updated state, including through `State.WithCtx`. Separate top-level blocks can use different fields. A block spanning two fields fails validation before any entries run, even if both use PostgreSQL.
 
-Include database-backed authorization in that decision. The [example router](../ExampleBackend/Router.lean) uses `ScopedPermissionChecker.memberships` to resolve the current user-service session. Custom middleware and authorizers should add their service marker names to `RouteMeta.databaseKeys` and read the session from request state. Capturing a pool bypasses transaction replacement.
+Include database-backed authorization in that decision. The [example router](../ExampleBackend/Router.lean) uses `ScopedPermissionChecker.memberships` to resolve the current user-service session. Custom middleware and authorizers should add their service schema names to `RouteMeta.databaseKeys` and read the session from request state. Capturing a pool bypasses transaction replacement.
 
 Run `lake test -- --db --backend postgres Database` for the [multi-pool test](../AppFrameTests/Database.lean) or `lake exe invoicing-service-tests --db` for the [example route and permission checks](../ExampleBackend/InvoicingServiceTests/Mockdata.lean).

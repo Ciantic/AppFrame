@@ -152,8 +152,8 @@ open AppFrame.Repository.Api (queryRoute)
 
 public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (queryRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
-  let r ← r.addRouteE (queryRoute Customer "/api/customers" (database := .service InvoicingService.Schema) (defaultLimit := 25) (maxLimit := 100))
+  let r ← r.addRouteE (queryRoute Invoice "/api/invoices" (database := .service InvoicingService.schema))
+  let r ← r.addRouteE (queryRoute Customer "/api/customers" (database := .service InvoicingService.schema) (defaultLimit := 25) (maxLimit := 100))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 
@@ -171,7 +171,7 @@ public def invoiceQueryRoute {S : Type}
   queryRoute Invoice "/api/invoices" (database := database)
 
 -- Inside buildRouter, with an authenticated router r
-let r ← r.addRouteE (invoiceQueryRoute (.service InvoicingService.Schema))
+let r ← r.addRouteE (invoiceQueryRoute (.service InvoicingService.schema))
 ```
 
 The [database binding](service-databases.md) supplies the dialect and session. The default policy uses `[FromState S Principal]` for authentication and `[ScopedPermissionChecker S]` for write-guarded models.
@@ -232,7 +232,7 @@ public structure CustomerInvoiceSummary where
   deriving AppFrame.Payload, DbQueryable
 ```
 
-For [service databases](service-databases.md), declare the subquery name and its source tables in `ServiceSchema.subqueries` so route registration can check placement.
+For [service databases](service-databases.md), add an entry such as `.subquery CustomerInvoiceSummary (reads := [Invoice])` to the service schema so route registration can check placement.
 
 At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `queryRoute`, tenant-scoped `Permissions`, and SDK schema generation.
 

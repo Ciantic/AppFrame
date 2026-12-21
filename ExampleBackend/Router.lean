@@ -34,7 +34,7 @@ public def health : String :=
 public def buildRouter : IO (Api.Router AppState) := do
   let mut r : Api.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
   let invoices : RouteDatabase (State.WithCtx UserService.Permissions.Principal AppState) :=
-    .service InvoicingService.Schema
+    .service InvoicingService.schema
   r ← r.addRouteE (queryRoute Invoice "/api/invoices" (database := invoices))
   r ← r.addRouteE (queryRoute Customer "/api/customers" (database := invoices))
   r ← r.addRouteE (queryRoute InvoiceRow "/api/invoice-rows" (database := invoices))

@@ -18,7 +18,7 @@ meta initialize
       let ty ← Lean.Meta.whnf argTy
       if ty.isAppOfArity ``AppFrame.DbFor 2 then
         let .const key _ ← Lean.Meta.whnf ty.getAppArgs[0]!
-          | throwError "expected a named service marker for DbFor"
+          | throwError "expected a named opaque service schema for DbFor"
         keys := key :: keys
       else if ty.isConstOf ``AppFrame.Db then
         keys := ``AppFrame.Db :: keys
