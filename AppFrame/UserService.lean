@@ -13,13 +13,13 @@ public opaque schema (b : AppFrame.Sql.Backend)
     [AppFrame.Sql.Table b Role]
     [AppFrame.Sql.Table b Membership]
     [AppFrame.Sql.Table b UserSession]
-    [AppFrame.Sql.Table b ApiKey] : AppFrame.ServiceSchema := .of [
-  .table (b := b) Tenant,
-  .table (b := b) User,
-  .table (b := b) Role,
-  .table (b := b) Membership,
-  .table (b := b) UserSession,
-  .table (b := b) ApiKey
+    [AppFrame.Sql.Table b ApiKey] : AppFrame.ServiceSchema b := .of [
+  .table Tenant,
+  .table User,
+  .table Role,
+  .table Membership,
+  .table UserSession,
+  .table ApiKey
 ]
 
 end AppFrame.UserService

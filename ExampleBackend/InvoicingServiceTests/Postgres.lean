@@ -76,12 +76,12 @@ private def testBusinessSchema : IO Unit := do
 
 private def testSchemaObjects : IO Unit := do
   let summary := SchemaObject.subquery (b := .postgres) InvoicingService.CustomerInvoiceSummary
-  let validate := fun (objects : List SchemaObject) =>
+  let validate := fun (objects : List (SchemaObject .postgres)) =>
     (ServiceSchema.of objects).validate (slot := `example) (defaultSchema := some "public")
   assertEq "only tables contribute DDL" InvoicingService.schema.tables.length 7
   assertTrue "missing subquery dependency" (validate [summary]).toOption.isNone
   assertTrue "table declared as subquery"
-    (validate [.subquery (b := .postgres) InvoicingService.Invoice]).toOption.isNone
+    (validate [.subquery InvoicingService.Invoice]).toOption.isNone
   let business ← IO.ofExcept (Database.schema BusinessDb)
   assertTrue "duplicate subquery" (validate (business.objects ++ [summary])).toOption.isNone
 

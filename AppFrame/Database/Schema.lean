@@ -7,33 +7,35 @@ namespace AppFrame
 open Repository.Queryable (Queryable QuerySource)
 
 /-- A table contributes DDL. A subquery contributes a source and its dependencies. -/
-public inductive SchemaObject where
+public inductive SchemaObject (b : Sql.Backend) where
   | tableSchema (schema : Sql.TableSchema)
   | querySource (source : QuerySource)
 
-public def SchemaObject.table {b : Sql.Backend} (M : Type) [Sql.Table b M] : SchemaObject :=
+public def SchemaObject.table {b : Sql.Backend} (M : Type) [Sql.Table b M] : SchemaObject b :=
   .tableSchema (Sql.Table.schema b M)
 
-public def SchemaObject.subquery {b : Sql.Backend} (M : Type) [Queryable b M] : SchemaObject :=
+public def SchemaObject.subquery {b : Sql.Backend} (M : Type) [Queryable b M] : SchemaObject b :=
   .querySource (Queryable.source b M)
 
 /-- Declare each service as a named opaque value to preserve its identity in DbFor. -/
-public structure ServiceSchema where
+public structure ServiceSchema (b : Sql.Backend) where
   of ::
-  objects : List SchemaObject
+  objects : List (SchemaObject b)
 
 namespace ServiceSchema
 
-public def tables (self : ServiceSchema) : List Sql.TableSchema :=
+variable {b : Sql.Backend}
+
+public def tables (self : ServiceSchema b) : List Sql.TableSchema :=
   self.objects.filterMap fun
     | .tableSchema t => some t
     | .querySource .. => none
 
-public def combine (schemas : List ServiceSchema) : ServiceSchema :=
+public def combine (schemas : List (ServiceSchema b)) : ServiceSchema b :=
   .of (schemas.flatMap (·.objects))
 
-public def validate (self : ServiceSchema) (slot : Lean.Name) (defaultSchema : Option String) :
-    Except String ServiceSchema := do
+public def validate (self : ServiceSchema b) (slot : Lean.Name) (defaultSchema : Option String) :
+    Except String (ServiceSchema b) := do
   let tables := self.tables
   let namespaceOf := fun (t : Sql.TableSchema) =>
     (t.schemaName.filter (· != "")).orElse fun _ => defaultSchema

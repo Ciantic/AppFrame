@@ -7,12 +7,12 @@ public import AppFrame.State.Core
 namespace AppFrame
 
 /-- A physical state field. The slot stays the same when a transaction replaces the pool. -/
-public structure Database (slot : Lean.Name) (backend : Sql.Backend) (schemas : List ServiceSchema) where
+public structure Database (slot : Lean.Name) (backend : Sql.Backend) (schemas : List (ServiceSchema backend)) where
   private mk ::
   db : Db backend
 
 /-- The only database dependency visible to a service operation. -/
-public structure DbFor (schema : ServiceSchema) (backend : Sql.Backend) where
+public structure DbFor {backend : Sql.Backend} (schema : ServiceSchema backend) where
   private mk ::
   db : Db backend
 
@@ -20,7 +20,7 @@ public structure DbFor (schema : ServiceSchema) (backend : Sql.Backend) where
 public class DatabaseSpec (D : Type) where
   backend : Sql.Backend
   dialect : Sql.Dialect backend
-  schema : Except String ServiceSchema
+  schema : Except String (ServiceSchema backend)
 
 public instance {slot b ss} [DatabaseDialect b] : DatabaseSpec (Database slot b ss) where
   backend := b
@@ -30,9 +30,9 @@ public instance {slot b ss} [DatabaseDialect b] : DatabaseSpec (Database slot b 
 
 namespace Database
 
-variable {slot : Lean.Name} {backend : Sql.Backend} {schemas : List ServiceSchema}
+variable {slot : Lean.Name} {backend : Sql.Backend} {schemas : List (ServiceSchema backend)}
 
-public def schema (D : Type) [DatabaseSpec D] := DatabaseSpec.schema D
+public def schema (D : Type) [DatabaseSpec D] := DatabaseSpec.schema (D := D)
 
 public def tables (D : Type) [DatabaseSpec D] := (schema D).map (·.tables)
 
@@ -43,42 +43,42 @@ public def ofDb [DatabaseDialect backend] (db : Db backend) :
   discard <| schema (Database slot backend schemas)
   return ⟨db⟩
 
-public def forSchema {schema : ServiceSchema} (self : Database slot backend schemas)
-    (_ : schema ∈ schemas) : DbFor schema backend :=
+public def forSchema {schema : ServiceSchema backend} (self : Database slot backend schemas)
+    (_ : schema ∈ schemas) : DbFor schema :=
   ⟨self.db⟩
 
 end Database
 
 namespace DbFor
 
-variable {schema : ServiceSchema} {backend : Sql.Backend}
+variable {backend : Sql.Backend} {schema : ServiceSchema backend}
 
-public def query (self : DbFor schema backend) (sql : String) (params : Array Sql.SqlValue := #[]) :=
+public def query (self : DbFor schema) (sql : String) (params : Array Sql.SqlValue := #[]) :=
   self.db.query sql params
 
-public def execute (self : DbFor schema backend) (sql : String) (params : Array Sql.SqlValue := #[]) :=
+public def execute (self : DbFor schema) (sql : String) (params : Array Sql.SqlValue := #[]) :=
   self.db.execute sql params
 
-public def queryRaw (self : DbFor schema backend) (sql : String) (params : Array Sql.SqlValue := #[]) :=
+public def queryRaw (self : DbFor schema) (sql : String) (params : Array Sql.SqlValue := #[]) :=
   self.db.queryRaw sql params
 
-public def executeRaw (self : DbFor schema backend) (sql : String) (params : Array Sql.SqlValue := #[]) :=
+public def executeRaw (self : DbFor schema) (sql : String) (params : Array Sql.SqlValue := #[]) :=
   self.db.executeRaw sql params
 
 end DbFor
 
 /-- A service binding reads current request state, including any pinned transaction. -/
-public class DatabaseBinding (S : Type) (schema : ServiceSchema) (backend : outParam Sql.Backend) where
+public class DatabaseBinding (S : Type) {b : Sql.Backend} (schema : ServiceSchema b) where
   key : Lean.Name
-  get : S → DbFor schema backend
-  definition : Except String ServiceSchema
+  get : S → DbFor schema
+  definition : Except String (ServiceSchema b)
 
-public instance {S : Type} {schema : ServiceSchema} {b : Sql.Backend} [binding : DatabaseBinding S schema b] :
-    State.FromState S (DbFor schema b) where
+public instance {S : Type} {b : Sql.Backend} {schema : ServiceSchema b} [binding : DatabaseBinding S schema] :
+    State.FromState S (DbFor schema) where
   fromState := binding.get
 
-public instance {E S : Type} {schema : ServiceSchema} {b : Sql.Backend} [binding : DatabaseBinding S schema b] :
-    DatabaseBinding (State.WithCtx E S) schema b where
+public instance {E S : Type} {b : Sql.Backend} {schema : ServiceSchema b} [binding : DatabaseBinding S schema] :
+    DatabaseBinding (State.WithCtx E S) schema where
   key := binding.key
   get w := binding.get w.inner
   definition := binding.definition
@@ -89,10 +89,10 @@ public structure RouteDatabase (S : Type) (b : Sql.Backend) where
   key : Lean.Name
   target : Sql.Dialect b
   get : S → Db b
-  definition : Option (Except String ServiceSchema)
+  definition : Option (Except String (ServiceSchema b))
 
-public def RouteDatabase.service {S : Type} (schema : ServiceSchema) {b : Sql.Backend}
-    [binding : DatabaseBinding S schema b] [DatabaseDialect b] : RouteDatabase S b :=
+public def RouteDatabase.service {S : Type} {b : Sql.Backend} (schema : ServiceSchema b)
+    [binding : DatabaseBinding S schema] [DatabaseDialect b] : RouteDatabase S b :=
   ⟨binding.key, DatabaseDialect.dialect (backend := b), fun s => (binding.get s).db, some binding.definition⟩
 
 /-- Explicit adapter for a single runtime-selected dialect. -/
@@ -148,7 +148,7 @@ public instance {E S : Type} [DatabaseState S] : DatabaseState (State.WithCtx E 
 
 /-- Build the projection and transaction replacement from the same field. -/
 public def DatabaseSlot.ofField (S : Type) (slot : Lean.Name) (b : Sql.Backend)
-    (ss : List ServiceSchema)
+    (ss : List (ServiceSchema b))
     [State.FromState S (Database slot b ss)] [State.SetState S (Database slot b ss)] (keys : List Lean.Name) :
     DatabaseSlot S where
   name := slot
@@ -159,10 +159,10 @@ public def DatabaseSlot.ofField (S : Type) (slot : Lean.Name) (b : Sql.Backend)
       return State.SetState.setState s (show Database slot b ss from ⟨h ▸ anyDb.db⟩)
     throw <| IO.userError s!"Wrong transaction backend for {slot}"
 
-@[instance_reducible] public def DatabaseBinding.ofField (S : Type) (schema : ServiceSchema) (slot : Lean.Name)
-    (b : Sql.Backend) (ss : List ServiceSchema) (key : Lean.Name)
+@[instance_reducible] public def DatabaseBinding.ofField (S : Type) {b : Sql.Backend} (schema : ServiceSchema b)
+    (slot : Lean.Name) (ss : List (ServiceSchema b)) (key : Lean.Name)
     [DatabaseDialect b] [State.FromState S (Database slot b ss)] (h : schema ∈ ss) :
-    DatabaseBinding S schema b where
+    DatabaseBinding S schema where
   key := key
   get s := (State.FromState.fromState s : Database slot b ss).forSchema h
   definition := Database.schema (Database slot b ss)

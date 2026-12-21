@@ -14,22 +14,22 @@ namespace AppFrameTests.Database
 
 open AppFrame AppFrame.Batching AppFrameTests.Harness
 
-private opaque orders : ServiceSchema := .of [.tableSchema { name := "orders" }]
-private opaque audit : ServiceSchema := .of [.tableSchema {
+private opaque orders : ServiceSchema .postgres := .of [.tableSchema { name := "orders" }]
+private opaque audit : ServiceSchema .postgres := .of [.tableSchema {
   name := "audit"
   foreignKeys := [{ columns := ["order_id"], refTable := "orders", refColumns := ["id"] }]
 }]
-public opaque reports : ServiceSchema := .of [.tableSchema { name := "reports" }]
-private opaque cacheSchema : ServiceSchema := .of []
-private opaque missing : ServiceSchema := .of []
+public opaque reports : ServiceSchema .postgres := .of [.tableSchema { name := "reports" }]
+private opaque cacheSchema (b : Sql.Backend) : ServiceSchema b := .of []
+private opaque missing : ServiceSchema .sqlite := .of []
 
 private abbrev Business := Database `business .postgres [orders, audit]
-private abbrev OrderDb := DbFor orders .postgres
+private abbrev OrderDb := DbFor orders
 
 private structure AppState where
   reporting : Database `reporting .postgres [reports]
   business : Business
-  cache : Database `cache .sqlite [cacheSchema]
+  cache : Database `cache .sqlite [cacheSchema .sqlite]
   deriving State.Stateful, DatabaseState
 
 /-- error: duplicate service AppFrameTests.Database.reports on first and second -/
@@ -47,8 +47,11 @@ private structure DuplicateSlot where
   deriving State.Stateful, DatabaseState
 
 private example : True := by
-  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor orders .sqlite))
-  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor missing .sqlite))
+  let localTable : SchemaObject .sqlite := .tableSchema { name := "local" }
+  fail_if_success have : ServiceSchema .postgres := .of [localTable]
+  fail_if_success have := Database `mixed .postgres [orders, cacheSchema .sqlite]
+  fail_if_success have : RouteDatabase AppState .sqlite := .service orders
+  fail_if_success have := inferInstanceAs (State.FromState AppState (DbFor missing))
   trivial
 
 @[api_route]
@@ -57,26 +60,26 @@ private def writeOrder (db : OrderDb) : IO String := do
   return "written"
 
 @[api_route]
-private def auditOrder (db : DbFor audit .postgres) : IO String := do
+private def auditOrder (db : DbFor audit) : IO String := do
   let rows ← db.query "SELECT id FROM placement_test WHERE id = 1"
   return toString rows.size
 
 @[api_route]
-private def failAudit (_db : DbFor audit .postgres) : IO String :=
+private def failAudit (_db : DbFor audit) : IO String :=
   throw <| IO.userError "rollback"
 
 @[api_route]
-private def writeReport (db : DbFor reports .postgres) : IO String := do
+private def writeReport (db : DbFor reports) : IO String := do
   discard <| db.execute "INSERT INTO placement_test VALUES (2)"
   return "reported"
 
 @[api_route]
-private def writeCache (db : DbFor cacheSchema .sqlite) : IO String := do
+private def writeCache (db : DbFor (cacheSchema .sqlite)) : IO String := do
   discard <| db.execute "INSERT INTO placement_test VALUES (3)"
   return "cached"
 
 @[api_route]
-private def crossDatabase (_orders : OrderDb) (_reports : DbFor reports .postgres) : String :=
+private def crossDatabase (_orders : OrderDb) (_reports : DbFor reports) : String :=
   "standalone"
 
 private def tx (ops : Array BatchEntry) := BatchEntry.transaction none false ops

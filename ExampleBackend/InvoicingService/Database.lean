@@ -8,17 +8,17 @@ open AppFrame
 
 namespace InvoicingService
 
-public opaque schema : ServiceSchema := .of [
-  .table (b := .postgres) Seller,
-  .table (b := .postgres) Customer,
-  .table (b := .postgres) Invoice,
-  .table (b := .postgres) InvoiceRow,
-  .table (b := .postgres) InvoiceSent,
-  .table (b := .postgres) InvoiceRowSent,
-  .table (b := .postgres) Translation,
-  .subquery (b := .postgres) CustomerInvoiceSummary
+public opaque schema : ServiceSchema .postgres := .of [
+  .table Seller,
+  .table Customer,
+  .table Invoice,
+  .table InvoiceRow,
+  .table InvoiceSent,
+  .table InvoiceRowSent,
+  .table Translation,
+  .subquery CustomerInvoiceSummary
 ]
 
-public abbrev InvoiceDb := DbFor schema .postgres
+public abbrev InvoiceDb := DbFor schema
 
 end InvoicingService

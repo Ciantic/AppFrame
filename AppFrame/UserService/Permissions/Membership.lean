@@ -59,7 +59,7 @@ public def membershipPermissionChecker {b : Sql.Backend} [Queryable b Membership
     [AppFrame.Sql.Table b Membership]
     [AppFrame.Sql.Table b UserSession]
     [AppFrame.Sql.Table b ApiKey]
-    [binding : DatabaseBinding S (UserService.schema b) b] : ScopedPermissionChecker S where
+    [binding : DatabaseBinding S (UserService.schema b)] : ScopedPermissionChecker S where
   databaseKeys := [binding.key]
   checkAll state := (membershipPermissionChecker (binding.get state).db).checkAll
 

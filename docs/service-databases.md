@@ -9,16 +9,20 @@ A service declares its tables and subqueries together. Each entry takes a Lean m
 ```lean
 namespace InvoicingService
 
-public opaque schema : ServiceSchema := .of [
+public opaque schema : ServiceSchema .postgres := .of [
   .table Customer,
   .table Invoice,
   .subquery CustomerInvoiceSummary
 ]
 
-public abbrev InvoiceDb := DbFor schema .postgres
+public abbrev InvoiceDb := DbFor schema
 
 end InvoicingService
 ```
+
+Lean uses the backend in `ServiceSchema .postgres` to select the table and subquery instances and to infer the backend of `DbFor schema`. It rejects a SQLite object in this schema or a PostgreSQL schema on a SQLite field. If invoicing also needs a SQLite cache, give the cache its own named schema and state field.
+
+A reusable service can take the backend as a parameter. For example, [UserService.schema](../AppFrame/UserService.lean) returns `ServiceSchema b`. The application chooses one backend for the whole declaration with `UserService.schema .postgres`.
 
 The same value identifies the service in handler signatures and supplies its database objects at runtime. Use `opaque` to give the declaration a distinct identity even if another service has exactly the same objects. The service schema groups application models independently of SQL namespaces.
 
@@ -39,7 +43,7 @@ Import `AppFrame.State`, `AppFrame.Database.Deriving` and the concrete dialect m
 
 ```lean
 public abbrev BusinessDb := Database `business .postgres
-  [UserService.schema, InvoicingService.schema]
+  [UserService.schema .postgres, InvoicingService.schema]
 
 public structure AppState where
   reporting : Database `reporting .postgres [Reports.schema]
@@ -60,7 +64,7 @@ SQLx.withPool url (target := Database.dialect BusinessDb) fun pool => do
   -- Construct the server state using business here.
 ```
 
-`Database.ofDb` checks the backend and the declared composition. `Database.tables BusinessDb` validates the same table list for offline DDL. It rejects duplicate tables, missing foreign key targets and unsatisfied declared subquery dependencies. List referenced tables first. These checks cannot identify a swapped connection string or detect drift in a live database.
+`Database.ofDb` validates the declared composition. `Database.tables BusinessDb` validates the same table list for offline DDL. It rejects duplicate tables, missing foreign key targets and unsatisfied declared subquery dependencies. List referenced tables first. These checks cannot identify a swapped connection string or detect drift in a live database.
 
 ## Route queries and writes
 

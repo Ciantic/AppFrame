@@ -54,7 +54,7 @@ private def deriveDatabaseState (names : Array Name) : Elab.Command.CommandElabM
         let mut proof ← mkAppOptM ``List.Mem.head #[none, some schema, some rest]
         for head in heads.reverse do
           proof ← mkAppM ``List.Mem.tail #[head, proof]
-        let binding ← mkAppM ``DatabaseBinding.ofField #[state, schema, slot, backend, schemas, toExpr key, proof]
+        let binding ← mkAppM ``DatabaseBinding.ofField #[state, schema, slot, schemas, toExpr key, proof]
         install (name ++ `instBinding ++ field |>.appendIndexAfter heads.size) binding
         heads := heads.push schema
       let keyList ← mkListLit (mkConst ``Name) keys.toList

@@ -17,7 +17,8 @@ meta initialize
     for argTy in argTys do
       let ty ← Lean.Meta.whnf argTy
       if ty.isAppOfArity ``AppFrame.DbFor 2 then
-        let .const key _ ← Lean.Meta.whnf ty.getAppArgs[0]!
+        let schema ← Lean.Meta.whnf ty.getAppArgs[1]!
+        let .const key _ := schema.getAppFn
           | throwError "expected a named opaque service schema for DbFor"
         keys := key :: keys
       else if ty.isAppOfArity ``AppFrame.Db 1 then
