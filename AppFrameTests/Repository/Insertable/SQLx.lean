@@ -5,6 +5,7 @@ import AppFrame.UserService
 public import AppFrame.SQLx.Core
 import AppFrame.Repository.Insertable.SQLx
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.Insertable.SQLx
 
@@ -43,7 +44,16 @@ private structure IDbOrder where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def iDbOrderOrgRel : AppFrame.Relations.Relation IDbOrder IDbOrg :=
+  { name := "org"
+    cardinality := .optionalOne
+    joinColumns := [("orgId", "id")]
+    foreignKey := some {} }
+
+deriving instance DbTable, DbKeys, DbInsertable for IDbOrder
 
 @[db_write_guard (tenantId)]
 private structure IDbMembership where
@@ -61,39 +71,13 @@ private structure IDbTranslation where
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
 private def setupTables (db : Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"i_db_translations\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"i_db_memberships\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"i_db_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"i_db_orgs\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"i_db_orgs\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"name\" text NOT NULL UNIQUE)"
-  discard <| db.execute
-    "CREATE TABLE \"i_db_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"orgId\" uuid NULL REFERENCES \"i_db_orgs\"(\"id\"),
-      \"number\" text NULL,
-      \"total\" int8 NOT NULL DEFAULT 0,
-      \"tags\" text[] NOT NULL DEFAULT '{}',
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"deletedAt\" timestamptz NULL,
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"i_db_memberships\" (
-      \"userId\" uuid NOT NULL,
-      \"tenantId\" uuid NOT NULL,
-      \"role\" text NOT NULL DEFAULT 'member',
-      PRIMARY KEY (\"userId\", \"tenantId\")
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"i_db_translations\" (
-      \"language\" text NOT NULL,
-      \"key\" text NOT NULL,
-      \"value\" text NOT NULL,
-      PRIMARY KEY (\"language\", \"key\")
-    )"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema IDbOrg,
+    Sql.Table.schema IDbOrder,
+    Sql.Table.schema IDbMembership,
+    Sql.Table.schema IDbTranslation
+  ]
+  discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_i_db_orgs_name\" ON \"i_db_orgs\" (\"name\")"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩

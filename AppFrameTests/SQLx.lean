@@ -72,10 +72,10 @@ private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.SQLx.Db) : I
   return Lean.toJson rows |>.compress
 
 private def ensureNestTable (db : AppFrame.SQLx.Db) : IO Unit := do
-  let _ ← db.execute "CREATE TABLE IF NOT EXISTS nest_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
-  let _ ← db.execute "DELETE FROM nest_test"
+  let _ ← db.execute "DROP TABLE IF EXISTS nest_test"
+  let _ ← db.execute "CREATE TABLE nest_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
 
-@[test db "Basic query and schema."]
+@[test db postgres "Basic query and schema."]
 public def testBasicQueryAndSchema (db : AppFrame.SQLx.Db) : IO Unit := do
   let basicRows ← db.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
   assertEq "basic row count" basicRows.size 1
@@ -91,7 +91,7 @@ public def testBasicQueryAndSchema (db : AppFrame.SQLx.Db) : IO Unit := do
   | .error err => throw <| IO.userError s!"FAIL [schema]: missing/invalid 'schema': {err}"
   | .ok schema => assertTrue "schema starts with test_" (schema.startsWith "test_")
 
-@[test db "Typed binds and execute."]
+@[test db postgres "Typed binds and execute."]
 public def testTypedBindsAndExecute (db : AppFrame.SQLx.Db) : IO Unit := do
   let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS sqlx_runner_test (
@@ -172,7 +172,7 @@ public def testTypedBindsAndExecute (db : AppFrame.SQLx.Db) : IO Unit := do
   expectCol "insert" ins "meta" sampleJson
   expectCol "insert" ins "tags" (#["a", "b"] : Array String)
   expectCol "insert" ins "nums" (#[10, 20] : Array Int)
-  expectCol "insert" ins "dur" (AppFrame.Postgres.SqlValue.interval 0 2 10800000000)
+  expectCol "insert" ins "dur" (AppFrame.Sql.SqlValue.interval 0 2 10800000000)
 
   let updated ← db.execute
     "UPDATE sqlx_runner_test SET name = $1, tags = $2 WHERE id = $3"
@@ -184,23 +184,23 @@ public def testTypedBindsAndExecute (db : AppFrame.SQLx.Db) : IO Unit := do
 
 @[test db "Transaction commit, rollback, and nesting."]
 public def testTransactions (db : AppFrame.SQLx.Db) : IO Unit := do
-  let _ ← db.execute "CREATE TABLE IF NOT EXISTS tx_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
-  let _ ← db.execute "DELETE FROM tx_test"
+  let _ ← db.execute "DROP TABLE IF EXISTS tx_test"
+  let _ ← db.execute "CREATE TABLE tx_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
   db.withTx fun tx => do
-    let n ← tx.execute "INSERT INTO tx_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "committed"]
+    let n ← tx.execute "INSERT INTO tx_test (id, label) VALUES ($1, $2)" #[.int64 1, .text "committed"]
     assertEq "tx commit rows" n 1
 
   assertThrows (α := Unit) "tx rollback" do
     db.withTx fun tx => do
-      let _ ← tx.execute "INSERT INTO tx_test (id, label) VALUES ($1, $2)" #[.int32 2, .text "aborted"]
+      let _ ← tx.execute "INSERT INTO tx_test (id, label) VALUES ($1, $2)" #[.int64 2, .text "aborted"]
       throw <| IO.userError "intentional rollback"
 
   let txRows ← db.query "SELECT id, label FROM tx_test ORDER BY id"
   assertEq "tx select count" txRows.size 1
-  expectCol "tx select" txRows[0]! "id" (1 : Int32)
+  expectCol "tx select" txRows[0]! "id" (1 : Int64)
   expectCol "tx select" txRows[0]! "label" ("committed" : String)
 
-@[test db "HTTP state built from a database handle and nested transaction."]
+@[test db postgres "HTTP state built from a database handle and nested transaction."]
 public def testHttpStateDi (db : AppFrame.SQLx.Db) : IO Unit := do
   let appState : TestAppState := {
     db
@@ -261,8 +261,8 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
 
   let nestRows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   assertEq "Db nested direct count" nestRows.size 2
-  expectCol "Db nested direct 0" nestRows[0]! "id" (1 : Int32)
-  expectCol "Db nested direct 1" nestRows[1]! "id" (2 : Int32)
+  expectCol "Db nested direct 0" nestRows[0]! "id" (1 : Int64)
+  expectCol "Db nested direct 1" nestRows[1]! "id" (2 : Int64)
 
   let appState : TestAppState := {
     db
@@ -286,7 +286,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
     noTxRoute.handler appState { method := "POST", path := "/sqlx-test-tx-no-tx", body := "fail" }
   let noTxRows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   assertEq "http tx no-tx count" noTxRows.size 1
-  expectCol "http tx no-tx" noTxRows[0]! "id" (200 : Int32)
+  expectCol "http tx no-tx" noTxRows[0]! "id" (200 : Int64)
 
   let _ ← db.execute "DELETE FROM nest_test"
   let batchRoute : AppFrame.HTTP.Endpoint TestBatchState := (testTxInsert.route (S := TestBatchState)).toHttpEndpoint?.get!
@@ -313,8 +313,8 @@ public def testNestedTxDirectAndHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   let afterOuterAbort ← db.query "SELECT id FROM nest_test"
   assertEq "http tx batch after outer abort" afterOuterAbort.size 0
 
--- Uses `@[test db]` so `--unit` skips PgtestServer startup; `_db` is unused because this test opens two isolated pools.
-@[test db "Isolated pools keep separate transactions and connections."]
+-- Uses `@[test db postgres]` so `--unit` and SQLite-only runs skip PgtestServer startup.
+@[test db postgres "Isolated pools keep separate transactions and connections."]
 public def testIsolatedPools (_db : AppFrame.SQLx.Db) : IO Unit := do
   let urlA ← AppFrame.FFI.PgtestServer.start
   let urlB ← AppFrame.FFI.PgtestServer.start

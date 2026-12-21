@@ -2,11 +2,11 @@ module
 
 public import Std.Time
 public import Lean.Data.Json
-public import AppFrame.Postgres.PgType
+public import AppFrame.Sql.Type
 
-namespace AppFrame.Postgres
+namespace AppFrame.Sql
 
-/-- Typed PostgreSQL value used for both bind parameters and decoded result columns. -/
+/-- Logical typed SQL value used for both bind parameters and decoded result columns. -/
 public inductive SqlValue where
   | null
   | bool (v : Bool)
@@ -26,7 +26,7 @@ public inductive SqlValue where
   | interval (months : Int32) (days : Int32) (microseconds : Int64)
   | json (v : Lean.Json)
   | jsonb (v : Lean.Json)
-  | array (v : Array SqlValue) (elemType : Option PgTypeKind := none)
+  | array (v : Array SqlValue) (elemType : Option SqlTypeKind := none)
 
 public partial def sqlValueBeq : SqlValue → SqlValue → Bool
   | .null, .null => true
@@ -139,46 +139,32 @@ public def kindName : SqlValue → String
   | .jsonb _ => "jsonb"
   | .array _ _ => "array"
 
-private def quotePgArrayElem (s : String) : String :=
-  let escaped := s.replace "\\" "\\\\" |>.replace "\"" "\\\""
-  "\"" ++ escaped ++ "\""
-
-private def byteaToHex (v : ByteArray) : String :=
-  v.toList.foldl (init := "\\x") fun acc b =>
-    let hi := Nat.digitChar (b.toNat >>> 4)
-    let lo := Nat.digitChar (b.toNat &&& 0xf)
-    acc.push hi |>.push lo
-
-/-- Format a `SqlValue` as an element inside a PostgreSQL array text literal (`{...}`). -/
-public partial def toPgArrayElem : SqlValue → String
-  | .null => "NULL"
-  | .bool v => if v then "true" else "false"
-  | .int16 v => toString v
-  | .int32 v => toString v
-  | .int64 v => toString v
-  | .float32 v => toString v
-  | .float64 v => toString v
-  | .text v => quotePgArrayElem v
-  | .bytea v => byteaToHex v |> quotePgArrayElem
-  | .uuid v => quotePgArrayElem v
-  | .timestamptz v => quotePgArrayElem v
-  | .timestamp v => quotePgArrayElem v
-  | .date v => quotePgArrayElem v
-  | .time v => quotePgArrayElem v
-  | .decimal v => quotePgArrayElem v
-  | .interval m d u => quotePgArrayElem s!"{m} mons {d} days {u} us"
-  | .json v => v.compress |> quotePgArrayElem
-  | .jsonb v => v.compress |> quotePgArrayElem
-  | .array vs _ => "{" ++ (vs.toList.map toPgArrayElem |> ",".intercalate) ++ "}"
-
-/-- Format an array of `SqlValue`s as a PostgreSQL array text literal (`{elem1,elem2,...}`),
-suitable for binding as a `text[]` element in `unnest(...)` and casting back to `T[]`. -/
-public def toPgArrayLiteral (vs : Array SqlValue) : String :=
-  "{" ++ (vs.toList.map toPgArrayElem |> ",".intercalate) ++ "}"
+/-- Check whether `v` is compatible with the expected logical `SqlTypeKind` (ignoring nullability). -/
+public partial def matchesKind (v : SqlValue) (kind : SqlTypeKind) : Bool :=
+  match v, kind with
+  | .null, _ => true
+  | .bool _, .boolean => true
+  | .int16 _, .int16 => true
+  | .int32 _, .int32 => true
+  | .int64 _, .int64 => true
+  | .float32 _, .float32 => true
+  | .float64 _, .float64 => true
+  | .text _, .text => true
+  | .bytea _, .bytea => true
+  | .uuid _, .uuid => true
+  | .timestamptz _, .timestamp => true
+  | .timestamp _, .plainDateTime => true
+  | .date _, .plainDate => true
+  | .time _, .plainTime => true
+  | .decimal _, .decimal _ _ => true
+  | .interval _ _ _, .interval => true
+  | .json _, .json | .json _, .jsonb | .jsonb _, .json | .jsonb _, .jsonb => true
+  | .array vs _, .array elemKind => vs.all (matchesKind · elemKind)
+  | _, _ => false
 
 end SqlValue
 
-/-- Typeclass for encoding Lean values as typed PostgreSQL values (`SqlValue`). -/
+/-- Typeclass for encoding Lean values as typed `SqlValue`s. -/
 public class ToSqlValue (α : Type) where
   toSqlValue : α → SqlValue
 
@@ -216,11 +202,24 @@ public instance : ToSqlValue Float where
 public instance : ToSqlValue ByteArray where
   toSqlValue := .bytea
 
+public def formatTimestampUtc (ts : Std.Time.Timestamp) : String :=
+  let totalNanos : Int := ts.toNanosecondsSinceUnixEpoch.val
+  let secInt : Int := totalNanos.fdiv 1000000000
+  let subNanos : Nat := (totalNanos.fmod 1000000000).toNat
+  let subMicros : Nat := subNanos / 1000
+  let wholeTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch ⟨secInt⟩
+  let base := Std.Time.DateTime.ofTimestampWithZone wholeTs .UTC |>.toISO8601String
+  if subMicros == 0 then base
+  else
+    let s := toString subMicros
+    let padded :=
+      if s.length >= 6 then s
+      else String.ofList (List.replicate (6 - s.length) '0') ++ s
+    let body := if base.endsWith "Z" then (base.dropEnd 1).toString else base
+    s!"{body}.{padded}Z"
+
 public instance : ToSqlValue Std.Time.Timestamp where
-  toSqlValue ts :=
-    Std.Time.DateTime.ofTimestampWithZone ts .UTC
-      |>.toISO8601String
-      |> .timestamptz
+  toSqlValue ts := formatTimestampUtc ts |> .timestamptz
 
 public instance : ToSqlValue Std.Time.PlainDateTime where
   toSqlValue pdt :=
@@ -242,11 +241,11 @@ public instance [ToSqlValue α] : ToSqlValue (Option α) where
     | none => .null
     | some v => toSqlValue v
 
-public instance [ToSqlValue α] [PgType α] : ToSqlValue (List α) where
-  toSqlValue xs := .array (xs.toArray.map toSqlValue) (some (PgType.pgType α))
+public instance [ToSqlValue α] [SqlType α] : ToSqlValue (List α) where
+  toSqlValue xs := .array (xs.toArray.map toSqlValue) (some (SqlType.sqlType α))
 
-public instance [ToSqlValue α] [PgType α] : ToSqlValue (Array α) where
-  toSqlValue xs := .array (xs.map toSqlValue) (some (PgType.pgType α))
+public instance [ToSqlValue α] [SqlType α] : ToSqlValue (Array α) where
+  toSqlValue xs := .array (xs.map toSqlValue) (some (SqlType.sqlType α))
 
 public instance (priority := low) [Lean.ToJson α] : ToSqlValue (List α) where
   toSqlValue xs := Lean.toJson xs |> .jsonb
@@ -254,7 +253,7 @@ public instance (priority := low) [Lean.ToJson α] : ToSqlValue (List α) where
 public instance (priority := low) [Lean.ToJson α] : ToSqlValue (Array α) where
   toSqlValue xs := Lean.toJson xs |> .jsonb
 
-/-- Typeclass for decoding a typed PostgreSQL `SqlValue` into a Lean value. -/
+/-- Typeclass for decoding a typed `SqlValue` into a Lean value. -/
 public class FromSqlValue (α : Type) where
   fromSqlValue : SqlValue → Except String α
 
@@ -314,17 +313,28 @@ public instance : FromSqlValue Std.Time.Timestamp where
       let withoutOffset :=
         if s.endsWith "+00:00" then (s.dropEnd 6).toString ++ "Z"
         else s
-      let normalized :=
+      let (normalized, extraNanosRes) : String × Except String Nat :=
         if withoutOffset.endsWith "Z" then
           let body := (withoutOffset.dropEnd 1).toString
           match body.splitOn "." with
-          | [whole, _frac] => whole ++ "Z"
-          | _ => withoutOffset
+          | [whole, frac] =>
+            let fracDigits := frac.take 9 |>.toString
+            if !fracDigits.toList.all Char.isDigit then
+              (whole ++ "Z", .error s!"invalid fractional seconds in timestamptz '{s}'")
+            else
+              let padded := fracDigits ++ String.ofList (List.replicate (9 - fracDigits.length) '0')
+              match padded.toNat? with
+              | some ns => (whole ++ "Z", .ok ns)
+              | none => (whole ++ "Z", .error s!"invalid fractional seconds in timestamptz '{s}'")
+          | _ => (withoutOffset, .ok 0)
         else
-          withoutOffset
-      match Std.Time.DateTime.fromISO8601String normalized with
-      | .ok dt => .ok dt.toTimestamp
-      | .error err => .error s!"invalid timestamptz '{s}': {err}"
+          (withoutOffset, .ok 0)
+      match extraNanosRes, Std.Time.DateTime.fromISO8601String normalized with
+      | .error err, _ => .error err
+      | .ok extraNanos, .ok dt =>
+        let baseNanos : Int := dt.toTimestamp.toNanosecondsSinceUnixEpoch.val
+        .ok (Std.Time.Timestamp.ofNanosecondsSinceUnixEpoch ⟨baseNanos + Int.ofNat extraNanos⟩)
+      | _, .error err => .error s!"invalid timestamptz '{s}': {err}"
     | v => expectMismatch "timestamptz" v
 
 public instance : FromSqlValue Std.Time.PlainDateTime where
@@ -387,7 +397,7 @@ public instance (priority := low) [Lean.FromJson α] : FromSqlValue (Array α) w
     | .array vs _ => vs.mapM fun elem => Lean.fromJson? elem.toJson
     | v => expectMismatch "json/jsonb/array" v
 
-/-- A single row returned by a PostgreSQL query, pairing column names with typed `SqlValue`s. -/
+/-- A single row returned by a SQL query, pairing column names with typed `SqlValue`s. -/
 public structure SqlRow where
   columns : Array (String × SqlValue)
   deriving Repr, BEq, Inhabited
@@ -422,4 +432,4 @@ public instance : Lean.ToJson SqlRow where
 
 end SqlRow
 
-end AppFrame.Postgres
+end AppFrame.Sql

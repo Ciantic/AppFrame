@@ -1,14 +1,54 @@
 module
 
-public import AppFrame.Postgres.Column
+public import AppFrame.Sql.Type
+public import AppFrame.Sql.Default
 public import AppFrame.Relations.Core
 
-namespace AppFrame.Postgres
+namespace AppFrame.Sql
 
 /-- Referential action for foreign keys. -/
 public abbrev OnDeleteAction := AppFrame.Relations.OnDeleteAction
 
-/-- Foreign key constraint on a PostgreSQL table. -/
+/-- Schema definition for a logical SQL table column. -/
+public structure ColumnDef where
+  name : String
+  sqlType : SqlTypeKind
+  nullable : Bool := false
+  primaryKey : Bool := false
+  unique : Bool := false
+  isWriteGuard : Bool := false
+  defaultSpec : Option DefaultSpec := none
+  /-- True when an unannotated `List`/`Array` field gets an implicit empty-collection DDL default. -/
+  implicitEmptyCollectionDefault : Bool := false
+  /-- Optional backend-specific generated column expression. -/
+  generatedSql : Option BackendSql := none
+  deriving Repr, BEq
+
+namespace ColumnDef
+
+/-- Construct a `ColumnDef` by resolving `SqlType` and nullability from Lean type `α`. -/
+public def of (α : Type) [SqlType α] (name : String)
+    (primaryKey : Bool := false)
+    (unique : Bool := false)
+    (isWriteGuard : Bool := false)
+    (defaultSpec : Option DefaultSpec := none)
+    (generatedSql : Option BackendSql := none) : ColumnDef where
+  name := name
+  sqlType := SqlType.sqlType α
+  nullable := SqlType.nullable α
+  primaryKey := primaryKey
+  unique := unique
+  isWriteGuard := isWriteGuard
+  defaultSpec := defaultSpec
+  generatedSql := generatedSql
+
+/-- Whether the column has any declared default specification. -/
+public def hasDefault (c : ColumnDef) : Bool :=
+  c.defaultSpec.isSome
+
+end ColumnDef
+
+/-- Foreign key constraint on a table. -/
 public structure ForeignKey where
   columns : List String
   refTable : String
@@ -17,18 +57,20 @@ public structure ForeignKey where
   name : Option String := none
   deriving Repr, BEq
 
-/-- Index definition on a PostgreSQL table. -/
+/-- Index definition on a table. -/
 public structure Index where
   columns : List String
   unique : Bool := false
   name : Option String := none
-  whereSql : Option String := none
+  whereSql : Option BackendSql := none
   deriving Repr, BEq
 
-/-- Schema definition for a PostgreSQL table. -/
+/-- Logical schema definition for a database table.
+`schemaName := none` represents an unqualified table (PostgreSQL uses `"public"` by default;
+SQLite rejects explicit `some _` namespaces). -/
 public structure TableSchema where
   name : String
-  schemaName : String := "public"
+  schemaName : Option String := none
   columns : List ColumnDef := []
   primaryKey : List String := []
   writeGuards : List String := []
@@ -38,7 +80,7 @@ public structure TableSchema where
   foreignKeys : List ForeignKey := []
   deriving Repr, BEq
 
-/-- Identifier casing style for PostgreSQL table and column names. -/
+/-- Identifier casing style for table and column names. -/
 public inductive NamingStyle where
   | camelCase
   | snakeCase
@@ -97,12 +139,14 @@ public def formatTableName (cfg : SchemaNaming := {}) (name : String) : String :
 
 end SchemaNaming
 
-/-- Typeclass associating a Lean model type with its PostgreSQL `TableSchema`. -/
+/-- Typeclass associating a Lean model type with its logical `TableSchema` and
+optional runtime resolver for user-declared `app` defaults. -/
 public class Table (α : Type) where
   schema : TableSchema
+  defaultResolver : DefaultResolver := emptyDefaultResolver
 
 /-- Type-level write-guard column names of a model `M`, emitted by `deriving DbTable`
 (and by `deriving DbQueryable` for `@[db_subquery]` models). -/
 public class WriteGuards (M : Type) (guards : outParam (List String)) where
 
-end AppFrame.Postgres
+end AppFrame.Sql

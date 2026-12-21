@@ -40,7 +40,16 @@ private structure DDbOrder where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def dDbOrderOrgRel : AppFrame.Relations.Relation DDbOrder DDbOrg :=
+  { name := "org"
+    cardinality := .optionalOne
+    joinColumns := [("orgId", "id")]
+    foreignKey := some { onDelete := .restrict } }
+
+deriving instance DbTable, DbKeys, DbInsertable, DbDeleteable for DDbOrder
 
 @[db_primary_key (language, key)]
 private structure DDbTranslation where
@@ -50,29 +59,11 @@ private structure DDbTranslation where
   deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
 
 private def setupTables (db : Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"d_db_translations\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"d_db_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"d_db_orgs\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"d_db_orgs\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"name\" text NOT NULL UNIQUE)"
-  discard <| db.execute
-    "CREATE TABLE \"d_db_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"orgId\" uuid NULL REFERENCES \"d_db_orgs\"(\"id\") ON DELETE RESTRICT,
-      \"number\" text NULL,
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"deletedAt\" timestamptz NULL,
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"d_db_translations\" (
-      \"language\" text NOT NULL,
-      \"key\" text NOT NULL,
-      \"value\" text NOT NULL,
-      PRIMARY KEY (\"language\", \"key\")
-    )"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema DDbOrg,
+    Sql.Table.schema DDbOrder,
+    Sql.Table.schema DDbTranslation
+  ]
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
@@ -112,8 +103,8 @@ public def testSingleHardDeleteIgnoresDeletedAt (db : Db) : IO Unit := do
   assertEq "deleted row 2 number" ret2.number (some "ORD-SOFT-DELETED")
   assertTrue "deleted row 2 still had deletedAt" ret2.deletedAt.value.isSome
 
-  let remaining ← db.query "SELECT count(*)::int8 AS cnt FROM \"d_db_orders\""
-  let cnt ← IO.ofExcept <| AppFrame.Postgres.SqlRow.get remaining[0]! "cnt" (α := Int64)
+  let remaining ← db.query "SELECT count(*) AS cnt FROM \"d_db_orders\""
+  let cnt ← IO.ofExcept <| AppFrame.Sql.SqlRow.get remaining[0]! "cnt" (α := Int64)
   assertEq "all rows hard-deleted" cnt 0
 
 @[test db "Batch delete and deleteReturning preserve input order and work on composite-PK unversioned models."]
@@ -138,9 +129,10 @@ public def testBatchDeleteOrderAndCompositePk (db : Db) : IO Unit := do
   assertEq "first returned is C" d0.id c.id
   assertEq "second returned is A" d1.id a.id
 
-  let remaining ← db.query "SELECT \"id\" FROM \"d_db_orders\""
+  let remaining ← db.queryTyped "SELECT \"id\" FROM \"d_db_orders\"" #[]
+    #[{ alias := "id", sqlType := .uuid, nullable := false }]
   assertEq "only B remains" remaining.size 1
-  let remId ← IO.ofExcept <| AppFrame.Postgres.SqlRow.get remaining[0]! "id" (α := DDbOrderId)
+  let remId ← IO.ofExcept <| AppFrame.Sql.SqlRow.get remaining[0]! "id" (α := DDbOrderId)
   assertEq "remaining id is B" remId b.id
 
   -- Composite-PK unversioned model
@@ -181,8 +173,8 @@ public def testVersionConflictNotFoundAndRollback (db : Db) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected versionConflict, got {e}"
   | .ok _ => throw <| IO.userError "expected versionConflict, got ok"
 
-  let rowsAfterConflict ← db.query "SELECT count(*)::int8 AS cnt FROM \"d_db_orders\""
-  let cnt1 ← IO.ofExcept <| AppFrame.Postgres.SqlRow.get rowsAfterConflict[0]! "cnt" (α := Int64)
+  let rowsAfterConflict ← db.query "SELECT count(*) AS cnt FROM \"d_db_orders\""
+  let cnt1 ← IO.ofExcept <| AppFrame.Sql.SqlRow.get rowsAfterConflict[0]! "cnt" (α := Int64)
   assertEq "both rows preserved after versionConflict rollback" cnt1 2
 
   -- Wrong tenantId → .notFound and rollback
@@ -197,8 +189,8 @@ public def testVersionConflictNotFoundAndRollback (db : Db) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected notFound for missing id, got {e}"
   | .ok _ => throw <| IO.userError "expected notFound for missing id, got ok"
 
-  let rowsAfterNotFound ← db.query "SELECT count(*)::int8 AS cnt FROM \"d_db_orders\""
-  let cnt2 ← IO.ofExcept <| AppFrame.Postgres.SqlRow.get rowsAfterNotFound[0]! "cnt" (α := Int64)
+  let rowsAfterNotFound ← db.query "SELECT count(*) AS cnt FROM \"d_db_orders\""
+  let cnt2 ← IO.ofExcept <| AppFrame.Sql.SqlRow.get rowsAfterNotFound[0]! "cnt" (α := Int64)
   assertEq "both rows preserved after notFound rollback" cnt2 2
 
 @[test db "Foreign key violation (23503) returns .foreignKeyViolation and rolls back cleanly, including inside withTx."]
@@ -224,8 +216,8 @@ public def testForeignKeyViolationAndSavepoint (db : Db) : IO Unit := do
     | .error e => throw <| IO.userError s!"expected foreignKeyViolation, got {e}"
     | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
     -- Verify savepoint rolled back cleanly and txDb is still usable
-    let remaining ← txDb.query "SELECT count(*)::int8 AS cnt FROM \"d_db_orgs\""
-    let cnt ← IO.ofExcept <| AppFrame.Postgres.SqlRow.get remaining[0]! "cnt" (α := Int64)
+    let remaining ← txDb.query "SELECT count(*) AS cnt FROM \"d_db_orgs\""
+    let cnt ← IO.ofExcept <| AppFrame.Sql.SqlRow.get remaining[0]! "cnt" (α := Int64)
     assertEq "both orgs preserved after savepoint rollback" cnt 2
 
 end AppFrameTests.Repository.Deleteable.SQLx

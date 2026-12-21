@@ -9,14 +9,14 @@ open AppFrame
 
 namespace InvoicingService
 
-public def postgresSchema : List Postgres.TableSchema := [
-  Postgres.Table.schema Seller,
-  Postgres.Table.schema Customer,
-  Postgres.Table.schema Invoice,
-  Postgres.Table.schema InvoiceRow,
-  Postgres.Table.schema InvoiceSent,
-  Postgres.Table.schema InvoiceRowSent,
-  Postgres.Table.schema Translation
+public def tables : List Sql.TableSchema := [
+  Sql.Table.schema Seller,
+  Sql.Table.schema Customer,
+  Sql.Table.schema Invoice,
+  Sql.Table.schema InvoiceRow,
+  Sql.Table.schema InvoiceSent,
+  Sql.Table.schema InvoiceRowSent,
+  Sql.Table.schema Translation
 ]
 
 -- Add each `DbQueryable` model whose `Query` is decoded via `Lean.fromJson?`.

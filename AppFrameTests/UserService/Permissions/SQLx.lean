@@ -9,7 +9,9 @@ public import AppFrame.SQLx
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 import AppFrame.Repository.Api
+import AppFrame.Repository.Insertable.SQLx
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.UserService.Permissions.SQLx
 
@@ -80,17 +82,17 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
     | "scoped-key" => pure (some scopedKey)
     | _ => pure none
 
-  let _ ← db.execute
-    "CREATE TABLE IF NOT EXISTS \"memberships\" (
-      \"userId\" uuid NOT NULL,
-      \"tenantId\" uuid NOT NULL,
-      \"permissions\" text[] NOT NULL DEFAULT '{}'::text[],
-      PRIMARY KEY (\"userId\", \"tenantId\")
-    )"
-  let _ ← db.execute "DELETE FROM \"memberships\""
-  let _ ← db.execute
-    "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
-    #[bobId, t1, #[pPatch]]
+  AppFrameTests.DbHarness.resetTables db [
+    AppFrame.Sql.Table.schema AppFrame.UserService.Tenant,
+    AppFrame.Sql.Table.schema AppFrame.UserService.User,
+    AppFrame.Sql.Table.schema AppFrame.UserService.Membership
+  ]
+  let _ ← db.insert (M := AppFrame.UserService.Tenant)
+    #[{ id := .present t1, name := "T1" }, { id := .present t2, name := "T2" }]
+  let _ ← db.insert (M := AppFrame.UserService.User)
+    #[{ id := .present bobId, userName := "bob" }]
+  let _ ← db.insert (M := AppFrame.UserService.Membership)
+    #[{ userId := bobId, tenantId := t1, permissions := [pPatch] }]
 
   let dbState : DbPermTestState := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
@@ -134,9 +136,8 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
     (← dbRoute.handler dbState { method := "PATCH", path := "/db-perm-invoices", headers := #[("x-user", "scoped-key")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
 
   let pInsert := AppFrame.UserService.Permission.of "invoice" "insert"
-  let _ ← db.execute
-    "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3)"
-    #[bobId, t2, #[pPatch, pInsert]]
+  let _ ← db.insert (M := AppFrame.UserService.Membership)
+    #[{ userId := bobId, tenantId := t2, permissions := [pPatch, pInsert] }]
   let check := AppFrame.UserService.Permissions.checkScopedPermissions (state := dbState) (principal := bob)
   assertTrue "membership grants are matched by tenant and action"
     (← check #[.tenant t1 pPatch, .tenant t2 pPatch, .tenant t2 pInsert, .tenantUser t2 bobId pPatch])
@@ -148,16 +149,14 @@ public def testMembershipTenantChecker (db : AppFrame.SQLx.Db) : IO Unit := do
 
 @[test db "Optional tenant ApiKey CRUD permissions and SQL."]
 public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
-  for stmt in [AppFrame.Postgres.Table.schema AppFrame.UserService.Tenant,
-               AppFrame.Postgres.Table.schema AppFrame.UserService.ApiKey]
-      |> AppFrame.Postgres.Ddl.emitSchemaStatements do
-    let _ ← db.execute stmt
-  let _ ← db.execute "DELETE FROM \"api_keys\""
+  AppFrameTests.DbHarness.resetTables db [
+    AppFrame.Sql.Table.schema AppFrame.UserService.Tenant,
+    AppFrame.Sql.Table.schema AppFrame.UserService.ApiKey
+  ]
 
   let t1 := mkTenantId "0001"
-  let _ ← db.execute
-    "INSERT INTO \"tenants\" (\"id\", \"name\") VALUES ($1, $2) ON CONFLICT (\"id\") DO NOTHING"
-    #[t1, "Acme"]
+  let _ ← db.insert (M := AppFrame.UserService.Tenant)
+    #[{ id := .present t1, name := "Acme" }]
 
   let kGlobalId := "01950000-0000-7000-8000-000000000101"
   let kTenantId := "01950000-0000-7000-8000-000000000102"
@@ -199,11 +198,19 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
         (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn) :=
     (r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
 
-  let insEp := withAuth (AppFrame.Repository.Api.insertRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let patEp := withAuth (AppFrame.Repository.Api.patchRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let mrgEp := withAuth (AppFrame.Repository.Api.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let delEp := withAuth (AppFrame.Repository.Api.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys")
-  let qryEp := withAuth (AppFrame.Repository.Api.queryRoute AppFrame.UserService.ApiKey "/api/api-keys")
+  let unwrapRoute {SIn : Type}
+      (r : Except AppFrame.Sql.PlanError (AppFrame.Api.Route
+        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn)) :
+      IO (AppFrame.HTTP.Endpoint DbPermTestState) := do
+    match r with
+    | .ok route => pure (withAuth route)
+    | .error err => throw <| IO.userError s!"route build failed: {err}"
+
+  let insEp ← unwrapRoute (AppFrame.Repository.Api.insertRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
+  let patEp ← unwrapRoute (AppFrame.Repository.Api.patchRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
+  let mrgEp ← unwrapRoute (AppFrame.Repository.Api.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
+  let delEp ← unwrapRoute (AppFrame.Repository.Api.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
+  let qryEp ← unwrapRoute (AppFrame.Repository.Api.queryRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
 
   let globalKeyBody := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"global-k\",\"keyHash\":\"h1\"}]"
   let tenantKeyBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k\",\"keyHash\":\"h2\"}]"
@@ -290,7 +297,7 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.SQLx.Db) : IO Unit := do
 
 section HybridOverride
 open AppFrame
-open AppFrame.Postgres
+open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
 
@@ -307,8 +314,10 @@ private instance : AppFrame.Repository.QueryAuthorizer
 @[test "Custom QueryAuthorizer overrides UserService low-priority default."]
 public def testHybridOverride : IO Unit := do
   let route : AppFrame.Api.Route
-      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) _ :=
-    AppFrame.Repository.Api.queryRoute HybridOverrideItem "/api/hybrid-items"
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) _ ←
+    match AppFrame.Repository.Api.queryRoute HybridOverrideItem "/api/hybrid-items" (target := .postgres) with
+    | .ok r => pure r
+    | .error err => throw <| IO.userError s!"route build failed: {err}"
   -- Custom instance leaves `permissions` empty (instead of UserService's `hybridoverrideitem:query`)
   assertEq "custom override clears default permissions" route.metadata.permissions []
 

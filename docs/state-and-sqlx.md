@@ -59,9 +59,9 @@ private structure AppState where
 
 ## PostgreSQL Pools and Transactions (`AppFrame.SQLx`)
 
-[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.withPool` (which opens a connection pool and closes it in a `finally` block), parameterized `query` / `execute` taking `Array AppFrame.Postgres.SqlValue`, and typed `Array AppFrame.Postgres.SqlRow` results.
+[AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.withPool` (which opens a PostgreSQL or SQLite connection pool for a given `target : Sql.Target` and closes it in a `finally` block), parameterized `query` / `queryTyped` / `execute` taking `Array AppFrame.Sql.SqlValue`, and typed `Array AppFrame.Sql.SqlRow` results.
 
-Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Postgres.ToSqlValue` (which coerces directly to `SqlValue` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Postgres.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Postgres.Column` (or `AppFrame.DbColumn`) generates both instances automatically.
+Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Sql.ToSqlValue` (which coerces directly to `SqlValue` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Sql.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Sql.Column` (or `AppFrame.DbColumn`) generates both instances automatically.
 
 `SQLx.Db` is one type for both roles: a pool-backed handle and an active transaction (or `SAVEPOINT`) on one of its connections. `query` and `execute` behave identically in both cases, so a handler that receives a `Db` does not need to know whether it was reached through `POST /api/batch`.
 

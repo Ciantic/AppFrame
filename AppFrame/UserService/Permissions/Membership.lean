@@ -4,12 +4,17 @@ import Std.Data.HashMap
 import Std.Data.HashSet
 public import AppFrame.UserService.Models
 public import AppFrame.UserService.Permissions.Core
+public import AppFrame.Repository.Queryable.SQLx
 public import AppFrame.SQLx
 
 namespace AppFrame.UserService.Permissions
 
-/-- Fetch all required memberships in one statement. Keep the result local to this decision
-so subsequent requests and batch entries can observe committed permission changes. -/
+open AppFrame.Repository.Queryable
+
+/-- Fetch all required memberships using the shared `Membership` query planner so it works
+identically on PostgreSQL and SQLite. Deduplicates tenants and chunks against `min(200, bindBudget - 2)`
+so pagination and bind limits cannot silently drop a grant. Keep the result local to this decision
+so subsequent requests and batch entries observe committed permission changes. -/
 public def membershipPermissionChecker (db : AppFrame.SQLx.Db) : PermissionChecker where
   checkAll principal checks := do
     let some userId := principal.userId? | return false
@@ -22,14 +27,23 @@ public def membershipPermissionChecker (db : AppFrame.SQLx.Db) : PermissionCheck
         tenants := tenants.insert tid
       | _ => return false
     if tenants.isEmpty then return true
-    let rows ← db.query
-      "SELECT \"tenantId\", \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = ANY($2)"
-      #[userId, tenants.toArray]
+    let tenantList := tenants.toArray
+    -- Reserve 2 binds for `userId` and `LIMIT`
+    let budgetRoom := if db.target.bindBudget > 2 then db.target.bindBudget - 2 else 1
+    let chunkSize := min 200 budgetRoom
     let mut grants : Std.HashMap TenantId (Array Permission) := {}
-    for row in rows do
-      let tid ← IO.ofExcept (row.get "tenantId")
-      let perms ← IO.ofExcept (row.get "permissions")
-      grants := grants.insert tid perms
+    let mut startIdx := 0
+    while startIdx < tenantList.size do
+      let endIdx := min (startIdx + chunkSize) tenantList.size
+      let chunk := tenantList.extract startIdx endIdx |>.toList
+      let q : Query Membership := Membership.query
+        |>.filter (Membership.cols.userId.eq userId)
+        |>.filter (Membership.cols.tenantId.any chunk)
+        |>.limit chunk.length
+      let rows ← db.queryModels q (limits := { defaultLimit := chunk.length, maxLimit := max 200 chunk.length })
+      for row in rows do
+        grants := grants.insert row.tenantId row.permissions.toArray
+      startIdx := endIdx
     return checks.all fun sp =>
       match sp with
       | .tenant tid perm | .tenantUser tid _ perm => (grants.getD tid #[]).contains perm

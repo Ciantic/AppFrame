@@ -13,6 +13,7 @@ import AppFrame.Repository.Deleteable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.Deleteable.Api
 
@@ -57,7 +58,16 @@ private structure DHOrder where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def dhOrderCustomerRel : AppFrame.Relations.Relation DHOrder DHCustomer :=
+  { name := "customer"
+    cardinality := .optionalOne
+    joinColumns := [("customerId", "id")]
+    foreignKey := some { onDelete := .restrict, guardScoped := false } }
+
+deriving instance DbTable, DbKeys, DbInsertable, DbDeleteable for DHOrder
 
 private structure DHGlobalItem where
   id : DHGlobalItemId
@@ -85,20 +95,20 @@ private structure GlobalOnlyDeleteState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicDeleteCompiles :
-    Api.Route NoAuthDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHPublicItem))) NoAuthDeleteState) :=
-  publicDeleteRoute DHPublicItem "/api/dh-public-items"
+    Except Sql.PlanError (Api.Route NoAuthDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHPublicItem))) NoAuthDeleteState)) :=
+  publicDeleteRoute DHPublicItem "/api/dh-public-items" (target := .postgres)
 
 private def _checkGlobalDeleteCompiles :
-    Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHGlobalItem))) GlobalOnlyDeleteState) :=
-  deleteRoute DHGlobalItem "/api/dh-global-items"
+    Except Sql.PlanError (Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHGlobalItem))) GlobalOnlyDeleteState)) :=
+  deleteRoute DHGlobalItem "/api/dh-global-items" (target := .postgres)
 
 private def _checkExplicitGlobalDeleteOnTenantCompiles :
-    Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) GlobalOnlyDeleteState) :=
-  globalDeleteRoute DHOrder "/api/dh-orders-global"
+    Except Sql.PlanError (Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) GlobalOnlyDeleteState)) :=
+  globalDeleteRoute DHOrder "/api/dh-orders-global" (target := .postgres)
 
 private def _checkExplicitTenantDeleteCompiles :
-    Api.Route TestState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) TestState) :=
-  tenantDeleteRoute DHOrder "/api/dh-orders-tenant"
+    Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) TestState)) :=
+  tenantDeleteRoute DHOrder "/api/dh-orders-tenant" (target := .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -127,35 +137,29 @@ private def deleteJson (router : Api.Router TestState) (state : TestState)
   | none => throw <| IO.userError s!"no DELETE route for {path}"
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"dh_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"dh_customers\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"dh_global_items\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"dh_customers\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"tenantId\" uuid NOT NULL, \"name\" text NOT NULL)"
-  discard <| db.execute
-    "CREATE TABLE \"dh_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"customerId\" uuid NULL REFERENCES \"dh_customers\"(\"id\") ON DELETE RESTRICT,
-      \"number\" text NULL,
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"deletedAt\" timestamptz NULL,
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"dh_global_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"code\" text NOT NULL UNIQUE)"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema DHCustomer,
+    Sql.Table.schema DHOrder,
+    Sql.Table.schema DHGlobalItem
+  ]
 
-private def buildTestRouter : Api.Router TestState :=
-  (Api.Router.empty : Api.Router TestState)
-    |>.addRoute (deleteRoute DHOrder "/api/dh-orders")
-    |>.addRoute (deleteRoute DHCustomer "/api/dh-customers")
-    |>.addRoute (deleteRoute DHGlobalItem "/api/dh-global-items")
-    |>.addRoute (publicDeleteRoute DHGlobalItem "/api/public/dh-global-items")
+private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) :
+    IO (Api.Route SOut SIn) :=
+  match r with
+  | .ok x => pure x
+  | .error e => throw <| IO.userError s!"route error: {e}"
+
+private def buildTestRouter (target : Sql.Target) : IO (Api.Router TestState) := do
+  let mut r : Api.Router TestState := Api.Router.empty
+  r := r |>.addRoute (← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (deleteRoute DHCustomer "/api/dh-customers" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (publicDeleteRoute DHGlobalItem "/api/public/dh-global-items" (target := target)))
+  pure r
 
 @[test "deleteRoute populates RouteMeta with DELETE method, operationId, schemas, errors, and permissions."]
 public def testDeleteRouteMetadata : IO Unit := do
-  let rOrder : Api.Route TestState _ := deleteRoute DHOrder "/api/dh-orders" (maxBatchSize := 2)
+  let rOrder : Api.Route TestState _ ← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (target := .postgres) (maxBatchSize := 2))
   assertEq "method" (rOrder.http?.map (·.method)) (some "DELETE")
   assertEq "operationId" rOrder.operationId "deleteDHOrder"
   assertEq "batchable" rOrder.metadata.batchable true
@@ -167,7 +171,7 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertTrue "has versionConflict error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "versionConflict")))
   assertTrue "has foreignKeyViolation error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "foreignKeyViolation")))
 
-  let rGlobal : Api.Route TestState _ := deleteRoute DHGlobalItem "/api/dh-global-items"
+  let rGlobal : Api.Route TestState _ ← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (target := .postgres))
   assertEq "global permissions" rGlobal.metadata.permissions ["dhglobalitem:delete"]
 
   let router : Api.Router TestState :=
@@ -182,7 +186,7 @@ public def testDeleteRouteMetadata : IO Unit := do
 @[test db "HTTP deleteRoute handles 200, 400, 403, 404, 409, and global cross-tenant override."]
 public def testHttpDeleteFlow (db : AppFrame.SQLx.Db) : IO Unit := do
   setupTables db
-  let router := buildTestRouter
+  let router ← buildTestRouter db.target
 
   let cust ← match ← db.insertOneReturning (M := DHCustomer) { tenantId := tenant1, name := "Acme" } with
     | Except.ok r => pure r

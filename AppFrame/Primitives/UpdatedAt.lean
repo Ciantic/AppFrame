@@ -5,7 +5,7 @@ public import AppFrame.Validation
 public import AppFrame.DbDeriving
 
 namespace AppFrame.Primitives
-@[db_default "now()"]
+@[db_default now]
 public structure UpdatedAt where
   value : Std.Time.Timestamp
   deriving DbColumn

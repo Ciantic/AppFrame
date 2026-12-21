@@ -12,6 +12,7 @@ import AppFrame.Repository.Mergeable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.Mergeable.Api
 
@@ -55,7 +56,16 @@ private structure MHOrder where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbMergeable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def mhOrderCustomerRel : AppFrame.Relations.Relation MHOrder MHCustomer :=
+  { name := "customer"
+    cardinality := .optionalOne
+    joinColumns := [("customerId", "id")]
+    foreignKey := some { guardScoped := false } }
+
+deriving instance DbTable, DbKeys, DbMergeable for MHOrder
 
 private structure MHGlobalItem where
   id : MHGlobalItemId
@@ -83,20 +93,20 @@ private structure GlobalOnlyMergeState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicMergeCompiles :
-    Api.Route NoAuthMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHPublicItem))) NoAuthMergeState) :=
-  publicMergeRoute MHPublicItem "/api/mh-public-items"
+    Except Sql.PlanError (Api.Route NoAuthMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHPublicItem))) NoAuthMergeState)) :=
+  publicMergeRoute MHPublicItem "/api/mh-public-items" (target := .postgres)
 
 private def _checkGlobalMergeCompiles :
-    Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHGlobalItem))) GlobalOnlyMergeState) :=
-  mergeRoute MHGlobalItem "/api/mh-global-items"
+    Except Sql.PlanError (Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHGlobalItem))) GlobalOnlyMergeState)) :=
+  mergeRoute MHGlobalItem "/api/mh-global-items" (target := .postgres)
 
 private def _checkExplicitGlobalMergeOnTenantCompiles :
-    Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) GlobalOnlyMergeState) :=
-  globalMergeRoute MHOrder "/api/mh-orders-global"
+    Except Sql.PlanError (Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) GlobalOnlyMergeState)) :=
+  globalMergeRoute MHOrder "/api/mh-orders-global" (target := .postgres)
 
 private def _checkExplicitTenantMergeCompiles :
-    Api.Route TestState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) TestState) :=
-  tenantMergeRoute MHOrder "/api/mh-orders-tenant"
+    Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) TestState)) :=
+  tenantMergeRoute MHOrder "/api/mh-orders-tenant" (target := .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -137,29 +147,21 @@ private def putJson (router : Api.Router TestState) (state : TestState)
   | none => throw <| IO.userError s!"no PUT route for {path}"
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"mh_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"mh_customers\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"mh_customers\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"name\" text NOT NULL
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"mh_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"customerId\" uuid NULL REFERENCES \"mh_customers\"(\"id\"),
-      \"number\" text NULL UNIQUE,
-      \"total\" int8 NOT NULL DEFAULT 0,
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema MHCustomer,
+    Sql.Table.schema MHOrder
+  ]
+  discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_mh_orders_number\" ON \"mh_orders\" (\"number\")"
+
+private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) :
+    IO (Api.Route SOut SIn) :=
+  match r with
+  | .ok x => pure x
+  | .error e => throw <| IO.userError s!"route error: {e}"
 
 @[test "Merge routes expose metadata and emit Zod schemas from the API spec."]
 public def testMergeRouteMetaAndSdk : IO Unit := do
-  let rOrder : Api.Route TestState _ := mergeRoute MHOrder "/api/mh-orders" (maxBatchSize := 2)
+  let rOrder : Api.Route TestState _ ← unwrapRoute (mergeRoute MHOrder "/api/mh-orders" (target := .postgres) (maxBatchSize := 2))
   assertEq "method" (rOrder.http?.map (·.method)) (some "PUT")
   assertEq "operationId" rOrder.operationId "mergeMHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
@@ -169,7 +171,7 @@ public def testMergeRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : Api.Route TestState _ := mergeRoute MHGlobalItem "/api/mh-global-items"
+  let rGlobal : Api.Route TestState _ ← unwrapRoute (mergeRoute MHGlobalItem "/api/mh-global-items" (target := .postgres))
   assertTrue "permissions includes mhglobalitem:merge"
     (rGlobal.metadata.permissions.contains "mhglobalitem:merge")
 
@@ -190,7 +192,7 @@ public def testMergeRouteHttp (db : AppFrame.SQLx.Db) : IO Unit := do
   setupTables db
   let router : Api.Router TestState :=
     Api.Router.empty
-      |>.addRoute (mergeRoute MHOrder "/api/mh-orders" (maxBatchSize := 2))
+      |>.addRoute (← unwrapRoute (mergeRoute MHOrder "/api/mh-orders" (target := db.target) (maxBatchSize := 2)))
 
   let stTenant1 := mkTestState db (mkPrincipal []) [(tenant1, ["mhorder:merge"])]
   let stNoPerm := mkTestState db (mkPrincipal []) []

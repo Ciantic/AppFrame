@@ -1,6 +1,7 @@
 module
 
 import AppFrame
+import AppFrame.Planning
 import AppFrame.HTTP
 import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
@@ -12,8 +13,8 @@ import ExampleBackend.Router
 
 open AppFrame
 
-private def allSchemas : List Postgres.TableSchema :=
-  UserService.postgresSchema ++ InvoicingService.postgresSchema
+private def allSchemas : List Sql.TableSchema :=
+  UserService.tables ++ InvoicingService.tables
 
 private def serve : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
@@ -75,7 +76,11 @@ private def serve : IO Unit := do
 public def main (args : List String) : IO Unit := do
   match args with
   | ["--schema"] =>
-    IO.println (Postgres.Ddl.emitSchema allSchemas)
+    match Planning.emitSchema .postgres allSchemas with
+    | .ok ddl => IO.println ddl
+    | .error err =>
+      IO.eprintln (toString err)
+      IO.Process.exit 1
   | [] | ["--serve"] =>
     serve
   | ["--help"] | ["-h"] =>

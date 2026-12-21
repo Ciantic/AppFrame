@@ -4,7 +4,7 @@ Domain primitives, value objects, and models in `AppFrame` are plain Lean 4 `str
 
 - **`AppFrame.Payload`** ([AppFrame/Payload.lean](../AppFrame/Payload.lean)) for structures (single- or multi-field) and inductive value types (nullary enums and tagged unions) that serialize as normal JSON objects/values.
 - **`AppFrame.Transparent`** ([AppFrame/Transparent.lean](../AppFrame/Transparent.lean)) for single-field wrapper types (such as `UuidV7`, `EmailAddress`, `CreatedAt`, or `*Id`) that should unwrap transparently on the wire.
-- **`AppFrame.Postgres.Column`** ([Postgres/Deriving/Column.lean](../AppFrame/Postgres/Deriving/Column.lean)) and **`AppFrame.Postgres.Table`** ([Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) for PostgreSQL column and table instances.
+- **`AppFrame.Sql.Column`** ([Sql/Deriving/Column.lean](../AppFrame/Sql/Deriving/Column.lean)) and **`AppFrame.Sql.Table`** ([Sql/Deriving/Table.lean](../AppFrame/Sql/Deriving/Table.lean)) for backend-agnostic SQL column and table instances.
 - **`AppFrame.DbColumn`** (single-field `structure` → `Transparent` + `Postgres.Column`; `inductive` or multi-field `structure` → `Payload` + `Postgres.Column`; for a 1-field non-transparent JSONB object, write `deriving Payload, Postgres.Column`) and **`AppFrame.DbTable`** (`Payload` + `Postgres.Table`) ([AppFrame/DbDeriving.lean](../AppFrame/DbDeriving.lean)) as shorthands for persisted types.
 - **`AppFrame.Repository.DbKeys`** ([AppFrame/Repository/Keys.lean](../AppFrame/Repository/Keys.lean)) for repository models: generates the nominal `{Model}PK` / `{Model}PKV` key structures (JSON, Schema, `Keys` / `Keys.Versioned` instances) shared by insert, patch, and merge. See [inserting.md](./inserting.md).
 
@@ -62,13 +62,13 @@ Because the derived Postgres and Schema instances use `low` priority, you can ov
 
 All JSON, Zod, Validation, and Postgres instances emitted by `Payload`, `Transparent`, `Postgres.Column`, and `DbColumn` use `low` priority, so a regular `instance` declaration overrides them without priority conflicts. For `jsonb`-backed types (`Payload` structs and structural inductives), `ToSqlValue` and `FromSqlValue` resolve `Lean.ToJson`/`Lean.FromJson` at the call site—so overriding `ToJson`/`FromJson` after `deriving DbColumn` automatically updates the `jsonb` SQL codec as well.
 
-When an `inductive` uses shapes outside `JsonTagged`'s rules (such as unnamed positional fields or a field named `kind`), derive `AppFrame.Postgres.Column` directly alongside `Repr` / `BEq` and provide your own `ToJson` / `FromJson` instances:
+When an `inductive` uses shapes outside `JsonTagged`'s rules (such as unnamed positional fields or a field named `kind`), derive `AppFrame.Sql.Column` directly alongside `Repr` / `BEq` and provide your own `ToJson` / `FromJson` instances:
 
 ```lean
 inductive WeirdPayload where
   | pos : String → Int → WeirdPayload
   | item (kind : String)
-  deriving Repr, BEq, DecidableEq, Hashable, AppFrame.Postgres.Column
+  deriving Repr, BEq, DecidableEq, Hashable, AppFrame.Sql.Column
 
 instance : Lean.ToJson WeirdPayload where ...
 instance : Lean.FromJson WeirdPayload where ...

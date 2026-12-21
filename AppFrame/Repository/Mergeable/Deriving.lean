@@ -2,7 +2,7 @@ module
 
 public meta import Lean
 public meta import AppFrame.Relations
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Keys
 public import AppFrame.Repository.Present
 public import AppFrame.Repository.Mergeable.Core
@@ -55,6 +55,7 @@ private instance : BEq MergeFieldKind where
 private structure MergeFieldInfo where
   rawName : Lean.Name
   colName : String
+  colIndex : Nat
   fieldTyStx : Lean.TSyntax `term
   isOption : Bool
   isPk : Bool
@@ -63,7 +64,7 @@ private structure MergeFieldInfo where
   isCreatedAt : Bool
   isUpdatedAt : Bool
   isDeletedAt : Bool
-  defaultSql? : Option String
+  defaultSpec? : Option AppFrame.Sql.DefaultSpec
   kind : MergeFieldKind
   deriving Inhabited
 
@@ -81,10 +82,10 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   | _ => pure ()
 
   let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
     pure inst.isSome
   if !hasTable then
-    throwError "DbMergeable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable`)"
+    throwError "DbMergeable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
   let hasKeys ← Lean.Elab.Command.liftTermElabM do
     let inst ← Lean.Meta.synthInstance?
@@ -94,10 +95,10 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     throwError "DbMergeable requires an `AppFrame.Repository.Keys` instance on `{declName}` (add `deriving DbKeys`)"
 
   let fields := Lean.getStructureFields env declName
-  let naming : AppFrame.Postgres.SchemaNaming := {}
+  let naming : AppFrame.Sql.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
-  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
-  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
+  let pkOverride? := AppFrame.Sql.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Sql.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
@@ -140,9 +141,10 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
   let mut fieldInfos : Array MergeFieldInfo := #[]
 
-  for (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt) in rawFields do
+  for colIdx in [:rawFields.size] do
+    let (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt) := rawFields[colIdx]!
     let rawStr := fieldName.toString
-    let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
+    let colName := AppFrame.Sql.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
     let isPk := isPkRaw fieldName
     let isWriteGuard := wgFields.contains fieldName
@@ -152,11 +154,13 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let isUpdatedAt := innerShortName? == some "UpdatedAt"
     let isDeletedAt := innerShortName? == some "DeletedAt"
     let isFk := fkRelCols.contains colName ||
-      ((innerConstName?.map AppFrame.Postgres.isIdTypeName).getD false && !isId)
-    let defaultSql? :=
-      AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?
-        (isForeignKey := isFk)
-    let hasDbDefault := defaultSql?.isSome
+      ((innerConstName?.map AppFrame.Sql.isIdTypeName).getD false && !isId)
+    let resolvedDefault? ← match AppFrame.Sql.resolveDbDefault env declName fieldName innerConstName?
+        (isForeignKey := isFk) (isWriteGuard := isWriteGuard) with
+      | .ok r => pure r
+      | .error err => throwError "DbMergeable: {err}"
+    let defaultSpec? := resolvedDefault?.map (·.spec)
+    let hasDbDefault := defaultSpec?.isSome
 
     let defaultValStx? : Option (Lean.TSyntax `term) ←
       match Lean.getDefaultFnForField? env declName fieldName with
@@ -190,6 +194,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     fieldInfos := fieldInfos.push {
       rawName := fieldName
       colName
+      colIndex := colIdx
       fieldTyStx
       isOption := isOpt
       isPk
@@ -198,7 +203,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       isCreatedAt
       isUpdatedAt
       isDeletedAt
-      defaultSql?
+      defaultSpec?
       kind
     }
 
@@ -453,8 +458,8 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let wgId := Lean.mkIdent wg.rawName
     let fTy := wg.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit wg.colName
-    separateWgColSpecs := separateWgColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    separateWgEncodes := separateWgEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$wgId))
+    separateWgColSpecs := separateWgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
+    separateWgEncodes := separateWgEncodes.push (← `(AppFrame.Sql.toSqlValue x.$wgId))
 
   let mut pkColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut pkEncodes : Array (Lean.TSyntax `term) := #[]
@@ -462,8 +467,8 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let pkId := Lean.mkIdent pk.rawName
     let fTy := pk.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit pk.colName
-    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    pkEncodes := pkEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$pkId))
+    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
+    pkEncodes := pkEncodes.push (← `(AppFrame.Sql.toSqlValue x.$pkId))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -474,8 +479,8 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let encodeVersionExpr ← match versionField? with
     | some vf =>
       let vId := Lean.mkIdent vf.rawName
-      `(fun (x : $mergeStructId) => x.$vId |>.map AppFrame.Postgres.toSqlValue)
-    | none => `(fun (_ : $mergeStructId) => (none : Option AppFrame.Postgres.SqlValue))
+      `(fun (x : $mergeStructId) => x.$vId |>.map AppFrame.Sql.toSqlValue)
+    | none => `(fun (_ : $mergeStructId) => (none : Option AppFrame.Sql.SqlValue))
 
   let mut mergeColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut encodeMergeCells : Array (Lean.TSyntax `term) := #[]
@@ -483,24 +488,18 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let fTy := f.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit f.colName
+    let colIdxLit := Lean.Syntax.mkNumLit (toString f.colIndex)
     let isCreatedAtIdent := Lean.mkIdent (if f.isCreatedAt then ``true else ``false)
     let isUpdatedAtIdent := Lean.mkIdent (if f.isUpdatedAt then ``true else ``false)
-    let hasDefIdent := Lean.mkIdent
-      (if f.kind == .dbDefaultOpt || f.kind == .nullableDbDefault then ``true else ``false)
-    let defSqlExpr ← match f.defaultSql? with
-      | some sql =>
-        let sqlLit := Lean.Syntax.mkStrLit sql
-        `(some $sqlLit)
-      | none =>
-        if f.isUpdatedAt then `(some "now()") else `((none : Option String))
+    let defaultSpecStx ← AppFrame.Sql.optDefaultSpecToStx f.defaultSpec?
     let specStx ← `(
       { name := $colLit
-        pgType := AppFrame.Postgres.PgType.pgType $fTy
-        nullable := AppFrame.Postgres.PgType.nullable $fTy
+        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
+        colIndex := $colIdxLit
+        nullable := AppFrame.Sql.SqlType.nullable $fTy
         isCreatedAt := $isCreatedAtIdent
         isUpdatedAt := $isUpdatedAtIdent
-        hasDefaultSql := $hasDefIdent
-        defaultSql := $defSqlExpr }
+        defaultSpec := $defaultSpecStx }
     )
     mergeColSpecs := mergeColSpecs.push specStx
 
@@ -508,7 +507,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       | .dbDefaultOpt | .nullableDbDefault =>
         `(AppFrame.Repository.Present.toSqlCell x.$fId)
       | .required | .nullableOpt | .defaultedRequired _ =>
-        `(some (AppFrame.Postgres.toSqlValue x.$fId))
+        `(some (AppFrame.Sql.toSqlValue x.$fId))
       | .versionOpt => unreachable!
     encodeMergeCells := encodeMergeCells.push cellStx
 
@@ -521,7 +520,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let (resToJsonExpr, resFromJsonExpr, resSchemaExpr, resBeqExpr, extractKeyFromResExpr, decodeResExpr) ←
     if versionField?.isSome then
@@ -547,7 +546,8 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     `(
       @[expose] private instance : AppFrame.Repository.Mergeable.Mergeable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
         pkColumns := [$[$pkColSpecs],*]
         separateWriteGuardColumns := [$[$separateWgColSpecs],*]
         versionColumn := $versionColExpr
@@ -578,13 +578,14 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         encodeVersion? := $encodeVersionExpr
         encodeMergeCells x := #[$[$encodeMergeCells],*]
         decodeResult := $decodeResExpr
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
       @[expose] public instance : AppFrame.Repository.Mergeable.Mergeable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
         pkColumns := [$[$pkColSpecs],*]
         separateWriteGuardColumns := [$[$separateWgColSpecs],*]
         versionColumn := $versionColExpr
@@ -615,7 +616,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         encodeVersion? := $encodeVersionExpr
         encodeMergeCells x := #[$[$encodeMergeCells],*]
         decodeResult := $decodeResExpr
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
   return true

@@ -1,7 +1,7 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Schema.Core
 public import AppFrame.Validation
 
@@ -37,10 +37,10 @@ public def ofOption {α : Type} : Option α → Present α
 /-- Convert to an optional SQL bind cell:
 - `.absent` → `none` (emit SQL `DEFAULT`)
 - `.present v` → `some (toSqlValue v)` (binds `$N`, which is SQL `NULL` for `none` / `{}`) -/
-public def toSqlCell {α : Type} [AppFrame.Postgres.ToSqlValue α] :
-    Present α → Option AppFrame.Postgres.SqlValue
+public def toSqlCell {α : Type} [AppFrame.Sql.ToSqlValue α] :
+    Present α → Option AppFrame.Sql.SqlValue
   | .absent => none
-  | .present v => some (AppFrame.Postgres.toSqlValue v)
+  | .present v => some (AppFrame.Sql.toSqlValue v)
 
 /-- Encode as zero or one JSON object entry:
 - `.absent` produces `[]` (key absent)

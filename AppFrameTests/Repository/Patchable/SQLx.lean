@@ -15,7 +15,7 @@ open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
 open AppFrame.SQLx
-open AppFrame.Postgres (toSqlValue)
+open AppFrame.Sql (toSqlValue)
 open AppFrameTests.Harness
 
 private structure PDbOrgId where
@@ -43,7 +43,16 @@ private structure PDbOrder where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def pDbOrderOrgRel : AppFrame.Relations.Relation PDbOrder PDbOrg :=
+  { name := "org"
+    cardinality := .optionalOne
+    joinColumns := [("orgId", "id")]
+    foreignKey := some {} }
+
+deriving instance DbTable, DbKeys, DbInsertable, DbPatchable for PDbOrder
 
 @[db_primary_key (language, key)]
 private structure PDbTranslation where
@@ -53,31 +62,12 @@ private structure PDbTranslation where
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
 private def setupTables (db : Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"p_db_translations\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"p_db_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"p_db_orgs\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"p_db_orgs\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"name\" text NOT NULL UNIQUE)"
-  discard <| db.execute
-    "CREATE TABLE \"p_db_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"orgId\" uuid NULL REFERENCES \"p_db_orgs\"(\"id\"),
-      \"number\" text NULL,
-      \"total\" int8 NOT NULL DEFAULT 0,
-      \"tags\" text[] NOT NULL DEFAULT '{}',
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"deletedAt\" timestamptz NULL,
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"p_db_translations\" (
-      \"language\" text NOT NULL,
-      \"key\" text NOT NULL,
-      \"value\" text NOT NULL,
-      PRIMARY KEY (\"language\", \"key\")
-    )"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema PDbOrg,
+    Sql.Table.schema PDbOrder,
+    Sql.Table.schema PDbTranslation
+  ]
+  discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_p_db_orgs_name\" ON \"p_db_orgs\" (\"name\")"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩

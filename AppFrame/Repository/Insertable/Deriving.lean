@@ -2,7 +2,7 @@ module
 
 public meta import Lean
 public meta import AppFrame.Relations
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Keys
 public import AppFrame.Repository.Present
 public import AppFrame.Repository.Insertable.Core
@@ -55,12 +55,13 @@ private instance : BEq InsertFieldKind where
 private structure InsertFieldInfo where
   rawName : Lean.Name
   colName : String
+  colIndex : Nat
   fieldTyStx : Lean.TSyntax `term
   isOption : Bool
   isPk : Bool
   isWriteGuard : Bool
   isDeletedAt : Bool
-  defaultSql? : Option String
+  defaultSpec? : Option AppFrame.Sql.DefaultSpec
   kind : InsertFieldKind
   deriving Inhabited
 
@@ -78,16 +79,16 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   | _ => pure ()
 
   let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
     pure inst.isSome
   if !hasTable then
-    throwError "DbInsertable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable`)"
+    throwError "DbInsertable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
   let fields := Lean.getStructureFields env declName
-  let naming : AppFrame.Postgres.SchemaNaming := {}
+  let naming : AppFrame.Sql.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
-  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
-  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
+  let pkOverride? := AppFrame.Sql.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Sql.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
@@ -97,7 +98,8 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let fkRelCols := AppFrame.Relations.getForeignKeyColumns env declName
   let mut fieldInfos : Array InsertFieldInfo := #[]
 
-  for fieldName in fields do
+  for colIdx in [:fields.size] do
+    let fieldName := fields[colIdx]!
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
@@ -111,7 +113,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
           return (fieldStx, innerConstName?, innerShort?, isOpt)
 
     let rawStr := fieldName.toString
-    let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
+    let colName := AppFrame.Sql.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
     let isPk := match pkOverride? with
       | some pkFields => pkFields.contains fieldName
@@ -121,11 +123,13 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let isVersion := innerShortName? == some "Version"
     let isDeletedAt := innerShortName? == some "DeletedAt"
     let isFk := fkRelCols.contains colName ||
-      ((innerConstName?.map AppFrame.Postgres.isIdTypeName).getD false && !isId)
-    let defaultSql? :=
-      AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?
-        (isForeignKey := isFk)
-    let hasDbDefault := defaultSql?.isSome
+      ((innerConstName?.map AppFrame.Sql.isIdTypeName).getD false && !isId)
+    let resolvedDefault? ← match AppFrame.Sql.resolveDbDefault env declName fieldName innerConstName?
+        (isForeignKey := isFk) (isWriteGuard := isWriteGuard) with
+      | .ok r => pure r
+      | .error err => throwError "DbInsertable: {err}"
+    let defaultSpec? := resolvedDefault?.map (·.spec)
+    let hasDbDefault := defaultSpec?.isSome
 
     let defaultValStx? : Option (Lean.TSyntax `term) ←
       match Lean.getDefaultFnForField? env declName fieldName with
@@ -161,12 +165,13 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     fieldInfos := fieldInfos.push {
       rawName := fieldName
       colName
+      colIndex := colIdx
       fieldTyStx
       isOption := isOpt
       isPk
       isWriteGuard
       isDeletedAt
-      defaultSql?
+      defaultSpec?
       kind
     }
 
@@ -420,21 +425,16 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let colLit := Lean.Syntax.mkStrLit f.colName
     let pkIdent := Lean.mkIdent (if f.isPk then ``true else ``false)
     let wgIdent := Lean.mkIdent (if f.isWriteGuard then ``true else ``false)
-    let hasDefIdent := Lean.mkIdent
-      (if f.kind == .dbDefaultOpt || f.kind == .nullableDbDefault then ``true else ``false)
-    let defaultSqlStx ← match f.defaultSql? with
-      | some s =>
-        let lit := Lean.Syntax.mkStrLit s
-        `(some $lit)
-      | none => `(none)
+    let colIdxLit := Lean.Syntax.mkNumLit (toString f.colIndex)
+    let defaultSpecStx ← AppFrame.Sql.optDefaultSpecToStx f.defaultSpec?
     let specStx ← `(
       { name := $colLit
-        pgType := AppFrame.Postgres.PgType.pgType $fTy
-        nullable := AppFrame.Postgres.PgType.nullable $fTy
+        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
+        colIndex := $colIdxLit
+        nullable := AppFrame.Sql.SqlType.nullable $fTy
         primaryKey := $pkIdent
         isWriteGuard := $wgIdent
-        hasDefaultSql := $hasDefIdent
-        defaultSql := $defaultSqlStx }
+        defaultSpec := $defaultSpecStx }
     )
     insertColSpecs := insertColSpecs.push specStx
 
@@ -442,7 +442,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       | .dbDefaultOpt | .nullableDbDefault =>
         `(AppFrame.Repository.Present.toSqlCell x.$fId)
       | .nullableOpt | .defaultedRequired _ | .required =>
-        `(some (AppFrame.Postgres.toSqlValue x.$fId))
+        `(some (AppFrame.Sql.toSqlValue x.$fId))
       | .excluded => unreachable!
     encodeCells := encodeCells.push cellStx
 
@@ -457,13 +457,14 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let instCmd ← if isPriv then
     `(
       @[expose] private instance : AppFrame.Repository.Insertable.Insertable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
         insertColumns := [$[$insertColSpecs],*]
         Insert := $insertAbbrevId
         Key := $keyAbbrevId
@@ -481,13 +482,14 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         extractWriteGuardJson? := $extractWriteGuardExpr
         encodeRow x := #[$[$encodeCells],*]
         decodeKey := $decodeKeyExpr
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
       @[expose] public instance : AppFrame.Repository.Insertable.Insertable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
         insertColumns := [$[$insertColSpecs],*]
         Insert := $insertAbbrevId
         Key := $keyAbbrevId
@@ -505,7 +507,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         extractWriteGuardJson? := $extractWriteGuardExpr
         encodeRow x := #[$[$encodeCells],*]
         decodeKey := $decodeKeyExpr
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
   return true

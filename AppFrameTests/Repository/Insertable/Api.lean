@@ -11,6 +11,7 @@ import AppFrame.Repository.Insertable.Api
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.Insertable.Api
 
@@ -58,7 +59,16 @@ private structure IHOrder where
   createdAt : Primitives.CreatedAt
   updatedAt : Primitives.UpdatedAt
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbInsertable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def ihOrderCustomerRel : AppFrame.Relations.Relation IHOrder IHCustomer :=
+  { name := "customer"
+    cardinality := .optionalOne
+    joinColumns := [("customerId", "id")]
+    foreignKey := some { guardScoped := false } }
+
+deriving instance DbTable, DbKeys, DbInsertable for IHOrder
 
 @[db_write_guard (tenantId)]
 private structure IHMembership where
@@ -93,20 +103,20 @@ private structure GlobalOnlyInsertState where
   deriving AppFrame.State.FromState
 
 private def _checkPublicInsertCompiles :
-    Api.Route NoAuthInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHPublicItem))) NoAuthInsertState) :=
-  publicInsertRoute IHPublicItem "/api/ih-public-items"
+    Except Sql.PlanError (Api.Route NoAuthInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHPublicItem))) NoAuthInsertState)) :=
+  publicInsertRoute IHPublicItem "/api/ih-public-items" (target := .postgres)
 
 private def _checkGlobalInsertCompiles :
-    Api.Route GlobalOnlyInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHGlobalItem))) GlobalOnlyInsertState) :=
-  insertRoute IHGlobalItem "/api/ih-global-items"
+    Except Sql.PlanError (Api.Route GlobalOnlyInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHGlobalItem))) GlobalOnlyInsertState)) :=
+  insertRoute IHGlobalItem "/api/ih-global-items" (target := .postgres)
 
 private def _checkExplicitGlobalInsertOnTenantCompiles :
-    Api.Route GlobalOnlyInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHOrder))) GlobalOnlyInsertState) :=
-  globalInsertRoute IHOrder "/api/ih-orders-global"
+    Except Sql.PlanError (Api.Route GlobalOnlyInsertState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHOrder))) GlobalOnlyInsertState)) :=
+  globalInsertRoute IHOrder "/api/ih-orders-global" (target := .postgres)
 
 private def _checkExplicitTenantInsertCompiles :
-    Api.Route TestState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHOrder))) TestState) :=
-  tenantInsertRoute IHOrder "/api/ih-orders-tenant"
+    Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Insertable.Insert IHOrder))) TestState)) :=
+  tenantInsertRoute IHOrder "/api/ih-orders-tenant" (target := .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -134,9 +144,15 @@ private def postJson (router : Api.Router TestState) (state : TestState)
   | some ep => ep.handler state { method := "POST", path, body }
   | none => throw <| IO.userError s!"no POST route for {path}"
 
+private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) :
+    IO (Api.Route SOut SIn) :=
+  match r with
+  | .ok x => pure x
+  | .error e => throw <| IO.userError s!"route error: {e}"
+
 @[test "Insert routes expose metadata and emit Zod schemas from the API spec."]
 public def testRouteMetaAndSdk : IO Unit := do
-  let rOrder : Api.Route TestState _ := insertRoute IHOrder "/api/ih-orders" (maxBatchSize := 2)
+  let rOrder : Api.Route TestState _ ← unwrapRoute (insertRoute IHOrder "/api/ih-orders" (target := .postgres) (maxBatchSize := 2))
   assertEq "operationId" rOrder.operationId "insertIHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
@@ -145,18 +161,18 @@ public def testRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : Api.Route TestState _ := insertRoute IHGlobalItem "/api/ih-global-items"
+  let rGlobal : Api.Route TestState _ ← unwrapRoute (insertRoute IHGlobalItem "/api/ih-global-items" (target := .postgres))
   assertTrue "permissions includes ihglobalitem:insert"
     (rGlobal.metadata.permissions.contains "ihglobalitem:insert")
 
-  let rPublic : Api.Route TestState _ := publicInsertRoute IHPublicItem "/api/ih-public-items"
+  let rPublic : Api.Route TestState _ ← unwrapRoute (publicInsertRoute IHPublicItem "/api/ih-public-items" (target := .postgres))
   assertTrue "public route has no permissions"
     (rPublic.metadata.permissions.isEmpty && rPublic.metadata.scopedPermissions.isEmpty)
 
   let router : Api.Router TestState :=
     Api.Router.empty
       |>.addRoute rOrder
-      |>.addRoute (insertRoute IHMembership "/api/ih-memberships")
+      |>.addRoute (← unwrapRoute (insertRoute IHMembership "/api/ih-memberships" (target := .postgres)))
       |>.addRoute rGlobal
       |>.addRoute rPublic
   let spec ← match AppFrame.SDK.ApiSpec.fromRouter router with
@@ -167,48 +183,28 @@ public def testRouteMetaAndSdk : IO Unit := do
   assertTrue "Zod emits IHMembershipPK" (zod.contains "IHMembershipPKSchema")
 
 private def setupTables (db : AppFrame.SQLx.Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"ih_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"ih_customers\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"ih_memberships\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"ih_global_items\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"ih_public_items\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"ih_customers\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"tenantId\" uuid NOT NULL, \"name\" text NOT NULL)"
-  discard <| db.execute
-    "CREATE TABLE \"ih_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"customerId\" uuid NULL REFERENCES \"ih_customers\"(\"id\"),
-      \"number\" text NULL,
-      \"total\" int8 NOT NULL DEFAULT 0,
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"ih_memberships\" (
-      \"userId\" uuid NOT NULL,
-      \"tenantId\" uuid NOT NULL,
-      \"role\" text NOT NULL DEFAULT 'member',
-      PRIMARY KEY (\"userId\", \"tenantId\")
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"ih_global_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"code\" text NOT NULL UNIQUE)"
-  discard <| db.execute
-    "CREATE TABLE \"ih_public_items\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"label\" text NOT NULL)"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema IHCustomer,
+    Sql.Table.schema IHOrder,
+    Sql.Table.schema IHMembership,
+    Sql.Table.schema IHGlobalItem,
+    Sql.Table.schema IHPublicItem
+  ]
+  discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_ih_global_items_code\" ON \"ih_global_items\" (\"code\")"
 
-private def buildRouter : Api.Router TestState :=
-  Api.Router.empty
-    |>.addRoute (insertRoute IHCustomer "/api/ih-customers")
-    |>.addRoute (insertRoute IHOrder "/api/ih-orders" (maxBatchSize := 2))
-    |>.addRoute (insertRoute IHMembership "/api/ih-memberships")
-    |>.addRoute (insertRoute IHGlobalItem "/api/ih-global-items")
-    |>.addRoute (publicInsertRoute IHPublicItem "/api/ih-public-items")
+private def buildRouter (target : Sql.Target) : IO (Api.Router TestState) := do
+  let mut r : Api.Router TestState := Api.Router.empty
+  r := r |>.addRoute (← unwrapRoute (insertRoute IHCustomer "/api/ih-customers" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (insertRoute IHOrder "/api/ih-orders" (target := target) (maxBatchSize := 2)))
+  r := r |>.addRoute (← unwrapRoute (insertRoute IHMembership "/api/ih-memberships" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (insertRoute IHGlobalItem "/api/ih-global-items" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (publicInsertRoute IHPublicItem "/api/ih-public-items" (target := target)))
+  pure r
 
 @[test db "HTTP inserts return 201 and map empty/oversized/duplicate/FK/validation failures to typed statuses."]
 public def testHttpInsertAndErrors (db : AppFrame.SQLx.Db) : IO Unit := do
   setupTables db
-  let router := buildRouter
+  let router ← buildRouter db.target
   let st := mkTestState db (mkPrincipal []) [(tenant1, ["ihcustomer:insert", "ihorder:insert", "ihmembership:insert"])]
 
   -- 1. 201 Created for IHCustomer
@@ -275,7 +271,7 @@ public def testHttpInsertAndErrors (db : AppFrame.SQLx.Db) : IO Unit := do
 @[test db "Tenant, global, and auth-none routes enforce their insert permissions."]
 public def testHttpPermissions (db : AppFrame.SQLx.Db) : IO Unit := do
   setupTables db
-  let router := buildRouter
+  let router ← buildRouter db.target
 
   -- Tenant-scoped: allowed for tenant1, forbidden for batch containing tenant2
   let stTenant1 := mkTestState db (mkPrincipal []) [(tenant1, ["ihorder:insert"])]

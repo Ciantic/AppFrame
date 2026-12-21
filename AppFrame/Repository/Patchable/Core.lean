@@ -1,21 +1,23 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Present
+public import AppFrame.Repository.Plan
 public import AppFrame.Schema.Core
 public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Patchable
 
-open AppFrame.Postgres (PgTypeKind SqlRow SqlValue TableSchema)
+open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Repository (Statement WritePlan)
 
 /-- Safety bounds applied to batch patches. -/
 public structure PatchLimits where
   maxBatchSize : Nat := 1000
   deriving Repr, BEq
 
-/-- Typed errors raised by patch planning, validation, concurrency checks, or PostgreSQL constraints. -/
+/-- Typed errors raised by patch planning, validation, concurrency checks, default generation, or database constraints. -/
 public inductive PatchError where
   | emptyBatch
   | batchTooLarge (actual : Nat) (max : Nat)
@@ -25,6 +27,9 @@ public inductive PatchError where
   | versionConflict (detail : String)
   | conflict (detail : String)
   | foreignKeyViolation (detail : String)
+  | planError (err : PlanError)
+  | defaultGenerationFailed (model : String) (field : String) (rowIndex : Nat) (detail : String)
+  | busy (detail : String)
   | sqlError (message : String)
   deriving Repr, BEq
 
@@ -40,6 +45,10 @@ public def toString : PatchError → String
   | .versionConflict detail => s!"Version conflict while patching: {detail}"
   | .conflict detail => s!"Patch conflict: {detail}"
   | .foreignKeyViolation detail => s!"Foreign key violation: {detail}"
+  | .planError err => err.toString
+  | .defaultGenerationFailed model field rowIndex detail =>
+    s!"Default generation failed for {model}.{field} at row {rowIndex}: {detail}"
+  | .busy detail => s!"Database busy during patch: {detail}"
   | .sqlError message => s!"Patch SQL error: {message}"
 
 public instance : ToString PatchError where
@@ -47,74 +56,54 @@ public instance : ToString PatchError where
 
 end PatchError
 
-/-- Rendered parameterized PostgreSQL `UPDATE` (or diagnostic `SELECT`) statement. -/
-public structure PatchRenderedSql where
-  sql : String
-  params : Array SqlValue := #[]
-  deriving Repr, BEq
-
-/-- A validated, SQL-rendered patch plan that can be inspected or printed before execution. -/
+/-- A validated, target-tagged patch plan that can be inspected or printed before execution. -/
 public structure PatchPlan (α : Type) where
-  rendered : PatchRenderedSql
-  expectedKeys : Array String
-  decodeRowWithKey : SqlRow → Except String (String × α)
-  diagnoseMissing? : Array String → Option PatchRenderedSql
+  plan : WritePlan α
 
-/-- The rendered SQL string for the patch plan. -/
-public def PatchPlan.sql {α : Type} (plan : PatchPlan α) : String :=
-  plan.rendered.sql
+/-- All compiled statements in the patch plan. -/
+public def PatchPlan.statements {α : Type} (p : PatchPlan α) : List Statement :=
+  p.plan.statements
 
-/-- The bound `$1, $2, ...` parameters for the patch plan. -/
-public def PatchPlan.params {α : Type} (plan : PatchPlan α) : Array SqlValue :=
-  plan.rendered.params
+/-- The SQL of the first statement in the patch plan (empty if none). -/
+public def PatchPlan.sql {α : Type} (p : PatchPlan α) : String :=
+  (p.statements.head?.map (·.sql)).getD ""
 
-/-- Format the plan's SQL and bound parameters for inspection. -/
-public def PatchPlan.format {α : Type} (plan : PatchPlan α) : String :=
-  let lines : List String := [
-    s!"SQL:\n  {plan.rendered.sql}",
-    s!"Params ({plan.rendered.params.size}): {plan.rendered.params.map reprStr |>.toList}"
-  ]
-  "\n" |>.intercalate lines
+/-- The constant bound parameters of the first statement in the patch plan. -/
+public def PatchPlan.params {α : Type} (p : PatchPlan α) : Array SqlValue :=
+  (p.statements.head?.map Statement.constParams).getD #[]
+
+/-- Format the plan's target, slots, SQL, and bound parameters for inspection. -/
+public def PatchPlan.format {α : Type} (p : PatchPlan α) : String :=
+  p.plan.format
 
 public instance {α : Type} : ToString (PatchPlan α) where
   toString := PatchPlan.format
 
-public def PatchPlan.map {α β : Type} (f : α → β) (plan : PatchPlan α) : PatchPlan β := {
-  rendered := plan.rendered
-  expectedKeys := plan.expectedKeys
-  decodeRowWithKey := fun row => do
-    let (k, v) ← plan.decodeRowWithKey row
-    return (k, f v)
-  diagnoseMissing? := plan.diagnoseMissing?
-}
+public def PatchPlan.map {α β : Type} (f : α → β) (p : PatchPlan α) : PatchPlan β :=
+  { plan := p.plan.map f }
 
 public instance : Functor PatchPlan where
   map := PatchPlan.map
 
 public instance : LawfulFunctor PatchPlan where
   map_const := rfl
-  id_map plan := by
-    cases plan
-    show PatchPlan.map id _ = _
-    unfold PatchPlan.map
-    congr 1
-    funext row
-    simp
-  comp_map g h plan := by
-    cases plan
-    show PatchPlan.map (h ∘ g) _ = PatchPlan.map h (PatchPlan.map g _)
-    unfold PatchPlan.map
-    congr 1
-    funext row
-    simp
+  id_map p := by
+    cases p with
+    | mk wp =>
+      exact congrArg PatchPlan.mk (id_map wp)
+  comp_map g h p := by
+    cases p with
+    | mk wp =>
+      exact congrArg PatchPlan.mk (comp_map g h wp)
 
 /-- Metadata describing a patchable column included in `UPDATE` statements for a model. -/
 public structure PatchColumnSpec where
   name : String
-  pgType : PgTypeKind
+  sqlType : SqlTypeKind
+  colIndex : Nat := 0
   nullable : Bool := false
   isUpdatedAt : Bool := false
-  updatedAtDefaultSql : Option String := none
+  defaultSpec : Option DefaultSpec := none
   deriving Repr, BEq
 
 /-- Typeclass associating a `DbTable` model `M` with its generated `Patch` contract,
@@ -123,8 +112,9 @@ its `Patchable.Key M` (`M.PK`) and `Patchable.Result M` (`M.PKV` for versioned m
 public class Patchable (M : Type) where
   entityName : String
   table : TableSchema
-  pkColumns : List (String × PgTypeKind)
-  writeGuardColumns : List (String × PgTypeKind)
+  defaultResolver : DefaultResolver := emptyDefaultResolver
+  pkColumns : List (String × SqlTypeKind)
+  writeGuardColumns : List (String × SqlTypeKind)
   versionColumn : Option String
   patchColumns : List PatchColumnSpec
   Patch : Type
@@ -189,6 +179,24 @@ public instance {M : Type} [Patchable M] : AppFrame.Schema.Schema (Patchable.Res
 
 public instance {M : Type} [Patchable M] : BEq (Patchable.Result M) :=
   Patchable.resultBeq
+
+/-- Validate batch preconditions (non-empty, `maxBatchSize`, no duplicate keys, no empty patches). -/
+public def checkBatchPreconditions {M : Type} [Patchable M]
+    (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
+    Except PatchError Unit := do
+  if patches.isEmpty then
+    throw .emptyBatch
+  if patches.size > limits.maxBatchSize then
+    throw (.batchTooLarge patches.size limits.maxBatchSize)
+  let mut seen : Array (Patchable.Key M) := #[]
+  for patch in patches do
+    let k := Patchable.extractKey (M := M) patch
+    if seen.contains k then
+      throw (.duplicateKey (Patchable.keyToString (M := M) k))
+    seen := seen.push k
+    let cells := Patchable.encodePatchCells (M := M) patch
+    if !cells.any Option.isSome then
+      throw (.emptyPatch (Patchable.keyToString (M := M) k))
 
 /-- Schema for a nullable patch column (`Present (Option T)` / `Present DeletedAt`):
 renders as `nullable(inner)` inside an optional object field (`isOpt := true`), so Zod emits

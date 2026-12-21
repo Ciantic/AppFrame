@@ -1,6 +1,6 @@
 # Querying, Wire Format, and Split-Query Includes
 
-`AppFrame.Repository.Queryable` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), a parameterized PostgreSQL `SELECT` renderer, and batched split-query `include` execution on top of `AppFrame.Postgres.Table` and `AppFrame.SQLx`.
+`AppFrame.Repository.Queryable` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), target-aware SQL `SELECT` planning (`AppFrame.Planning` for PostgreSQL and SQLite), and batched split-query `include` execution on top of `AppFrame.Sql.Table` and `AppFrame.SQLx`.
 
 ## Why One Shared Query AST
 
@@ -245,7 +245,7 @@ Practical caveats for `@[db_subquery]`:
 - **Cast `SUM` / `COUNT` types when needed**: PostgreSQL `SUM(bigint)` returns `NUMERIC`, whereas `Int64` (and `Money`) decodes `BIGINT`. Cast explicitly with `::BIGINT` where appropriate.
 - **Parameterless SQL**: the subquery itself cannot contain `$1, $2` placeholders because outer `filters`, `limit`, and `offset` bind starting at `$1`.
 - **Tie-breaker `ORDER BY`**: use `tiebreaker := [...]` inside `@[db_order ...]` (for example `@[db_order (totalAmount, tiebreaker := [tenantId, customerId])]`, or `@[db_order (tiebreaker := [tenantId, customerId])]` when no columns are user-sortable, or `tiebreaker := []` to disable tie-breaking). When omitted, tables default to their primary key and subqueries default to `["id"]` if an `id` field is present (otherwise `[]`).
-- **Mutually exclusive with `DbTable`**: `@[db_subquery]` cannot be combined with `DbTable` / `AppFrame.Postgres.Table`, so subquery models never emit `CREATE TABLE` DDL or `DbInsertable` routes.
+- **Mutually exclusive with `DbTable`**: `@[db_subquery]` cannot be combined with `DbTable` / `AppFrame.Sql.Table`, so subquery models never emit `CREATE TABLE` DDL or `DbInsertable` routes.
 
 ## Caveats and Current Scope
 

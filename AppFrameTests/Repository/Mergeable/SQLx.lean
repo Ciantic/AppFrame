@@ -15,7 +15,7 @@ open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Mergeable
 open AppFrame.SQLx
-open AppFrame.Postgres (toSqlValue)
+open AppFrame.Sql (toSqlValue)
 open AppFrameTests.Harness
 
 private structure MDbOrgId where
@@ -47,7 +47,16 @@ private structure MDbOrder where
   updatedAt : Primitives.UpdatedAt
   deletedAt : Primitives.DeletedAt := {}
   version : Primitives.Version := {}
-  deriving DbTable, DbKeys, DbInsertable, DbMergeable, BEq, Repr
+  deriving BEq, Repr
+
+@[db_relation]
+private def mDbOrderOrgRel : AppFrame.Relations.Relation MDbOrder MDbOrg :=
+  { name := "org"
+    cardinality := .optionalOne
+    joinColumns := [("orgId", "id")]
+    foreignKey := some {} }
+
+deriving instance DbTable, DbKeys, DbInsertable, DbMergeable for MDbOrder
 
 @[db_write_guard (tenantId)]
 private structure MDbTenantNote where
@@ -64,38 +73,14 @@ private structure MDbTranslation where
   deriving DbTable, DbKeys, DbMergeable, BEq, Repr
 
 private def setupTables (db : Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"m_db_translations\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"m_db_tenant_notes\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"m_db_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"m_db_orgs\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"m_db_orgs\" (\"id\" uuid PRIMARY KEY DEFAULT uuidv7(), \"name\" text NOT NULL UNIQUE)"
-  discard <| db.execute
-    "CREATE TABLE \"m_db_orders\" (
-      \"id\" uuid PRIMARY KEY DEFAULT uuidv7(),
-      \"tenantId\" uuid NOT NULL,
-      \"orgId\" uuid NULL REFERENCES \"m_db_orgs\"(\"id\"),
-      \"number\" text NULL UNIQUE,
-      \"total\" int8 NOT NULL DEFAULT 0,
-      \"tags\" text[] NOT NULL DEFAULT '{}',
-      \"createdAt\" timestamptz NOT NULL DEFAULT now(),
-      \"updatedAt\" timestamptz NOT NULL DEFAULT now(),
-      \"deletedAt\" timestamptz NULL,
-      \"version\" int8 NOT NULL DEFAULT 0
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"m_db_tenant_notes\" (
-      \"id\" uuid PRIMARY KEY,
-      \"tenantId\" uuid NOT NULL,
-      \"body\" text NOT NULL
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"m_db_translations\" (
-      \"language\" text NOT NULL,
-      \"key\" text NOT NULL,
-      \"value\" text NOT NULL,
-      PRIMARY KEY (\"language\", \"key\")
-    )"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema MDbOrg,
+    Sql.Table.schema MDbOrder,
+    Sql.Table.schema MDbTenantNote,
+    Sql.Table.schema MDbTranslation
+  ]
+  discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_m_db_orgs_name\" ON \"m_db_orgs\" (\"name\")"
+  discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_m_db_orders_number\" ON \"m_db_orders\" (\"number\")"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩

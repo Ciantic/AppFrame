@@ -1,7 +1,7 @@
 module
 
 public meta import Lean
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Attributes
 
@@ -26,64 +26,64 @@ private def unwrapArrayElemExpr? (ty : Lean.Expr) : Option Lean.Expr :=
   else
     none
 
-private partial def parsePgTypeKindExpr? (e : Lean.Expr) : Option AppFrame.Postgres.PgTypeKind :=
+private partial def parseSqlTypeKindExpr? (e : Lean.Expr) : Option AppFrame.Sql.SqlTypeKind :=
   match e.getAppFn.constName? with
-  | some ``AppFrame.Postgres.PgTypeKind.int2 => some .int2
-  | some ``AppFrame.Postgres.PgTypeKind.int4 => some .int4
-  | some ``AppFrame.Postgres.PgTypeKind.int8 => some .int8
-  | some ``AppFrame.Postgres.PgTypeKind.float4 => some .float4
-  | some ``AppFrame.Postgres.PgTypeKind.float8 => some .float8
-  | some ``AppFrame.Postgres.PgTypeKind.money => some .money
-  | some ``AppFrame.Postgres.PgTypeKind.numeric => some (.numeric none none)
-  | some ``AppFrame.Postgres.PgTypeKind.text => some .text
-  | some ``AppFrame.Postgres.PgTypeKind.bytea => some .bytea
-  | some ``AppFrame.Postgres.PgTypeKind.timestamp => some .timestamp
-  | some ``AppFrame.Postgres.PgTypeKind.timestamptz => some .timestamptz
-  | some ``AppFrame.Postgres.PgTypeKind.date => some .date
-  | some ``AppFrame.Postgres.PgTypeKind.time => some .time
-  | some ``AppFrame.Postgres.PgTypeKind.timetz => some .timetz
-  | some ``AppFrame.Postgres.PgTypeKind.interval => some .interval
-  | some ``AppFrame.Postgres.PgTypeKind.boolean => some .boolean
-  | some ``AppFrame.Postgres.PgTypeKind.uuid => some .uuid
-  | some ``AppFrame.Postgres.PgTypeKind.jsonb => some .jsonb
-  | some ``AppFrame.Postgres.PgTypeKind.json => some .json
-  | some ``AppFrame.Postgres.PgTypeKind.array =>
+  | some ``AppFrame.Sql.SqlTypeKind.int16 => some .int16
+  | some ``AppFrame.Sql.SqlTypeKind.int32 => some .int32
+  | some ``AppFrame.Sql.SqlTypeKind.int64 => some .int64
+  | some ``AppFrame.Sql.SqlTypeKind.float32 => some .float32
+  | some ``AppFrame.Sql.SqlTypeKind.float64 => some .float64
+  | some ``AppFrame.Sql.SqlTypeKind.money => some .money
+  | some ``AppFrame.Sql.SqlTypeKind.decimal => some (.decimal none none)
+  | some ``AppFrame.Sql.SqlTypeKind.text => some .text
+  | some ``AppFrame.Sql.SqlTypeKind.bytea => some .bytea
+  | some ``AppFrame.Sql.SqlTypeKind.plainDateTime => some .plainDateTime
+  | some ``AppFrame.Sql.SqlTypeKind.timestamp => some .timestamp
+  | some ``AppFrame.Sql.SqlTypeKind.plainDate => some .plainDate
+  | some ``AppFrame.Sql.SqlTypeKind.plainTime => some .plainTime
+  | some ``AppFrame.Sql.SqlTypeKind.timetz => some .timetz
+  | some ``AppFrame.Sql.SqlTypeKind.interval => some .interval
+  | some ``AppFrame.Sql.SqlTypeKind.boolean => some .boolean
+  | some ``AppFrame.Sql.SqlTypeKind.uuid => some .uuid
+  | some ``AppFrame.Sql.SqlTypeKind.jsonb => some .jsonb
+  | some ``AppFrame.Sql.SqlTypeKind.json => some .json
+  | some ``AppFrame.Sql.SqlTypeKind.array =>
     if e.getAppNumArgs == 1 then
-      (parsePgTypeKindExpr? e.appArg!).map .array
+      (parseSqlTypeKindExpr? e.appArg!).map .array
     else
       none
   | _ => none
 
-private def validateOpForPgType (declName fieldName : Lean.Name) (op : QueryOp)
-    (pgType? : Option AppFrame.Postgres.PgTypeKind) (nullable : Bool) : Lean.Elab.Command.CommandElabM Unit := do
+private def validateOpForSqlType (declName fieldName : Lean.Name) (op : QueryOp)
+    (sqlType? : Option AppFrame.Sql.SqlTypeKind) (nullable : Bool) : Lean.Elab.Command.CommandElabM Unit := do
   match op with
   | .isNull =>
     if !nullable then
       throwError "DbQueryable: `isNull` on `{declName}.{fieldName}` requires a nullable column"
   | .startsWith | .endsWith | .like | .iLike =>
-    match pgType? with
+    match sqlType? with
     | some .text => pure ()
     | some other =>
       throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires a text column (got `{other}`)"
     | none => pure ()
   | .contains =>
-    match pgType? with
+    match sqlType? with
     | some .text | some (.array _) => pure ()
     | some other =>
       throwError "DbQueryable: `contains` on `{declName}.{fieldName}` requires a text or array column (got `{other}`)"
     | none => pure ()
   | .overlaps | .containsAll =>
-    match pgType? with
+    match sqlType? with
     | some (.array _) => pure ()
     | some other =>
       throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires an array column (got `{other}`)"
     | none => pure ()
   | .gt | .gte | .lt | .lte | .between =>
-    match pgType? with
-    | some pg =>
-      match pg with
+    match sqlType? with
+    | some st =>
+      match st with
       | .boolean | .bytea | .json | .jsonb | .array _ =>
-        throwError "DbQueryable: `{op.toWireName}` is not supported on `{declName}.{fieldName}` (pgType `{pg}`)"
+        throwError "DbQueryable: `{op.toWireName}` is not supported on `{declName}.{fieldName}` (sqlType `{st}`)"
       | _ => pure ()
     | none => pure ()
   | .eq | .neq | .any | .notAny => pure ()
@@ -132,18 +132,18 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let tiebreaker? := getDbOrderTiebreaker env declName
 
   let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
     pure inst.isSome
   if subquery?.isSome && hasTable then
-    throwError "DbQueryable: `@[db_subquery]` cannot be combined with `AppFrame.Postgres.Table` (`deriving DbTable`) on `{declName}`"
+    throwError "DbQueryable: `@[db_subquery]` cannot be combined with `AppFrame.Sql.Table` (`deriving DbTable`) on `{declName}`"
   if subquery?.isNone && !hasTable then
-    throwError "DbQueryable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable`, `AppFrame.Postgres.Table`, or `@[db_subquery \"...\"]`)"
+    throwError "DbQueryable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`, `AppFrame.Sql.Table`, or `@[db_subquery (...)]`)"
 
   let fields := Lean.getStructureFields env declName
   let orderFields := getDbOrderFields env declName
   let queryOpsMap := getDbQueryOps env declName
-  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
-  let naming : AppFrame.Postgres.SchemaNaming := {}
+  let wgFields := AppFrame.Sql.getDbWriteGuardFields env declName
+  let naming : AppFrame.Sql.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
 
   let mut fieldInfos : Array FieldGenInfo := #[]
@@ -153,7 +153,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, scalarTyStx, elemTyStx?, pgType?, nullable) ←
+    let (fieldTyStx, scalarTyStx, elemTyStx?, sqlType?, nullable) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
@@ -162,23 +162,23 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           let elemStx? ← match unwrapArrayElemExpr? innerTy with
             | some elemTy => pure (some (← Lean.PrettyPrinter.delab elemTy))
             | none => pure none
-          let pgTypeExpr ← Lean.Meta.mkAppM ``AppFrame.Postgres.PgType.pgType #[body]
-          let pgTypeVal ← Lean.Meta.whnf pgTypeExpr
-          let pgType? := parsePgTypeKindExpr? pgTypeVal
-          let nullableExpr ← Lean.Meta.mkAppM ``AppFrame.Postgres.PgType.nullable #[body]
+          let sqlTypeExpr ← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType.sqlType #[body]
+          let sqlTypeVal ← Lean.Meta.whnf sqlTypeExpr
+          let sqlType? := parseSqlTypeKindExpr? sqlTypeVal
+          let nullableExpr ← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType.nullable #[body]
           let nullableVal ← Lean.Meta.whnf nullableExpr
           let isDeletedAt := innerTy.getAppFn.constName?.map (·.getString!) == some "DeletedAt"
           let nullable := isOpt || isDeletedAt || (nullableVal.constName? == some ``Bool.true)
-          return (fieldStx, scalarStx, elemStx?, pgType?, nullable)
+          return (fieldStx, scalarStx, elemStx?, sqlType?, nullable)
 
     let rawStr := fieldName.toString
-    let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
+    let colName := AppFrame.Sql.SchemaNaming.formatColumnName naming rawStr
     let isId := rawStr == "id"
     if isId then hasId := true
     let isWriteGuard := wgFields.contains fieldName
     let ops := (queryOpsMap.find? (fun (f, _) => f == fieldName)).map (·.2) |>.getD #[]
     for op in ops do
-      validateOpForPgType declName fieldName op pgType? nullable
+      validateOpForSqlType declName fieldName op sqlType? nullable
     let orderable := orderFields.contains fieldName
     fieldInfos := fieldInfos.push {
       rawName := fieldName
@@ -407,24 +407,24 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let wgIdent := Lean.mkIdent (if f.isWriteGuard then ``true else ``false)
     let elemDecodeStx ← match f.elemTyStx? with
       | some elemTy =>
-        `(some (fun j => (Lean.fromJson? j : Except String $elemTy) |>.map AppFrame.Postgres.toSqlValue))
+        `(some (fun j => (Lean.fromJson? j : Except String $elemTy) |>.map AppFrame.Sql.toSqlValue))
       | none => `(none)
     let elemSchemaStx ← match f.elemTyStx? with
       | some elemTy => `(AppFrame.Schema.OptSchema.schema? $elemTy)
       | none => `(none)
     let cmStx ← `(
       { name := $colLit
-        pgType := AppFrame.Postgres.PgType.pgType $fTy
-        nullable := AppFrame.Postgres.PgType.nullable $fTy
+        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
+        nullable := AppFrame.Sql.SqlType.nullable $fTy
         primaryKey := $pkIdent
         isWriteGuard := $wgIdent
         orderable := $ordIdent
         allowedOps := [$[$opStxs],*]
         scalarSchema := (AppFrame.Schema.OptSchema.schema? $scalarTy).getD AppFrame.Schema.SchemaExpr.unknown
         elemSchema := $elemSchemaStx
-        decodeJson := fun j => (Lean.fromJson? j : Except String $scalarTy) |>.map AppFrame.Postgres.toSqlValue
+        decodeJson := fun j => (Lean.fromJson? j : Except String $scalarTy) |>.map AppFrame.Sql.toSqlValue
         decodeJsonElem := $elemDecodeStx
-        decodeSqlToJson := fun sv => (AppFrame.Postgres.fromSqlValue sv : Except String $fTy) |>.map Lean.toJson }
+        decodeSqlToJson := fun sv => (AppFrame.Sql.fromSqlValue sv : Except String $fTy) |>.map Lean.toJson }
     )
     colMetaStxs := colMetaStxs.push cmStx
 
@@ -438,7 +438,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let mut projBody : Lean.TSyntax `term ← `(Except.ok ⟨$[$projInitArgs],*⟩)
   for f in fieldInfos.reverse do
@@ -448,7 +448,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     projBody ← `(
       Except.bind
         (if List.contains $selId $colLit then
-          AppFrame.Repository.Present.present <$> (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy)
+          AppFrame.Repository.Present.present <$> (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy)
         else
           Except.ok AppFrame.Repository.Present.absent)
         fun $fId => $projBody
@@ -476,27 +476,32 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let sourceStx ← match subquery? with
     | some subSql =>
       let tbColNames : Array String := match tiebreaker? with
-        | some tbFields => tbFields.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString
+        | some tbFields => tbFields.map fun f => AppFrame.Sql.SchemaNaming.formatColumnName naming f.toString
         | none => if hasId then #["id"] else #[]
       let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
-      let subSqlLit := Lean.Syntax.mkStrLit subSql
-      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit $subSqlLit [$[$tbLits],*])
+      let pgStx ← match subSql.postgres with
+        | some s => `(some $(Lean.Syntax.mkStrLit s))
+        | none => `(none)
+      let sqStx ← match subSql.sqlite with
+        | some s => `(some $(Lean.Syntax.mkStrLit s))
+        | none => `(none)
+      `(AppFrame.Repository.Queryable.QuerySource.subquery $entityNameLit { postgres := $pgStx, sqlite := $sqStx } [$[$tbLits],*])
     | none =>
       match tiebreaker? with
       | some tbFields =>
-        let tbColNames := tbFields.map fun f => AppFrame.Postgres.SchemaNaming.formatColumnName naming f.toString
+        let tbColNames := tbFields.map fun f => AppFrame.Sql.SchemaNaming.formatColumnName naming f.toString
         let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
-        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId) (some [$[$tbLits],*]))
+        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Sql.Table.schema $declId) (some [$[$tbLits],*]))
       | none =>
-        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Postgres.Table.schema $declId))
+        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Sql.Table.schema $declId))
 
   let queryableInstId := Lean.mkIdent (relDeclName ++ `instQueryable)
   let qCmd ← if isPriv then
     `(
-      private def $fromSqlRowId ($rowId : AppFrame.Postgres.SqlRow) : Except String $declId :=
+      private def $fromSqlRowId ($rowId : AppFrame.Sql.SqlRow) : Except String $declId :=
         $rowBody
 
-      private def $decodeProjId ($rowId : AppFrame.Postgres.SqlRow) ($selId : List String)
+      private def $decodeProjId ($rowId : AppFrame.Sql.SqlRow) ($selId : List String)
           ($incId : List (String × Lean.Json)) : Except String $projStructId :=
         $projBody
 
@@ -521,10 +526,10 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     )
   else
     `(
-      public def $fromSqlRowId ($rowId : AppFrame.Postgres.SqlRow) : Except String $declId :=
+      public def $fromSqlRowId ($rowId : AppFrame.Sql.SqlRow) : Except String $declId :=
         $rowBody
 
-      public def $decodeProjId ($rowId : AppFrame.Postgres.SqlRow) ($selId : List String)
+      public def $decodeProjId ($rowId : AppFrame.Sql.SqlRow) ($selId : List String)
           ($incId : List (String × Lean.Json)) : Except String $projStructId :=
         $projBody
 
@@ -553,9 +558,9 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       (fieldInfos.filter (·.isWriteGuard)).map fun f => Lean.quote f.colName
     let wgInstId := Lean.mkIdent (relDeclName ++ `instWriteGuards)
     let wgCmd ← if isPriv then
-      `(@[expose] private instance $wgInstId:ident : AppFrame.Postgres.WriteGuards $declId [$[$wgColStxs],*] where)
+      `(@[expose] private instance $wgInstId:ident : AppFrame.Sql.WriteGuards $declId [$[$wgColStxs],*] where)
     else
-      `(@[expose] public instance $wgInstId:ident : AppFrame.Postgres.WriteGuards $declId [$[$wgColStxs],*] where)
+      `(@[expose] public instance $wgInstId:ident : AppFrame.Sql.WriteGuards $declId [$[$wgColStxs],*] where)
     Lean.Elab.Command.elabCommand wgCmd
   let wgFieldInfos := fieldInfos.filter (·.isWriteGuard)
   let allWriteGuardsFilterable := wgFieldInfos.all fun f => f.ops.contains .eq || f.ops.contains .any

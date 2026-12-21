@@ -1,6 +1,7 @@
 module
 
 public import AppFrame
+public import AppFrame.Planning
 public import AppFrame.SQLx
 import AppFrame.Repository.Insertable.SQLx
 public import AppFrame.UserService
@@ -9,7 +10,7 @@ public import ExampleBackend.InvoicingService
 namespace ExampleBackend.Mockdata
 
 open AppFrame
-open AppFrame.Postgres
+open AppFrame.Sql
 open AppFrame.Repository.Insertable
 open AppFrame.SQLx
 open InvoicingService
@@ -29,13 +30,13 @@ private def defaultSeedIds : SeedIds :=
     invoice2Id := ⟨⟨"01950000-0000-7000-8000-000000000102"⟩⟩
     invoice3Id := ⟨⟨"01950000-0000-7000-8000-000000000103"⟩⟩ }
 
-/-- Combined PostgreSQL schema for `UserService` and `InvoicingService`. -/
+/-- Combined table schema for `UserService` and `InvoicingService`. -/
 public def allSchemas : List TableSchema :=
-  UserService.postgresSchema ++ InvoicingService.postgresSchema
+  UserService.tables ++ InvoicingService.tables
 
 /-- Initialize all database tables, constraints, and indexes idempotently. -/
 public def initSchema (db : Db) : IO Unit := do
-  let stmts := Postgres.Ddl.emitSchemaStatements allSchemas
+  let stmts ← IO.ofExcept <| (AppFrame.Planning.emitSchemaStatements db.target allSchemas).mapError (IO.userError ∘ toString)
   db.withTx fun db => do
     for stmt in stmts do
       discard <| db.execute stmt

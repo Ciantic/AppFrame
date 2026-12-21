@@ -6,7 +6,7 @@ public import AppFrame.Repository.Queryable.Graph
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (PgTypeKind SqlValue)
+open AppFrame.Sql (SqlTypeKind SqlValue)
 
 private def filterLeafToKV (field : String) (op : QueryOp) (val : FilterValue) : String × Lean.Json :=
   match op, val with
@@ -143,7 +143,7 @@ private def parseNatBound (fieldName : String) (j : Lean.Json) : Except String N
       return n.mantissa.toNat
   | _ => .error s!"`{fieldName}` must be an integer"
 
-private def elemPgTypeOf : PgTypeKind → Option PgTypeKind
+private def elemSqlTypeOf : SqlTypeKind → Option SqlTypeKind
   | .array inner => some inner
   | _ => none
 
@@ -168,7 +168,7 @@ private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp
         .error s!"operator '{op.toWireName}' on column '{col.name}' does not allow null elements"
       let sv ← col.decodeJson item
       sqlVals := sqlVals.push sv
-    return .leaf col.name op (.list arr sqlVals (some col.pgType))
+    return .leaf col.name op (.list arr sqlVals (some col.sqlType))
   | .overlaps | .containsAll =>
     let arr ← match val with
       | .arr xs => pure xs
@@ -183,7 +183,7 @@ private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp
         .error s!"operator '{op.toWireName}' on column '{col.name}' does not allow null elements"
       let sv ← decElem item
       sqlVals := sqlVals.push sv
-    return .leaf col.name op (.list arr sqlVals (elemPgTypeOf col.pgType))
+    return .leaf col.name op (.list arr sqlVals (elemSqlTypeOf col.sqlType))
   | .between =>
     let arr ← match val with
       | .arr xs => pure xs
@@ -200,7 +200,7 @@ private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp
   | .contains =>
     if val.isNull then
       .error s!"operator 'contains' on column '{col.name}' does not allow null"
-    match col.pgType, col.decodeJsonElem with
+    match col.sqlType, col.decodeJsonElem with
     | .array _, some decElem =>
       let sv ← decElem val
       return .leaf col.name .contains (.scalar val sv)

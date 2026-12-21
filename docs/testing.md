@@ -6,26 +6,32 @@ This boundary solves three practical problems:
 
 - **Clean production namespaces**: Test-only `public` types (such as sample `public inductive` types used to verify deriving handlers) stay in `AppFrameTests.*` instead of leaking into `AppFrame.*`.
 - **Fast `lake build` and removable examples**: Neither test library is marked `@[default_target]` in [lakefile.lean](../lakefile.lean), so `lake build` skips tests. Because `ExampleBackend.InvoicingServiceTests` is a separate executable (`invoicing-service-tests`), deleting `ExampleBackend/InvoicingService` does not break `lake test`.
-- **Single-process execution with unit/DB separation**: [AppFrameTests/Main.lean](../AppFrameTests/Main.lean) compiles all core suites into one `@[test_driver]` binary. Pure unit suites (`isDb := false`) run without PostgreSQL, while all database integration suites (`isDb := true`) share a single `PgtestServer` instance when run.
+- **Single-process execution with unit/DB and backend separation**: [AppFrameTests/Main.lean](../AppFrameTests/Main.lean) compiles all core suites into one `@[test_driver]` binary. Pure unit suites (`@[test]`), `--list`, and SQLite-only runs (`--db --backend sqlite`) never start PostgreSQL. Shared DB suites (`@[test db]`) run against both SQLite (`sqlite::memory:`) and a single shared `PgtestServer` PostgreSQL instance unless narrowed with `--backend`.
 
 ## Running Tests
 
 ```bash
-# Run all core framework tests (unit + PostgreSQL integration)
+# Run all core framework tests (unit + SQLite + PostgreSQL)
 lake test
 
-# Run only pure / in-process unit tests (skips PgtestServer startup)
+# Run only pure / in-process unit tests (skips DB startup)
 lake test -- --unit
 
+# Run only SQLite integration tests (skips PgtestServer startup)
+lake test -- --db --backend sqlite
+
 # Run only PostgreSQL integration tests
+lake test -- --db --backend postgres
+
+# Run all DB integration tests (SQLite + PostgreSQL)
 lake test -- --db
 
-# Print every matching test and its description without running anything
+# Print every matching test and its description without starting any DB
 lake test -- --list
 
-# Filter by case-insensitive substring of "<SuiteName>.<caseName>"
+# Filter by case-insensitive substring of "<SuiteName>.<caseName>" or "<SuiteName>[<backend>].<caseName>"
 lake test -- --unit Zod
-lake test -- AppFrame.SQLx
+lake test -- --db --backend sqlite Defaults
 lake test -- --unit --list Insertable
 
 # Run the standalone InvoicingService example tests (supports the same flags)
@@ -51,7 +57,7 @@ The declaration is the single source of truth:
 | case name | declaration name minus the `test` prefix (`testSinglePkInsertAndJson` → `singlePkInsertAndJson`) |
 | description | the string argument to `@[test "..."]` |
 | suite | the enclosing namespace, with `AppFrameTests.` mapped to `AppFrame.` |
-| unit vs DB | `@[test]` vs `@[test db]` |
+| unit vs DB | `@[test]` (unit), `@[test db]` (SQLite + PostgreSQL), `@[test db postgres]`, `@[test db sqlite]` |
 | suite list | collected from the environment by `#collectTests` |
 
 That is why test modules mirror production namespaces: `AppFrameTests.Repository.Insertable` maps to suite `AppFrame.Repository.Insertable`, and moving the file/namespace moves the suite with it. A non-lowerCamelCase declaration name or a duplicate `(suite, unit/DB, name)` fails at compile time instead of silently producing an odd filter target.
@@ -142,22 +148,21 @@ end AppFrameTests.MyFeature
 
 ### Adding a DB test
 
-DB tests receive the shared pool, so declare the parameter and use `@[test db]`:
+DB tests receive a `SQLx.Db` handle and use `@[test db]` (runs on both SQLite and PostgreSQL), `@[test db postgres]`, or `@[test db sqlite]`:
 
 ```lean
 @[test db "Queries return one row with the expected column."]
 public def testQuery (db : AppFrame.SQLx.Db) : IO Unit := do
-  let _ ← db.execute "CREATE TABLE IF NOT EXISTS my_feature_test (id INT4 PRIMARY KEY)"
-  let _ ← db.execute "DELETE FROM my_feature_test"
+  AppFrameTests.DbHarness.resetTables db [AppFrame.Sql.Table.schema MyModel]
   let rows ← db.query "SELECT 1 AS ok"
-  expectCol "query" rows[0]! "ok" (1 : Int32)
+  expectCol "query" rows[0]! "ok" (1 : Int64)
 ```
 
-`#collectTests` wraps DB cases so they are called with the pool. Give each DB test its own uniquely named tables and reset them inside the case; all DB suites share one `PgtestServer` pool, and any case may be run in isolation via filtering.
+`#collectTests` wraps DB cases so they are called with each selected backend pool. Prefer `DbHarness.resetTables` (which emits backend-appropriate DDL via `Planning.emitSchemaStatements db.target`) so tests run identically on both SQLite and PostgreSQL.
 
 ## Practical Caveats & Conventions
 
-- **Use `--unit` when iterating without Postgres**: Passing a substring filter without `--unit` (e.g. `lake test -- Zod`) still starts `PgtestServer` because DB test case names could match the filter. Pass `lake test -- --unit Zod` to skip Postgres startup.
+- **PostgreSQL only starts when needed**: `--unit`, `--list`, `--db --backend sqlite`, and filters that only match unit or SQLite tests never start `PgtestServer`.
 - **`--list` shows descriptions**: `lake test -- --unit --list` prints `suite.case — description` without running tests, which is the quickest way to review naming and coverage.
 - **Empty filter matches fail loudly**: `runSuites` in [AppFrameTests/Harness.lean](../AppFrameTests/Harness.lean) throws an error if zero tests match a filter, so misspelled suite or case names cannot pass silently.
 - **Descriptions are not docstrings**: pass prose to `@[test "..."]`. A plain docstring on the declaration is still fine for editors, but the harness cannot export and re-read it from imported modules.

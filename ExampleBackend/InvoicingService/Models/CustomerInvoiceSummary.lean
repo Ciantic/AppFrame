@@ -20,7 +20,7 @@ namespace InvoicingService
     netAmount, taxAmount, totalAmount : (eq, gt, gte, lt, lte, between)
   },
   db_query_permission invoice:query and customer:query,
-  db_subquery r#"
+  db_subquery (postgres := r#"
     SELECT
       i."tenantId",
       i."customerId",
@@ -32,7 +32,7 @@ namespace InvoicingService
     WHERE i."deletedAt" IS NULL
       AND i."customerId" IS NOT NULL
     GROUP BY i."tenantId", i."customerId"
-  "#]
+  "#)]
 public structure CustomerInvoiceSummary where
   tenantId : UserService.TenantId
   customerId : CustomerId

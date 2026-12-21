@@ -133,8 +133,8 @@ private def mkBatchedRouter (db : AppFrame.SQLx.Db) :
   return (batchInitState, batchRoute)
 
 private def ensureBatchTable (db : AppFrame.SQLx.Db) : IO Unit := do
-  let _ ← db.execute "CREATE TABLE IF NOT EXISTS batch_test (id INT4 PRIMARY KEY, label TEXT NOT NULL)"
-  let _ ← db.execute "DELETE FROM batch_test"
+  let _ ← db.execute "DROP TABLE IF EXISTS batch_test"
+  let _ ← db.execute "CREATE TABLE batch_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
 
 @[test db "Route metadata and dup rejection."]
 public def testRouteMetadataAndDupRejection (db : AppFrame.SQLx.Db) : IO Unit := do
@@ -252,7 +252,7 @@ public def testCommitAndRollback (db : AppFrame.SQLx.Db) : IO Unit := do
   | _ => throw <| IO.userError s!"FAIL [batch rollback parse]: {rbRes.body}"
   let rbRows ← db.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch rb rows" rbRows.size 1
-  expectCol "batch rb row 0" rbRows[0]! "id" (14 : Int32)
+  expectCol "batch rb row 0" rbRows[0]! "id" (14 : Int64)
 
 @[test db "Nested savepoint rollback preserves outer batch work."]
 public def testNestedSavepointRollback (db : AppFrame.SQLx.Db) : IO Unit := do
@@ -281,8 +281,8 @@ public def testNestedSavepointRollback (db : AppFrame.SQLx.Db) : IO Unit := do
   | _ => throw <| IO.userError s!"FAIL [batch nested default parse]: {nestedDefRes.body}"
   let nestedRows ← db.query "SELECT id FROM batch_test ORDER BY id"
   assertEq "batch nested default rows" nestedRows.size 2
-  expectCol "batch nested row 0" nestedRows[0]! "id" (20 : Int32)
-  expectCol "batch nested row 1" nestedRows[1]! "id" (22 : Int32)
+  expectCol "batch nested row 0" nestedRows[0]! "id" (20 : Int64)
+  expectCol "batch nested row 1" nestedRows[1]! "id" (22 : Int64)
 
   let _ ← db.execute "DELETE FROM batch_test"
   let nestedAbortPayload := "[

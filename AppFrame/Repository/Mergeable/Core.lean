@@ -1,16 +1,21 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Present
+public import AppFrame.Repository.Plan
 public import AppFrame.Schema.Core
 public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Mergeable
 
-open AppFrame.Postgres (PgTypeKind SqlRow SqlValue TableSchema)
+open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Repository (Statement WritePlan)
 
-/-- Action reported by PostgreSQL `merge_action()` for each merged row. -/
+/-- Synthetic column alias used for `merge_action()` / branch action tagging. -/
+public def mergeActionCol : String := "_mergeAction"
+
+/-- Action reported for each merged row. -/
 public inductive MergeAction where
   | inserted
   | updated
@@ -30,7 +35,7 @@ public def fromString? : String → Except String MergeAction
 public def fromSqlString : String → Except String MergeAction
   | "INSERT" => .ok .inserted
   | "UPDATE" => .ok .updated
-  | other => .error s!"Unexpected PostgreSQL merge_action() value '{other}'."
+  | other => .error s!"Unexpected merge action value '{other}'."
 
 public instance : ToString MergeAction where
   toString := MergeAction.toString
@@ -85,7 +90,7 @@ public structure MergeLimits where
   maxBatchSize : Nat := 1000
   deriving Repr, BEq
 
-/-- Typed errors raised by merge planning, validation, concurrency checks, or PostgreSQL constraints. -/
+/-- Typed errors raised by merge planning, validation, concurrency checks, default generation, or database constraints. -/
 public inductive MergeError where
   | emptyBatch
   | batchTooLarge (actual : Nat) (max : Nat)
@@ -94,6 +99,9 @@ public inductive MergeError where
   | versionConflict (detail : String)
   | conflict (detail : String)
   | foreignKeyViolation (detail : String)
+  | planError (err : PlanError)
+  | defaultGenerationFailed (model : String) (field : String) (rowIndex : Nat) (detail : String)
+  | busy (detail : String)
   | sqlError (message : String)
   deriving Repr, BEq
 
@@ -108,6 +116,10 @@ public def toString : MergeError → String
   | .versionConflict detail => s!"Version conflict while merging: {detail}"
   | .conflict detail => s!"Merge conflict: {detail}"
   | .foreignKeyViolation detail => s!"Foreign key violation: {detail}"
+  | .planError err => err.toString
+  | .defaultGenerationFailed model field rowIndex detail =>
+    s!"Default generation failed for {model}.{field} at row {rowIndex}: {detail}"
+  | .busy detail => s!"Database busy during merge: {detail}"
   | .sqlError message => s!"Merge SQL error: {message}"
 
 public instance : ToString MergeError where
@@ -115,77 +127,72 @@ public instance : ToString MergeError where
 
 end MergeError
 
-/-- Rendered parameterized PostgreSQL `MERGE` (or diagnostic `SELECT`) statement. -/
-public structure MergeRenderedSql where
-  sql : String
-  params : Array SqlValue := #[]
-  deriving Repr, BEq
-
-/-- A validated, SQL-rendered merge plan that can be inspected or printed before execution. -/
+/-- A validated, target-tagged merge plan that can be inspected or printed before execution. -/
 public structure MergePlan (α : Type) where
-  rendered : MergeRenderedSql
-  expectedKeys : Array String
-  decodeRowWithKey : SqlRow → Except String (String × MergeOutcome α)
-  diagnoseMissing? : Array String → Option MergeRenderedSql
+  plan : WritePlan (MergeOutcome α)
 
-/-- The rendered SQL string for the merge plan. -/
-public def MergePlan.sql {α : Type} (plan : MergePlan α) : String :=
-  plan.rendered.sql
+/-- All compiled statements in the merge plan. -/
+public def MergePlan.statements {α : Type} (p : MergePlan α) : List Statement :=
+  p.plan.statements
 
-/-- The bound `$1, $2, ...` parameters for the merge plan. -/
-public def MergePlan.params {α : Type} (plan : MergePlan α) : Array SqlValue :=
-  plan.rendered.params
+/-- The SQL of the first statement in the merge plan (empty if none). -/
+public def MergePlan.sql {α : Type} (p : MergePlan α) : String :=
+  (p.statements.head?.map (·.sql)).getD ""
 
-/-- Format the plan's SQL and bound parameters for inspection. -/
-public def MergePlan.format {α : Type} (plan : MergePlan α) : String :=
-  let lines : List String := [
-    s!"SQL:\n  {plan.rendered.sql}",
-    s!"Params ({plan.rendered.params.size}): {plan.rendered.params.map reprStr |>.toList}"
-  ]
-  "\n" |>.intercalate lines
+/-- The constant bound parameters of the first statement in the merge plan. -/
+public def MergePlan.params {α : Type} (p : MergePlan α) : Array SqlValue :=
+  (p.statements.head?.map Statement.constParams).getD #[]
+
+/-- Format the plan's target, slots, SQL, and bound parameters for inspection. -/
+public def MergePlan.format {α : Type} (p : MergePlan α) : String :=
+  p.plan.format
 
 public instance {α : Type} : ToString (MergePlan α) where
   toString := MergePlan.format
 
-public def MergePlan.map {α β : Type} (f : α → β) (plan : MergePlan α) : MergePlan β := {
-  rendered := plan.rendered
-  expectedKeys := plan.expectedKeys
-  decodeRowWithKey := fun row => do
-    let (k, o) ← plan.decodeRowWithKey row
-    return (k, o.map f)
-  diagnoseMissing? := plan.diagnoseMissing?
-}
+public def MergePlan.map {α β : Type} (f : α → β) (p : MergePlan α) : MergePlan β :=
+  { plan := p.plan.map (MergeOutcome.map f) }
 
 public instance : Functor MergePlan where
   map := MergePlan.map
 
 public instance : LawfulFunctor MergePlan where
   map_const := rfl
-  id_map plan := by
-    cases plan
-    show MergePlan.map id _ = _
-    unfold MergePlan.map
-    congr 1
-    funext row
-    simp [MergeOutcome.map]
-  comp_map g h plan := by
-    cases plan
-    show MergePlan.map (h ∘ g) _ = MergePlan.map h (MergePlan.map g _)
-    unfold MergePlan.map
-    congr 1
-    funext row
-    simp [MergeOutcome.map]
+  id_map {α} p := by
+    cases p with
+    | mk wp =>
+      have h : MergeOutcome.map (id : α → α) = id := by
+        funext o; cases o; rfl
+      show MergePlan.mk (WritePlan.map (MergeOutcome.map id) wp) = MergePlan.mk wp
+      rw [h]
+      exact congrArg MergePlan.mk (id_map wp)
+  comp_map g h p := by
+    cases p with
+    | mk wp =>
+      have hc : MergeOutcome.map (h ∘ g) = MergeOutcome.map h ∘ MergeOutcome.map g := by
+        funext o; cases o; rfl
+      show MergePlan.mk (WritePlan.map (MergeOutcome.map (h ∘ g)) wp) =
+        MergePlan.mk (WritePlan.map (MergeOutcome.map h) (WritePlan.map (MergeOutcome.map g) wp))
+      rw [hc]
+      exact congrArg MergePlan.mk (comp_map (MergeOutcome.map g) (MergeOutcome.map h) wp)
 
 /-- Metadata describing a non-key, non-write-guard, non-version column included in `MERGE` statements. -/
 public structure MergeColumnSpec where
   name : String
-  pgType : PgTypeKind
+  sqlType : SqlTypeKind
+  colIndex : Nat := 0
   nullable : Bool := false
   isCreatedAt : Bool := false
   isUpdatedAt : Bool := false
-  hasDefaultSql : Bool := false
-  defaultSql : Option String := none
+  defaultSpec : Option DefaultSpec := none
   deriving Repr, BEq
+
+namespace MergeColumnSpec
+
+public def hasDefault (c : MergeColumnSpec) : Bool :=
+  c.defaultSpec.isSome
+
+end MergeColumnSpec
 
 /-- Typeclass associating a `DbTable` model `M` with its generated `Merge` contract,
 its `Mergeable.Key M` (`M.PK`) and `Mergeable.Result M` (`M.PKV` for versioned models,
@@ -193,8 +200,9 @@ its `Mergeable.Key M` (`M.PK`) and `Mergeable.Result M` (`M.PKV` for versioned m
 public class Mergeable (M : Type) where
   entityName : String
   table : TableSchema
-  pkColumns : List (String × PgTypeKind)
-  separateWriteGuardColumns : List (String × PgTypeKind)
+  defaultResolver : DefaultResolver := emptyDefaultResolver
+  pkColumns : List (String × SqlTypeKind)
+  separateWriteGuardColumns : List (String × SqlTypeKind)
   versionColumn : Option String
   mergeColumns : List MergeColumnSpec
   Merge : Type
@@ -264,7 +272,22 @@ public instance {M : Type} [Mergeable M] : BEq (Mergeable.Result M) :=
 public instance (priority := low) {M : Type} [Mergeable M] : Coe M (Mergeable.Merge M) where
   coe := Mergeable.toMerge
 
-/-- Schema for a merge column that accepts `null` (nullable columns, DB-defaulted columns, and
+/-- Validate batch preconditions (non-empty, `maxBatchSize`, and no duplicate keys in the request). -/
+public def checkBatchPreconditions {M : Type} [Mergeable M]
+    (merges : Array (Mergeable.Merge M)) (limits : MergeLimits := {}) :
+    Except MergeError Unit := do
+  if merges.isEmpty then
+    throw .emptyBatch
+  if merges.size > limits.maxBatchSize then
+    throw (.batchTooLarge merges.size limits.maxBatchSize)
+  let mut seen : Array (Mergeable.Key M) := #[]
+  for item in merges do
+    let k := Mergeable.extractKey (M := M) item
+    if seen.contains k then
+      throw (.duplicateKey (Mergeable.keyToString (M := M) k))
+    seen := seen.push k
+
+/-- Schema for a merge column that accepts `null` (nullable columns, defaulted columns, and
 optional `version`): unwraps a top-level `.exactOptional` / `.optional` / `.nullable` wrapper
 before adding `.nullable`. -/
 public def nullableMergeSchema {α : Type} [AppFrame.Schema.Schema α] :

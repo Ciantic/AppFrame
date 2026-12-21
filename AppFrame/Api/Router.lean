@@ -16,6 +16,13 @@ public def Router.empty {S : Type} : Router S := {}
 public def Router.addRoute {S SIn : Type} (router : Router S) (route : Route S SIn) : Router S :=
   { router with routes := router.routes.push route.seal }
 
+/-- Register a fallible `Except ε (Route S SIn)` on a `Router S`, throwing `IO.userError` on failure. -/
+public def Router.addRouteE {S SIn ε : Type} [ToString ε]
+    (router : Router S) (routeRes : Except ε (Route S SIn)) : IO (Router S) := do
+  match routeRes with
+  | .ok r => return router.addRoute r
+  | .error err => throw <| IO.userError (toString err)
+
 /-- Register an array of sealed `Route S S` values on a `Router S`. -/
 public def Router.addRoutes {S : Type} (router : Router S) (routes : Array (Route S S)) : Router S :=
   { router with routes := router.routes ++ routes }

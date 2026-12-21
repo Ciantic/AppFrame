@@ -1,32 +1,33 @@
 module
 
 import all Init.System.ST
+public import AppFrame.Repository.Plan
 public import AppFrame.Repository.Queryable.Core
 public import AppFrame.Repository.Queryable.Graph
-public import AppFrame.Repository.Queryable.Sql
 public import AppFrame.Repository.Queryable.Projection
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (SqlRow SqlValue)
+open AppFrame.Sql (PlanError SqlRow SqlValue Target)
+open AppFrame.Repository (ChildTemplate RowFetcher Statement)
 
 private def liftPlanExcept {α : Type} : Except String α → IO α
   | .ok v => pure v
   | .error err => throw <| IO.userError err
 
 private def collectJoinColsForIncludes (tableName : String) (graph : QueryGraph)
-    (incs : List (String × RawInclude)) : Except String (List String) := do
+    (incs : List (String × RawInclude)) : Except PlanError (List String) := do
   let mut cols : List String := []
   for (relName, _) in incs do
     let some rel := graph.findRelation? tableName relName
-      | .error s!"unknown or non-includable relation '{relName}' on '{tableName}'"
+      | .error (.invalidPlan s!"unknown or non-includable relation '{relName}' on '{tableName}'")
     for (localCol, _) in rel.joinColumns do
       if !(cols.contains localCol) then
         cols := cols ++ [localCol]
   return cols
 
-private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGraph)
-    (limits : QueryLimits) (depth : Nat) (parentSourceName : String)
+private partial def loadIncludesForRows (fetcher : RowFetcher) (childPlanner : ChildPlanner)
+    (graph : QueryGraph) (limits : QueryLimits) (depth : Nat) (parentSourceName : String)
     (parentRows : Array SqlRow) (incs : List (String × RawInclude)) :
     IO (Array (List (String × Lean.Json))) := do
   let mut perRowIncludes : Array (List (String × Lean.Json)) := Array.replicate parentRows.size []
@@ -43,10 +44,12 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
     let (childRawQuery, isMany) := match incNode with
       | .ref sel nested => (RawQuery.mk sel nested [] [] none none, false)
       | .many cq => (cq, true)
-    let childExtraCols ← liftPlanExcept <| collectJoinColsForIncludes dstTable.source.name graph childRawQuery.includes
+    let childExtraCols ← liftPlanError <| collectJoinColsForIncludes dstTable.source.name graph childRawQuery.includes
     let (rowKeys, childRows) ← fetchChildBatch
       (fetcher := fetcher)
+      (childPlanner := childPlanner)
       (limits := limits)
+      (path := [relName])
       (dstSource := dstTable.source)
       (dstCols := dstTable.columns)
       (joinColumns := rel.joinColumns)
@@ -68,7 +71,7 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
         perRowIncludes := perRowIncludes.modify i (· ++ [(relName, emptyVal)])
     else
       let targetJoinCols := rel.joinColumns.map (·.2)
-      let childNestedIncludes ← loadIncludesForRows fetcher graph limits (depth + 1)
+      let childNestedIncludes ← loadIncludesForRows fetcher childPlanner graph limits (depth + 1)
         dstTable.source.name childRows childRawQuery.includes
       let childSelected := childRawQuery.select.getD (dstTable.columns.map (·.name))
 
@@ -102,69 +105,65 @@ private partial def loadIncludesForRows (fetcher : RowFetcher) (graph : QueryGra
 
   return perRowIncludes
 
-private partial def planIncludesForTable (graph : QueryGraph) (limits : QueryLimits)
-    (depth : Nat) (parentPath : List String) (parentTableName : String)
-    (incs : List (String × RawInclude)) : Except String (List PlannedChildQuery) := do
+private partial def planIncludesForTable (childPlanner : ChildPlanner) (graph : QueryGraph)
+    (limits : QueryLimits) (depth : Nat) (parentPath : List String) (parentTableName : String)
+    (incs : List (String × RawInclude)) : Except PlanError (List ChildTemplate) := do
   if incs.isEmpty then
     return []
   if depth >= limits.maxIncludeDepth then
-    .error s!"include nesting exceeds maxIncludeDepth ({limits.maxIncludeDepth})"
-  let mut plans : List PlannedChildQuery := []
+    .error (.invalidPlan s!"include nesting exceeds maxIncludeDepth ({limits.maxIncludeDepth})")
+  let mut plans : List ChildTemplate := []
   for (relName, incNode) in incs do
     let some rel := graph.findRelation? parentTableName relName
-      | .error s!"unknown or non-includable relation '{relName}' on '{parentTableName}'"
+      | .error (.invalidPlan s!"unknown or non-includable relation '{relName}' on '{parentTableName}'")
     let some dstTable := graph.findTable? rel.dstTable
-      | .error s!"target table '{rel.dstTable}' for relation '{relName}' is not registered in QueryGraph"
+      | .error (.invalidPlan s!"target table '{rel.dstTable}' for relation '{relName}' is not registered in QueryGraph")
     let (childRawQuery, isMany) := match incNode with
       | .ref sel nested => (RawQuery.mk sel nested [] [] none none, false)
       | .many cq => (cq, true)
     let childExtraCols ← collectJoinColsForIncludes dstTable.source.name graph childRawQuery.includes
-    let planned ← renderChildBatchPlan
-      (source := dstTable.source)
-      (cols := dstTable.columns)
-      (joinColumns := rel.joinColumns)
-      (childQuery := childRawQuery)
-      (isMany := isMany)
-      (extraSelectCols := childExtraCols)
-      (limits := limits)
     let path := parentPath ++ [relName]
-    let nestedPlans ← planIncludesForTable graph limits (depth + 1) path dstTable.source.name childRawQuery.includes
-    plans := plans ++ ({ path, tableName := dstTable.source.name, sql := planned.sql, params := planned.params } :: nestedPlans)
+    let tmpl ← childPlanner path dstTable.source dstTable.columns rel.joinColumns
+      childRawQuery isMany childExtraCols limits
+    let nestedPlans ← planIncludesForTable childPlanner graph limits (depth + 1) path
+      dstTable.source.name childRawQuery.includes
+    plans := plans ++ (tmpl :: nestedPlans)
   return plans
 
-/-- A validated, SQL-rendered query plan that can be inspected or printed before execution
-(or inspected without executing against a database). -/
+/-- A validated, target-tagged query plan that can be inspected without executing against a database. -/
 public structure QueryPlan (α : Type) where
   private mk ::
-  /-- The rendered root PostgreSQL `SELECT` statement and bound `$1, $2, ...` parameters. -/
-  rendered : RenderedSql
-  /-- Planned child split-query `SELECT` statements for any `include` or nested DTO relations. -/
-  includes : List PlannedChildQuery := []
+  /-- Target backend and bind budget this plan was compiled for. -/
+  target : Target
+  /-- The compiled root `SELECT` statement. -/
+  root : Statement
+  /-- Compiled child split-query templates for any `include` or nested DTO relations. -/
+  includes : List ChildTemplate := []
   decodeRows : RowFetcher → Array SqlRow → IO (Array α)
 
 /-- The rendered SQL string for the root query. -/
 public def QueryPlan.sql {α : Type} (plan : QueryPlan α) : String :=
-  plan.rendered.sql
+  plan.root.sql
 
-/-- The bound `$1, $2, ...` parameters for the root query. -/
+/-- The constant bound parameters for the root query. -/
 public def QueryPlan.params {α : Type} (plan : QueryPlan α) : Array SqlValue :=
-  plan.rendered.params
+  plan.root.constParams
 
-/-- All SQL statements in the plan: the root `SELECT` followed by each planned child split-query `SELECT`. -/
+/-- All SQL strings in the plan: the root `SELECT` followed by each child template SQL. -/
 public def QueryPlan.allSql {α : Type} (plan : QueryPlan α) : List String :=
-  plan.rendered.sql :: plan.includes.map (·.sql)
+  plan.root.sql :: plan.includes.map (·.sqlTemplate)
 
-/-- Format the plan's root SQL, parameters, and any planned split-query `include` SQLs for inspection. -/
+/-- Format the plan's target, root SQL, parameters, and any child templates for inspection. -/
 public def QueryPlan.format {α : Type} (plan : QueryPlan α) : String := Id.run do
   let mut lines : List String := [
-    s!"SQL:\n  {plan.rendered.sql}",
-    s!"Params ({plan.rendered.params.size}): {plan.rendered.params.map reprStr |>.toList}"
+    s!"Target: {plan.target}",
+    plan.root.format
   ]
   for inc in plan.includes do
     let relPath := String.intercalate "." inc.path
     lines := lines ++ [
-      s!"Include [{relPath}] ({inc.tableName}):\n  {inc.sql}",
-      s!"  Params ({inc.params.size}): {inc.params.map (fun p => match p with | some v => reprStr v | none => "<parent-key>") |>.toList}"
+      s!"Include [{relPath}] ({inc.tableName}):\n  {inc.sqlTemplate}",
+      s!"  Params ({inc.previewParams.size}): {inc.previewParams.map (fun p => match p with | some v => reprStr v | none => "<parent-key>") |>.toList}"
     ]
   return String.intercalate "\n" lines
 
@@ -172,7 +171,8 @@ public instance {α : Type} : ToString (QueryPlan α) where
   toString := QueryPlan.format
 
 public def QueryPlan.map {α β : Type} (f : α → β) (plan : QueryPlan α) : QueryPlan β := {
-  rendered := plan.rendered
+  target := plan.target
+  root := plan.root
   includes := plan.includes
   decodeRows := fun fetcher rows => (·.map f) <$> plan.decodeRows fetcher rows
 }
@@ -183,7 +183,7 @@ public instance : Functor QueryPlan where
 public instance : LawfulFunctor QueryPlan where
   map_const := rfl
   id_map plan := by
-    rcases plan with ⟨rendered, includes, decodeRows⟩
+    rcases plan with ⟨target, root, includes, decodeRows⟩
     show QueryPlan.map id _ = _
     unfold QueryPlan.map
     congr 1
@@ -192,7 +192,7 @@ public instance : LawfulFunctor QueryPlan where
     unfold EST.bind EST.pure
     cases decodeRows fetcher rows s <;> simp
   comp_map g h plan := by
-    rcases plan with ⟨rendered, includes, decodeRows⟩
+    rcases plan with ⟨target, root, includes, decodeRows⟩
     show QueryPlan.map (h ∘ g) _ = QueryPlan.map h (QueryPlan.map g _)
     unfold QueryPlan.map
     congr 1
@@ -202,37 +202,39 @@ public instance : LawfulFunctor QueryPlan where
     unfold EST.bind EST.pure
     cases decodeRows fetcher rows s <;> simp [Array.map_map]
 
-/-- Plan a `Query M` for full `M` row decoding, validating clauses and rendering its SQL without executing it.
-Rejects partial `select` or `include`. -/
-public def Query.planModels {M : Type} [Queryable M] (q : Query M)
-    (limits : QueryLimits := {}) : Except String (QueryPlan M) := do
+/-- Plan a `Query M` for full `M` row decoding using the supplied backend `SelectPlanner`. -/
+public def Query.planModelsWith {M : Type} [Queryable M] (q : Query M)
+    (target : Target) (selectPlanner : SelectPlanner)
+    (limits : QueryLimits := {}) : Except PlanError (QueryPlan M) := do
   if q.raw.select.isSome then
-    .error "queryModels does not support partial `select`; use `queryProjections`"
+    .error (.invalidPlan "queryModels does not support partial `select`; use `queryProjections`")
   if !q.raw.includes.isEmpty then
-    .error "queryModels does not support `include`; use `queryProjections`"
-  let rendered ← q.renderSql (limits := limits)
+    .error (.invalidPlan "queryModels does not support `include`; use `queryProjections`")
+  let root ← selectPlanner (Queryable.source M) (Queryable.columns M) q.raw [] limits
   return {
-    rendered
+    target
+    root
     decodeRows := fun _ rows =>
       rows.mapM (fun r => liftPlanExcept (@Queryable.decodeRow M _ r))
   }
 
-/-- Plan a `Query M` for dynamic `Queryable.Projection M` decoding (supporting partial `select` and
-batched split-query `include`s), validating includes and rendering the root and child SQLs without executing them. -/
-public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
+/-- Plan a `Query M` for dynamic `Queryable.Projection M` decoding using the supplied backend planners. -/
+public def Query.planProjectionsWith {M : Type} [Queryable M] (q : Query M)
+    (target : Target) (selectPlanner : SelectPlanner) (childPlanner : ChildPlanner)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
-    Except String (QueryPlan (Queryable.Projection M)) := do
+    Except PlanError (QueryPlan (Queryable.Projection M)) := do
   let src := Queryable.source M
   let cols := Queryable.columns M
   let extraCols ← collectJoinColsForIncludes src.name graph q.raw.includes
-  let rendered ← q.renderSql (extraSelectCols := extraCols) (limits := limits)
-  let includes ← planIncludesForTable graph limits 0 [] src.name q.raw.includes
+  let root ← selectPlanner src cols q.raw extraCols limits
+  let includes ← planIncludesForTable childPlanner graph limits 0 [] src.name q.raw.includes
   let requestedSelect := q.raw.select.getD (cols.map (·.name))
   return {
-    rendered
+    target
+    root
     includes
     decodeRows := fun fetcher parentRows => do
-      let perRowIncludes ← loadIncludesForRows fetcher graph limits 0 src.name parentRows q.raw.includes
+      let perRowIncludes ← loadIncludesForRows fetcher childPlanner graph limits 0 src.name parentRows q.raw.includes
       let mut out : Array (Queryable.Projection M) := #[]
       for i in [:parentRows.size] do
         let proj ← liftPlanExcept <| @Queryable.decodeProjection M _ parentRows[i]! requestedSelect perRowIncludes[i]!
@@ -240,29 +242,26 @@ public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
       return out
   }
 
-/-- Plan a `Query M` for static DTO projection (`@[projection_of M]`), validating clauses and
-rendering the root and nested relation split-query SQLs without executing them. -/
-public def Query.planInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
-    (q : Query M) (limits : QueryLimits := {}) : Except String (QueryPlan Dto) := do
+/-- Plan a `Query M` for static DTO projection (`@[projection_of M]`) using the supplied backend planners. -/
+public def Query.planIntoWith {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
+    (q : Query M) (target : Target) (selectPlanner : SelectPlanner) (childPlanner : ChildPlanner)
+    (limits : QueryLimits := {}) : Except PlanError (QueryPlan Dto) := do
   if q.raw.select.isSome then
-    .error "queryInto does not support manual `select`; the DTO defines the projected columns"
+    .error (.invalidPlan "queryInto does not support manual `select`; the DTO defines the projected columns")
   let allowedRels := QueryProjection.relationNames M Dto
   for (relName, _) in q.raw.includes do
     if !(allowedRels.contains relName) then
-      .error s!"queryInto: include '{relName}' is not a relation field on DTO"
+      .error (.invalidPlan s!"queryInto: include '{relName}' is not a relation field on DTO")
   let effRaw := q.raw.withSelect (some (QueryProjection.selectCols M Dto))
-  let rendered ← renderSelect
-    (source := Queryable.source M)
-    (cols := Queryable.columns M)
-    (q := effRaw)
-    (extraSelectCols := QueryProjection.extraJoinCols M Dto)
-    (limits := limits)
-  let includes ← QueryProjection.planIncludes (M := M) (Dto := Dto) limits 0 [] q.raw.includes
+  let root ← selectPlanner (Queryable.source M) (Queryable.columns M) effRaw
+    (QueryProjection.extraJoinCols M Dto) limits
+  let includes ← QueryProjection.planIncludes (M := M) (Dto := Dto) childPlanner limits 0 [] q.raw.includes
   return {
-    rendered
+    target
+    root
     includes
     decodeRows := fun fetcher parentRows =>
-      QueryProjection.loadRows (M := M) (Dto := Dto) fetcher limits 0 parentRows q.raw.includes
+      QueryProjection.loadRows (M := M) (Dto := Dto) fetcher childPlanner limits 0 parentRows q.raw.includes
   }
 
 end AppFrame.Repository.Queryable

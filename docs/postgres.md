@@ -8,9 +8,9 @@
 
 - `Option α` automatically inherits `PgType α` with `nullable := true`.
 - `List α` and `Array α` map to PostgreSQL arrays (`.array (PgType.pgType α)`, emitted as `<elem>[]`) whenever `α` has a `PgType` instance, and fall back to `.jsonb` at `low` priority otherwise.
-- `AppFrame.Postgres.Column` ([Postgres/Deriving/Column.lean](../AppFrame/Postgres/Deriving/Column.lean), also included in `AppFrame.DbColumn`, which pairs single-field structs with `Transparent` and inductives/multi-field structs with `Payload`) derives `PgType` at `low` priority by forwarding the inner field's mapping for `AppFrame.Transparent` single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions or non-transparent structures (including multi-field JSONB structs) to `.jsonb`. `AppFrame.Primitives.UuidV7` uses `deriving Transparent` and defines custom `PgType`, `ToSqlValue`, and `FromSqlValue` instances so UUIDs map to `.uuid` rather than `.text`.
+- `AppFrame.Sql.Column` ([Sql/Deriving/Column.lean](../AppFrame/Sql/Deriving/Column.lean), also included in `AppFrame.DbColumn`, which pairs single-field structs with `Transparent` and inductives/multi-field structs with `Payload`) derives `SqlType` at `low` priority by forwarding the inner field's mapping for `AppFrame.Transparent` single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions or non-transparent structures (including multi-field JSONB structs) to `.jsonb`. `AppFrame.Primitives.UuidV7` uses `deriving Transparent` and defines custom `SqlType`, `ToSqlValue`, and `FromSqlValue` instances so UUIDs map to `.uuid` rather than `.text`.
 
-To support scoped write predicates and guard-scoped foreign keys without coupling `AppFrame.Postgres` to `AppFrame.UserService`, models declare their guard columns explicitly with `@[db_write_guard (col1, ...)]` (for example `@[db_write_guard (tenantId)]`, `@[db_write_guard (userId)]`, or `@[db_write_guard (tenantId, userId)]`). `deriving AppFrame.Postgres.Table` records those columns on `TableSchema.writeGuards` and emits a `WriteGuards M [...]` typeclass instance that higher-level authorization layers (such as `AppFrame.UserService`) inspect.
+To support scoped write predicates and guard-scoped foreign keys without coupling `AppFrame.Sql` to `AppFrame.UserService`, models declare their guard columns explicitly with `@[db_write_guard (col1, ...)]` (for example `@[db_write_guard (tenantId)]`, `@[db_write_guard (userId)]`, or `@[db_write_guard (tenantId, userId)]`). `deriving AppFrame.Sql.Table` records those columns on `TableSchema.writeGuards` and emits a `WriteGuards M [...]` typeclass instance that higher-level authorization layers (such as `AppFrame.UserService`) inspect.
 
 ## Binding Parameters (`ToSqlValue`) and Decoding Rows (`FromSqlValue`)
 
@@ -24,13 +24,13 @@ HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID
   ```
 - **`FromSqlValue α`** decodes typed `SqlValue` cells returned inside `SqlRow`s via `row.get "col"` or `row.getAt idx`.
 
-`AppFrame.Postgres.Column` automatically derives both `ToSqlValue` and `FromSqlValue` ([Postgres/Deriving/Sql.lean](../AppFrame/Postgres/Deriving/Sql.lean)) at `low` priority: `Transparent` single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions or non-transparent structures encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.jsonb` (picking up any custom `ToJson`/`FromJson` overrides automatically). When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.UuidV7` storing a `String` in Lean but binding as `.uuid` in PostgreSQL—derive `Transparent` without `Postgres.Column` (or override the `low`-priority derived instances) and define custom instances for `PgType`, `ToSqlValue`, and `FromSqlValue`.
+`AppFrame.Sql.Column` automatically derives both `ToSqlValue` and `FromSqlValue` ([Sql/Deriving/SqlValue.lean](../AppFrame/Sql/Deriving/SqlValue.lean)) at `low` priority: `Transparent` single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions or non-transparent structures encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.jsonb` (picking up any custom `ToJson`/`FromJson` overrides automatically). When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.UuidV7` storing a `String` in Lean but binding as `.uuid`—derive `Transparent` without `Sql.Column` (or override the `low`-priority derived instances) and define custom instances for `SqlType`, `ToSqlValue`, and `FromSqlValue`.
 
-## Conventions in `deriving AppFrame.Postgres.Table`
+## Conventions in `deriving AppFrame.Sql.Table`
 
-Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lean](../AppFrame/Postgres/Deriving/Table.lean)) generates `instance : AppFrame.Postgres.Table <Model>` using the following conventions:
+Adding `deriving AppFrame.Sql.Table` ([AppFrame/Sql/Deriving/Table.lean](../AppFrame/Sql/Deriving/Table.lean)) generates `instance : AppFrame.Sql.Table <Model>` using the following conventions:
 
-1. **Primary keys**: If the structure has an `id` field, it becomes the single-column primary key (inheriting `DEFAULT uuidv7()` when its underlying type is `Primitives.UuidV7`, which carries `@[db_default "uuidv7()"]`, unless overridden or unset with `@[db_default (id := none)]`). If there is no `id` field—as in `AppFrame.UserService.Membership`—all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`). When the primary-key columns do not follow either convention, declare them explicitly with `@[db_primary_key (...)]`:
+1. **Primary keys**: If the structure has an `id` field, it becomes the single-column primary key (inheriting `@[db_default uuidV7]` when its underlying type is `Primitives.UuidV7` — rendered as `DEFAULT uuidv7()` on PostgreSQL — unless overridden or unset with `@[db_default (id := none)]`). If there is no `id` field—as in `AppFrame.UserService.Membership`—all non-`id` `*Id` fields form a composite primary key (`["userId", "tenantId"]`). When the primary-key columns do not follow either convention, declare them explicitly with `@[db_primary_key (...)]`:
    ```lean
    @[db_primary_key (language, key)]
    public structure Translation where
@@ -45,7 +45,7 @@ Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lea
    - Use `rel.inverse (name := "...") (cardinality := .many)` for reverse navigation edges (which automatically clears `foreignKey := none`).
    - At compile time, `@[db_relation]` checks that `joinColumns` reference real fields on `Src` and `Dst` with definitionally equal unwrapped types, that `cardinality` matches local nullability (`.one` vs `.optionalOne`), and that `DbTable` has not already been derived for `Src`. `deriving DbTable` then verifies that `Dst` has a derived `Table`, that `refColumns` match `Dst`'s primary key or a unique constraint, and that when `Src` and `Dst` share write-guard columns, the foreign key includes `(wg, wg)` in `joinColumns` unless `guardScoped := false`.
    - When `index := true` (the default), `DbTable` emits an index on `fk.columns` unless it is already covered by a prefix of the table's primary key, unique constraints, or an earlier index. Non-PK `*Id` columns without a `@[db_relation]` foreign key are allowed and emit no foreign key.
-3. **Automatic defaults**: `Primitives.UuidV7` declares `@[db_default "uuidv7()"]` (propagated through single-field `*Id` wrappers on non-foreign-key columns), `CreatedAt` and `UpdatedAt` default to `now()`, `Version` defaults to `0`, and `List _` / `Array _` columns default to `'{}'::<elem>[]` for PostgreSQL array columns or `'[]'::jsonb` for `jsonb` fallback columns. Foreign-key columns (from `@[db_relation]` or non-`id` `*Id` columns) never inherit type-level `@[db_default]` defaults, and any column can override or unset its default with `@[db_default (field := "...")]` or `@[db_default (field := none)]`.
+3. **Automatic defaults**: `Primitives.UuidV7` declares `@[db_default uuidV7]` (propagated through single-field `*Id` wrappers on non-foreign-key columns), `CreatedAt` and `UpdatedAt` declare `@[db_default now]`, `Version` declares `@[db_default literal 0]`, and `List _` / `Array _` columns default to empty collections (`'{}'::<elem>[]` / `'[]'::jsonb` on PostgreSQL, `'[]'` on SQLite). Foreign-key columns (from `@[db_relation]` or non-`id` `*Id` columns) never inherit type-level `@[db_default]` defaults, and any column can override or unset its default with `@[db_default (field := literal "...")]`, `@[db_default (field := app myGen)]`, `@[db_default (field := byBackend (...))]`, or `@[db_default (field := none)]`. See [SQLite & Multi-Backend Architecture](sqlite.md) for details on semantic defaults.
 4. **Naming (`SchemaNaming`)**: By default, columns keep their Lean `camelCase` names (`"createdAt"`, `"tenantId"`) and table names are pluralized `snake_case` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).
 
 ## Emitting DDL
@@ -56,10 +56,10 @@ Adding `deriving AppFrame.Postgres.Table` ([AppFrame/Postgres/Deriving/Table.lea
 open AppFrame
 
 -- Inspect DDL for all UserService and InvoicingService tables:
-#eval Postgres.Ddl.emitSchema AppFrame.UserService.postgresSchema
+#eval Postgres.Ddl.emitSchema AppFrame.UserService.tables
 ```
 
-You can inspect the full generated schema from the CLI with `./schema.sh` (`lake exe example-backend --schema`), or see `UserService.postgresSchema` applied directly to a database at startup in [ExampleUserService/Main.lean](../ExampleUserService/Main.lean).
+You can inspect the full generated schema from the CLI with `./schema.sh` (`lake exe example-backend --schema`), or see `UserService.tables` applied directly to a database at startup in [ExampleUserService/Main.lean](../ExampleUserService/Main.lean).
 
 ## Current Limitations
 

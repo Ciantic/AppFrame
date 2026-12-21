@@ -6,13 +6,13 @@ public import AppFrame.UserService.Models
 
 namespace AppFrame.UserService
 
-public def postgresSchema : List AppFrame.Postgres.TableSchema := [
-  AppFrame.Postgres.Table.schema Tenant,
-  AppFrame.Postgres.Table.schema User,
-  AppFrame.Postgres.Table.schema Role,
-  AppFrame.Postgres.Table.schema Membership,
-  AppFrame.Postgres.Table.schema UserSession,
-  AppFrame.Postgres.Table.schema ApiKey
+public def tables : List AppFrame.Sql.TableSchema := [
+  AppFrame.Sql.Table.schema Tenant,
+  AppFrame.Sql.Table.schema User,
+  AppFrame.Sql.Table.schema Role,
+  AppFrame.Sql.Table.schema Membership,
+  AppFrame.Sql.Table.schema UserSession,
+  AppFrame.Sql.Table.schema ApiKey
 ]
 
 end AppFrame.UserService

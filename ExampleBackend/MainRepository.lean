@@ -17,7 +17,7 @@ public def main : IO Unit := do
   let dbUrl ← match (← IO.getEnv "DATABASE_URL") with
     | some url => pure url
     | none => AppFrame.FFI.PgtestServer.start
-  AppFrame.SQLx.withPool dbUrl (config := { maxConnections := 2, minConnections := 1 }) fun pool => do
+  AppFrame.SQLx.withPool dbUrl (config := { maxConnections := some 2, minConnections := 1 }) fun pool => do
     let seed ← ExampleBackend.Mockdata.setupDb pool
 
     -- 1. Insert a couple of invoices (DB generates `id`, `createdAt`, `updatedAt`, `version`)

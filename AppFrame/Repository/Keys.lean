@@ -1,7 +1,7 @@
 module
 
 public meta import Lean
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Schema
 public import AppFrame.Validation
 public meta import AppFrame.Deriving.Basic
@@ -33,7 +33,7 @@ public class Keys (M : Type) where
   pkBeq : BEq PK
   pkValidatable : AppFrame.Validation.Validatable PK
   /-- Decode a primary key from a `RETURNING` row. -/
-  pkDecodeRow : AppFrame.Postgres.SqlRow → Except String PK
+  pkDecodeRow : AppFrame.Sql.SqlRow → Except String PK
   /-- Extract the primary key of a full model value. -/
   pkExtract? : M → Option PK
 
@@ -54,7 +54,7 @@ public class Versioned (M : Type) extends AppFrame.Repository.Keys M where
   pkvBeq : BEq PKV
   pkvValidatable : AppFrame.Validation.Validatable PKV
   /-- Decode a `PKV` value from a `RETURNING` row. -/
-  pkvDecodeRow : AppFrame.Postgres.SqlRow → Except String PKV
+  pkvDecodeRow : AppFrame.Sql.SqlRow → Except String PKV
   /-- Extract the `PKV` value of a full model value. -/
   pkvExtract? : M → Option PKV
   /-- Project the primary key out of a `PKV` value. -/
@@ -134,8 +134,8 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
   | _ => pure ()
 
   let fields := Lean.getStructureFields env declName
-  let naming : AppFrame.Postgres.SchemaNaming := {}
-  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
+  let naming : AppFrame.Sql.SchemaNaming := {}
+  let pkOverride? := AppFrame.Sql.getDbPrimaryKeyFields env declName
   let isPriv := Lean.isPrivateName declName
 
   let mut hasId := false
@@ -157,7 +157,7 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
           return (stx, short?, isOpt)
     allInfos := allInfos.push {
       rawName := fieldName
-      colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming fieldName.toString
+      colName := AppFrame.Sql.SchemaNaming.formatColumnName naming fieldName.toString
       tyStx
       isOption := isOpt
       isVersion := innerShortName? == some "Version"
@@ -263,8 +263,8 @@ private def mkDbKeys (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEl
       let fId := Lean.mkIdent f.rawName
       let colLit := Lean.Syntax.mkStrLit f.colName
       let fTy := f.tyStx
-      body ← `(Except.bind (AppFrame.Postgres.SqlRow.get row $colLit : Except String $fTy) fun $fId => $body)
-    `(fun row : AppFrame.Postgres.SqlRow => $body)
+      body ← `(Except.bind (AppFrame.Sql.SqlRow.get row $colLit : Except String $fTy) fun $fId => $body)
+    `(fun row : AppFrame.Sql.SqlRow => $body)
 
   let emitExtract (infos : Array KeyFieldInfo) (keyTy : Lean.Name) :
       Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) := do

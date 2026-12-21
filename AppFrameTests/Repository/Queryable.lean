@@ -1,6 +1,8 @@
 module
 
 import AppFrame
+import AppFrame.Postgres
+import AppFrame.Planning
 public import AppFrameTests.Harness
 
 namespace AppFrameTests.Repository.Queryable
@@ -209,17 +211,17 @@ public def testSqlRendering : IO Unit := do
       |>.orderBy [c.total.desc]
       |>.limit 25
       |>.offset 5
-  let rendered ← match q.renderSql with
+  let rendered ← match AppFrame.Planning.renderSelect q .postgres with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"renderSql failed: {e}"
   let expectedSql :=
     "SELECT \"id\", \"total\" FROM \"test_orders\" WHERE \"id\" = ANY($1) AND \"deletedAt\" IS NULL AND \"number\" LIKE $2 ESCAPE '\\' AND \"tags\" && $3 AND $4 = ANY(\"tags\") AND (\"total\" BETWEEN $5 AND $6 OR \"total\" >= $7) ORDER BY \"total\" DESC, \"id\" ASC LIMIT $8 OFFSET $9"
   assertTrue s!"rendered SQL mismatch:\nactual:   {rendered.sql}\nexpected: {expectedSql}"
     (rendered.sql == expectedSql)
-  assertTrue "param count is 9" (rendered.params.size == 9)
-  assertTrue "startsWith escaped" (rendered.params[1]? == some (.text "100\\%\\_\\\\%"))
-  assertTrue "limit bound as int64" (rendered.params[7]? == some (.int64 25))
-  assertTrue "offset bound as int64" (rendered.params[8]? == some (.int64 5))
+  assertTrue "param count is 9" (rendered.binds.size == 9)
+  assertTrue "startsWith escaped" ((rendered.binds[1]?.bind (·.asConst?)) == some (.text "100\\%\\_\\\\%"))
+  assertTrue "limit bound as int64" ((rendered.binds[7]?.bind (·.asConst?)) == some (.int64 25))
+  assertTrue "offset bound as int64" ((rendered.binds[8]?.bind (·.asConst?)) == some (.int64 5))
 
   -- Child batch select with per-parent paging uses ROW_NUMBER()
   let childRaw :=
@@ -228,15 +230,19 @@ public def testSqlRendering : IO Unit := do
       |>.orderBy [TestOrderLine.cols.amount.desc]
       |>.limit 3
       |>.offset 1).raw
-  let batchRendered ← match renderChildBatchSelect
-      (source := Queryable.source TestOrderLine)
-      (cols := Queryable.columns TestOrderLine)
-      (joinColumns := [("id", "orderId")])
-      (keyBatches := #[#[.uuid "01950000-0000-7000-8000-000000000001"]])
-      (childQuery := childRaw)
-      (isMany := true) with
-    | .ok r => pure r
-    | .error e => throw <| IO.userError s!"renderChildBatchSelect failed: {e}"
+  let tpl ← match AppFrame.Postgres.Select.childPlanner .postgres
+      ["lines"]
+      (Queryable.source TestOrderLine)
+      (Queryable.columns TestOrderLine)
+      [("id", "orderId")]
+      childRaw
+      true [] {} with
+    | .ok t => pure t
+    | .error e => throw <| IO.userError s!"childPlanner failed: {e}"
+  let stmts ← match tpl.instantiate #[#[.uuid "01950000-0000-7000-8000-000000000001"]] with
+    | .ok s => pure s
+    | .error e => throw <| IO.userError s!"instantiate failed: {e}"
+  let some batchRendered := stmts[0]? | throw <| IO.userError "expected 1 child batch statement"
   assertTrue "child batch includes ROW_NUMBER" (batchRendered.sql.contains "ROW_NUMBER() OVER (PARTITION BY \"orderId\"")
   assertTrue "child batch selects orderId internally" (batchRendered.sql.contains "\"orderId\"")
 
@@ -304,11 +310,11 @@ public def testFromJsonWithIncludes : IO Unit := do
     orderCount : (eq, gte),
     totalSum : (eq, gt, gte, lt, lte)
   },
-  db_subquery r#"
+  db_subquery (postgres := r#"
     SELECT o."orgId", COUNT(*) AS "orderCount", COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
     FROM "test_orders" o
     GROUP BY o."orgId";
-  "#]
+  "#)]
 private structure OrgOrderTotals where
   orgId : OrgId
   orderCount : Int64 := 0
@@ -317,7 +323,7 @@ private structure OrgOrderTotals where
 
 @[db_order (tiebreaker := [orgId]),
   db_query_ops { orgId : (eq) },
-  db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
+  db_subquery (postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
 private structure OrgOrderTotalsTiebreakerOnly where
   orgId : OrgId
   totalSum : Int64 := 0
@@ -325,7 +331,7 @@ private structure OrgOrderTotalsTiebreakerOnly where
 
 @[db_order (totalSum, tiebreaker := []),
   db_query_ops { orgId : (eq) },
-  db_subquery "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\""]
+  db_subquery (postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
 private structure OrgOrderTotalsNoTb where
   orgId : OrgId
   totalSum : Int64 := 0
@@ -343,11 +349,11 @@ private def orgTotalsRel : Relations.Relation Org OrgOrderTotals :=
 
 @[test "Subquery Queryable SQL, primary key tie-breaker, relations, and wire round-trip."]
 public def testSubqueryQueryable : IO Unit := do
-  -- Trailing semicolon stripped and wrapped in __appframe_src
+  -- Subquery source stores BackendSql and tiebreaker
   match Queryable.source OrgOrderTotals with
   | .subquery name sql tb =>
     assertTrue "source name is OrgOrderTotals" (name == "OrgOrderTotals")
-    assertTrue "trailing semicolon stripped" (!sql.endsWith ";")
+    assertTrue "postgres SQL present" (sql.forBackend .postgres |>.isSome)
     assertTrue "tiebreaker from @[db_order]" (tb == ["orgId"])
   | .table _ _ => throw <| IO.userError "expected QuerySource.subquery"
 
@@ -357,7 +363,7 @@ public def testSubqueryQueryable : IO Unit := do
       |>.filter (c.totalSum.gte 100)
       |>.orderBy [c.totalSum.desc]
       |>.limit 10
-  let rendered ← match q.renderSql with
+  let rendered ← match AppFrame.Planning.renderSelect q .postgres with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"renderSql failed: {e}"
   assertTrue "FROM wraps subquery as __appframe_src"
@@ -366,13 +372,13 @@ public def testSubqueryQueryable : IO Unit := do
     (rendered.sql.contains ") AS \"__appframe_src\" WHERE \"totalSum\" >= $1 ORDER BY \"totalSum\" DESC, \"orgId\" ASC LIMIT $2")
 
   -- Model with tiebreaker := [] has no tie-breaker ORDER BY
-  let renderedNoTb ← match (OrgOrderTotalsNoTb.query |>.limit 5).renderSql with
+  let renderedNoTb ← match AppFrame.Planning.renderSelect (OrgOrderTotalsNoTb.query |>.limit 5) .postgres with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"renderSql no-tb failed: {e}"
   assertTrue "tiebreaker := [] subquery has no ORDER BY" (!renderedNoTb.sql.contains "ORDER BY")
 
   -- Model with tiebreaker-only @[db_order (tiebreaker := [orgId])] appends ORDER BY "orgId" ASC
-  let renderedTbOnly ← match (OrgOrderTotalsTiebreakerOnly.query |>.limit 5).renderSql with
+  let renderedTbOnly ← match AppFrame.Planning.renderSelect (OrgOrderTotalsTiebreakerOnly.query |>.limit 5) .postgres with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"renderSql tb-only failed: {e}"
   assertTrue "tiebreaker-only subquery appends ORDER BY orgId ASC"
@@ -391,7 +397,7 @@ public def testSubqueryQueryable : IO Unit := do
         OrgOrderTotals.query
           |>.orderBy [c.totalSum.desc]
           |>.limit 2
-      )) |>.planProjections (graph := graph) with
+      )) |>.planProjections .postgres (graph := graph) with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planProjections failed: {e}"
   assertTrue "table->subquery paged include uses __appframe_src inside __appframe_sub"

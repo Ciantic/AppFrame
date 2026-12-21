@@ -31,30 +31,31 @@ public def health : String :=
 
 
 
-public def buildRouter : IO (Api.Router AppState) :=
-  (Api.Router.empty : Api.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState))
-    |>.addRoute (queryRoute Invoice "/api/invoices")
-    |>.addRoute (queryRoute Customer "/api/customers")
-    |>.addRoute (queryRoute InvoiceRow "/api/invoice-rows")
-    |>.addRoute (queryRoute CustomerInvoiceSummary "/api/customer-invoice-summaries")
-    |>.addRoute (queryRoute Translation "/api/translations")
-    |>.addRoute (insertRoute Invoice "/api/invoices")
-    |>.addRoute (insertRoute Customer "/api/customers")
-    |>.addRoute (insertRoute InvoiceRow "/api/invoice-rows")
-    |>.addRoute (insertRoute Translation "/api/translations")
-    |>.addRoute (patchRoute Invoice "/api/invoices")
-    |>.addRoute (patchRoute Customer "/api/customers")
-    |>.addRoute (patchRoute InvoiceRow "/api/invoice-rows")
-    |>.addRoute (patchRoute Translation "/api/translations")
-    |>.addRoute (mergeRoute Invoice "/api/invoices")
-    |>.addRoute (mergeRoute Customer "/api/customers")
-    |>.addRoute (mergeRoute InvoiceRow "/api/invoice-rows")
-    |>.addRoute (mergeRoute Translation "/api/translations")
-    |>.addRoute (deleteRoute Invoice "/api/invoices")
-    |>.addRoute (deleteRoute Customer "/api/customers")
-    |>.addRoute (deleteRoute InvoiceRow "/api/invoice-rows")
-    |>.addRoute (deleteRoute Translation "/api/translations")
-    |>.addRoute sendInvoices.route
+public def buildRouter : IO (Api.Router AppState) := do
+  let t := Sql.Target.postgres
+  let mut r : Api.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
+  r ← r.addRouteE (queryRoute Invoice "/api/invoices" (target := t))
+  r ← r.addRouteE (queryRoute Customer "/api/customers" (target := t))
+  r ← r.addRouteE (queryRoute InvoiceRow "/api/invoice-rows" (target := t))
+  r ← r.addRouteE (queryRoute CustomerInvoiceSummary "/api/customer-invoice-summaries" (target := t))
+  r ← r.addRouteE (queryRoute Translation "/api/translations" (target := t))
+  r ← r.addRouteE (insertRoute Invoice "/api/invoices" (target := t))
+  r ← r.addRouteE (insertRoute Customer "/api/customers" (target := t))
+  r ← r.addRouteE (insertRoute InvoiceRow "/api/invoice-rows" (target := t))
+  r ← r.addRouteE (insertRoute Translation "/api/translations" (target := t))
+  r ← r.addRouteE (patchRoute Invoice "/api/invoices" (target := t))
+  r ← r.addRouteE (patchRoute Customer "/api/customers" (target := t))
+  r ← r.addRouteE (patchRoute InvoiceRow "/api/invoice-rows" (target := t))
+  r ← r.addRouteE (patchRoute Translation "/api/translations" (target := t))
+  r ← r.addRouteE (mergeRoute Invoice "/api/invoices" (target := t))
+  r ← r.addRouteE (mergeRoute Customer "/api/customers" (target := t))
+  r ← r.addRouteE (mergeRoute InvoiceRow "/api/invoice-rows" (target := t))
+  r ← r.addRouteE (mergeRoute Translation "/api/translations" (target := t))
+  r ← r.addRouteE (deleteRoute Invoice "/api/invoices" (target := t))
+  r ← r.addRouteE (deleteRoute Customer "/api/customers" (target := t))
+  r ← r.addRouteE (deleteRoute InvoiceRow "/api/invoice-rows" (target := t))
+  r ← r.addRouteE (deleteRoute Translation "/api/translations" (target := t))
+  r.addRoute sendInvoices.route
     |>.withMiddleware UserService.Permissions.authenticate
     |>.addRoute health.route
     |>.withBatching "/api/batch"

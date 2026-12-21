@@ -1,14 +1,19 @@
 module
 
 import AppFrame
+import AppFrame.Planning
 public import AppFrame.SQLx.Core
 import AppFrame.Repository.Queryable.SQLx
+import AppFrame.Repository.Insertable.SQLx
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.Queryable.SQLx
 
 open AppFrame
+open AppFrame.Repository
 open AppFrame.Repository.Queryable
+open AppFrame.Repository.Insertable
 open AppFrame.SQLx
 open AppFrameTests.Harness
 
@@ -32,7 +37,7 @@ private structure QOrderLineId where
 private structure QOrg where
   id : QOrgId
   name : String
-  deriving DbTable, DbQueryable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, DbQueryable, BEq, Repr
 
 @[db_order (total, number),
   db_query_ops {
@@ -49,7 +54,7 @@ private structure QOrder where
   total : Int64 := 0
   tags : List String := []
   deletedAt : Primitives.DeletedAt := {}
-  deriving DbTable, DbQueryable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, DbQueryable, BEq, Repr
 
 @[db_order (amount),
   db_query_ops {
@@ -61,7 +66,7 @@ private structure QOrderLine where
   orderId : QOrderId
   label : String
   amount : Int64 := 0
-  deriving DbTable, DbQueryable, BEq, Repr
+  deriving DbTable, DbKeys, DbInsertable, DbQueryable, BEq, Repr
 
 @[db_relation]
 private def qOrderOrgRel : Relations.Relation QOrder QOrg :=
@@ -103,52 +108,37 @@ private structure QOrderSummary where
   deriving BEq, Repr
 
 private def setupTables (db : Db) : IO Unit := do
-  discard <| db.execute "DROP TABLE IF EXISTS \"q_order_lines\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"q_orders\" CASCADE"
-  discard <| db.execute "DROP TABLE IF EXISTS \"q_orgs\" CASCADE"
-  discard <| db.execute
-    "CREATE TABLE \"q_orgs\" (\"id\" uuid PRIMARY KEY, \"name\" text NOT NULL)"
-  discard <| db.execute
-    "CREATE TABLE \"q_orders\" (
-      \"id\" uuid PRIMARY KEY,
-      \"orgId\" uuid NULL REFERENCES \"q_orgs\"(\"id\"),
-      \"number\" text NULL,
-      \"total\" int8 NOT NULL,
-      \"tags\" text[] NOT NULL DEFAULT '{}'::text[],
-      \"deletedAt\" timestamptz NULL
-    )"
-  discard <| db.execute
-    "CREATE TABLE \"q_order_lines\" (
-      \"id\" uuid PRIMARY KEY,
-      \"orderId\" uuid NOT NULL REFERENCES \"q_orders\"(\"id\"),
-      \"label\" text NOT NULL,
-      \"amount\" int8 NOT NULL
-    )"
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema QOrg,
+    Sql.Table.schema QOrder,
+    Sql.Table.schema QOrderLine
+  ]
 
-  let org1 := "01950000-0000-7000-8000-000000000011"
-  let org2 := "01950000-0000-7000-8000-000000000012"
-  discard <| db.execute "INSERT INTO \"q_orgs\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
-    #[.uuid org1, .text "Acme", .uuid org2, .text "Beta"]
+  let org1 : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000011"⟩⟩
+  let org2 : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000012"⟩⟩
+  discard <| db.insert (M := QOrg) #[
+    { id := org1, name := "Acme" },
+    { id := org2, name := "Beta" }
+  ]
 
-  let ord1 := "01950000-0000-7000-8000-000000000101"
-  let ord2 := "01950000-0000-7000-8000-000000000102"
-  let ord3 := "01950000-0000-7000-8000-000000000103"
-  discard <| db.execute
-    "INSERT INTO \"q_orders\" (\"id\", \"orgId\", \"number\", \"total\", \"tags\", \"deletedAt\") VALUES
-      ($1, $2, 'ORD-100', 300, ARRAY['vip','eu'], NULL),
-      ($3, $4, NULL, 150, ARRAY['retail'], NULL),
-      ($5, NULL, 'ORD-999', 500, ARRAY['vip'], '2026-01-01T00:00:00Z')"
-    #[.uuid ord1, .uuid org1, .uuid ord2, .uuid org2, .uuid ord3]
+  let ord1 : QOrderId := ⟨⟨"01950000-0000-7000-8000-000000000101"⟩⟩
+  let ord2 : QOrderId := ⟨⟨"01950000-0000-7000-8000-000000000102"⟩⟩
+  let ord3 : QOrderId := ⟨⟨"01950000-0000-7000-8000-000000000103"⟩⟩
+  let delTs := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1767225600
+  discard <| db.insert (M := QOrder) #[
+    { id := ord1, orgId := some org1, number := some "ORD-100", total := 300, tags := ["vip", "eu"] },
+    { id := ord2, orgId := some org2, number := none, total := 150, tags := ["retail"] },
+    { id := ord3, orgId := none, number := some "ORD-999", total := 500, tags := ["vip"], deletedAt := ⟨some delTs⟩ }
+  ]
 
-  discard <| db.execute
-    "INSERT INTO \"q_order_lines\" (\"id\", \"orderId\", \"label\", \"amount\") VALUES
-      ('01950000-0000-7000-8000-000000001001', $1, 'Line A', 100),
-      ('01950000-0000-7000-8000-000000001002', $1, 'Line B', 200),
-      ('01950000-0000-7000-8000-000000001003', $1, 'Line C', 50),
-      ('01950000-0000-7000-8000-000000001004', $2, 'Line D', 150)"
-    #[.uuid ord1, .uuid ord2]
+  discard <| db.insert (M := QOrderLine) #[
+    { id := .present ⟨⟨"01950000-0000-7000-8000-000000001001"⟩⟩, orderId := ord1, label := "Line A", amount := 100 },
+    { id := .present ⟨⟨"01950000-0000-7000-8000-000000001002"⟩⟩, orderId := ord1, label := "Line B", amount := 200 },
+    { id := .present ⟨⟨"01950000-0000-7000-8000-000000001003"⟩⟩, orderId := ord1, label := "Line C", amount := 50 },
+    { id := .present ⟨⟨"01950000-0000-7000-8000-000000001004"⟩⟩, orderId := ord2, label := "Line D", amount := 150 }
+  ]
 
-@[test db "Query models and operators."]
+@[test db postgres "Query models and operators."]
 public def testQueryModelsAndOperators (db : Db) : IO Unit := do
   setupTables db
   let c := QOrder.cols
@@ -314,15 +304,15 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
   let lc := QOrderLine.cols
 
   -- 1. Pure planning validation errors (no DB call required)
-  match (QOrder.query |>.select [QOrder.Field.id]) |>.planModels with
+  match (QOrder.query |>.select [QOrder.Field.id]) |>.planModels db.target with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "expected planModels to reject partial select"
 
-  match (QOrder.query |>.select [QOrder.Field.id]) |>.planInto QOrderBrief with
+  match (QOrder.query |>.select [QOrder.Field.id]) |>.planInto QOrderBrief db.target with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "expected planInto to reject manual select"
 
-  match (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query) |>.planInto QOrderBrief with
+  match (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query) |>.planInto QOrderBrief db.target with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "expected planInto to reject unknown include"
 
@@ -330,8 +320,8 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
   let modelsPlan ← IO.ofExcept <|
     ((QOrder.query
       |>.filters [c.deletedAt.isNull, c.total.gte 200]
-      |>.orderBy [c.total.desc]) |>.planModels)
-    |>.mapError IO.userError
+      |>.orderBy [c.total.desc]) |>.planModels db.target)
+    |>.mapError (IO.userError ∘ toString)
   assertTrue "modelsPlan SQL selects from q_orders" (modelsPlan.sql.contains "FROM \"q_orders\"")
   assertTrue "modelsPlan has bound params" (!modelsPlan.params.isEmpty)
   let modelRows ← db.executePlan modelsPlan
@@ -356,8 +346,8 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
           |>.orderBy [lc.amount.desc]
           |>.limit 1
       )
-      |>.orderBy [c.total.desc]) |>.planInto QOrderSummary)
-    |>.mapError IO.userError
+      |>.orderBy [c.total.desc]) |>.planInto QOrderSummary db.target)
+    |>.mapError (IO.userError ∘ toString)
   assertTrue "dtoPlan SQL selects orgId join column" (dtoPlan.sql.contains "\"orgId\"")
   assertTrue "dtoPlan has 2 child split-query plans (org + lines)" (dtoPlan.includes.length == 2)
   assertTrue "dtoPlan.allSql has 3 SQL statements" (dtoPlan.allSql.length == 3)
@@ -365,9 +355,9 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     ((toString dtoPlan).contains "FROM \"q_orgs\"" && (toString dtoPlan).contains "FROM \"q_order_lines\"")
   match dtoPlan.includes with
   | [orgPlan, linesPlan] =>
-    assertTrue "orgPlan has 1 unbound parent-key param" (orgPlan.params == #[none])
-    assertTrue "linesPlan has 1 unbound parent-key param followed by static params"
-      (linesPlan.params.size == 4 && linesPlan.params[0]! == none && linesPlan.params[1]! == some (.int64 100))
+    assertTrue "orgPlan has 1 unbound parent-key param" (orgPlan.previewParams == #[none])
+    assertTrue "linesPlan has unbound parent-key param followed by static params"
+      (linesPlan.previewParams.size >= 3 && linesPlan.previewParams[0]! == none && linesPlan.previewParams[1]! == some (.int64 100))
   | _ => throw <| IO.userError "expected 2 child plans on dtoPlan"
   let dtoRows ← db.withTx fun tx => tx.executePlan dtoPlan
   let [d0, d1] := dtoRows.toList
@@ -391,8 +381,8 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
           |>.select [QOrderLine.Field.label]
           |>.limit 1
       )
-      |>.orderBy [c.total.desc]) |>.planProjections (graph := graph))
-    |>.mapError IO.userError
+      |>.orderBy [c.total.desc]) |>.planProjections db.target (graph := graph))
+    |>.mapError (IO.userError ∘ toString)
   assertTrue "projPlan SQL selects orgId for include" (projPlan.sql.contains "\"orgId\"")
   assertTrue "projPlan has 2 child split-query plans" (projPlan.includes.length == 2)
   assertTrue "projPlan child SQL uses ROW_NUMBER for paged lines"
@@ -408,16 +398,27 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     orderCount : (eq, gte),
     totalSum : (eq, gt, gte, lt, lte)
   },
-  db_subquery r#"
-    SELECT
-      o."orgId" AS "orgId",
-      COUNT(*) AS "orderCount",
-      COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
-    FROM "q_orders" o
-    WHERE o."deletedAt" IS NULL
-      AND o."orgId" IS NOT NULL
-    GROUP BY o."orgId"
-  "#]
+  db_subquery (
+    postgres := r#"
+      SELECT
+        o."orgId" AS "orgId",
+        COUNT(*) AS "orderCount",
+        COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
+      FROM "q_orders" o
+      WHERE o."deletedAt" IS NULL
+        AND o."orgId" IS NOT NULL
+      GROUP BY o."orgId"
+    "#,
+    sqlite := r#"
+      SELECT
+        o."orgId" AS "orgId",
+        COUNT(*) AS "orderCount",
+        COALESCE(SUM(o."total"), 0) AS "totalSum"
+      FROM "q_orders" o
+      WHERE o."deletedAt" IS NULL
+        AND o."orgId" IS NOT NULL
+      GROUP BY o."orgId"
+    "#)]
 private structure QOrgOrderTotals where
   orgId : QOrgId
   orderCount : Int64 := 0
@@ -455,12 +456,15 @@ public def testSqlxSubqueryQueryable (db : Db) : IO Unit := do
   discard <| db.execute "DELETE FROM \"q_orders\"" #[]
   discard <| db.execute "DELETE FROM \"q_orgs\"" #[]
 
-  discard <| db.execute "INSERT INTO \"q_orgs\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
-    #[Postgres.toSqlValue acmeId, .text "Acme", Postgres.toSqlValue betaId, .text "Beta"]
-  discard <| db.execute "INSERT INTO \"q_orders\" (\"id\", \"orgId\", \"number\", \"total\") VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12)"
-    #[Postgres.toSqlValue o1, Postgres.toSqlValue acmeId, .text "ORD-1", .int64 300,
-      Postgres.toSqlValue o2, Postgres.toSqlValue acmeId, .text "ORD-2", .int64 200,
-      Postgres.toSqlValue o3, Postgres.toSqlValue betaId, .text "ORD-3", .int64 150]
+  discard <| db.insert (M := QOrg) #[
+    { id := acmeId, name := "Acme" },
+    { id := betaId, name := "Beta" }
+  ]
+  discard <| db.insert (M := QOrder) #[
+    { id := o1, orgId := some acmeId, number := some "ORD-1", total := 300 },
+    { id := o2, orgId := some acmeId, number := some "ORD-2", total := 200 },
+    { id := o3, orgId := some betaId, number := some "ORD-3", total := 150 }
+  ]
 
   -- 1. queryModels on subquery
   let sc := QOrgOrderTotals.cols

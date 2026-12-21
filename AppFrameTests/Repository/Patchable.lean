@@ -1,6 +1,7 @@
 module
 
 import AppFrame
+import AppFrame.Planning
 import AppFrame.SDK.Zod
 import AppFrame.UserService
 public import AppFrameTests.Harness
@@ -191,25 +192,25 @@ public def testPatchSchemaAndZod : IO Unit := do
 
 @[test "Patch preconditions reject empty batch, oversized batch, duplicate keys, and empty patch."]
 public def testPatchPreconditions : IO Unit := do
-  match planPatch (M := POrder) #[] with
+  match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[] with
   | .error .emptyBatch => pure ()
   | .error e => throw <| IO.userError s!"expected emptyBatch, got {e}"
   | .ok _ => throw <| IO.userError "expected emptyBatch, got ok"
 
   let p1 : POrder.Patch := { id := orderId1, tenantId := some tenant1, version := { value := 0 }, total := .present 1 }
   let p2 : POrder.Patch := { id := orderId2, tenantId := some tenant1, version := { value := 0 }, total := .present 2 }
-  match planPatch (M := POrder) #[p1, p2] (limits := { maxBatchSize := 1 }) with
+  match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[p1, p2] (limits := { maxBatchSize := 1 }) with
   | .error (.batchTooLarge 2 1) => pure ()
   | .error e => throw <| IO.userError s!"expected batchTooLarge, got {e}"
   | .ok _ => throw <| IO.userError "expected batchTooLarge, got ok"
 
-  match planPatch (M := POrder) #[p1, p1] with
+  match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[p1, p1] with
   | .error (.duplicateKey _) => pure ()
   | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
 
   let emptyItem : POrder.Patch := { id := orderId1, tenantId := some tenant1, version := { value := 0 } }
-  match planPatch (M := POrder) #[emptyItem] with
+  match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[emptyItem] with
   | .error (.emptyPatch _) => pure ()
   | .error e => throw <| IO.userError s!"expected emptyPatch, got {e}"
   | .ok _ => throw <| IO.userError "expected emptyPatch, got ok"
@@ -222,7 +223,7 @@ public def testPatchSqlPlanning : IO Unit := do
     version := { value := 1 }
     total := .present 50
   }
-  let plan1 ← match planPatch (M := POrder) #[p1] with
+  let plan1 ← match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[p1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"single plan failed: {e}"
   assertTrue "single-row uses direct UPDATE" (plan1.sql.startsWith "UPDATE \"p_orders\" SET ")
@@ -238,7 +239,7 @@ public def testPatchSqlPlanning : IO Unit := do
     version := { value := 1 }
     total := .present 50
   }
-  let plan1Unguarded ← match planPatch (M := POrder) #[p1Unguarded] with
+  let plan1Unguarded ← match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[p1Unguarded] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"unguarded single plan failed: {e}"
   assertTrue "unguarded single-row omits tenantId from WHERE" (!plan1Unguarded.sql.contains "\"tenantId\"")
@@ -250,7 +251,7 @@ public def testPatchSqlPlanning : IO Unit := do
     number := .present (some "INV-2")
     tags := .present ["a", "b,c"]
   }
-  let planBatch ← match planPatch (M := POrder) #[p1, p2] with
+  let planBatch ← match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[p1, p2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"batch plan failed: {e}"
   assertTrue "multi-row uses UPDATE ... FROM unnest(...)"
@@ -260,15 +261,17 @@ public def testPatchSqlPlanning : IO Unit := do
   assertTrue "multi-row increments version" (planBatch.sql.contains "\"version\" = _t.\"version\" + 1")
   -- Params: k_0, wg_0, ver + mixed number (m, v) + mixed total (m, v) + mixed tags (m, v) = 9 column arrays
   assertEq "multi-row column-array param count" planBatch.params.size 9
-  match planBatch.diagnoseMissing? planBatch.expectedKeys with
-  | some diag =>
+  match planBatch.plan.diagnostics? with
+  | some factory =>
+    let diags ← IO.ofExcept <| (factory #[0, 1]).mapError (IO.userError ∘ toString)
+    let some diag := diags[0]? | throw <| IO.userError "expected diagnostic statement"
     assertTrue "multi-row diagnostic uses JOIN unnest"
       (diag.sql.contains "JOIN unnest($1::uuid[], $2::uuid[]) AS _v(\"k_0\", \"wg_0\")")
-    assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
+    assertEq "multi-row diagnostic binds 2 column arrays" diag.binds.size 2
   | none => throw <| IO.userError "expected diagnostic SQL for versioned patch model"
 
   -- Mixed guarded + unguarded batch uses (_v."wg_0" IS NULL OR _t."tenantId" = _v."wg_0")
-  let planMixedWg ← match planPatch (M := POrder) #[p1Unguarded, p2] with
+  let planMixedWg ← match AppFrame.Planning.planPatch (target := .postgres) (M := POrder) #[p1Unguarded, p2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"mixed wg batch plan failed: {e}"
   assertTrue "mixed wg batch uses IS NULL OR equality"
@@ -276,7 +279,7 @@ public def testPatchSqlPlanning : IO Unit := do
 
   -- Composite PK + tenantId deduplication (PMembership has userId + tenantId as PK)
   let pm : PMembership.Patch := { userId := userId1, tenantId := tenant1, role := .present "admin" }
-  let pmPlan ← match planPatch (M := PMembership) #[pm] with
+  let pmPlan ← match AppFrame.Planning.planPatch (target := .postgres) (M := PMembership) #[pm] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"membership plan failed: {e}"
   assertTrue "unversioned RETURNING only PK" (pmPlan.sql.endsWith "RETURNING \"userId\", \"tenantId\"")
@@ -284,14 +287,14 @@ public def testPatchSqlPlanning : IO Unit := do
 
   -- Global unversioned model
   let pg : PGlobalItem.Patch := { id := globalId1, code := .present "X1" }
-  let pgPlan ← match planPatch (M := PGlobalItem) #[pg] with
+  let pgPlan ← match AppFrame.Planning.planPatch (target := .postgres) (M := PGlobalItem) #[pg] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"global plan failed: {e}"
   assertTrue "global unversioned RETURNING id" (pgPlan.sql.endsWith "RETURNING \"id\"")
 
   -- Explicit @[db_primary_key (language, key)] unversioned model
   let pt : PTranslation.Patch := { language := ⟨"en"⟩, key := "hello", value := .present "Hi" }
-  let ptPlan ← match planPatch (M := PTranslation) #[pt] with
+  let ptPlan ← match AppFrame.Planning.planPatch (target := .postgres) (M := PTranslation) #[pt] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"translation plan failed: {e}"
   assertTrue "translation RETURNING composite PK" (ptPlan.sql.endsWith "RETURNING \"language\", \"key\"")

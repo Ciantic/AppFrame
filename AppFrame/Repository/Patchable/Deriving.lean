@@ -1,7 +1,7 @@
 module
 
 public meta import Lean
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Keys
 public import AppFrame.Repository.Present
 public import AppFrame.Repository.Patchable.Core
@@ -40,13 +40,14 @@ private inductive PatchFieldKind where
 private structure PatchFieldInfo where
   rawName : Lean.Name
   colName : String
+  colIndex : Nat
   fieldTyStx : Lean.TSyntax `term
   isOption : Bool
   isPk : Bool
   isWriteGuard : Bool
   isVersion : Bool
   isUpdatedAt : Bool
-  updatedAtDefaultSql? : Option String
+  defaultSpec? : Option AppFrame.Sql.DefaultSpec
   isDeletedAt : Bool
   kind : PatchFieldKind
   deriving Inhabited
@@ -65,10 +66,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   | _ => pure ()
 
   let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
     pure inst.isSome
   if !hasTable then
-    throwError "DbPatchable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable`)"
+    throwError "DbPatchable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
   let hasKeys ← Lean.Elab.Command.liftTermElabM do
     let inst ← Lean.Meta.synthInstance?
@@ -78,10 +79,10 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     throwError "DbPatchable requires an `AppFrame.Repository.Keys` instance on `{declName}` (add `deriving DbKeys`)"
 
   let fields := Lean.getStructureFields env declName
-  let naming : AppFrame.Postgres.SchemaNaming := {}
+  let naming : AppFrame.Sql.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
-  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
-  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
+  let pkOverride? := AppFrame.Sql.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Sql.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
@@ -122,19 +123,23 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
   let mut fieldInfos : Array PatchFieldInfo := #[]
 
-  for (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt) in rawFields do
+  for colIdx in [:rawFields.size] do
+    let (fieldName, fieldTyStx, innerConstName?, innerShortName?, isOpt) := rawFields[colIdx]!
     let rawStr := fieldName.toString
-    let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
+    let colName := AppFrame.Sql.SchemaNaming.formatColumnName naming rawStr
     let isPk := isPkRaw fieldName
     let isWriteGuard := wgFields.contains fieldName
 
     let isVersion := versionCandidate? == some fieldName
     let isUpdatedAt := innerShortName? == some "UpdatedAt"
-    let updatedAtDefaultSql? :=
+    let defaultSpec? ←
       if isUpdatedAt then
-        (AppFrame.Postgres.resolveDbDefaultSql env declName fieldName innerConstName?).orElse (fun _ => some "now()")
+        match AppFrame.Sql.resolveDbDefault env declName fieldName innerConstName?
+            (isForeignKey := false) (isWriteGuard := isWriteGuard) with
+        | .ok r => pure (r.map (·.spec))
+        | .error err => throwError "DbPatchable: {err}"
       else
-        none
+        pure none
     let isDeletedAt := innerShortName? == some "DeletedAt"
     let isNullable := isOpt || isDeletedAt
 
@@ -151,13 +156,14 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     fieldInfos := fieldInfos.push {
       rawName := fieldName
       colName
+      colIndex := colIdx
       fieldTyStx
       isOption := isOpt
       isPk
       isWriteGuard
       isVersion
       isUpdatedAt
-      updatedAtDefaultSql?
+      defaultSpec?
       isDeletedAt
       kind
     }
@@ -398,8 +404,8 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let pkId := Lean.mkIdent pk.rawName
     let colLit := Lean.Syntax.mkStrLit pk.colName
     let fTy := pk.fieldTyStx
-    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    pkEncodes := pkEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$pkId))
+    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
+    pkEncodes := pkEncodes.push (← `(AppFrame.Sql.toSqlValue x.$pkId))
 
   let mut wgColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut wgEncodes : Array (Lean.TSyntax `term) := #[]
@@ -407,8 +413,8 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let wgId := Lean.mkIdent wg.rawName
     let fTy := wg.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit wg.colName
-    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Postgres.toSqlValue))
+    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
+    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Sql.toSqlValue))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -419,8 +425,8 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let encodeVersionExpr ← match versionField? with
     | some vf =>
       let vId := Lean.mkIdent vf.rawName
-      `(fun (x : $patchStructId) => some (AppFrame.Postgres.toSqlValue x.$vId))
-    | none => `(fun (_ : $patchStructId) => (none : Option AppFrame.Postgres.SqlValue))
+      `(fun (x : $patchStructId) => some (AppFrame.Sql.toSqlValue x.$vId))
+    | none => `(fun (_ : $patchStructId) => (none : Option AppFrame.Sql.SqlValue))
 
   let mut patchColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut encodePatchCells : Array (Lean.TSyntax `term) := #[]
@@ -428,18 +434,16 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let fTy := f.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit f.colName
+    let colIdxLit := Lean.Syntax.mkNumLit (toString f.colIndex)
     let isUpdatedAtIdent := Lean.mkIdent (if f.isUpdatedAt then ``true else ``false)
-    let updatedAtDefExpr ← match f.updatedAtDefaultSql? with
-      | some sql =>
-        let sqlLit := Lean.Syntax.mkStrLit sql
-        `(some $sqlLit)
-      | none => `((none : Option String))
+    let defaultSpecStx ← AppFrame.Sql.optDefaultSpecToStx f.defaultSpec?
     let specStx ← `(
       { name := $colLit
-        pgType := AppFrame.Postgres.PgType.pgType $fTy
-        nullable := AppFrame.Postgres.PgType.nullable $fTy
+        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
+        colIndex := $colIdxLit
+        nullable := AppFrame.Sql.SqlType.nullable $fTy
         isUpdatedAt := $isUpdatedAtIdent
-        updatedAtDefaultSql := $updatedAtDefExpr }
+        defaultSpec := $defaultSpecStx }
     )
     patchColSpecs := patchColSpecs.push specStx
     encodePatchCells := encodePatchCells.push (← `(AppFrame.Repository.Present.toSqlCell x.$fId))
@@ -453,7 +457,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let (resToJsonExpr, resFromJsonExpr, resSchemaExpr, resBeqExpr, extractKeyFromResExpr, decodeResExpr) ←
     if versionField?.isSome then
@@ -479,7 +483,8 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     `(
       @[expose] private instance : AppFrame.Repository.Patchable.Patchable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
         pkColumns := [$[$pkColSpecs],*]
         writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
@@ -509,13 +514,14 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         encodeVersion? := $encodeVersionExpr
         encodePatchCells x := #[$[$encodePatchCells],*]
         decodeResult := $decodeResExpr
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
       @[expose] public instance : AppFrame.Repository.Patchable.Patchable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
         pkColumns := [$[$pkColSpecs],*]
         writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
@@ -545,7 +551,7 @@ private def mkDbPatchable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         encodeVersion? := $encodeVersionExpr
         encodePatchCells x := #[$[$encodePatchCells],*]
         decodeResult := $decodeResExpr
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
   return true

@@ -8,9 +8,11 @@ public import AppFrame.SQLx
 import AppFrame.Batching
 import AppFrame.Repository.Queryable.SQLx
 import AppFrame.Repository.Queryable.Api
+import AppFrame.Repository.Insertable.SQLx
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.Queryable.Api
 
@@ -189,21 +191,27 @@ private structure FullAppState where
   deriving AppFrame.State.Stateful
 
 private def _checkNoAuthRouteCompiles :
-    AppFrame.Api.Route NoAuthState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QPublicItem)) NoAuthState) :=
-  publicQueryRoute QPublicItem "/api/q-public-items"
+    Except Sql.PlanError (AppFrame.Api.Route NoAuthState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QPublicItem)) NoAuthState)) :=
+  publicQueryRoute QPublicItem "/api/q-public-items" (target := .postgres)
 
 private def _checkGlobalRouteCompiles :
-    AppFrame.Api.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QGlobalItem)) GlobalOnlyState) :=
-  queryRoute QGlobalItem "/api/q-global-items"
+    Except Sql.PlanError (AppFrame.Api.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QGlobalItem)) GlobalOnlyState)) :=
+  queryRoute QGlobalItem "/api/q-global-items" (target := .postgres)
 
 private def _checkExplicitGlobalOnTenantCompiles :
-    AppFrame.Api.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QInvoice)) GlobalOnlyState) :=
-  globalQueryRoute QInvoice "/api/global-invoices"
+    Except Sql.PlanError (AppFrame.Api.Route GlobalOnlyState (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QInvoice)) GlobalOnlyState)) :=
+  globalQueryRoute QInvoice "/api/global-invoices" (target := .postgres)
 
 private def _checkExplicitTenantRouteCompiles :
-    AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState)
-      (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QInvoice)) (AppFrame.State.WithCtx Principal FullAppState)) :=
-  tenantQueryRoute QInvoice "/api/tenant-invoices"
+    Except Sql.PlanError (AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState)
+      (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query QInvoice)) (AppFrame.State.WithCtx Principal FullAppState))) :=
+  tenantQueryRoute QInvoice "/api/tenant-invoices" (target := .postgres)
+
+private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) :
+    IO (Api.Route SOut SIn) :=
+  match r with
+  | .ok x => pure x
+  | .error e => throw <| IO.userError s!"route error: {e}"
 
 private def mkTenantId (suffix : String) : AppFrame.UserService.TenantId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
@@ -217,8 +225,8 @@ private def mkUuid (suffix : String) : Primitives.UuidV7 :=
 @[test "Route metadata and options."]
 public def testRouteMetadata : IO Unit := do
   let invRoute :
-      AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    queryRoute QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25)
+      AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ ←
+    unwrapRoute (queryRoute QInvoice "/api/q-invoices" (target := .postgres) (defaultLimit := 10) (maxLimit := 25))
   assertEq "invoice method" (invRoute.http?.map (·.method)) (some "GET")
   assertEq "invoice path" (invRoute.http?.map (·.path)) (some "/api/q-invoices")
   assertEq "invoice operationId" invRoute.operationId "queryQInvoice"
@@ -232,26 +240,26 @@ public def testRouteMetadata : IO Unit := do
     (invRoute.metadata.errors.any fun e => e.variants.any fun v => v.code == "forbidden")
 
   let customRoute :
-      AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    tenantQueryRoute QInvoice "/api/billing/invoices"
+      AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ ←
+    unwrapRoute (tenantQueryRoute QInvoice "/api/billing/invoices" (target := .postgres)
       (operationId := some "listBillingInvoices")
       (batchable := false)
-      (permission := some (AppFrame.UserService.Permission.of "billing" "query"))
+      (permission := some (AppFrame.UserService.Permission.of "billing" "query")))
   assertEq "custom path" (customRoute.http?.map (·.path)) (some "/api/billing/invoices")
   assertEq "custom operationId" customRoute.operationId "listBillingInvoices"
   assertEq "custom batchable" customRoute.metadata.batchable false
   assertEq "custom scopedPermissions" customRoute.metadata.scopedPermissions ["billing:query"]
 
   let globalRoute :
-      AppFrame.Api.Route GlobalOnlyState _ :=
-    queryRoute QGlobalItem "/api/q-global-items"
+      AppFrame.Api.Route GlobalOnlyState _ ←
+    unwrapRoute (queryRoute QGlobalItem "/api/q-global-items" (target := .postgres))
   assertEq "global operationId" globalRoute.operationId "queryQGlobalItem"
   assertEq "global permissions" globalRoute.metadata.permissions ["qglobalitem:query"]
   assertEq "global scopedPermissions" globalRoute.metadata.scopedPermissions []
 
   let publicRoute :
-      AppFrame.Api.Route NoAuthState _ :=
-    publicQueryRoute QPublicItem "/api/q-public-items"
+      AppFrame.Api.Route NoAuthState _ ←
+    unwrapRoute (publicQueryRoute QPublicItem "/api/q-public-items" (target := .postgres))
   assertEq "public operationId" publicRoute.operationId "queryQPublicItem"
   assertEq "public permissions" publicRoute.metadata.permissions []
   assertEq "public scopedPermissions" publicRoute.metadata.scopedPermissions []
@@ -368,19 +376,19 @@ public def testModelQueryPermissionOverride : IO Unit := do
     (some [AppFrame.UserService.Permission.mk "billing:item",
      AppFrame.UserService.Permission.mk "billing:summary"])
 
-  let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    queryRoute QPermParent "/api/q-perm-parents"
+  let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ ←
+    unwrapRoute (queryRoute QPermParent "/api/q-perm-parents" (target := .postgres))
   assertEq "route metadata uses model attribute"
     route.metadata.scopedPermissions ["billing:item"]
 
-  let multiRoute : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    queryRoute QPermChild "/api/q-perm-children"
+  let multiRoute : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ ←
+    unwrapRoute (queryRoute QPermChild "/api/q-perm-children" (target := .postgres))
   assertEq "route metadata includes all model permissions"
     multiRoute.metadata.scopedPermissions ["billing:detail", "billing:audit"]
 
-  let overrideRoute : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    tenantQueryRoute QPermParent "/api/q-perm-parents-override"
-      (permission := some (AppFrame.UserService.Permission.of "billing" "override"))
+  let overrideRoute : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ ←
+    unwrapRoute (tenantQueryRoute QPermParent "/api/q-perm-parents-override" (target := .postgres)
+      (permission := some (AppFrame.UserService.Permission.of "billing" "override")))
   assertEq "route-level permission wins over model attribute"
     overrideRoute.metadata.scopedPermissions ["billing:override"]
 
@@ -441,23 +449,15 @@ private def createPublicItem (db : AppFrame.SQLx.Db) (item : QPublicItem) : IO Q
 
 @[test db "Derived query routes end to end."]
 public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
-  let schemaRows ← db.query "SELECT current_schema()::text AS schema"
-  let schema :=
-    match schemaRows[0]? with
-    | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
-    | none => "public"
-  let schemas : List Postgres.TableSchema :=
-    (AppFrame.UserService.postgresSchema ++ [
-      Postgres.Table.schema QCustomer,
-      Postgres.Table.schema QInvoice,
-      Postgres.Table.schema QInvoiceRow,
-      Postgres.Table.schema QGlobalItem,
-      Postgres.Table.schema QPublicItem
-    ]).map fun t => { t with schemaName := schema }
-  for stmt in Postgres.Ddl.emitSchemaStatements schemas do
-    let _ ← db.execute stmt
-  for tbl in ["q_invoice_rows", "q_invoices", "q_customers", "q_global_items", "q_public_items", "memberships", "users", "tenants"] do
-    let _ ← db.execute s!"DELETE FROM \"{tbl}\""
+  let schemas : List Sql.TableSchema :=
+    AppFrame.UserService.tables ++ [
+      Sql.Table.schema QCustomer,
+      Sql.Table.schema QInvoice,
+      Sql.Table.schema QInvoiceRow,
+      Sql.Table.schema QGlobalItem,
+      Sql.Table.schema QPublicItem
+    ]
+  AppFrameTests.DbHarness.resetTables db schemas
 
   let t1 := mkTenantId "0001"
   let t2 := mkTenantId "0002"
@@ -507,12 +507,13 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
     subject := .user carolId (some "carol")
     permissions := #[]
   }
-  let _ ← db.execute
-    "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4), ($5, $6)"
-    #[adminId, "admin", bobId, "bob", carolId, "carol"]
-  let _ ← db.execute
-    "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\") VALUES ($1, $2, $3), ($4, $5, $6)"
-    #[bobId, t1, #[pInv], carolId, t1, #[pInv, pRow]]
+  let _ ← db.insert (M := AppFrame.UserService.User)
+    #[{ id := .present adminId, userName := "admin" },
+      { id := .present bobId, userName := "bob" },
+      { id := .present carolId, userName := "carol" }]
+  let _ ← db.insert (M := AppFrame.UserService.Membership)
+    #[{ userId := bobId, tenantId := t1, permissions := [pInv] },
+      { userId := carolId, tenantId := t1, permissions := [pInv, pRow] }]
 
   let lookupUser : String → IO (Option Principal)
     | "admin" => pure (some admin)
@@ -527,11 +528,11 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
   }
 
   let authed := AppFrame.Api.Router.empty
-    |>.addRoute (queryRoute QInvoice "/api/q-invoices" (defaultLimit := 10) (maxLimit := 25))
-    |>.addRoute (queryRoute QGlobalItem "/api/q-global-items")
+    |>.addRoute (← unwrapRoute (queryRoute QInvoice "/api/q-invoices" (target := db.target) (defaultLimit := 10) (maxLimit := 25)))
+    |>.addRoute (← unwrapRoute (queryRoute QGlobalItem "/api/q-global-items" (target := db.target)))
 
   let router := AppFrame.Api.Router.empty
-    |>.addRoute (publicQueryRoute QPublicItem "/api/q-public-items")
+    |>.addRoute (← unwrapRoute (publicQueryRoute QPublicItem "/api/q-public-items" (target := db.target)))
     |>.addRoute createPublicItem.route
     |>.scope authenticate authed
 
@@ -723,11 +724,17 @@ public def testQueryRoutesDb (db : AppFrame.SQLx.Db) : IO Unit := do
     tenantId : (eq, any),
     invoiceCount : (eq, gte)
   },
-  db_subquery r#"
-    SELECT "tenantId", COUNT(*) AS "invoiceCount"
-    FROM "q_invoices"
-    GROUP BY "tenantId"
-  "#]
+  db_subquery (
+    postgres := r#"
+      SELECT "tenantId", COUNT(*) AS "invoiceCount"
+      FROM "q_invoices"
+      GROUP BY "tenantId"
+    "#,
+    sqlite := r#"
+      SELECT "tenantId", COUNT(*) AS "invoiceCount"
+      FROM "q_invoices"
+      GROUP BY "tenantId"
+    "#)]
 private structure QSubquerySummary where
   tenantId : AppFrame.UserService.TenantId
   invoiceCount : Int64 := 0
@@ -735,8 +742,8 @@ private structure QSubquerySummary where
 
 @[test "Subquery queryRoute metadata and tenant auth."]
 public def testSubqueryQueryRoute : IO Unit := do
-  let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ :=
-    queryRoute QSubquerySummary "/api/q-subquery-summaries"
+  let route : AppFrame.Api.Route (AppFrame.State.WithCtx Principal FullAppState) _ ←
+    unwrapRoute (queryRoute QSubquerySummary "/api/q-subquery-summaries" (target := .postgres))
   assertEq "subquery route path" (route.http?.map (·.path)) (some "/api/q-subquery-summaries")
   assertEq "subquery operationId" route.operationId "queryQSubquerySummary"
   assertEq "subquery scopedPermissions" route.metadata.scopedPermissions ["qsubquerysummary:query"]

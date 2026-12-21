@@ -1,7 +1,7 @@
 module
 
 public meta import Lean
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Keys
 public import AppFrame.Repository.Deleteable.Core
 public import AppFrame.Schema.Core
@@ -50,10 +50,10 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   | _ => pure ()
 
   let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Postgres.Table #[Lean.mkConst declName])
+    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
     pure inst.isSome
   if !hasTable then
-    throwError "DbDeleteable requires `AppFrame.Postgres.Table` instance on `{declName}` (add `deriving DbTable`)"
+    throwError "DbDeleteable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
   let hasKeys ← Lean.Elab.Command.liftTermElabM do
     let inst ← Lean.Meta.synthInstance?
@@ -63,10 +63,10 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     throwError "DbDeleteable requires an `AppFrame.Repository.Keys` instance on `{declName}` (add `deriving DbKeys`)"
 
   let fields := Lean.getStructureFields env declName
-  let naming : AppFrame.Postgres.SchemaNaming := {}
+  let naming : AppFrame.Sql.SchemaNaming := {}
   let isPriv := Lean.isPrivateName declName
-  let pkOverride? := AppFrame.Postgres.getDbPrimaryKeyFields env declName
-  let wgFields := AppFrame.Postgres.getDbWriteGuardFields env declName
+  let pkOverride? := AppFrame.Sql.getDbPrimaryKeyFields env declName
+  let wgFields := AppFrame.Sql.getDbWriteGuardFields env declName
 
   let mut hasId := false
   for fieldName in fields do
@@ -108,7 +108,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
 
   for (fieldName, fieldTyStx, _, isOpt) in rawFields do
     let rawStr := fieldName.toString
-    let colName := AppFrame.Postgres.SchemaNaming.formatColumnName naming rawStr
+    let colName := AppFrame.Sql.SchemaNaming.formatColumnName naming rawStr
     let isPk := isPkRaw fieldName
     let isWriteGuard := wgFields.contains fieldName
     let isVersion := versionCandidate? == some fieldName
@@ -278,8 +278,8 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let pkId := Lean.mkIdent pk.rawName
     let colLit := Lean.Syntax.mkStrLit pk.colName
     let fTy := pk.fieldTyStx
-    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    pkEncodes := pkEncodes.push (← `(AppFrame.Postgres.toSqlValue x.$pkId))
+    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
+    pkEncodes := pkEncodes.push (← `(AppFrame.Sql.toSqlValue x.$pkId))
 
   let mut wgColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut wgEncodes : Array (Lean.TSyntax `term) := #[]
@@ -287,8 +287,8 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let wgId := Lean.mkIdent wg.rawName
     let fTy := wg.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit wg.colName
-    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Postgres.PgType.pgType $fTy)))
-    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Postgres.toSqlValue))
+    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
+    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Sql.toSqlValue))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -299,8 +299,8 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let encodeVersionExpr ← match versionField? with
     | some vf =>
       let vId := Lean.mkIdent vf.rawName
-      `(fun (x : $deleteAbbrevId) => some (AppFrame.Postgres.toSqlValue x.$vId))
-    | none => `(fun (_ : $deleteAbbrevId) => (none : Option AppFrame.Postgres.SqlValue))
+      `(fun (x : $deleteAbbrevId) => some (AppFrame.Sql.toSqlValue x.$vId))
+    | none => `(fun (_ : $deleteAbbrevId) => (none : Option AppFrame.Sql.SqlValue))
 
   let rowId := Lean.mkIdent `row
   let mut rowInitArgs : Array (Lean.TSyntax `term) := #[]
@@ -311,13 +311,13 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Postgres.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let instCmd ← if isPriv then
     `(
       @[expose] private instance : AppFrame.Repository.Deleteable.Deleteable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
         writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
@@ -339,13 +339,13 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         encodeWriteGuards x := #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         decodeKey := AppFrame.Repository.Keys.pkDecodeRow (M := $declId)
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
       @[expose] public instance : AppFrame.Repository.Deleteable.Deleteable $declId where
         entityName := $entityNameLit
-        table := AppFrame.Postgres.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $declId
         pkColumns := [$[$pkColSpecs],*]
         writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
@@ -367,7 +367,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         encodeWriteGuards x := #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
         decodeKey := AppFrame.Repository.Keys.pkDecodeRow (M := $declId)
-        decodeRow := fun $rowId : AppFrame.Postgres.SqlRow => $rowBody
+        decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd
   return true

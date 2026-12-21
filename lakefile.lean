@@ -14,7 +14,16 @@ extern_lib appframe_ffi pkg := do
     return pkg.dir / "target" / "release" / nameToStaticLib "appframe_ffi"
 
 @[default_target]
+lean_lib AppFrame.Sql
+
+@[default_target]
 lean_lib AppFrame.Postgres
+
+@[default_target]
+lean_lib AppFrame.Sqlite
+
+@[default_target]
+lean_lib AppFrame.Planning
 
 @[default_target]
 lean_lib AppFrame
@@ -79,6 +88,10 @@ lean_exe «example-http-middlewares» where
 @[default_target]
 lean_exe «example-sqlx-minimal» where
   root := `ExampleSQLxMinimal.Main
+
+@[default_target]
+lean_exe «example-sqlite-minimal» where
+  root := `ExampleSqliteMinimal.Main
 
 @[default_target]
 lean_exe «example-http-and-db» where

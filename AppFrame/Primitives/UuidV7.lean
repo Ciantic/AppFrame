@@ -2,21 +2,21 @@ module
 
 public import AppFrame.Validation
 public import AppFrame.Transparent
-public import AppFrame.Postgres
+public import AppFrame.Sql
 
 namespace AppFrame.Primitives
-@[db_default "uuidv7()"]
+@[db_default uuidV7]
 public structure UuidV7 where
   value : String
   deriving Transparent
 
-public instance : AppFrame.Postgres.PgType UuidV7 where
-  pgType := .uuid
+public instance : AppFrame.Sql.SqlType UuidV7 where
+  sqlType := .uuid
 
-public instance : AppFrame.Postgres.ToSqlValue UuidV7 where
+public instance : AppFrame.Sql.ToSqlValue UuidV7 where
   toSqlValue u := .uuid u.value
 
-public instance : AppFrame.Postgres.FromSqlValue UuidV7 where
+public instance : AppFrame.Sql.FromSqlValue UuidV7 where
   fromSqlValue
     | .uuid s => .ok ⟨s⟩
     | v => .error s!"expected uuid, got {v.kindName}"

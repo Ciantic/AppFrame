@@ -22,16 +22,17 @@ public structure AppState where
 public def health : String :=
   "ok"
 
-public def buildRouter : Api.Router AppState :=
-  (Api.Router.empty : Api.Router (State.WithCtx UserSession AppState))
-    |>.addRoute (queryRoute Estate "/api/estates")
-    |>.addRoute (publicInsertRoute Estate "/api/estates")
-    |>.addRoute (patchRoute Estate "/api/estates")
-    |>.addRoute (deleteRoute Estate "/api/estates")
-    |>.addRoute (queryRoute Building "/api/buildings")
-    |>.addRoute (insertRoute Building "/api/buildings")
-    |>.addRoute (patchRoute Building "/api/buildings")
-    |>.addRoute (deleteRoute Building "/api/buildings")
+public def buildRouter : Except Sql.PlanError (Api.Router AppState) := do
+  let mut r : Api.Router (State.WithCtx UserSession AppState) := Api.Router.empty
+  r := r |>.addRoute (← queryRoute Estate "/api/estates" (target := .postgres))
+  r := r |>.addRoute (← publicInsertRoute Estate "/api/estates" (target := .postgres))
+  r := r |>.addRoute (← patchRoute Estate "/api/estates" (target := .postgres))
+  r := r |>.addRoute (← deleteRoute Estate "/api/estates" (target := .postgres))
+  r := r |>.addRoute (← queryRoute Building "/api/buildings" (target := .postgres))
+  r := r |>.addRoute (← insertRoute Building "/api/buildings" (target := .postgres))
+  r := r |>.addRoute (← patchRoute Building "/api/buildings" (target := .postgres))
+  r := r |>.addRoute (← deleteRoute Building "/api/buildings" (target := .postgres))
+  pure <| r
     |>.withMiddleware authenticateHeader
     |>.addRoute health.route
 

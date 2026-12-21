@@ -120,14 +120,14 @@ public def testPrimitiveValidation : IO Unit := do
   assertTrue "UpdatedAt valid" ((AppFrame.Validation.validate updatedAt).isOk)
   assertTrue "DeletedAt valid" ((AppFrame.Validation.validate deletedAt).isOk)
 
-@[test "Decimal string/JSON roundtrip and PostgreSQL numeric mapping."]
+@[test "Decimal string/JSON roundtrip and SQL numeric mapping."]
 public def testDecimal : IO Unit := do
   let price : AppFrame.Primitives.Decimal 10 2 := ⟨"19.99"⟩
   assertEq "Decimal ToString" (toString price) "19.99"
   assertJsonRoundtrip "Decimal 10 2" price
-  assertEq "Decimal PgType" (AppFrame.Postgres.PgType.pgType (AppFrame.Primitives.Decimal 10 2) |>.toSql) "numeric(10, 2)"
-  assertTrue "Decimal ToSqlValue" (AppFrame.Postgres.toSqlValue price == .decimal "19.99")
-  assertTrue "Decimal FromSqlValue" ((AppFrame.Postgres.fromSqlValue (.decimal "19.99") |>.toOption) == some price)
+  assertEq "Decimal SqlType" (AppFrame.Sql.SqlType.sqlType (AppFrame.Primitives.Decimal 10 2)) (.decimal (some 10) (some 2))
+  assertTrue "Decimal ToSqlValue" (AppFrame.Sql.toSqlValue price == .decimal "19.99")
+  assertTrue "Decimal FromSqlValue" ((AppFrame.Sql.fromSqlValue (.decimal "19.99") |>.toOption) == some price)
 
   assertTrue "Decimal valid" ((AppFrame.Validation.validate price).isOk)
   assertTrue "Decimal negative valid" ((AppFrame.Primitives.Decimal.parse (p := 10) (s := 2) "-99999999.99").isOk)

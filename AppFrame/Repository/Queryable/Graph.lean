@@ -1,13 +1,13 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Relations
 public import AppFrame.Repository.Queryable.Core
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (SqlRow)
+open AppFrame.Sql (SqlRow)
 
 /-- Type-erased metadata for a `Queryable` model registered in a `QueryGraph`. -/
 public structure GraphTable where

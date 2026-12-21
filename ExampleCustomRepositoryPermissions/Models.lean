@@ -5,7 +5,7 @@ public import AppFrame
 namespace ExampleCustomRepositoryPermissions
 
 open AppFrame
-open AppFrame.Postgres
+open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Insertable
@@ -47,11 +47,11 @@ public structure BuildingMember where
   userId : UserId
   deriving DbTable, DbKeys, DbInsertable
 
-public def postgresSchema : List Postgres.TableSchema := [
-  Postgres.Table.schema Estate,
-  Postgres.Table.schema Building,
-  Postgres.Table.schema EstateMember,
-  Postgres.Table.schema BuildingMember
+public def tables : List Sql.TableSchema := [
+  Sql.Table.schema Estate,
+  Sql.Table.schema Building,
+  Sql.Table.schema EstateMember,
+  Sql.Table.schema BuildingMember
 ]
 
 end ExampleCustomRepositoryPermissions

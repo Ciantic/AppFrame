@@ -11,20 +11,6 @@ public inductive OnDeleteAction where
   | setDefault
   deriving Repr, BEq, DecidableEq
 
-namespace OnDeleteAction
-
-public def toSql : OnDeleteAction → String
-  | .noAction => "NO ACTION"
-  | .restrict => "RESTRICT"
-  | .cascade => "CASCADE"
-  | .setNull => "SET NULL"
-  | .setDefault => "SET DEFAULT"
-
-public instance : ToString OnDeleteAction where
-  toString := toSql
-
-end OnDeleteAction
-
 /-- Configuration for a database foreign key derived from a `Relation`. -/
 public structure ForeignKeyConfig where
   onDelete : OnDeleteAction := .noAction

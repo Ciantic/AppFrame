@@ -1,65 +1,110 @@
 module
 
-public import AppFrame.Postgres.Table
+public import AppFrame.Sql
+public import AppFrame.Postgres.Codec
+public import AppFrame.Postgres.Defaults
 
 namespace AppFrame.Postgres.Ddl
 
-public def quoteIdent (s : String) : String :=
-  "\"" ++ s ++ "\""
+open AppFrame.Sql
+open AppFrame.Postgres (quoteDdlTable quoteIdent toPgTypeKind)
 
-public def quoteTable (schemaName tableName : String) : String :=
-  quoteIdent schemaName ++ "." ++ quoteIdent tableName
+public def onDeleteToSql : OnDeleteAction → String
+  | .noAction => "NO ACTION"
+  | .restrict => "RESTRICT"
+  | .cascade => "CASCADE"
+  | .setNull => "SET NULL"
+  | .setDefault => "SET DEFAULT"
 
 private def joinIdents (cols : List String) : String :=
   cols.map quoteIdent |> String.intercalate ", "
 
-public def emitColumn (c : ColumnDef) : String :=
-  let base := s!"{quoteIdent c.name} {c.pgType.toSql}"
-  let generated := match c.generatedSql with
+public def emitColumn (tableName : String) (c : ColumnDef) : Except PlanError String := do
+  let pgTy := toPgTypeKind c.sqlType
+  let base := s!"{quoteIdent c.name} {pgTy.toSql}"
+  let genExpr? ← match c.generatedSql with
+    | some bsql =>
+      match bsql.postgres with
+      | some expr => pure (some expr)
+      | none =>
+        throw (.unsupportedFeature .postgres "generated column"
+          s!"{tableName}.{c.name} has no PostgreSQL generated column expression")
+    | none => pure none
+  let generated := match genExpr? with
     | some expr => s!" GENERATED ALWAYS AS ({expr}) STORED"
     | none => ""
   let nullability := if c.nullable then "" else " NOT NULL"
-  let defaultClause := match c.defaultSql, c.generatedSql with
-    | some expr, none => s!" DEFAULT {expr}"
-    | _, _ => ""
-  base ++ generated ++ nullability ++ defaultClause
+  let defaultExpr? ←
+    if genExpr?.isSome then
+      if c.defaultSpec.isSome then
+        throw (.invalidPlan s!"{tableName}.{c.name} cannot combine a default with a generated column")
+      pure none
+    else
+      Defaults.ddlDefaultExpr? tableName c
+  let defaultClause := match defaultExpr? with
+    | some expr => s!" DEFAULT {expr}"
+    | none => ""
+  return base ++ generated ++ nullability ++ defaultClause
 
-public def emitForeignKey (schemaName tableName : String) (fk : ForeignKey) : String :=
-  let fkName := fk.name.getD s!"fk_{tableName}_{String.intercalate "_" fk.columns}"
-  s!"CONSTRAINT {quoteIdent fkName} FOREIGN KEY ({joinIdents fk.columns}) REFERENCES {quoteTable schemaName fk.refTable} ({joinIdents fk.refColumns}) ON DELETE {fk.onDelete.toSql}"
+public def emitForeignKey (t : TableSchema) (fk : ForeignKey) : Except PlanError String := do
+  if fk.onDelete == .setDefault then
+    for colName in fk.columns do
+      if let some col := t.columns.find? (·.name == colName) then
+        if let some spec := col.defaultSpec then
+          if spec.requiresAppGeneration .postgres then
+            throw (.unsupportedFeature .postgres "ON DELETE SET DEFAULT"
+              s!"{t.name}.{colName} uses an application-generated default and cannot use ON DELETE SET DEFAULT")
+  let fkName := fk.name.getD s!"fk_{t.name}_{String.intercalate "_" fk.columns}"
+  return s!"CONSTRAINT {quoteIdent fkName} FOREIGN KEY ({joinIdents fk.columns}) REFERENCES {quoteDdlTable t.schemaName fk.refTable} ({joinIdents fk.refColumns}) ON DELETE {onDeleteToSql fk.onDelete}"
 
-public def emitIndex (schemaName tableName : String) (idx : Index) : String :=
+public def emitIndex (schemaName : Option String) (tableName : String) (idx : Index) :
+    Except PlanError String := do
   let uniqueKw := if idx.unique then "UNIQUE " else ""
   let idxName := idx.name.getD s!"ix_{tableName}_{String.intercalate "_" idx.columns}"
-  let whereClause := match idx.whereSql with
-    | some cond => s!" WHERE {cond}"
-    | none => ""
-  s!"CREATE {uniqueKw}INDEX IF NOT EXISTS {quoteIdent idxName} ON {quoteTable schemaName tableName} ({joinIdents idx.columns}){whereClause};"
+  let whereClause ← match idx.whereSql with
+    | some bsql =>
+      match bsql.postgres with
+      | some cond => pure s!" WHERE {cond}"
+      | none =>
+        throw (.unsupportedFeature .postgres "partial index"
+          s!"index '{idxName}' on '{tableName}' has no PostgreSQL predicate")
+    | none => pure ""
+  return s!"CREATE {uniqueKw}INDEX IF NOT EXISTS {quoteIdent idxName} ON {quoteDdlTable schemaName tableName} ({joinIdents idx.columns}){whereClause};"
 
-public def emitCreateTableStatements (t : TableSchema) : List String := Id.run do
-  let mut items : List String := t.columns.map emitColumn
+public def emitCreateTableStatements (t : TableSchema) : Except PlanError (List String) := do
+  let mut items : List String := []
+  for col in t.columns do
+    items := items ++ [← emitColumn t.name col]
   if !t.primaryKey.isEmpty then
     items := items ++ [s!"PRIMARY KEY ({joinIdents t.primaryKey})"]
   for uq in t.uniqueConstraints do
     items := items ++ [s!"UNIQUE ({joinIdents uq})"]
   for fk in t.foreignKeys do
-    items := items ++ [emitForeignKey t.schemaName t.name fk]
+    items := items ++ [← emitForeignKey t fk]
   let body := items |> String.intercalate ",\n  "
-  let createStmt := s!"CREATE TABLE IF NOT EXISTS {quoteTable t.schemaName t.name} (\n  {body}\n);"
+  let createStmt := s!"CREATE TABLE IF NOT EXISTS {quoteDdlTable t.schemaName t.name} (\n  {body}\n);"
   let mut stmts : List String := [createStmt]
   for idx in t.indexes do
-    stmts := stmts ++ [emitIndex t.schemaName t.name idx]
+    stmts := stmts ++ [← emitIndex t.schemaName t.name idx]
   if t.rlsEnabled then
-    stmts := stmts ++ [s!"ALTER TABLE {quoteTable t.schemaName t.name} ENABLE ROW LEVEL SECURITY;"]
+    stmts := stmts ++ [s!"ALTER TABLE {quoteDdlTable t.schemaName t.name} ENABLE ROW LEVEL SECURITY;"]
   return stmts
 
-public def emitCreateTable (t : TableSchema) : String :=
-  emitCreateTableStatements t |> String.intercalate "\n"
+public def emitCreateTable (t : TableSchema) : Except PlanError String := do
+  let stmts ← emitCreateTableStatements t
+  return stmts |> String.intercalate "\n"
 
-public def emitSchemaStatements (tables : List TableSchema) : List String :=
-  tables.flatMap emitCreateTableStatements
+public def emitSchemaStatements (tables : List TableSchema) : Except PlanError (List String) := do
+  let mut out : List String := []
+  for t in tables do
+    let stmts ← emitCreateTableStatements t
+    out := out ++ stmts
+  return out
 
-public def emitSchema (tables : List TableSchema) : String :=
-  tables.map emitCreateTable |> String.intercalate "\n\n"
+public def emitSchema (tables : List TableSchema) : Except PlanError String := do
+  let mut parts : List String := []
+  for t in tables do
+    parts := parts ++ [← emitCreateTable t]
+  return parts |> String.intercalate "\n\n"
 
 end AppFrame.Postgres.Ddl

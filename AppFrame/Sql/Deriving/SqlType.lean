@@ -1,9 +1,9 @@
 module
 
 public meta import Lean
-public import AppFrame.Postgres.PgType
+public import AppFrame.Sql.Type
 
-namespace AppFrame.Postgres
+namespace AppFrame.Sql
 
 private meta def isNullaryInductive (env : Lean.Environment) (indInfo : Lean.InductiveVal) : Bool :=
   indInfo.ctors.all fun ctorName =>
@@ -25,7 +25,7 @@ private meta def hasToJsonInstance (declName : Lean.Name) :
     let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``Lean.ToJson #[Lean.mkConst declName])
     return inst.isSome
 
-private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
+private meta def mkSqlType (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
   let declName := declNames[0]!
   let env ← Lean.getEnv
@@ -42,28 +42,28 @@ private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           Lean.PrettyPrinter.delab body
       let cmd ← if isPriv then
         `(
-          instance (priority := low) : AppFrame.Postgres.PgType $declId where
-            pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
-            nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
+          instance (priority := low) : AppFrame.Sql.SqlType $declId where
+            sqlType := AppFrame.Sql.SqlType.sqlType $fieldTyStx
+            nullable := AppFrame.Sql.SqlType.nullable $fieldTyStx
         )
       else
         `(
-          public instance (priority := low) : AppFrame.Postgres.PgType $declId where
-            pgType := AppFrame.Postgres.PgType.pgType $fieldTyStx
-            nullable := AppFrame.Postgres.PgType.nullable $fieldTyStx
+          public instance (priority := low) : AppFrame.Sql.SqlType $declId where
+            sqlType := AppFrame.Sql.SqlType.sqlType $fieldTyStx
+            nullable := AppFrame.Sql.SqlType.nullable $fieldTyStx
         )
       Lean.Elab.Command.elabCommand cmd
       return true
     else
       let cmd ← if isPriv then
         `(
-          instance (priority := low) : AppFrame.Postgres.PgType $declId where
-            pgType := AppFrame.Postgres.PgTypeKind.jsonb
+          instance (priority := low) : AppFrame.Sql.SqlType $declId where
+            sqlType := AppFrame.Sql.SqlTypeKind.jsonb
         )
       else
         `(
-          public instance (priority := low) : AppFrame.Postgres.PgType $declId where
-            pgType := AppFrame.Postgres.PgTypeKind.jsonb
+          public instance (priority := low) : AppFrame.Sql.SqlType $declId where
+            sqlType := AppFrame.Sql.SqlTypeKind.jsonb
         )
       Lean.Elab.Command.elabCommand cmd
       return true
@@ -72,26 +72,26 @@ private meta def mkPgType (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   | some (.inductInfo indInfo) =>
     if indInfo.numParams != 0 || indInfo.numIndices != 0 || indInfo.ctors.isEmpty then
       return false
-    let pgKind ←
+    let sqlKind ←
       if isNullaryInductive env indInfo then
-        `(AppFrame.Postgres.PgTypeKind.text)
+        `(AppFrame.Sql.SqlTypeKind.text)
       else
-        `(AppFrame.Postgres.PgTypeKind.jsonb)
+        `(AppFrame.Sql.SqlTypeKind.jsonb)
     let cmd ← if isPriv then
       `(
-        instance (priority := low) : AppFrame.Postgres.PgType $declId where
-          pgType := $pgKind
+        instance (priority := low) : AppFrame.Sql.SqlType $declId where
+          sqlType := $sqlKind
       )
     else
       `(
-        public instance (priority := low) : AppFrame.Postgres.PgType $declId where
-          pgType := $pgKind
+        public instance (priority := low) : AppFrame.Sql.SqlType $declId where
+          sqlType := $sqlKind
       )
     Lean.Elab.Command.elabCommand cmd
     return true
   | _ => return false
 
 meta initialize
-  Lean.Elab.registerDerivingHandler ``PgType mkPgType
+  Lean.Elab.registerDerivingHandler ``SqlType mkSqlType
 
-end AppFrame.Postgres
+end AppFrame.Sql

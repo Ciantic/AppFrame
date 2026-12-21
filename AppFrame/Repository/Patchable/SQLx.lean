@@ -1,61 +1,38 @@
 module
 
-import Std.Data.HashMap
 public import AppFrame.Repository.Patchable
+public import AppFrame.Planning
 public import AppFrame.SQLx.Core
 
 namespace AppFrame.SQLx
 
 open AppFrame.Repository.Patchable
 
-/-- Execute a previously planned `PatchPlan α` on a `Db` inside a transaction or savepoint.
-Reorders `RETURNING` rows to match the input batch order, diagnoses missing rows on versioned models
-as `.versionConflict` vs `.notFound`, and classifies PostgreSQL `23505` (unique violation) as
-`.conflict` and `23503` (foreign key violation) as `.foreignKeyViolation`, rolling back cleanly on
-any error. -/
+private def mapPatchExecError : WriteExecError → PatchError
+  | .planError pe => .planError pe
+  | .defaultGenerationFailed m f r d => .defaultGenerationFailed m f r d
+  | .notFound d => .notFound d
+  | .versionConflict d => .versionConflict d
+  | .decodeError d => .sqlError d
+  | .driverError derr =>
+    match derr.kind with
+    | .uniqueViolation => .conflict derr.toString
+    | .foreignKeyViolation => .foreignKeyViolation derr.toString
+    | .busy => .busy derr.toString
+    | _ => .sqlError derr.toString
+
+/-- Execute a previously planned `PatchPlan α` on a `Db` inside a transaction or savepoint. -/
 public def Db.executePatchPlan {α : Type} (self : Db) (plan : PatchPlan α) :
     IO (Except PatchError (Array α)) := do
-  self.withTxIf fun db => do
-    try
-      let rows ← db.query plan.rendered.sql plan.rendered.params
-      let mut returnedMap : Std.HashMap String α := {}
-      for row in rows do
-        match plan.decodeRowWithKey row with
-        | .error err => return (false, .error (.sqlError err))
-        | .ok (k, v) => returnedMap := returnedMap.insert k v
-      if returnedMap.size == plan.expectedKeys.size then
-        let mut ordered : Array α := Array.mkEmpty plan.expectedKeys.size
-        for k in plan.expectedKeys do
-          match returnedMap[k]? with
-          | some v => ordered := ordered.push v
-          | none =>
-            return (false, .error (.sqlError s!"patch RETURNING missing expected key {k}"))
-        return (true, .ok ordered)
-      else
-        let missingKeys := plan.expectedKeys.filter (fun k => !returnedMap.contains k)
-        let missingDetail := ", ".intercalate missingKeys.toList
-        match plan.diagnoseMissing? missingKeys with
-        | some diagSql =>
-          let existing ← db.query diagSql.sql diagSql.params
-          if !existing.isEmpty then
-            return (false, .error (.versionConflict missingDetail))
-          else
-            return (false, .error (.notFound missingDetail))
-        | none =>
-          return (false, .error (.notFound missingDetail))
-    catch e =>
-      let msg := toString e
-      match classifySqlError msg with
-      | .uniqueViolation => return (false, .error (.conflict msg))
-      | .foreignKeyViolation => return (false, .error (.foreignKeyViolation msg))
-      | _ => throw e
+  match ← self.executeWritePlan plan.plan with
+  | .ok rows => return .ok rows
+  | .error err => return .error (mapPatchExecError err)
 
-/-- Patch a batch of `Patchable.Patch M` records and return `Patchable.Result M`
-(`M.PKV` for versioned models, `M.PK` for unversioned models) in input order. -/
+/-- Patch a batch of `Patchable.Patch M` records and return `Patchable.Result M` in input order. -/
 public def Db.patch {M : Type} [Patchable M] (self : Db)
     (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
     IO (Except PatchError (Array (Patchable.Result M))) := do
-  match planPatch (M := M) patches limits with
+  match AppFrame.Planning.planPatch (M := M) (target := self.target) patches limits with
   | .error err => return .error err
   | .ok plan => self.executePatchPlan plan
 
@@ -73,7 +50,7 @@ public def Db.patchOne {M : Type} [Patchable M] (self : Db)
 public def Db.patchReturning {M : Type} [Patchable M] (self : Db)
     (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
     IO (Except PatchError (Array M)) := do
-  match planPatchReturning (M := M) patches limits with
+  match AppFrame.Planning.planPatchReturning (M := M) (target := self.target) patches limits with
   | .error err => return .error err
   | .ok plan => self.executePatchPlan plan
 

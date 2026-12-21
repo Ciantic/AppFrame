@@ -1,6 +1,6 @@
 module
 
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Json
 public import AppFrame.Validation
 public import AppFrame.Deriving

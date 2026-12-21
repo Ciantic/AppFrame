@@ -1,32 +1,82 @@
 module
 
-public import AppFrame.Postgres
+public import AppFrame.Sql
+public import AppFrame.Repository.Plan
 public import AppFrame.Repository.Queryable.Core
+public import AppFrame.Repository.Queryable.Projection
+public import AppFrame.Postgres.Codec
 
-namespace AppFrame.Repository.Queryable
+namespace AppFrame.Postgres.Select
 
-open AppFrame.Postgres (PgTypeKind SqlValue TableSchema)
+open AppFrame.Sql
+open AppFrame.Repository
+open AppFrame.Repository.Queryable
+open AppFrame.Postgres (PgTypeKind quoteDmlTable quoteIdent toPgTypeKind)
 
-/-- Parameterized SQL query and its positional `$1, $2, ...` bind values. -/
-public structure RenderedSql where
-  sql : String
-  params : Array SqlValue
-  deriving Repr, BEq
+private def orderDirToSql : OrderDir → String
+  | .asc => "ASC"
+  | .desc => "DESC"
 
-/-- Quote a PostgreSQL identifier with double quotes, escaping embedded quotes. -/
-public def quoteIdent (ident : String) : String :=
-  "\"" ++ ident.replace "\"" "\"\"" ++ "\""
+private partial def skipSqlTrivia : List Char → List Char
+  | c :: cs =>
+    if c.isWhitespace then
+      skipSqlTrivia cs
+    else if c == '-' && cs.head? == some '-' then
+      skipLineComment cs.tail!
+    else if c == '/' && cs.head? == some '*' then
+      skipBlockComment cs.tail!
+    else
+      c :: cs
+  | [] => []
+where
+  skipLineComment : List Char → List Char
+    | '\n' :: rest => skipSqlTrivia rest
+    | _ :: rest => skipLineComment rest
+    | [] => []
+  skipBlockComment : List Char → List Char
+    | '*' :: '/' :: rest => skipSqlTrivia rest
+    | _ :: rest => skipBlockComment rest
+    | [] => []
 
-private def quoteTable (table : TableSchema) : String :=
-  if table.schemaName == "public" || table.schemaName.isEmpty then
-    quoteIdent table.name
-  else
-    s!"{quoteIdent table.schemaName}.{quoteIdent table.name}"
+private def startsWithSqlKeyword (cs : List Char) (kw : String) : Bool :=
+  let rec go : List Char → List Char → Bool
+    | [], [] => true
+    | [], next :: _ => next.isWhitespace || next == '('
+    | k :: ks, c :: cs' => c.toUpper == k.toUpper && go ks cs'
+    | _ :: _, [] => false
+  go kw.toList cs
 
-private def quoteSource (source : QuerySource) : String :=
+/-- Normalize and validate a PostgreSQL subquery SQL string. -/
+public def normalizeSubquerySql (modelName : String) (raw : String) : Except PlanError String := do
+  let mut sql := raw.trimAscii.toString
+  if sql.endsWith ";" then
+    sql := (sql.dropEnd 1).toString.trimAscii.toString
+  if sql.isEmpty then
+    throw (.invalidPlan s!"PostgreSQL subquery SQL on '{modelName}' must not be empty")
+  let headChars := skipSqlTrivia sql.toList
+  let validStart :=
+    headChars.head? == some '(' ||
+    startsWithSqlKeyword headChars "SELECT" ||
+    startsWithSqlKeyword headChars "WITH" ||
+    startsWithSqlKeyword headChars "VALUES"
+  if !validStart then
+    throw (.invalidPlan s!"PostgreSQL subquery SQL on '{modelName}' must start with SELECT, WITH, VALUES, or '('")
+  return sql
+
+private def quoteSource (source : QuerySource) : Except PlanError String :=
   match source with
-  | .table schema _ => quoteTable schema
-  | .subquery _ sql _ => s!"({sql}) AS {quoteIdent "__appframe_src"}"
+  | .table schema _ => .ok (quoteDmlTable schema)
+  | .subquery name bsql _ =>
+    match bsql.postgres with
+    | some raw => do
+      let sql ← normalizeSubquerySql name raw
+      return s!"({sql}) AS {quoteIdent "__appframe_src"}"
+    | none => .error (.missingSubqueryVariant .postgres name)
+
+/-- Validate that a `QuerySource` and its columns/operators are supported on PostgreSQL. -/
+public def validateSource (source : QuerySource) (_cols : List ColMeta) : Except PlanError Unit := do
+  let _ ← quoteSource source
+  return ()
 
 /-- Escape `\`, `%`, and `_` for use in `LIKE ... ESCAPE '\'`. -/
 public def escapeLikePattern (s : String) : String := Id.run do
@@ -51,14 +101,29 @@ private def extractText? : SqlValue → Option String
   | .text s => some s
   | _ => none
 
+private def checkBudget (target : Target) (bindCount : Nat) : Except PlanError Unit :=
+  if bindCount > target.bindBudget then
+    .error (.bindBudgetExceeded .postgres bindCount target.bindBudget)
+  else
+    .ok ()
+
+private def buildResultCols (cols : List ColMeta) (selectCols : List String) :
+    Except PlanError (Array ResultColumn) := do
+  let mut out : Array ResultColumn := Array.mkEmpty selectCols.length
+  for name in selectCols do
+    let some col := findCol? cols name
+      | throw (.invalidPlan s!"unknown column '{name}' in result projection")
+    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+  return out
+
 private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (params : Array SqlValue) :
-    Except String (String × Array SqlValue) := do
+    Except PlanError (String × Array SqlValue) := do
   match f with
   | .leaf field op val =>
     let some col := findCol? cols field
-      | .error s!"unknown column '{field}' in filter"
+      | throw (.invalidPlan s!"unknown column '{field}' in filter")
     if !(col.allowedOps.contains op) then
-      .error s!"operator '{op.toWireName}' is not allowed on column '{field}'"
+      throw (.invalidPlan s!"operator '{op.toWireName}' is not allowed on column '{field}'")
     let qCol := quoteIdent col.name
     match op, val with
     | .eq, .scalar _ sv =>
@@ -85,13 +150,13 @@ private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (para
       return (s!"{qCol} BETWEEN {ph1} AND {ph2}", p2)
     | .any, .list _ svs elemType =>
       if svs.isEmpty then
-        .error s!"operator 'any' on column '{field}' requires a non-empty list"
-      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.pgType))
+        throw (.invalidPlan s!"operator 'any' on column '{field}' requires a non-empty list")
+      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.sqlType))
       return (s!"{qCol} = ANY({ph})", p1)
     | .notAny, .list _ svs elemType =>
       if svs.isEmpty then
-        .error s!"operator 'notAny' on column '{field}' requires a non-empty list"
-      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.pgType))
+        throw (.invalidPlan s!"operator 'notAny' on column '{field}' requires a non-empty list")
+      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.sqlType))
       return (s!"NOT ({qCol} = ANY({ph}))", p1)
     | .isNull, .isNull true =>
       return (s!"{qCol} IS NULL", params)
@@ -105,28 +170,28 @@ private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (para
       return (s!"{qCol} ILIKE {ph}", p1)
     | .startsWith, .scalar _ sv =>
       let some s := extractText? sv
-        | .error s!"operator 'startsWith' on column '{field}' requires a text value"
+        | throw (.invalidPlan s!"operator 'startsWith' on column '{field}' requires a text value")
       let (ph, p1) := pushParam params (.text (escapeLikePattern s ++ "%"))
       return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
     | .endsWith, .scalar _ sv =>
       let some s := extractText? sv
-        | .error s!"operator 'endsWith' on column '{field}' requires a text value"
+        | throw (.invalidPlan s!"operator 'endsWith' on column '{field}' requires a text value")
       let (ph, p1) := pushParam params (.text ("%" ++ escapeLikePattern s))
       return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
     | .contains, .scalar _ sv =>
-      match col.pgType with
+      match col.sqlType with
       | .array _ =>
         let (ph, p1) := pushParam params sv
         return (s!"{ph} = ANY({qCol})", p1)
       | _ =>
         let some s := extractText? sv
-          | .error s!"operator 'contains' on text column '{field}' requires a text value"
+          | throw (.invalidPlan s!"operator 'contains' on text column '{field}' requires a text value")
         let (ph, p1) := pushParam params (.text ("%" ++ escapeLikePattern s ++ "%"))
         return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
     | .overlaps, .list _ svs elemType =>
       if svs.isEmpty then
-        .error s!"operator 'overlaps' on column '{field}' requires a non-empty list"
-      let elem := match elemType, col.pgType with
+        throw (.invalidPlan s!"operator 'overlaps' on column '{field}' requires a non-empty list")
+      let elem := match elemType, col.sqlType with
         | some e, _ => some e
         | none, .array e => some e
         | none, _ => none
@@ -134,18 +199,18 @@ private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (para
       return (s!"{qCol} && {ph}", p1)
     | .containsAll, .list _ svs elemType =>
       if svs.isEmpty then
-        .error s!"operator 'containsAll' on column '{field}' requires a non-empty list"
-      let elem := match elemType, col.pgType with
+        throw (.invalidPlan s!"operator 'containsAll' on column '{field}' requires a non-empty list")
+      let elem := match elemType, col.sqlType with
         | some e, _ => some e
         | none, .array e => some e
         | none, _ => none
       let (ph, p1) := pushParam params (.array svs elem)
       return (s!"{qCol} @> {ph}", p1)
     | _, _ =>
-      .error s!"invalid value shape for operator '{op.toWireName}' on column '{field}'"
+      throw (.invalidPlan s!"invalid value shape for operator '{op.toWireName}' on column '{field}'")
   | .and children =>
     if children.isEmpty then
-      .error "`and` filter group must not be empty"
+      throw (.invalidPlan "`and` filter group must not be empty")
     let mut parts : List String := []
     let mut curParams := params
     for child in children do
@@ -155,7 +220,7 @@ private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (para
     return ("(" ++ String.intercalate " AND " parts ++ ")", curParams)
   | .or children =>
     if children.isEmpty then
-      .error "`or` filter group must not be empty"
+      throw (.invalidPlan "`or` filter group must not be empty")
     let mut parts : List String := []
     let mut curParams := params
     for child in children do
@@ -165,7 +230,7 @@ private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (para
     return ("(" ++ String.intercalate " OR " parts ++ ")", curParams)
 
 private def renderTopFilters (cols : List ColMeta) (fs : List RawFilter) (params : Array SqlValue) :
-    Except String (Option String × Array SqlValue) := do
+    Except PlanError (Option String × Array SqlValue) := do
   if fs.isEmpty then
     return (none, params)
   let mut parts : List String := []
@@ -177,43 +242,45 @@ private def renderTopFilters (cols : List ColMeta) (fs : List RawFilter) (params
   return (some (String.intercalate " AND " parts), curParams)
 
 private def resolveSelectCols (cols : List ColMeta)
-    (selectOpt : Option (List String)) (extraCols : List String) : Except String (List String) := do
+    (selectOpt : Option (List String)) (extraCols : List String) : Except PlanError (List String) := do
   let base ← match selectOpt with
     | none => pure (cols.map (·.name))
     | some sel =>
       if sel.isEmpty then
-        .error "`select` cannot be an empty list"
+        throw (.invalidPlan "`select` cannot be an empty list")
       for name in sel do
         if (findCol? cols name).isNone then
-          .error s!"unknown column '{name}' in `select`"
+          throw (.invalidPlan s!"unknown column '{name}' in `select`")
       pure sel
   for extra in extraCols do
     if (findCol? cols extra).isNone then
-      .error s!"unknown extra select column '{extra}'"
+      throw (.invalidPlan s!"unknown extra select column '{extra}'")
   return dedupStrings (base ++ extraCols)
 
 private def renderOrderByClause (source : QuerySource) (cols : List ColMeta)
-    (terms : List RawOrderTerm) : Except String String := do
+    (terms : List RawOrderTerm) : Except PlanError String := do
   let mut resolved : List RawOrderTerm := []
   for t in terms do
     let some col := findCol? cols t.field
-      | .error s!"unknown column '{t.field}' in `orderBy`"
+      | throw (.invalidPlan s!"unknown column '{t.field}' in `orderBy`")
     if !col.orderable then
-      .error s!"column '{t.field}' is not orderable"
+      throw (.invalidPlan s!"column '{t.field}' is not orderable")
     resolved := resolved ++ [t]
   for tb in source.tiebreaker do
     if !(resolved.any fun t => t.field == tb) then
       resolved := resolved ++ [{ field := tb, dir := .asc }]
   if resolved.isEmpty then
     return ""
-  let parts := resolved.map fun t => s!"{quoteIdent t.field} {t.dir.toSql}"
+  let parts := resolved.map fun t => s!"{quoteIdent t.field} {orderDirToSql t.dir}"
   return " ORDER BY " ++ String.intercalate ", " parts
 
-/-- Render a single-source `RawQuery` into a parameterized PostgreSQL `SELECT` statement. -/
-public def renderSelect (source : QuerySource) (cols : List ColMeta) (q : RawQuery)
+/-- Render a single-source `RawQuery` into a PostgreSQL `Statement`. -/
+public def renderSelect (target : Target) (source : QuerySource) (cols : List ColMeta) (q : RawQuery)
     (extraSelectCols : List String := []) (limits : QueryLimits := {})
-    (applyDefaultLimit : Bool := true) : Except String RenderedSql := do
+    (applyDefaultLimit : Bool := true) : Except PlanError Statement := do
+  let fromSql ← quoteSource source
   let selectCols ← resolveSelectCols cols q.select extraSelectCols
+  let resultColumns ← buildResultCols cols selectCols
   let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
   let (whereOpt, p1) ← renderTopFilters cols q.filters #[]
   let whereSql := match whereOpt with
@@ -225,7 +292,7 @@ public def renderSelect (source : QuerySource) (cols : List ColMeta) (q : RawQue
   let effectiveLimit := if applyDefaultLimit then some (q.limit.getD limits.defaultLimit) else q.limit
   if let some lim := effectiveLimit then
     if lim < 1 || lim > limits.maxLimit then
-      .error s!"`limit` must be between 1 and {limits.maxLimit} (got {lim})"
+      throw (.invalidPlan s!"`limit` must be between 1 and {limits.maxLimit} (got {lim})")
     let (ph, pNext) := pushParam params (.int64 (Int64.ofNat lim))
     params := pNext
     limitSql := s!" LIMIT {ph}"
@@ -234,73 +301,47 @@ public def renderSelect (source : QuerySource) (cols : List ColMeta) (q : RawQue
     let (ph, pNext) := pushParam params (.int64 (Int64.ofNat off))
     params := pNext
     offsetSql := s!" OFFSET {ph}"
-  let sql := s!"SELECT {selectSql} FROM {quoteSource source}{whereSql}{orderSql}{limitSql}{offsetSql}"
-  return { sql, params }
-
-/-- Render a typed `Query M` into a parameterized PostgreSQL `SELECT` statement. -/
-public def Query.renderSql {M : Type} [Queryable M] (q : Query M)
-    (extraSelectCols : List String := []) (limits : QueryLimits := {})
-    (applyDefaultLimit : Bool := true) : Except String RenderedSql :=
-  renderSelect (Queryable.source M) (Queryable.columns M) q.raw extraSelectCols limits applyDefaultLimit
-
-/-- A planned child split-query `SELECT` whose SQL is rendered at plan time.
-`params` holds `none` for the leading unbound parent join-key parameters (`$1`, `$2`, ...)
-and `some v` for static filter/limit/offset parameters. -/
-public structure PlannedChildSql where
-  private mk ::
-  sql : String
-  params : Array (Option SqlValue)
-  private joinColTypes : List PgTypeKind
-  deriving Repr, BEq
-
-/-- Fill the leading unbound parent join-key parameters from `keyBatches`. -/
-public def PlannedChildSql.bindParams (planned : PlannedChildSql)
-    (keyBatches : Array (Array SqlValue)) : Array SqlValue := Id.run do
-  let keyCount := planned.joinColTypes.length
-  let mut out : Array SqlValue := Array.mkEmpty planned.params.size
-  let mut idx := 0
-  for pgTy in planned.joinColTypes do
-    let keyVals := keyBatches.filterMap (·[idx]?)
-    out := out.push (.array keyVals (some pgTy))
-    idx := idx + 1
-  for p in planned.params.extract keyCount planned.params.size do
-    out := out.push (p.getD .null)
-  return out
+  checkBudget target params.size
+  let sql := s!"SELECT {selectSql} FROM {fromSql}{whereSql}{orderSql}{limitSql}{offsetSql}"
+  return { sql, binds := params.map Bind.const, resultColumns }
 
 private def renderParentKeyPredicateTemplate (cols : List ColMeta) (joinColumns : List (String × String)) :
-    Except String (String × List PgTypeKind) := do
+    Except PlanError (String × List SqlTypeKind) := do
   if joinColumns.isEmpty then
-    .error "include relation has no joinColumns"
+    throw (.invalidPlan "include relation has no joinColumns")
   match joinColumns with
   | [(_, targetCol)] =>
     let some colMeta := findCol? cols targetCol
-      | .error s!"unknown target join column '{targetCol}'"
-    return (s!"{quoteIdent targetCol} = ANY($1)", [colMeta.pgType])
+      | throw (.invalidPlan s!"unknown target join column '{targetCol}'")
+    return (s!"{quoteIdent targetCol} = ANY($1)", [colMeta.sqlType])
   | manyCols =>
     let mut targetIdents : List String := []
     let mut unnestExprs : List String := []
-    let mut colTypes : List PgTypeKind := []
+    let mut colTypes : List SqlTypeKind := []
     for idx in [:manyCols.length] do
       let (_, targetCol) := manyCols[idx]!
       let some colMeta := findCol? cols targetCol
-        | .error s!"unknown target join column '{targetCol}'"
+        | throw (.invalidPlan s!"unknown target join column '{targetCol}'")
+      let pgTy := toPgTypeKind colMeta.sqlType
       let ph := s!"${idx + 1}"
       targetIdents := targetIdents ++ [quoteIdent targetCol]
-      unnestExprs := unnestExprs ++ [s!"{ph}::{colMeta.pgType.toSql}[]"]
-      colTypes := colTypes ++ [colMeta.pgType]
+      unnestExprs := unnestExprs ++ [s!"{ph}::{pgTy.toSql}[]"]
+      colTypes := colTypes ++ [colMeta.sqlType]
     let lhs := "(" ++ String.intercalate ", " targetIdents ++ ")"
     let rhs := "SELECT * FROM unnest(" ++ String.intercalate ", " unnestExprs ++ ")"
     return (s!"{lhs} IN ({rhs})", colTypes)
 
-/-- Render a child split-query `SELECT` at plan time, with `none` for the leading unbound parent
-join-key parameters and `some v` for known filter/limit/offset parameters. -/
-public def renderChildBatchPlan (source : QuerySource) (cols : List ColMeta)
+/-- Compile a PostgreSQL child split-query `ChildTemplate`. -/
+public def compileChildTemplate (target : Target) (path : List String)
+    (source : QuerySource) (cols : List ColMeta)
     (joinColumns : List (String × String))
     (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
-    (limits : QueryLimits := {}) : Except String PlannedChildSql := do
+    (limits : QueryLimits := {}) : Except PlanError ChildTemplate := do
+  let fromSql ← quoteSource source
   let targetJoinCols := joinColumns.map (·.2)
   let allExtra := dedupStrings (targetJoinCols ++ extraSelectCols)
   let selectCols ← resolveSelectCols cols childQuery.select allExtra
+  let resultColumns ← buildResultCols cols selectCols
   let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
   let (parentPred, joinColTypes) ← renderParentKeyPredicateTemplate cols joinColumns
   let keyCount := joinColTypes.length
@@ -311,16 +352,16 @@ public def renderChildBatchPlan (source : QuerySource) (cols : List ColMeta)
     | none => s!" WHERE {parentPred}"
   let (sql, allParams) ←
     if !isMany then
-      pure (s!"SELECT {selectSql} FROM {quoteSource source}{whereSql}", p2)
+      pure (s!"SELECT {selectSql} FROM {fromSql}{whereSql}", p2)
     else
       let orderSql ← renderOrderByClause source cols childQuery.orderBy
       let hasPaging := childQuery.limit.isSome || childQuery.offset.isSome
       if !hasPaging then
-        pure (s!"SELECT {selectSql} FROM {quoteSource source}{whereSql}{orderSql}", p2)
+        pure (s!"SELECT {selectSql} FROM {fromSql}{whereSql}{orderSql}", p2)
       else
         let effLimit := childQuery.limit.getD limits.defaultLimit
         if effLimit < 1 || effLimit > limits.maxLimit then
-          .error s!"nested include `limit` must be between 1 and {limits.maxLimit} (got {effLimit})"
+          throw (.invalidPlan s!"nested include `limit` must be between 1 and {limits.maxLimit} (got {effLimit})")
         let effOffset := childQuery.offset.getD 0
         let partitionCols := targetJoinCols.map quoteIdent |> String.intercalate ", "
         let overOrder := if orderSql.isEmpty then s!"ORDER BY {partitionCols}" else orderSql.trimAscii.toString
@@ -329,23 +370,40 @@ public def renderChildBatchPlan (source : QuerySource) (cols : List ColMeta)
         let rnCol := quoteIdent "__appframe_rn"
         let subAlias := quoteIdent "__appframe_sub"
         let innerSql :=
-          s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {quoteSource source}{whereSql}"
+          s!"SELECT {selectSql}, ROW_NUMBER() OVER (PARTITION BY {partitionCols} {overOrder}) AS {rnCol} FROM {fromSql}{whereSql}"
         let outerSql :=
           s!"SELECT {selectSql} FROM ({innerSql}) AS {subAlias} WHERE {rnCol} > {phOff} AND {rnCol} <= {phEnd} ORDER BY {rnCol}"
         pure (outerSql, p4)
-  let staticParams := allParams.extract keyCount allParams.size |>.map some
-  let params := Array.replicate keyCount none ++ staticParams
-  return { sql, params, joinColTypes }
+  checkBudget target allParams.size
+  let staticParams := allParams.extract keyCount allParams.size
+  let previewParams := Array.replicate keyCount none ++ staticParams.map some
+  return {
+    path
+    tableName := source.name
+    sqlTemplate := sql
+    previewParams
+    instantiate := fun keyBatches => do
+      if keyBatches.isEmpty then
+        return #[]
+      let mut outParams : Array SqlValue := Array.mkEmpty allParams.size
+      let mut idx := 0
+      for sqlTy in joinColTypes do
+        let keyVals := keyBatches.filterMap (·[idx]?)
+        outParams := outParams.push (.array keyVals (some sqlTy))
+        idx := idx + 1
+      for p in staticParams do
+        outParams := outParams.push p
+      return #[{ sql, binds := outParams.map Bind.const, resultColumns }]
+  }
 
-/-- Render a batched split-query `SELECT` for an `include` branch (either reference or `.many`),
-using `ROW_NUMBER() OVER (PARTITION BY ...)` when per-parent paging is active on `.many` includes. -/
-public def renderChildBatchSelect (source : QuerySource) (cols : List ColMeta)
-    (joinColumns : List (String × String)) (keyBatches : Array (Array SqlValue))
-    (childQuery : RawQuery) (isMany : Bool) (extraSelectCols : List String := [])
-    (limits : QueryLimits := {}) : Except String RenderedSql := do
-  if keyBatches.isEmpty then
-    .error "internal error: renderChildBatchSelect called with empty keyBatches"
-  let planned ← renderChildBatchPlan source cols joinColumns childQuery isMany extraSelectCols limits
-  return { sql := planned.sql, params := planned.bindParams keyBatches }
+/-- `SelectPlanner` callback for PostgreSQL. -/
+public def selectPlanner (target : Target) : SelectPlanner :=
+  fun source cols q extraCols limits =>
+    renderSelect target source cols q extraCols limits (applyDefaultLimit := true)
 
-end AppFrame.Repository.Queryable
+/-- `ChildPlanner` callback for PostgreSQL. -/
+public def childPlanner (target : Target) : ChildPlanner :=
+  fun path source cols joinCols childQuery isMany extraCols limits =>
+    compileChildTemplate target path source cols joinCols childQuery isMany extraCols limits
+
+end AppFrame.Postgres.Select

@@ -4,7 +4,7 @@ public import AppFrame.Validation
 public import AppFrame.DbDeriving
 
 namespace AppFrame.Primitives
-@[db_default "0"]
+@[db_default literal 0]
 public structure Version where
   value : Int64 := 0
   deriving DbColumn

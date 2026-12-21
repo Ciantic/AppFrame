@@ -36,6 +36,9 @@ import AppFrameTests.Batching
 import AppFrameTests.UserService.Models
 import AppFrameTests.UserService.Permissions
 import AppFrameTests.UserService.Permissions.SQLx
+import AppFrameTests.ModelIsolation
+import AppFrameTests.Defaults
+import AppFrameTests.Sqlite
 
 -- Every `@[test]` declaration in the imported modules becomes a suite case;
 -- `#collectTests` emits `unitSuites` and `dbSuites pool` from the environment.
@@ -43,9 +46,20 @@ import AppFrameTests.UserService.Permissions.SQLx
 
 public def main (args : List String) : IO Unit := do
   let opts ← AppFrameTests.Harness.parseArgs args
-  if opts.unitOnly then
-    AppFrameTests.Harness.runSuites unitSuites opts
-  else
+  if opts.listOnly then
+    AppFrameTests.Harness.runSuites (unitSuites ++ sqliteDbListSuites ++ postgresDbListSuites) opts
+    return
+  let needUnit := AppFrameTests.Harness.hasMatchingTests unitSuites opts
+  let needSqlite := AppFrameTests.Harness.hasMatchingTests sqliteDbListSuites opts
+  let needPostgres := AppFrameTests.Harness.hasMatchingTests postgresDbListSuites opts
+  let mut summary : AppFrameTests.Harness.RunSummary := {}
+  if needUnit then
+    summary ← AppFrameTests.Harness.runSuitesAccum unitSuites opts summary
+  if needSqlite then
+    summary ← AppFrame.SQLx.withPool "sqlite::memory:" (target := .sqlite) fun pool =>
+      AppFrameTests.Harness.runSuitesAccum (sqliteDbSuites pool) opts summary
+  if needPostgres then
     let url ← AppFrame.FFI.PgtestServer.start
-    AppFrame.SQLx.withPool url (config := { maxConnections := 4, minConnections := 1 }) fun pool =>
-      AppFrameTests.Harness.runSuites (unitSuites ++ dbSuites pool) opts
+    summary ← AppFrame.SQLx.withPool url (config := { maxConnections := some 4, minConnections := 1 }) fun pool =>
+      AppFrameTests.Harness.runSuitesAccum (postgresDbSuites pool) opts summary
+  AppFrameTests.Harness.finishSummary summary

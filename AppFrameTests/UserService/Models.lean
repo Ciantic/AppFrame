@@ -53,15 +53,15 @@ public def testCoreModelsAndRelations : IO Unit := do
   assertJsonRoundtrip "AppFrame.UserService.Role" role
   assertJsonRoundtrip "AppFrame.UserService.Membership" membership
 
-  let tenantSchema := AppFrame.Postgres.Table.schema AppFrame.UserService.Tenant
+  let tenantSchema := AppFrame.Sql.Table.schema AppFrame.UserService.Tenant
   assertTrue "Tenant Table"
     (tenantSchema.name == "tenants" && tenantSchema.primaryKey == ["id"] && tenantSchema.writeGuards.isEmpty)
-  let membershipSchema := AppFrame.Postgres.Table.schema AppFrame.UserService.Membership
+  let membershipSchema := AppFrame.Sql.Table.schema AppFrame.UserService.Membership
   assertTrue "Membership Table"
     (membershipSchema.name == "memberships" && membershipSchema.primaryKey == ["userId", "tenantId"] && membershipSchema.foreignKeys.length == 2)
   let permCol? := membershipSchema.columns.find? (·.name == "permissions")
   assertTrue "Membership permissions column is text[]"
-    (permCol?.map (fun c => (c.pgType, c.nullable, c.defaultSql)) == some (.array .text, false, some "'{}'::text[]"))
+    (permCol?.map (fun c => (c.sqlType, c.nullable, c.implicitEmptyCollectionDefault)) == some (.array .text, false, true))
 
 @[test "UserSession model and its validation."]
 public def testUserSession : IO Unit := do
@@ -98,7 +98,7 @@ public def testUserSession : IO Unit := do
   }
   assertTrue "UserSession relations"
     (userWithSessions.included.length == 1 && sessionWithUser.included.userName == "alice")
-  let sessionSchema := AppFrame.Postgres.Table.schema AppFrame.UserService.UserSession
+  let sessionSchema := AppFrame.Sql.Table.schema AppFrame.UserService.UserSession
   assertTrue "UserSession Table"
     (sessionSchema.name == "user_sessions" &&
      sessionSchema.primaryKey == ["id"] &&
@@ -147,7 +147,7 @@ public def testApiKeyModel : IO Unit := do
   }
   assertJsonRoundtrip "AppFrame.UserService.ApiKey global" globalApiKey
   assertJsonRoundtrip "AppFrame.UserService.ApiKey tenant" tenantApiKey
-  let apiKeySchema := AppFrame.Postgres.Table.schema AppFrame.UserService.ApiKey
+  let apiKeySchema := AppFrame.Sql.Table.schema AppFrame.UserService.ApiKey
   assertTrue "ApiKey Table"
     (apiKeySchema.name == "api_keys" &&
      apiKeySchema.primaryKey == ["id"] &&
@@ -158,7 +158,7 @@ public def testApiKeyModel : IO Unit := do
     (tenantCol?.map (fun c => (c.nullable, c.isWriteGuard)) == some (true, true))
   let permCol? := apiKeySchema.columns.find? (·.name == "permissions")
   assertTrue "ApiKey permissions column is text[]"
-    (permCol?.map (fun c => (c.pgType, c.nullable, c.defaultSql)) == some (.array .text, false, some "'{}'::text[]"))
+    (permCol?.map (fun c => (c.sqlType, c.nullable, c.implicitEmptyCollectionDefault)) == some (.array .text, false, true))
   assertEq "ApiKeyId Zod" (AppFrame.SDK.Zod.toZodString AppFrame.UserService.ApiKeyId) "z.uuidv7().brand<\"ApiKeyId\">()"
   assertTrue "ApiKeyId valid" ((AppFrame.Validation.validate apiKeyId).isOk)
   assertTrue "ApiKeyId invalid" (!(AppFrame.Validation.validate (⟨⟨"bad-uuid"⟩⟩ : AppFrame.UserService.ApiKeyId)).isOk)

@@ -1,14 +1,14 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Relations
 public import AppFrame.Schema.Core
 public import AppFrame.Repository.Present
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Postgres (PgType PgTypeKind SqlRow SqlValue ToSqlValue TableSchema toSqlValue)
+open AppFrame.Sql (BackendSql SqlRow SqlType SqlTypeKind SqlValue ToSqlValue TableSchema toSqlValue)
 
 /-- Filter operators supported in both Lean query builders and the JSON wire format. -/
 public inductive QueryOp where
@@ -99,10 +99,6 @@ public inductive OrderDir where
 
 namespace OrderDir
 
-public def toSql : OrderDir → String
-  | .asc => "ASC"
-  | .desc => "DESC"
-
 public def toWire : OrderDir → String
   | .asc => "asc"
   | .desc => "desc"
@@ -129,7 +125,7 @@ public structure QueryLimits where
 /-- Filter leaf value carrying both canonical JSON and typed `SqlValue` representation. -/
 public inductive FilterValue where
   | scalar (json : Lean.Json) (sql : SqlValue)
-  | list (json : Array Lean.Json) (sql : Array SqlValue) (elemType : Option PgTypeKind := none)
+  | list (json : Array Lean.Json) (sql : Array SqlValue) (elemType : Option SqlTypeKind := none)
   | range (loJson hiJson : Lean.Json) (loSql hiSql : SqlValue)
   | isNull (flag : Bool)
 
@@ -297,7 +293,7 @@ public instance : Repr RawQuery where
 /-- Per-column metadata used by the JSON codec, SQL renderer, and projection decoder. -/
 public structure ColMeta where
   name : String
-  pgType : PgTypeKind
+  sqlType : SqlTypeKind
   nullable : Bool
   primaryKey : Bool
   isWriteGuard : Bool
@@ -309,11 +305,11 @@ public structure ColMeta where
   decodeJsonElem : Option (Lean.Json → Except String SqlValue) := none
   decodeSqlToJson : SqlValue → Except String Lean.Json
 
-/-- The SQL `FROM` source of a `Queryable` model: either a physical PostgreSQL table
-or an inline SQL subquery (`@[db_subquery "..."]`). -/
+/-- The SQL `FROM` source of a `Queryable` model: either a logical table
+or an inline SQL subquery (`@[db_subquery (postgres := "...", ...)]`). -/
 public inductive QuerySource where
   | table (schema : TableSchema) (tiebreakerOverride : Option (List String) := none)
-  | subquery (name : String) (sql : String) (tiebreaker : List String := [])
+  | subquery (name : String) (sql : BackendSql) (tiebreaker : List String := [])
   deriving Repr, BEq
 
 namespace QuerySource
@@ -505,7 +501,7 @@ public instance {β : Type} : ArrayElem (Array β) β where
 compile-time allowed operators `ops`, and `orderable` flag. -/
 public structure ColRef (M : Type) (α : Type) (ops : List QueryOp) (orderable : Bool) where
   fieldName : String
-  elemPgType : Option PgTypeKind := none
+  elemSqlType : Option SqlTypeKind := none
 
 namespace ColRef
 
@@ -515,11 +511,11 @@ private def scalarLeaf {M α : Type} {ops : List QueryOp} {ord : Bool}
   { raw := .leaf c.fieldName op (.scalar (Lean.toJson v) (toSqlValue v)) }
 
 private def listLeaf {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α] [PgType α]
+    [Lean.ToJson α] [ToSqlValue α] [SqlType α]
     (c : ColRef M α ops ord) (op : QueryOp) (vs : List α) : Filter M :=
   let js := vs.toArray.map Lean.toJson
   let ss := vs.toArray.map toSqlValue
-  { raw := .leaf c.fieldName op (.list js ss (some (PgType.pgType α))) }
+  { raw := .leaf c.fieldName op (.list js ss (some (SqlType.sqlType α))) }
 
 public def eq {M α : Type} {ops : List QueryOp} {ord : Bool}
     [Lean.ToJson α] [ToSqlValue α]
@@ -558,12 +554,12 @@ public def between {M α : Type} {ops : List QueryOp} {ord : Bool}
       (.range (Lean.toJson lo) (Lean.toJson hi) (toSqlValue lo) (toSqlValue hi)) }
 
 public def any {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α] [PgType α]
+    [Lean.ToJson α] [ToSqlValue α] [SqlType α]
     (c : ColRef M α ops ord) (vs : List α) (_h : ops.contains .any = true := by decide) : Filter M :=
   c.listLeaf .any vs
 
 public def notAny {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α] [PgType α]
+    [Lean.ToJson α] [ToSqlValue α] [SqlType α]
     (c : ColRef M α ops ord) (vs : List α) (_h : ops.contains .notAny = true := by decide) : Filter M :=
   c.listLeaf .notAny vs
 
@@ -602,20 +598,20 @@ public def contains {M α Arg : Type} {ops : List QueryOp} {ord : Bool}
   { raw := .leaf c.fieldName .contains (.scalar (Lean.toJson v) (toSqlValue v)) }
 
 public def overlaps {M α Elem : Type} {ops : List QueryOp} {ord : Bool}
-    [ArrayElem α Elem] [Lean.ToJson Elem] [ToSqlValue Elem] [PgType Elem]
+    [ArrayElem α Elem] [Lean.ToJson Elem] [ToSqlValue Elem] [SqlType Elem]
     (c : ColRef M α ops ord) (vs : List Elem)
     (_h : ops.contains .overlaps = true := by decide) : Filter M :=
   let js := vs.toArray.map Lean.toJson
   let ss := vs.toArray.map toSqlValue
-  { raw := .leaf c.fieldName .overlaps (.list js ss (some (PgType.pgType Elem))) }
+  { raw := .leaf c.fieldName .overlaps (.list js ss (some (SqlType.sqlType Elem))) }
 
 public def containsAll {M α Elem : Type} {ops : List QueryOp} {ord : Bool}
-    [ArrayElem α Elem] [Lean.ToJson Elem] [ToSqlValue Elem] [PgType Elem]
+    [ArrayElem α Elem] [Lean.ToJson Elem] [ToSqlValue Elem] [SqlType Elem]
     (c : ColRef M α ops ord) (vs : List Elem)
     (_h : ops.contains .containsAll = true := by decide) : Filter M :=
   let js := vs.toArray.map Lean.toJson
   let ss := vs.toArray.map toSqlValue
-  { raw := .leaf c.fieldName .containsAll (.list js ss (some (PgType.pgType Elem))) }
+  { raw := .leaf c.fieldName .containsAll (.list js ss (some (SqlType.sqlType Elem))) }
 
 public def asc {M α : Type} {ops : List QueryOp} {ord : Bool}
     (c : ColRef M α ops ord) (_h : ord = true := by decide) : OrderTerm M :=

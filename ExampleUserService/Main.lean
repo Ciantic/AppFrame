@@ -6,6 +6,7 @@ import AppFrame.State
 import AppFrame.HTTP
 import AppFrame.Payload
 import AppFrame.SQLx
+import AppFrame.Postgres
 import AppFrame.FFI.PgtestServer
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
@@ -75,8 +76,11 @@ public def main : IO Unit := do
       match schemaRows[0]? with
       | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
       | none => "public"
-    for stmt in UserService.postgresSchema.map ({ · with schemaName := schema })
-        |> Postgres.Ddl.emitSchemaStatements do
+    let stmts ← match UserService.tables.map ({ · with schemaName := some schema })
+        |> Postgres.Ddl.emitSchemaStatements with
+      | .ok stmts => pure stmts
+      | .error err => throw <| IO.userError s!"DDL error: {err}"
+    for stmt in stmts do
       let _ ← pool.execute stmt
 
     let aliceId : UserService.UserId := { value := { value := "01950000-0000-7000-8000-000000000010" } }

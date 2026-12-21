@@ -4,6 +4,7 @@ import Lean.Data.Json
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
+import AppFrame.Planning
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
 public import AppFrameTests.Harness
@@ -485,8 +486,8 @@ private structure TenantUserState where
 @[test "User-only and composite tenant+user write guards enforce scoped query and row authorization."]
 public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   -- Verify WriteGuards instances
-  let _wgPref : AppFrame.Postgres.WriteGuards UserPref ["userId"] := inferInstance
-  let _wgNote : AppFrame.Postgres.WriteGuards PersonalNote ["tenantId", "userId"] := inferInstance
+  let _wgPref : AppFrame.Sql.WriteGuards UserPref ["userId"] := inferInstance
+  let _wgNote : AppFrame.Sql.WriteGuards PersonalNote ["tenantId", "userId"] := inferInstance
 
   let selfUserChecker := AppFrame.UserService.Permissions.PermissionChecker.ofSingle fun principal sp =>
     match sp with
@@ -598,7 +599,7 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   -- Composite Delete SQL includes both write guards when present, or only the provided subset
   let delBoth : PersonalNote.Delete := { id := wgNoteId1, tenantId := some t1, userId := some wgBobId }
   let delTenantOnly : PersonalNote.Delete := { id := wgNoteId2, tenantId := some t1 }
-  let delPlan ← IO.ofExcept <| (planDelete (M := PersonalNote) #[delBoth, delTenantOnly]).mapError (IO.userError ∘ toString)
+  let delPlan ← IO.ofExcept <| (AppFrame.Planning.planDelete (M := PersonalNote) (target := .postgres) #[delBoth, delTenantOnly]).mapError (IO.userError ∘ toString)
   assertTrue "composite delete binds wg_0 (all present)" (delPlan.sql.contains "_t.\"tenantId\" = _v.\"wg_0\"")
   assertTrue "composite delete binds wg_1 (mixed IS NULL OR)"
     (delPlan.sql.contains "(_v.\"wg_1\" IS NULL OR _t.\"userId\" = _v.\"wg_1\")")

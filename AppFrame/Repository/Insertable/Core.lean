@@ -1,27 +1,32 @@
 module
 
 public import Lean.Data.Json
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Repository.Present
+public import AppFrame.Repository.Plan
 public import AppFrame.Schema.Core
 public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Insertable
 
-open AppFrame.Postgres (PgTypeKind SqlRow SqlValue TableSchema)
+open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Repository (Statement WritePlan)
 
 /-- Safety bounds applied to batch inserts. -/
 public structure InsertLimits where
   maxBatchSize : Nat := 1000
   deriving Repr, BEq
 
-/-- Typed errors raised by insert planning, validation, or PostgreSQL constraint checks. -/
+/-- Typed errors raised by insert planning, validation, default generation, or database constraints. -/
 public inductive InsertError where
   | emptyBatch
   | batchTooLarge (actual : Nat) (max : Nat)
   | duplicateKey (detail : String)
   | conflict (detail : String)
   | foreignKeyViolation (detail : String)
+  | planError (err : PlanError)
+  | defaultGenerationFailed (model : String) (field : String) (rowIndex : Nat) (detail : String)
+  | busy (detail : String)
   | sqlError (message : String)
   deriving Repr, BEq
 
@@ -34,6 +39,10 @@ public def toString : InsertError → String
   | .duplicateKey detail => s!"Duplicate key in insert request: {detail}"
   | .conflict detail => s!"Insert conflict: {detail}"
   | .foreignKeyViolation detail => s!"Foreign key violation: {detail}"
+  | .planError err => err.toString
+  | .defaultGenerationFailed model field rowIndex detail =>
+    s!"Default generation failed for {model}.{field} at row {rowIndex}: {detail}"
+  | .busy detail => s!"Database busy during insert: {detail}"
   | .sqlError message => s!"Insert SQL error: {message}"
 
 public instance : ToString InsertError where
@@ -41,76 +50,63 @@ public instance : ToString InsertError where
 
 end InsertError
 
-/-- Rendered parameterized PostgreSQL `INSERT` statement. -/
-public structure InsertRenderedSql where
-  sql : String
-  params : Array SqlValue := #[]
-  deriving Repr, BEq
-
-/-- A validated, SQL-rendered insert plan that can be inspected or printed before execution. -/
+/-- A validated, target-tagged insert plan that can be inspected or printed before execution. -/
 public structure InsertPlan (α : Type) where
-  rendered : InsertRenderedSql
-  decodeRows : Array SqlRow → Except String (Array α)
+  plan : WritePlan α
 
-/-- The rendered SQL string for the insert plan. -/
-public def InsertPlan.sql {α : Type} (plan : InsertPlan α) : String :=
-  plan.rendered.sql
+/-- All compiled statements in the insert plan. -/
+public def InsertPlan.statements {α : Type} (p : InsertPlan α) : List Statement :=
+  p.plan.statements
 
-/-- The bound `$1, $2, ...` parameters for the insert plan. -/
-public def InsertPlan.params {α : Type} (plan : InsertPlan α) : Array SqlValue :=
-  plan.rendered.params
+/-- The SQL of the first statement in the insert plan (empty if none). -/
+public def InsertPlan.sql {α : Type} (p : InsertPlan α) : String :=
+  (p.statements.head?.map (·.sql)).getD ""
 
-/-- Format the plan's SQL and bound parameters for inspection. -/
-public def InsertPlan.format {α : Type} (plan : InsertPlan α) : String :=
-  let lines : List String := [
-    s!"SQL:\n  {plan.rendered.sql}",
-    s!"Params ({plan.rendered.params.size}): {plan.rendered.params.map reprStr |>.toList}"
-  ]
-  "\n" |>.intercalate lines
+/-- The constant bound parameters of the first statement in the insert plan. -/
+public def InsertPlan.params {α : Type} (p : InsertPlan α) : Array SqlValue :=
+  (p.statements.head?.map Statement.constParams).getD #[]
+
+/-- Format the plan's target, slots, SQL, and bound parameters for inspection. -/
+public def InsertPlan.format {α : Type} (p : InsertPlan α) : String :=
+  p.plan.format
 
 public instance {α : Type} : ToString (InsertPlan α) where
   toString := InsertPlan.format
 
-public def InsertPlan.map {α β : Type} (f : α → β) (plan : InsertPlan α) : InsertPlan β := {
-  rendered := plan.rendered
-  decodeRows := fun rows => (·.map f) <$> plan.decodeRows rows
-}
+public def InsertPlan.map {α β : Type} (f : α → β) (p : InsertPlan α) : InsertPlan β :=
+  { plan := p.plan.map f }
 
 public instance : Functor InsertPlan where
   map := InsertPlan.map
 
 public instance : LawfulFunctor InsertPlan where
   map_const := rfl
-  id_map plan := by
-    cases plan
-    show InsertPlan.map id _ = _
-    unfold InsertPlan.map
-    congr 1
-    funext rows
-    change (Array.map id) <$> _ = _
-    simp
-  comp_map g h plan := by
-    cases plan
-    show InsertPlan.map (h ∘ g) _ = InsertPlan.map h (InsertPlan.map g _)
-    unfold InsertPlan.map
-    congr 1
-    funext rows
-    change (Array.map (h ∘ g)) <$> _ = (Array.map h) <$> ((Array.map g) <$> _)
-    rw [← comp_map]
-    congr 1
-    funext arr
-    simp [Array.map_map]
+  id_map p := by
+    cases p with
+    | mk wp =>
+      exact congrArg InsertPlan.mk (id_map wp)
+  comp_map g h p := by
+    cases p with
+    | mk wp =>
+      exact congrArg InsertPlan.mk (comp_map g h wp)
 
 /-- Metadata describing a column included in `INSERT` statements for a model. -/
 public structure InsertColumnSpec where
   name : String
-  pgType : PgTypeKind
+  sqlType : SqlTypeKind
+  colIndex : Nat := 0
   nullable : Bool := false
   primaryKey : Bool := false
   isWriteGuard : Bool := false
-  hasDefaultSql : Bool := false
-  defaultSql : Option String := none
+  defaultSpec : Option DefaultSpec := none
   deriving Repr, BEq
+
+namespace InsertColumnSpec
+
+public def hasDefault (c : InsertColumnSpec) : Bool :=
+  c.defaultSpec.isSome
+
+end InsertColumnSpec
 
 /-- Typeclass associating a `DbTable` model `M` with its generated `Insert` contract,
 its `Insertable.Key M` (the `M.PK` structure derived by `deriving DbKeys`), JSON/Schema/Validation
@@ -118,6 +114,7 @@ instances, and SQL row encoding/decoding. -/
 public class Insertable (M : Type) where
   entityName : String
   table : TableSchema
+  defaultResolver : DefaultResolver := emptyDefaultResolver
   insertColumns : List InsertColumnSpec
   Insert : Type
   Key : Type
@@ -164,20 +161,31 @@ public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
 public instance (priority := low) {M : Type} [Insertable M] : Coe M (Insertable.Insert M) where
   coe := Insertable.toInsert
 
-/-- Schema for an insert column that accepts `null`: omission emits SQL `DEFAULT`
-(and for nullable columns, explicit `null` binds SQL `NULL`; for DB-defaulted non-nullable
-columns, explicit `null` also emits `DEFAULT`).
+/-- Validate batch preconditions (non-empty, `maxBatchSize`, and no duplicate supplied keys). -/
+public def checkBatchPreconditions {M : Type} [Insertable M]
+    (rows : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
+    Except InsertError Unit := do
+  if rows.isEmpty then
+    throw .emptyBatch
+  if rows.size > limits.maxBatchSize then
+    throw (.batchTooLarge rows.size limits.maxBatchSize)
+  let mut seen : Array (Insertable.Key M) := #[]
+  for row in rows do
+    if let some k := Insertable.extractKey? (M := M) row then
+      if seen.contains k then
+        throw (.duplicateKey (Insertable.keyToString (M := M) k))
+      seen := seen.push k
 
-Unwraps a top-level `.exactOptional` / `.optional` / `.nullable` wrapper (such as `Option α`)
-before adding `.nullable`, so `Option α` renders as `T | null` rather than a nested optional or
-duplicate nullable while named wrappers like `DeletedAt` keep their `.named` reference. -/
+/-- Schema for an insert column that accepts `null`: omission requests the default
+(and for nullable columns, explicit `null` binds SQL `NULL`; for defaulted non-nullable
+columns, explicit `null` also requests the default). -/
 public def nullableInsertSchema {α : Type} [AppFrame.Schema.Schema α] :
     AppFrame.Schema.SchemaExpr :=
   match AppFrame.Schema.Schema.schema α with
   | .exactOptional inner | .optional inner | .nullable inner => .nullable inner
   | other => .nullable other
 
-/-- Decode a nullable optional field without a PostgreSQL `DEFAULT` (`Option T`, `DeletedAt`)
+/-- Decode a nullable optional field without a default (`Option T`, `DeletedAt`)
 from JSON: omitted or `null` yields `defaultVal`; any other value decodes via `FromJson`. -/
 public def decodeNullableOptField {α : Type} [Lean.FromJson α]
     (j : Lean.Json) (key : String) (defaultVal : α) : Except String α :=

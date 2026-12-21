@@ -1,25 +1,26 @@
+mod postgres;
+mod sqlite;
+
 use std::future::Future;
-use std::str::FromStr;
 use std::sync::{OnceLock, mpsc};
-use std::time::Duration;
 
 use lean_ffi::{LeanBorrowed, LeanExternalClass, LeanIOResult, LeanOwned, raw};
-use serde_json::Value;
-use sqlx::postgres::types::PgInterval;
-use sqlx::postgres::{PgArguments, PgPoolOptions, PgRow, PgTypeInfo};
-use sqlx::types::Json;
-use sqlx::types::chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
-use sqlx::{
-    Column, Encode, Executor, PgPool, Postgres, Row, Transaction, Type, TypeInfo, ValueRef,
-};
+use sqlx::{PgPool, SqlitePool};
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
+use uuid::Uuid;
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static POOL_CLASS: OnceLock<LeanExternalClass> = OnceLock::new();
 static TX_CLASS: OnceLock<LeanExternalClass> = OnceLock::new();
 
+#[derive(Clone)]
+enum DbPool {
+    Postgres(PgPool),
+    Sqlite(SqlitePool),
+}
+
 fn pool_class() -> &'static LeanExternalClass {
-    POOL_CLASS.get_or_init(LeanExternalClass::register::<PgPool>)
+    POOL_CLASS.get_or_init(LeanExternalClass::register::<DbPool>)
 }
 
 fn tx_class() -> &'static LeanExternalClass {
@@ -55,7 +56,53 @@ where
         .map_err(|e| format!("SQLx task failed to return a result: {e}"))
 }
 
-enum RustSqlValue {
+#[derive(Debug, Clone)]
+pub(crate) struct DriverError {
+    pub backend: &'static str,
+    pub category: &'static str,
+    pub code: String,
+    pub detail: String,
+}
+
+impl DriverError {
+    pub fn new(
+        backend: &'static str,
+        category: &'static str,
+        code: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            backend,
+            category,
+            code: code.into(),
+            detail: detail.into(),
+        }
+    }
+
+    fn to_lean(&self) -> LeanOwned {
+        LeanOwned::from_ctor(
+            0,
+            vec![
+                LeanOwned::from_str(self.backend),
+                LeanOwned::from_str(self.category),
+                LeanOwned::from_str(&self.code),
+                LeanOwned::from_str(&self.detail),
+            ],
+        )
+    }
+}
+
+fn except_ok(val: LeanOwned) -> LeanIOResult<LeanOwned> {
+    // Lean `Except.ok` is tag 1
+    LeanIOResult::ok(LeanOwned::from_ctor(1, vec![val]))
+}
+
+fn except_err(err: DriverError) -> LeanIOResult<LeanOwned> {
+    // Lean `Except.error` is tag 0
+    LeanIOResult::ok(LeanOwned::from_ctor(0, vec![err.to_lean()]))
+}
+
+pub(crate) enum RustSqlValue {
     Null,
     Bool(bool),
     Int16(i16),
@@ -84,23 +131,6 @@ enum RustSqlValue {
     },
 }
 
-struct UntypedNull;
-
-impl Type<Postgres> for UntypedNull {
-    fn type_info() -> PgTypeInfo {
-        PgTypeInfo::with_name("unknown")
-    }
-}
-
-impl<'q> Encode<'q, Postgres> for UntypedNull {
-    fn encode_by_ref(
-        &self,
-        _buf: &mut sqlx::postgres::PgArgumentBuffer,
-    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
-        Ok(sqlx::encode::IsNull::Yes)
-    }
-}
-
 fn decode_value(item: LeanBorrowed<'_>) -> Result<RustSqlValue, String> {
     let tag = item.obj_tag();
     unsafe {
@@ -113,10 +143,16 @@ fn decode_value(item: LeanBorrowed<'_>) -> Result<RustSqlValue, String> {
             5 => Ok(RustSqlValue::Float32(item.ctor_get_f32(0))),
             6 => Ok(RustSqlValue::Float64(item.ctor_get_f64(0))),
             7 => Ok(RustSqlValue::Text(item.ctor_get(0).as_str().to_owned())),
-            8 => Ok(RustSqlValue::Bytea(item.ctor_get(0).as_byte_slice().to_vec())),
+            8 => Ok(RustSqlValue::Bytea(
+                item.ctor_get(0).as_byte_slice().to_vec(),
+            )),
             9 => Ok(RustSqlValue::Uuid(item.ctor_get(0).as_str().to_owned())),
-            10 => Ok(RustSqlValue::Timestamptz(item.ctor_get(0).as_str().to_owned())),
-            11 => Ok(RustSqlValue::Timestamp(item.ctor_get(0).as_str().to_owned())),
+            10 => Ok(RustSqlValue::Timestamptz(
+                item.ctor_get(0).as_str().to_owned(),
+            )),
+            11 => Ok(RustSqlValue::Timestamp(
+                item.ctor_get(0).as_str().to_owned(),
+            )),
             12 => Ok(RustSqlValue::Date(item.ctor_get(0).as_str().to_owned())),
             13 => Ok(RustSqlValue::Time(item.ctor_get(0).as_str().to_owned())),
             14 => Ok(RustSqlValue::Decimal(item.ctor_get(0).as_str().to_owned())),
@@ -151,235 +187,6 @@ fn decode_params(params: LeanBorrowed<'_>) -> Result<Vec<RustSqlValue>, String> 
         out.push(decode_value(item)?);
     }
     Ok(out)
-}
-
-fn parse_naive_datetime(s: &str) -> Result<NaiveDateTime, String> {
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S%.f"))
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S"))
-        .map_err(|e| format!("Invalid timestamp parameter '{s}': {e}"))
-}
-
-fn parse_naive_date(s: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map_err(|e| format!("Invalid date parameter '{s}': {e}"))
-}
-
-fn parse_naive_time(s: &str) -> Result<NaiveTime, String> {
-    NaiveTime::parse_from_str(s, "%H:%M:%S%.f")
-        .or_else(|_| NaiveTime::parse_from_str(s, "%H:%M:%S"))
-        .map_err(|e| format!("Invalid time parameter '{s}': {e}"))
-}
-
-fn bind_params<'q>(
-    mut query: sqlx::query::Query<'q, Postgres, PgArguments>,
-    params: Vec<RustSqlValue>,
-) -> Result<sqlx::query::Query<'q, Postgres, PgArguments>, String> {
-    for param in params {
-        query = match param {
-            RustSqlValue::Null => query.bind(UntypedNull),
-            RustSqlValue::Bool(b) => query.bind(b),
-            RustSqlValue::Int16(n) => query.bind(n),
-            RustSqlValue::Int32(n) => query.bind(n),
-            RustSqlValue::Int64(n) => query.bind(n),
-            RustSqlValue::Float32(f) => query.bind(f),
-            RustSqlValue::Float64(f) => query.bind(f),
-            RustSqlValue::Text(s) => query.bind(s),
-            RustSqlValue::Bytea(bs) => query.bind(bs),
-            RustSqlValue::Uuid(s) => {
-                let u = sqlx::types::Uuid::parse_str(&s)
-                    .map_err(|e| format!("Invalid UUID parameter '{s}': {e}"))?;
-                query.bind(u)
-            }
-            RustSqlValue::Timestamptz(s) => {
-                let dt = DateTime::parse_from_rfc3339(&s)
-                    .map_err(|e| format!("Invalid RFC3339 timestamptz parameter '{s}': {e}"))?
-                    .with_timezone(&Utc);
-                query.bind(dt)
-            }
-            RustSqlValue::Timestamp(s) => query.bind(parse_naive_datetime(&s)?),
-            RustSqlValue::Date(s) => query.bind(parse_naive_date(&s)?),
-            RustSqlValue::Time(s) => query.bind(parse_naive_time(&s)?),
-            RustSqlValue::Decimal(s) => {
-                let d = sqlx::types::Decimal::from_str(&s)
-                    .map_err(|e| format!("Invalid decimal parameter '{s}': {e}"))?;
-                query.bind(d)
-            }
-            RustSqlValue::Interval {
-                microseconds,
-                months,
-                days,
-            } => query.bind(PgInterval {
-                months,
-                days,
-                microseconds,
-            }),
-            RustSqlValue::Json(s) | RustSqlValue::Jsonb(s) => {
-                let v: Value = serde_json::from_str(&s)
-                    .map_err(|e| format!("Invalid JSON parameter '{s}': {e}"))?;
-                query.bind(Json(v))
-            }
-            RustSqlValue::Array { elem_type, items } => bind_array_param(query, &elem_type, items)?,
-        };
-    }
-    Ok(query)
-}
-
-fn bind_array_param<'q>(
-    query: sqlx::query::Query<'q, Postgres, PgArguments>,
-    elem_type: &str,
-    items: Vec<RustSqlValue>,
-) -> Result<sqlx::query::Query<'q, Postgres, PgArguments>, String> {
-    let Some(first) = items.iter().find(|v| !matches!(v, RustSqlValue::Null)) else {
-        let len = items.len();
-        return match elem_type {
-            "" | "text" | "varchar" => Ok(query.bind(vec![None::<String>; len])),
-            "boolean" | "bool" => Ok(query.bind(vec![None::<bool>; len])),
-            "int2" => Ok(query.bind(vec![None::<i16>; len])),
-            "int4" => Ok(query.bind(vec![None::<i32>; len])),
-            "int8" => Ok(query.bind(vec![None::<i64>; len])),
-            "float4" => Ok(query.bind(vec![None::<f32>; len])),
-            "float8" => Ok(query.bind(vec![None::<f64>; len])),
-            "bytea" => Ok(query.bind(vec![None::<Vec<u8>>; len])),
-            "uuid" => Ok(query.bind(vec![None::<sqlx::types::Uuid>; len])),
-            "timestamptz" => Ok(query.bind(vec![None::<DateTime<Utc>>; len])),
-            "timestamp" => Ok(query.bind(vec![None::<NaiveDateTime>; len])),
-            "date" => Ok(query.bind(vec![None::<NaiveDate>; len])),
-            "time" => Ok(query.bind(vec![None::<NaiveTime>; len])),
-            s if s == "decimal" || s == "numeric" || s.starts_with("numeric(") => {
-                Ok(query.bind(vec![None::<sqlx::types::Decimal>; len]))
-            }
-            "interval" => Ok(query.bind(vec![None::<PgInterval>; len])),
-            "json" | "jsonb" => Ok(query.bind(vec![None::<Json<Value>>; len])),
-            other => Err(format!(
-                "Unsupported empty/null SqlValue.array element type '{other}'"
-            )),
-        };
-    };
-
-    macro_rules! collect_array {
-        ($pat:pat => $expr:expr, $expected:literal) => {{
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                match item {
-                    RustSqlValue::Null => out.push(None),
-                    $pat => out.push(Some($expr)),
-                    _ => return Err(format!("Mixed element types in SqlValue.array (expected {})", $expected)),
-                }
-            }
-            Ok(query.bind(out))
-        }};
-    }
-
-    match first {
-        RustSqlValue::Null => unreachable!(),
-        RustSqlValue::Bool(_) => collect_array!(RustSqlValue::Bool(v) => v, "bool"),
-        RustSqlValue::Int16(_) => collect_array!(RustSqlValue::Int16(v) => v, "int16"),
-        RustSqlValue::Int32(_) => collect_array!(RustSqlValue::Int32(v) => v, "int32"),
-        RustSqlValue::Int64(_) => collect_array!(RustSqlValue::Int64(v) => v, "int64"),
-        RustSqlValue::Float32(_) => collect_array!(RustSqlValue::Float32(v) => v, "float32"),
-        RustSqlValue::Float64(_) => collect_array!(RustSqlValue::Float64(v) => v, "float64"),
-        RustSqlValue::Text(_) => collect_array!(RustSqlValue::Text(v) => v, "text"),
-        RustSqlValue::Bytea(_) => collect_array!(RustSqlValue::Bytea(v) => v, "bytea"),
-        RustSqlValue::Uuid(_) => collect_array!(
-            RustSqlValue::Uuid(s) => sqlx::types::Uuid::parse_str(&s)
-                .map_err(|e| format!("Invalid UUID array element '{s}': {e}"))?,
-            "uuid"
-        ),
-        RustSqlValue::Timestamptz(_) => collect_array!(
-            RustSqlValue::Timestamptz(s) => DateTime::parse_from_rfc3339(&s)
-                .map_err(|e| format!("Invalid RFC3339 timestamptz array element '{s}': {e}"))?
-                .with_timezone(&Utc),
-            "timestamptz"
-        ),
-        RustSqlValue::Timestamp(_) => collect_array!(
-            RustSqlValue::Timestamp(s) => parse_naive_datetime(&s)?,
-            "timestamp"
-        ),
-        RustSqlValue::Date(_) => collect_array!(
-            RustSqlValue::Date(s) => parse_naive_date(&s)?,
-            "date"
-        ),
-        RustSqlValue::Time(_) => collect_array!(
-            RustSqlValue::Time(s) => parse_naive_time(&s)?,
-            "time"
-        ),
-        RustSqlValue::Decimal(_) => collect_array!(
-            RustSqlValue::Decimal(s) => sqlx::types::Decimal::from_str(&s)
-                .map_err(|e| format!("Invalid decimal array element '{s}': {e}"))?,
-            "decimal"
-        ),
-        RustSqlValue::Interval { .. } => collect_array!(
-            RustSqlValue::Interval { microseconds, months, days } => PgInterval {
-                months,
-                days,
-                microseconds,
-            },
-            "interval"
-        ),
-        RustSqlValue::Json(_) | RustSqlValue::Jsonb(_) => collect_array!(
-            RustSqlValue::Json(s) | RustSqlValue::Jsonb(s) => {
-                let v: Value = serde_json::from_str(&s)
-                    .map_err(|e| format!("Invalid JSON array element '{s}': {e}"))?;
-                Json(v)
-            },
-            "json/jsonb"
-        ),
-        RustSqlValue::Array { .. } => {
-            Err("Nested SqlValue.array parameters are not supported".to_string())
-        }
-    }
-}
-
-fn format_sqlx_error(prefix: &str, err: sqlx::Error) -> String {
-    match &err {
-        sqlx::Error::Database(db_err) => {
-            if let Some(code) = db_err.code() {
-                format!("{prefix} [SQLSTATE {code}]: {db_err}")
-            } else {
-                format!("{prefix}: {db_err}")
-            }
-        }
-        _ => format!("{prefix}: {err}"),
-    }
-}
-
-async fn run_query<'e, E>(
-    executor: E,
-    sql: &str,
-    params: Vec<RustSqlValue>,
-) -> Result<Vec<Vec<(String, RustSqlValue)>>, String>
-where
-    E: Executor<'e, Database = Postgres>,
-{
-    let q = bind_params(sqlx::query(sql), params)?;
-    let rows = q
-        .fetch_all(executor)
-        .await
-        .map_err(|e| format_sqlx_error("PostgreSQL query failed", e))?;
-
-    let mut out = Vec::with_capacity(rows.len());
-    for row in &rows {
-        out.push(row_to_values(row)?);
-    }
-    Ok(out)
-}
-
-async fn run_execute<'e, E>(
-    executor: E,
-    sql: &str,
-    params: Vec<RustSqlValue>,
-) -> Result<u64, String>
-where
-    E: Executor<'e, Database = Postgres>,
-{
-    let q = bind_params(sqlx::query(sql), params)?;
-    let res = q
-        .execute(executor)
-        .await
-        .map_err(|e| format_sqlx_error("PostgreSQL execute failed", e))?;
-    Ok(res.rows_affected())
 }
 
 fn rust_value_to_lean(val: RustSqlValue) -> LeanOwned {
@@ -426,7 +233,10 @@ fn rust_value_to_lean(val: RustSqlValue) -> LeanOwned {
             let lean_items = items.into_iter().map(rust_value_to_lean).collect();
             LeanOwned::from_ctor(
                 18,
-                vec![LeanOwned::from_str(&elem_type), LeanOwned::from_array(lean_items)],
+                vec![
+                    LeanOwned::from_str(&elem_type),
+                    LeanOwned::from_array(lean_items),
+                ],
             )
         }
     }
@@ -452,64 +262,37 @@ fn rust_rows_to_lean(rows: Vec<Vec<(String, RustSqlValue)>>) -> LeanOwned {
 }
 
 struct TxHandle {
+    backend: &'static str,
     sender: tokio_mpsc::UnboundedSender<TxCommand>,
 }
 
-enum TxCommand {
+pub(crate) enum TxCommand {
     Query {
         sql: String,
         params: Vec<RustSqlValue>,
-        reply: oneshot::Sender<Result<Vec<Vec<(String, RustSqlValue)>>, String>>,
+        reply: oneshot::Sender<Result<Vec<Vec<(String, RustSqlValue)>>, DriverError>>,
     },
     Execute {
         sql: String,
         params: Vec<RustSqlValue>,
-        reply: oneshot::Sender<Result<u64, String>>,
+        reply: oneshot::Sender<Result<u64, DriverError>>,
     },
     Commit {
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<(), DriverError>>,
     },
     Rollback {
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<(), DriverError>>,
     },
 }
 
-async fn tx_actor(
-    mut tx: Transaction<'static, Postgres>,
-    mut rx: tokio_mpsc::UnboundedReceiver<TxCommand>,
-) {
-    while let Some(cmd) = rx.recv().await {
-        match cmd {
-            TxCommand::Query { sql, params, reply } => {
-                let res = run_query(&mut *tx, &sql, params).await;
-                let _ = reply.send(res);
-            }
-            TxCommand::Execute { sql, params, reply } => {
-                let res = run_execute(&mut *tx, &sql, params).await;
-                let _ = reply.send(res);
-            }
-            TxCommand::Commit { reply } => {
-                let res = tx
-                    .commit()
-                    .await
-                    .map_err(|e| format!("PostgreSQL commit failed: {e}"));
-                let _ = reply.send(res);
-                return;
-            }
-            TxCommand::Rollback { reply } => {
-                let res = tx
-                    .rollback()
-                    .await
-                    .map_err(|e| format!("PostgreSQL rollback failed: {e}"));
-                let _ = reply.send(res);
-                return;
-            }
-        }
-    }
-    // Channel closed without Commit/Rollback: dropping `tx` rolls back automatically.
+/// Generate a canonical lowercase UUIDv7 string using `uuid::Uuid::now_v7()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn sqlx_uuid_v7() -> LeanIOResult<LeanOwned> {
+    let s = Uuid::now_v7().to_string();
+    LeanIOResult::ok(LeanOwned::from_str(&s))
 }
 
-/// Open a PostgreSQL connection pool and return it as a Lean external object.
+/// Open a PostgreSQL connection pool.
 #[unsafe(no_mangle)]
 pub extern "C" fn sqlx_pg_connect(
     database_url: LeanBorrowed<'_>,
@@ -520,119 +303,194 @@ pub extern "C" fn sqlx_pg_connect(
     connect_lazy: u8,
 ) -> LeanIOResult<LeanOwned> {
     let url = database_url.as_str().to_owned();
-    let result = block_on_sqlx(async move {
-        let mut opts = PgPoolOptions::new()
-            .max_connections(max_connections.max(1))
-            .min_connections(min_connections);
-        if acquire_timeout_ms > 0 {
-            opts = opts.acquire_timeout(Duration::from_millis(acquire_timeout_ms));
-        }
-        if idle_timeout_ms > 0 {
-            opts = opts.idle_timeout(Some(Duration::from_millis(idle_timeout_ms)));
-        }
-        if connect_lazy != 0 {
-            opts.connect_lazy(&url)
-                .map_err(|e| format!("Failed to configure PostgreSQL pool: {e}"))
-        } else {
-            opts.connect(&url)
-                .await
-                .map_err(|e| format!("Failed to connect to PostgreSQL: {e}"))
-        }
-    });
+    let result = block_on_sqlx(postgres::connect(
+        url,
+        max_connections,
+        min_connections,
+        acquire_timeout_ms,
+        idle_timeout_ms,
+        connect_lazy != 0,
+    ));
 
     match result {
-        Ok(Ok(pool)) => LeanIOResult::ok(LeanOwned::from_external(pool_class(), pool)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
+        Ok(Ok(pool)) => except_ok(LeanOwned::from_external(pool_class(), DbPool::Postgres(pool))),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new("postgres", "connection", "", msg)),
     }
 }
 
-/// Close a PostgreSQL connection pool.
+/// Open a SQLite connection pool.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_pool_close(pool: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
-    let pool = unsafe { pool.external_data::<PgPool>() }.clone();
-    match block_on_sqlx(async move { pool.close().await }) {
+pub extern "C" fn sqlx_sqlite_connect(
+    database_url: LeanBorrowed<'_>,
+    max_connections: u32,
+    min_connections: u32,
+    acquire_timeout_ms: u64,
+    idle_timeout_ms: u64,
+    busy_timeout_ms: u64,
+    create_if_missing: u8,
+) -> LeanIOResult<LeanOwned> {
+    let url = database_url.as_str().to_owned();
+    let result = block_on_sqlx(sqlite::connect(
+        url,
+        max_connections,
+        min_connections,
+        acquire_timeout_ms,
+        idle_timeout_ms,
+        busy_timeout_ms,
+        create_if_missing != 0,
+    ));
+
+    match result {
+        Ok(Ok(pool)) => except_ok(LeanOwned::from_external(pool_class(), DbPool::Sqlite(pool))),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new("sqlite", "connection", "", msg)),
+    }
+}
+
+/// Close a connection pool (PostgreSQL or SQLite).
+#[unsafe(no_mangle)]
+pub extern "C" fn sqlx_pool_close(pool: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
+    let pool = unsafe { pool.external_data::<DbPool>() }.clone();
+    let res = block_on_sqlx(async move {
+        match pool {
+            DbPool::Postgres(p) => p.close().await,
+            DbPool::Sqlite(p) => p.close().await,
+        }
+    });
+    match res {
         Ok(()) => LeanIOResult::ok(LeanOwned::from_box(0)),
         Err(msg) => LeanIOResult::error_string(&msg),
     }
 }
 
-/// Execute a parameterized PostgreSQL query against a pool and return typed rows.
+/// Execute a parameterized query against a pool and return typed rows or a structured `DriverError`.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_query(
+pub extern "C" fn sqlx_query(
     pool: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
     params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
-    let pool = unsafe { pool.external_data::<PgPool>() }.clone();
+    let pool = unsafe { pool.external_data::<DbPool>() }.clone();
+    let backend = match &pool {
+        DbPool::Postgres(_) => "postgres",
+        DbPool::Sqlite(_) => "sqlite",
+    };
     let sql_str = sql.as_str().to_owned();
     let params = match decode_params(params) {
         Ok(p) => p,
-        Err(msg) => return LeanIOResult::error_string(&msg),
+        Err(msg) => return except_err(DriverError::new(backend, "other", "", msg)),
     };
 
-    match block_on_sqlx(async move { run_query(&pool, &sql_str, params).await }) {
-        Ok(Ok(rows)) => LeanIOResult::ok(rust_rows_to_lean(rows)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
-    }
-}
-
-/// Execute a parameterized PostgreSQL statement against a pool and return affected row count.
-#[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_execute(
-    pool: LeanBorrowed<'_>,
-    sql: LeanBorrowed<'_>,
-    params: LeanBorrowed<'_>,
-) -> LeanIOResult<LeanOwned> {
-    let pool = unsafe { pool.external_data::<PgPool>() }.clone();
-    let sql_str = sql.as_str().to_owned();
-    let params = match decode_params(params) {
-        Ok(p) => p,
-        Err(msg) => return LeanIOResult::error_string(&msg),
-    };
-
-    match block_on_sqlx(async move { run_execute(&pool, &sql_str, params).await }) {
-        Ok(Ok(rows)) => LeanIOResult::ok(LeanOwned::from_u64(rows)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
-    }
-}
-
-/// Begin a PostgreSQL transaction and return it as a Lean external object.
-#[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_tx_begin(pool: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
-    let pool = unsafe { pool.external_data::<PgPool>() }.clone();
-    let rt = match get_runtime() {
-        Ok(rt) => rt,
-        Err(msg) => return LeanIOResult::error_string(&msg),
-    };
-
-    let result = block_on_sqlx(async move {
-        let tx = pool
-            .begin()
-            .await
-            .map_err(|e| format!("Failed to begin PostgreSQL transaction: {e}"))?;
-        let (sender, rx) = tokio_mpsc::unbounded_channel();
-        rt.spawn(tx_actor(tx, rx));
-        Ok::<TxHandle, String>(TxHandle { sender })
+    let res = block_on_sqlx(async move {
+        match pool {
+            DbPool::Postgres(p) => postgres::run_query(&p, &sql_str, params).await,
+            DbPool::Sqlite(p) => sqlite::run_query(&p, &sql_str, params).await,
+        }
     });
 
-    match result {
-        Ok(Ok(handle)) => LeanIOResult::ok(LeanOwned::from_external(tx_class(), handle)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
+    match res {
+        Ok(Ok(rows)) => except_ok(rust_rows_to_lean(rows)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
     }
 }
 
-/// Execute a parameterized PostgreSQL query inside a transaction.
+/// Execute a parameterized statement against a pool and return affected rows or a structured `DriverError`.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_tx_query(
+pub extern "C" fn sqlx_execute(
+    pool: LeanBorrowed<'_>,
+    sql: LeanBorrowed<'_>,
+    params: LeanBorrowed<'_>,
+) -> LeanIOResult<LeanOwned> {
+    let pool = unsafe { pool.external_data::<DbPool>() }.clone();
+    let backend = match &pool {
+        DbPool::Postgres(_) => "postgres",
+        DbPool::Sqlite(_) => "sqlite",
+    };
+    let sql_str = sql.as_str().to_owned();
+    let params = match decode_params(params) {
+        Ok(p) => p,
+        Err(msg) => return except_err(DriverError::new(backend, "other", "", msg)),
+    };
+
+    let res = block_on_sqlx(async move {
+        match pool {
+            DbPool::Postgres(p) => postgres::run_execute(&p, &sql_str, params).await,
+            DbPool::Sqlite(p) => sqlite::run_execute(&p, &sql_str, params).await,
+        }
+    });
+
+    match res {
+        Ok(Ok(rows)) => except_ok(LeanOwned::from_u64(rows)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
+    }
+}
+
+/// Begin a transaction (regular `BEGIN` on PostgreSQL; `BEGIN IMMEDIATE` on SQLite).
+#[unsafe(no_mangle)]
+pub extern "C" fn sqlx_tx_begin(pool: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
+    let pool = unsafe { pool.external_data::<DbPool>() }.clone();
+    let backend = match &pool {
+        DbPool::Postgres(_) => "postgres",
+        DbPool::Sqlite(_) => "sqlite",
+    };
+    let rt = match get_runtime() {
+        Ok(rt) => rt,
+        Err(msg) => return except_err(DriverError::new(backend, "connection", "", msg)),
+    };
+
+    let res = block_on_sqlx(async move {
+        match pool {
+            DbPool::Postgres(p) => {
+                let tx = p
+                    .begin()
+                    .await
+                    .map_err(|e| postgres::classify_error("Failed to begin PostgreSQL transaction", e))?;
+                let (sender, rx) = tokio_mpsc::unbounded_channel();
+                rt.spawn(postgres::tx_actor(tx, rx));
+                Ok(TxHandle {
+                    backend: "postgres",
+                    sender,
+                })
+            }
+            DbPool::Sqlite(p) => {
+                let tx = p
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .map_err(|e| sqlite::classify_error("Failed to begin SQLite transaction", e))?;
+                let (sender, rx) = tokio_mpsc::unbounded_channel();
+                rt.spawn(sqlite::tx_actor(tx, rx));
+                Ok(TxHandle {
+                    backend: "sqlite",
+                    sender,
+                })
+            }
+        }
+    });
+
+    match res {
+        Ok(Ok(handle)) => except_ok(LeanOwned::from_external(tx_class(), handle)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
+    }
+}
+
+/// Execute a parameterized query inside an active transaction.
+#[unsafe(no_mangle)]
+pub extern "C" fn sqlx_tx_query(
     tx: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
     params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
-    let sender = unsafe { tx.external_data::<TxHandle>() }.sender.clone();
+    let handle = unsafe { tx.external_data::<TxHandle>() };
+    let backend = handle.backend;
+    let sender = handle.sender.clone();
     let sql_str = sql.as_str().to_owned();
     let params = match decode_params(params) {
         Ok(p) => p,
-        Err(msg) => return LeanIOResult::error_string(&msg),
+        Err(msg) => return except_err(DriverError::new(backend, "other", "", msg)),
     };
 
     let res = block_on_sqlx(async move {
@@ -643,30 +501,40 @@ pub extern "C" fn sqlx_pg_tx_query(
                 params,
                 reply: reply_tx,
             })
-            .map_err(|_| "Transaction has already been closed".to_string())?;
-        reply_rx
-            .await
-            .map_err(|_| "Transaction task terminated unexpectedly".to_string())?
+            .map_err(|_| {
+                DriverError::new(backend, "connection", "", "Transaction has already been closed")
+            })?;
+        reply_rx.await.map_err(|_| {
+            DriverError::new(
+                backend,
+                "connection",
+                "",
+                "Transaction task terminated unexpectedly",
+            )
+        })?
     });
 
     match res {
-        Ok(Ok(rows)) => LeanIOResult::ok(rust_rows_to_lean(rows)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
+        Ok(Ok(rows)) => except_ok(rust_rows_to_lean(rows)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
     }
 }
 
-/// Execute a parameterized PostgreSQL statement inside a transaction.
+/// Execute a parameterized statement inside an active transaction.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_tx_execute(
+pub extern "C" fn sqlx_tx_execute(
     tx: LeanBorrowed<'_>,
     sql: LeanBorrowed<'_>,
     params: LeanBorrowed<'_>,
 ) -> LeanIOResult<LeanOwned> {
-    let sender = unsafe { tx.external_data::<TxHandle>() }.sender.clone();
+    let handle = unsafe { tx.external_data::<TxHandle>() };
+    let backend = handle.backend;
+    let sender = handle.sender.clone();
     let sql_str = sql.as_str().to_owned();
     let params = match decode_params(params) {
         Ok(p) => p,
-        Err(msg) => return LeanIOResult::error_string(&msg),
+        Err(msg) => return except_err(DriverError::new(backend, "other", "", msg)),
     };
 
     let res = block_on_sqlx(async move {
@@ -677,204 +545,82 @@ pub extern "C" fn sqlx_pg_tx_execute(
                 params,
                 reply: reply_tx,
             })
-            .map_err(|_| "Transaction has already been closed".to_string())?;
-        reply_rx
-            .await
-            .map_err(|_| "Transaction task terminated unexpectedly".to_string())?
+            .map_err(|_| {
+                DriverError::new(backend, "connection", "", "Transaction has already been closed")
+            })?;
+        reply_rx.await.map_err(|_| {
+            DriverError::new(
+                backend,
+                "connection",
+                "",
+                "Transaction task terminated unexpectedly",
+            )
+        })?
     });
 
     match res {
-        Ok(Ok(rows)) => LeanIOResult::ok(LeanOwned::from_u64(rows)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
+        Ok(Ok(rows)) => except_ok(LeanOwned::from_u64(rows)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
     }
 }
 
-/// Commit a PostgreSQL transaction.
+/// Commit an active transaction.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_tx_commit(tx: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
-    let sender = unsafe { tx.external_data::<TxHandle>() }.sender.clone();
+pub extern "C" fn sqlx_tx_commit(tx: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
+    let handle = unsafe { tx.external_data::<TxHandle>() };
+    let backend = handle.backend;
+    let sender = handle.sender.clone();
     let res = block_on_sqlx(async move {
         let (reply_tx, reply_rx) = oneshot::channel();
         sender
             .send(TxCommand::Commit { reply: reply_tx })
-            .map_err(|_| "Transaction has already been closed".to_string())?;
-        reply_rx
-            .await
-            .map_err(|_| "Transaction task terminated unexpectedly".to_string())?
+            .map_err(|_| {
+                DriverError::new(backend, "connection", "", "Transaction has already been closed")
+            })?;
+        reply_rx.await.map_err(|_| {
+            DriverError::new(
+                backend,
+                "connection",
+                "",
+                "Transaction task terminated unexpectedly",
+            )
+        })?
     });
 
     match res {
-        Ok(Ok(())) => LeanIOResult::ok(LeanOwned::from_box(0)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
+        Ok(Ok(())) => except_ok(LeanOwned::from_box(0)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
     }
 }
 
-/// Roll back a PostgreSQL transaction.
+/// Roll back an active transaction.
 #[unsafe(no_mangle)]
-pub extern "C" fn sqlx_pg_tx_rollback(tx: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
-    let sender = unsafe { tx.external_data::<TxHandle>() }.sender.clone();
+pub extern "C" fn sqlx_tx_rollback(tx: LeanBorrowed<'_>) -> LeanIOResult<LeanOwned> {
+    let handle = unsafe { tx.external_data::<TxHandle>() };
+    let backend = handle.backend;
+    let sender = handle.sender.clone();
     let res = block_on_sqlx(async move {
         let (reply_tx, reply_rx) = oneshot::channel();
         sender
             .send(TxCommand::Rollback { reply: reply_tx })
-            .map_err(|_| "Transaction has already been closed".to_string())?;
-        reply_rx
-            .await
-            .map_err(|_| "Transaction task terminated unexpectedly".to_string())?
+            .map_err(|_| {
+                DriverError::new(backend, "connection", "", "Transaction has already been closed")
+            })?;
+        reply_rx.await.map_err(|_| {
+            DriverError::new(
+                backend,
+                "connection",
+                "",
+                "Transaction task terminated unexpectedly",
+            )
+        })?
     });
 
     match res {
-        Ok(Ok(())) => LeanIOResult::ok(LeanOwned::from_box(0)),
-        Ok(Err(msg)) | Err(msg) => LeanIOResult::error_string(&msg),
-    }
-}
-
-fn row_to_values(row: &PgRow) -> Result<Vec<(String, RustSqlValue)>, String> {
-    let mut cols = Vec::with_capacity(row.len());
-
-    for (idx, col) in row.columns().iter().enumerate() {
-        let col_name = col.name();
-        let raw = row
-            .try_get_raw(idx)
-            .map_err(|e| format!("Column '{col_name}' raw decode error: {e}"))?;
-
-        let val = if raw.is_null() {
-            RustSqlValue::Null
-        } else {
-            let type_name = col.type_info().name();
-            decode_column(row, idx, col_name, type_name)?
-        };
-
-        cols.push((col_name.to_owned(), val));
-    }
-
-    Ok(cols)
-}
-
-fn decode_column(
-    row: &PgRow,
-    idx: usize,
-    col_name: &str,
-    type_name: &str,
-) -> Result<RustSqlValue, String> {
-    let map_err =
-        |e: sqlx::Error| format!("Failed to decode column '{col_name}' (type {type_name}): {e}");
-
-    match type_name {
-        "BOOL" => Ok(RustSqlValue::Bool(
-            row.try_get::<bool, _>(idx).map_err(map_err)?,
-        )),
-        "INT2" => Ok(RustSqlValue::Int16(
-            row.try_get::<i16, _>(idx).map_err(map_err)?,
-        )),
-        "INT4" => Ok(RustSqlValue::Int32(
-            row.try_get::<i32, _>(idx).map_err(map_err)?,
-        )),
-        "INT8" => Ok(RustSqlValue::Int64(
-            row.try_get::<i64, _>(idx).map_err(map_err)?,
-        )),
-        "FLOAT4" => Ok(RustSqlValue::Float32(
-            row.try_get::<f32, _>(idx).map_err(map_err)?,
-        )),
-        "FLOAT8" => Ok(RustSqlValue::Float64(
-            row.try_get::<f64, _>(idx).map_err(map_err)?,
-        )),
-        "NUMERIC" => {
-            let d = row
-                .try_get::<sqlx::types::Decimal, _>(idx)
-                .map_err(map_err)?;
-            Ok(RustSqlValue::Decimal(d.to_string()))
-        }
-        "JSON" => {
-            let v = row.try_get::<Value, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Json(v.to_string()))
-        }
-        "JSONB" => {
-            let v = row.try_get::<Value, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Jsonb(v.to_string()))
-        }
-        "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CHAR" | "CITEXT" | "UNKNOWN" => Ok(
-            RustSqlValue::Text(row.try_get::<String, _>(idx).map_err(map_err)?),
-        ),
-        "UUID" => {
-            let u = row.try_get::<sqlx::types::Uuid, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Uuid(u.to_string()))
-        }
-        "TIMESTAMPTZ" => {
-            let dt = row.try_get::<DateTime<Utc>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Timestamptz(dt.to_rfc3339()))
-        }
-        "TIMESTAMP" => {
-            let dt = row.try_get::<NaiveDateTime, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Timestamp(
-                dt.format("%Y-%m-%dT%H:%M:%S%.9f").to_string(),
-            ))
-        }
-        "DATE" => {
-            let d = row.try_get::<NaiveDate, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Date(d.format("%Y-%m-%d").to_string()))
-        }
-        "TIME" => {
-            let t = row.try_get::<NaiveTime, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Time(t.format("%H:%M:%S%.9f").to_string()))
-        }
-        "INTERVAL" => {
-            let iv = row.try_get::<PgInterval, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Interval {
-                microseconds: iv.microseconds,
-                months: iv.months,
-                days: iv.days,
-            })
-        }
-        "BYTEA" => {
-            let bytes = row.try_get::<Vec<u8>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Bytea(bytes))
-        }
-        "TEXT[]" | "VARCHAR[]" => {
-            let arr = row.try_get::<Vec<String>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array {
-                elem_type: "text".to_string(),
-                items: arr.into_iter().map(RustSqlValue::Text).collect(),
-            })
-        }
-        "INT4[]" => {
-            let arr = row.try_get::<Vec<i32>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array {
-                elem_type: "int4".to_string(),
-                items: arr.into_iter().map(RustSqlValue::Int32).collect(),
-            })
-        }
-        "INT8[]" => {
-            let arr = row.try_get::<Vec<i64>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array {
-                elem_type: "int8".to_string(),
-                items: arr.into_iter().map(RustSqlValue::Int64).collect(),
-            })
-        }
-        "BOOL[]" => {
-            let arr = row.try_get::<Vec<bool>, _>(idx).map_err(map_err)?;
-            Ok(RustSqlValue::Array {
-                elem_type: "boolean".to_string(),
-                items: arr.into_iter().map(RustSqlValue::Bool).collect(),
-            })
-        }
-        "UUID[]" => {
-            let arr = row
-                .try_get::<Vec<sqlx::types::Uuid>, _>(idx)
-                .map_err(map_err)?;
-            Ok(RustSqlValue::Array {
-                elem_type: "uuid".to_string(),
-                items: arr
-                    .into_iter()
-                    .map(|u| RustSqlValue::Uuid(u.to_string()))
-                    .collect(),
-            })
-        }
-        _ => match row.try_get::<String, _>(idx) {
-            Ok(s) => Ok(RustSqlValue::Text(s)),
-            Err(e) => Err(format!(
-                "Unsupported PostgreSQL type '{type_name}' for column '{col_name}': {e}"
-            )),
-        },
+        Ok(Ok(())) => except_ok(LeanOwned::from_box(0)),
+        Ok(Err(err)) => except_err(err),
+        Err(msg) => except_err(DriverError::new(backend, "connection", "", msg)),
     }
 }

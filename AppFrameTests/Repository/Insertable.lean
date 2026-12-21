@@ -1,6 +1,7 @@
 module
 
 import AppFrame
+import AppFrame.Planning
 import AppFrame.SDK.Zod
 import AppFrame.UserService
 public import AppFrameTests.Harness
@@ -168,7 +169,7 @@ public def testPlanInsertAndPreconditions : IO Unit := do
   let ins1 : TOrder.Insert := { tenantId := tenant1, number := some "ORD-1", total := 42, tags := ["a", "b,c"] }
   let ins2 : TOrder.Insert := { id := orderId1, tenantId := tenant1, total := 99, tags := [] }
 
-  let plan ← match planInsert (M := TOrder) #[ins1, ins2] with
+  let plan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[ins1, ins2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsert failed: {e}"
   assertTrue "SQL contains INSERT INTO" (plan.sql.contains "INSERT INTO \"t_orders\"")
@@ -183,40 +184,40 @@ public def testPlanInsertAndPreconditions : IO Unit := do
   -- Active columns: mixed id (m_0, v_0) + all-present tenantId, number, total, tags, deletedAt = 7 column-array params
   assertEq "bound param count" plan.params.size 7
   assertEq "id mask array" plan.params[0]?
-    (some (AppFrame.Postgres.SqlValue.array #[.bool false, .bool true] (some .boolean)))
+    (some (AppFrame.Sql.SqlValue.array #[.bool false, .bool true] (some .boolean)))
   assertEq "tags array binds PG array literals" plan.params[5]?
-    (some (AppFrame.Postgres.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
+    (some (AppFrame.Sql.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
 
   -- SQL shape and param count are invariant to batch size when column presence matches
-  let singlePlan ← match planInsert (M := TOrder) #[ins1] with
+  let singlePlan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[ins1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"single planInsert failed: {e}"
-  let doublePlan ← match planInsert (M := TOrder) #[ins1, { ins1 with total := 100 }] with
+  let doublePlan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[ins1, { ins1 with total := 100 }] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"double planInsert failed: {e}"
   assertEq "SQL is invariant to batch size" singlePlan.sql doublePlan.sql
   assertEq "param count is invariant to batch size" singlePlan.params.size doublePlan.params.size
 
   -- planInsertReturning returns all columns including version
-  let retPlan ← match planInsertReturning (M := TOrder) #[ins1] with
+  let retPlan ← match AppFrame.Planning.planInsertReturning (target := .postgres) (M := TOrder) #[ins1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsertReturning failed: {e}"
   assertTrue "RETURNING includes version" (retPlan.sql.contains "\"version\"")
 
   -- Empty batch error
-  match planInsert (M := TOrder) #[] with
+  match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[] with
   | .error .emptyBatch => pure ()
   | .error e => throw <| IO.userError s!"expected emptyBatch, got {e}"
   | .ok _ => throw <| IO.userError "expected emptyBatch, got ok"
 
   -- Batch too large error
-  match planInsert (M := TOrder) #[ins1, ins2] { maxBatchSize := 1 } with
+  match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[ins1, ins2] { maxBatchSize := 1 } with
   | .error (.batchTooLarge 2 1) => pure ()
   | .error e => throw <| IO.userError s!"expected batchTooLarge 2 1, got {e}"
   | .ok _ => throw <| IO.userError "expected batchTooLarge 2 1, got ok"
 
   -- Duplicate key error
-  match planInsert (M := TOrder) #[ins2, ins2] with
+  match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[ins2, ins2] with
   | .error (.duplicateKey _) => pure ()
   | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
@@ -228,12 +229,12 @@ public def testCompositePkAndNonTenant : IO Unit := do
   let expectedKey : TMembership.PK := { userId := userId1, tenantId := tenant1 }
   assertTrue "composite extractKey?" (Insertable.extractKey? (M := TMembership) m1 == some expectedKey)
 
-  let plan ← match planInsert (M := TMembership) #[m1] with
+  let plan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TMembership) #[m1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"composite planInsert failed: {e}"
   assertTrue "composite RETURNING lists both PKs" (plan.sql.endsWith "RETURNING \"userId\", \"tenantId\"")
 
-  match planInsert (M := TMembership) #[m1, m2] with
+  match AppFrame.Planning.planInsert (target := .postgres) (M := TMembership) #[m1, m2] with
   | .error (.duplicateKey _) => pure ()
   | .error e => throw <| IO.userError s!"expected composite duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected composite duplicateKey, got ok"
@@ -244,7 +245,7 @@ public def testCompositePkAndNonTenant : IO Unit := do
 
 @[test "Explicit composite PKs feed the table schema and round-trip through RETURNING."]
 public def testExplicitPrimaryKey : IO Unit := do
-  let schema := AppFrame.Postgres.Table.schema TTranslation
+  let schema := AppFrame.Sql.Table.schema TTranslation
   assertEq "db_primary_key drives TableSchema.primaryKey" schema.primaryKey ["language", "key"]
   assertTrue "db_primary_key flags ColumnDefs"
     ((schema.columns.filter (·.primaryKey)).map (·.name) == ["language", "key"])
@@ -253,7 +254,7 @@ public def testExplicitPrimaryKey : IO Unit := do
   let expectedKey : TTranslation.PK := { language := ⟨"en"⟩, key := "greeting" }
   assertTrue "explicit composite extractKey?" (Insertable.extractKey? (M := TTranslation) t1 == some expectedKey)
 
-  let plan ← match planInsert (M := TTranslation) #[t1] with
+  let plan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TTranslation) #[t1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"translation planInsert failed: {e}"
   assertTrue "insert lists all columns" (plan.sql.contains "(\"language\", \"key\", \"value\")")
@@ -261,27 +262,27 @@ public def testExplicitPrimaryKey : IO Unit := do
   assertEq "bound param count" plan.params.size 3
 
   let t2 : TTranslation.Insert := { language := ⟨"fi"⟩, key := "greeting", value := "Hei" }
-  match planInsert (M := TTranslation) #[t2, t2] with
+  match AppFrame.Planning.planInsert (target := .postgres) (M := TTranslation) #[t2, t2] with
   | .error (.duplicateKey _) => pure ()
   | .error e => throw <| IO.userError s!"expected duplicateKey, got {e}"
   | .ok _ => throw <| IO.userError "expected duplicateKey, got ok"
 
-  let retPlan ← match planInsertReturning (M := TTranslation) #[t1] with
+  let retPlan ← match AppFrame.Planning.planInsertReturning (target := .postgres) (M := TTranslation) #[t1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"translation planInsertReturning failed: {e}"
   assertTrue "returning plan selects all columns"
     (retPlan.sql.endsWith "RETURNING \"language\", \"key\", \"value\"")
-  let row : AppFrame.Postgres.SqlRow :=
+  let row : AppFrame.Sql.SqlRow :=
     { columns := #[("language", .text "en"), ("key", .text "greeting"), ("value", .text "Hello")] }
   let expectedRow : TTranslation := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
-  match retPlan.decodeRows #[row] with
+  match retPlan.plan.decodeResult #[(some 0, row)] with
   | .ok rows => assertTrue "returning decodes the full row" (rows == #[expectedRow])
   | .error e => throw <| IO.userError s!"returning decode failed: {e}"
 
   let mappedPlan : InsertPlan String := (fun (t : TTranslation) => s!"{t.language.value}:{t.key}={t.value}") <$> retPlan
   assertEq "Functor preserves InsertPlan sql" mappedPlan.sql retPlan.sql
   assertTrue "Functor preserves InsertPlan params" (mappedPlan.params == retPlan.params)
-  match mappedPlan.decodeRows #[row] with
+  match mappedPlan.plan.decodeResult #[(some 0, row)] with
   | .ok rows => assertTrue "Functor maps decoded rows" (rows == #["en:greeting=Hello"])
   | .error e => throw <| IO.userError s!"mapped InsertPlan decode failed: {e}"
 
@@ -316,18 +317,18 @@ public def testDerivedKeys : IO Unit := do
   assertEq "toInsert preserves id" coercedIns.id (.present orderId1)
   assertEq "toInsert preserves number" coercedIns.number (some "ORD-FULL")
   assertEq "toInsert preserves deletedAt" coercedIns.deletedAt {}
-  let fullPlan ← match planInsert (M := TOrder) #[fullOrder] with
+  let fullPlan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[fullOrder] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsert on coerced model failed: {e}"
   assertTrue "coerced model binds all 8 insertable columns (no DEFAULT)" (!fullPlan.sql.contains "DEFAULT")
   assertEq "coerced model bound param count" fullPlan.params.size 8
 
-@[db_default "'auto-tag'"]
+@[db_default literal "auto-tag"]
 private structure TAutoTag where
   value : String
   deriving DbColumn, BEq, DecidableEq
 
-@[db_default (status := "'draft'", note := "'auto-note'")]
+@[db_default (status := literal "draft", note := literal "auto-note")]
 private structure TDefaultedItem where
   id : TGlobalItemId
   status : String
@@ -336,16 +337,16 @@ private structure TDefaultedItem where
   plainNote : Option String := none
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
-@[test "`@[db_default]` drives DbTable defaults and wraps only PG-defaulted fields in `Present`."]
+@[test "`@[db_default]` drives DbTable defaults and wraps only defaulted fields in `Present`."]
 public def testDbDefaultAttribute : IO Unit := do
   -- `DbTable` picks up both field-level and type-level `@[db_default]`.
-  let table := AppFrame.Postgres.Table.schema TDefaultedItem
-  let colDefault (name : String) : Option String :=
-    (table.columns.find? (·.name == name)).bind (·.defaultSql)
-  assertEq "status defaultSql" (colDefault "status") (some "'draft'")
-  assertEq "note defaultSql" (colDefault "note") (some "'auto-note'")
-  assertEq "autoTag defaultSql" (colDefault "autoTag") (some "'auto-tag'")
-  assertEq "plainNote has no defaultSql" (colDefault "plainNote") none
+  let table := AppFrame.Sql.Table.schema TDefaultedItem
+  let colDefault (name : String) : Option AppFrame.Sql.DefaultSpec :=
+    (table.columns.find? (·.name == name)).bind (·.defaultSpec)
+  assertEq "status defaultSpec" (colDefault "status") (some (.common (.text "draft")))
+  assertEq "note defaultSpec" (colDefault "note") (some (.common (.text "auto-note")))
+  assertEq "autoTag defaultSpec" (colDefault "autoTag") (some (.common (.text "auto-tag")))
+  assertEq "plainNote has no defaultSpec" (colDefault "plainNote") none
 
   -- Omitted JSON -> `.absent` on all PG-defaulted columns (`status`, `note`, `autoTag`).
   let minimalJson := Lean.Json.mkObj []
@@ -372,22 +373,22 @@ public def testDbDefaultAttribute : IO Unit := do
 
   -- SQL planning: omitted DB-defaulted cols are omitted from INSERT (only `plainNote` bound -> 1 array param),
   -- explicit `.present none` binds a null-element array (`note` + `plainNote` -> 2 array params).
-  let minPlan ← match planInsert (M := TDefaultedItem) #[decodedMin] with
+  let minPlan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TDefaultedItem) #[decodedMin] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"minPlan failed: {e}"
   assertEq "omitted DB-defaulted cols omitted from INSERT (only plainNote bound)" minPlan.params.size 1
 
-  let nullPlan ← match planInsert (M := TDefaultedItem) #[decodedNull] with
+  let nullPlan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TDefaultedItem) #[decodedNull] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"nullPlan failed: {e}"
   assertEq "explicit null on nullable DB-defaulted col binds null array" nullPlan.params.size 2
   assertEq "note param binds text array with null" nullPlan.params[0]?
-    (some (AppFrame.Postgres.SqlValue.array #[.null] (some .text)))
+    (some (AppFrame.Sql.SqlValue.array #[.null] (some .text)))
 
   -- `PKV` embeds the primary key plus the `version` column.
   assertEq "versionColumn"
     (AppFrame.Repository.Keys.Versioned.versionColumn (M := TOrder)) "version"
-  let row : AppFrame.Postgres.SqlRow :=
+  let row : AppFrame.Sql.SqlRow :=
     { columns := #[("id", .uuid "22222222-2222-7222-8222-222222222222"), ("version", .int64 7)] }
   let pkv ← match AppFrame.Repository.Keys.Versioned.pkvDecodeRow (M := TOrder) row with
     | .ok v => pure v
@@ -405,19 +406,19 @@ private structure TUnsetDefaultItem where
 
 @[test "`@[db_default (field := none)]` unsets type defaults and FKs ignore type defaults."]
 public def testDbDefaultUnsetAndFk : IO Unit := do
-  let table := AppFrame.Postgres.Table.schema TUnsetDefaultItem
-  let colDefault (name : String) : Option String :=
-    (table.columns.find? (·.name == name)).bind (·.defaultSql)
-  assertEq "unset id defaultSql" (colDefault "id") none
-  assertEq "FK parentId has no defaultSql" (colDefault "parentId") none
-  assertEq "unset autoTag defaultSql" (colDefault "autoTag") none
+  let table := AppFrame.Sql.Table.schema TUnsetDefaultItem
+  let colDefault (name : String) : Option AppFrame.Sql.DefaultSpec :=
+    (table.columns.find? (·.name == name)).bind (·.defaultSpec)
+  assertEq "unset id defaultSpec" (colDefault "id") none
+  assertEq "FK parentId has no defaultSpec" (colDefault "parentId") none
+  assertEq "unset autoTag defaultSpec" (colDefault "autoTag") none
 
   -- All three fields are plain required fields on `TUnsetDefaultItem.Insert` (not `Present`).
   let ins : TUnsetDefaultItem.Insert :=
     { id := ⟨⟨"11111111-1111-7111-8111-111111111111"⟩⟩
       parentId := ⟨⟨"22222222-2222-7222-8222-222222222222"⟩⟩
       autoTag := ⟨"manual"⟩ }
-  let plan ← match planInsert (M := TUnsetDefaultItem) #[ins] with
+  let plan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TUnsetDefaultItem) #[ins] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planInsert on TUnsetDefaultItem failed: {e}"
   assertEq "all 3 unset/FK columns bind params (no DEFAULT)" plan.params.size 3

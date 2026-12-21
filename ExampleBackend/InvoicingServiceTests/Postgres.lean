@@ -1,5 +1,6 @@
 module
 
+import AppFrame.Postgres
 import ExampleBackend.InvoicingService
 public import AppFrameTests.Harness
 
@@ -9,13 +10,13 @@ open AppFrame
 open AppFrameTests.Harness
 
 private def testTableSchemasAndDdl : IO Unit := do
-  let customerSchema := AppFrame.Postgres.Table.schema InvoicingService.Customer
+  let customerSchema := AppFrame.Sql.Table.schema InvoicingService.Customer
   assertTrue "InvoicingService.Customer Table"
     (customerSchema.name == "customers" &&
      customerSchema.writeGuards == ["tenantId"] &&
      customerSchema.uniqueConstraints == [["tenantId", "id"]])
 
-  let invoiceSchema := AppFrame.Postgres.Table.schema InvoicingService.Invoice
+  let invoiceSchema := AppFrame.Sql.Table.schema InvoicingService.Invoice
   let hasTenantScopedCustomerFk := invoiceSchema.foreignKeys.any fun fk =>
     fk.columns == ["tenantId", "customerId"] &&
     fk.refTable == "customers" &&
@@ -27,7 +28,7 @@ private def testTableSchemasAndDdl : IO Unit := do
   assertTrue "InvoicingService.Invoice Table"
     (invoiceSchema.name == "invoices" && hasTenantScopedCustomerFk && hasTenantFk)
 
-  let rowSchema := AppFrame.Postgres.Table.schema InvoicingService.InvoiceRow
+  let rowSchema := AppFrame.Sql.Table.schema InvoicingService.InvoiceRow
   let hasTenantScopedInvoiceFk := rowSchema.foreignKeys.any fun fk =>
     fk.columns == ["tenantId", "invoiceId"] &&
     fk.refTable == "invoices" &&
@@ -36,20 +37,24 @@ private def testTableSchemasAndDdl : IO Unit := do
   assertTrue "InvoicingService.InvoiceRow Table"
     (rowSchema.name == "invoice_rows" && hasTenantScopedInvoiceFk)
 
-  let invoiceDdl := AppFrame.Postgres.Ddl.emitCreateTable invoiceSchema
+  let invoiceDdl ← match AppFrame.Postgres.Ddl.emitCreateTable invoiceSchema with
+    | .ok s => pure s
+    | .error err => throw <| IO.userError s!"DDL error: {err}"
   assertTrue "Postgres.Ddl Invoice"
     (invoiceDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoices\"" &&
      invoiceDdl.contains "\"id\" uuid NOT NULL DEFAULT uuidv7()" &&
      invoiceDdl.contains "FOREIGN KEY (\"tenantId\", \"customerId\") REFERENCES \"public\".\"customers\" (\"tenantId\", \"id\")" &&
      invoiceDdl.contains "CREATE INDEX IF NOT EXISTS \"ix_invoices_tenantId_customerId\"")
 
-  let sentSchema := AppFrame.Postgres.Table.schema InvoicingService.InvoiceSent
-  let sentDdl := AppFrame.Postgres.Ddl.emitCreateTable sentSchema
+  let sentSchema := AppFrame.Sql.Table.schema InvoicingService.InvoiceSent
+  let sentDdl ← match AppFrame.Postgres.Ddl.emitCreateTable sentSchema with
+    | .ok s => pure s
+    | .error err => throw <| IO.userError s!"DDL error: {err}"
   assertTrue "Postgres.Ddl InvoiceSent"
     (sentDdl.contains "CREATE TABLE IF NOT EXISTS \"public\".\"invoice_sents\"" &&
      sentSchema.foreignKeys.length == 4)
 
-  let rowSentSchema := AppFrame.Postgres.Table.schema InvoicingService.InvoiceRowSent
+  let rowSentSchema := AppFrame.Sql.Table.schema InvoicingService.InvoiceRowSent
   let hasRowSentCascadeFk := rowSentSchema.foreignKeys.any fun fk =>
     fk.columns == ["tenantId", "invoiceSentId"] &&
     fk.refTable == "invoice_sents" &&

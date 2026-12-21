@@ -1,6 +1,8 @@
 module
 
 import AppFrame
+import AppFrame.Postgres
+import AppFrame.Planning
 import AppFrame.SDK.Zod
 import AppFrame.UserService
 public import AppFrameTests.Harness
@@ -197,17 +199,17 @@ public def testMergeSchemaAndZod : IO Unit := do
 
 @[test "Merge preconditions reject empty batch, oversized batch, and duplicate keys."]
 public def testMergePreconditions : IO Unit := do
-  match planMerge (M := MOrder) #[] with
+  match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[] with
   | .error .emptyBatch => pure ()
   | other => throw <| IO.userError s!"expected emptyBatch, got {repr (other.map (·.sql))}"
 
   let m1 : MOrder.Merge := { id := orderId1, tenantId := tenant1, total := 1 }
   let m2 : MOrder.Merge := { id := orderId2, tenantId := tenant1, total := 2 }
-  match planMerge (M := MOrder) #[m1, m2] (limits := { maxBatchSize := 1 }) with
+  match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[m1, m2] (limits := { maxBatchSize := 1 }) with
   | .error (.batchTooLarge 2 1) => pure ()
   | other => throw <| IO.userError s!"expected batchTooLarge, got {repr (other.map (·.sql))}"
 
-  match planMerge (M := MOrder) #[m1, m1] with
+  match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[m1, m1] with
   | .error (.duplicateKey _) => pure ()
   | other => throw <| IO.userError s!"expected duplicateKey, got {repr (other.map (·.sql))}"
 
@@ -215,7 +217,7 @@ public def testMergePreconditions : IO Unit := do
 public def testMergeSqlRendering : IO Unit := do
   let m1 : MOrder.Merge := { id := orderId1, tenantId := tenant1, total := 10, tags := ["a", "b,c"] }
   let m2 : MOrder.Merge := { id := orderId2, tenantId := tenant1, version := some { value := 2 }, total := 20, tags := [] }
-  let plan ← match planMerge (M := MOrder) #[m1, m2] with
+  let plan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[m1, m2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge failed: {e}"
   let sql := plan.sql
@@ -232,29 +234,30 @@ public def testMergeSqlRendering : IO Unit := do
   assertTrue "returns merge_action()" (sql.contains "RETURNING merge_action() AS \"_mergeAction\"")
   assertEq "column-array param count (k_0, tenant, ver, number, total, tags, deletedAt)" plan.params.size 7
   assertEq "ver param binds int8 array with null and 2"
-    plan.params[2]? (some (AppFrame.Postgres.SqlValue.array #[.null, .int64 2] (some .int8)))
+    plan.params[2]? (some (AppFrame.Sql.SqlValue.array #[.null, .int64 2] (some .int64)))
   assertEq "tags param binds text array of PG array literals"
-    plan.params[5]? (some (AppFrame.Postgres.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
+    plan.params[5]? (some (AppFrame.Sql.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
 
   -- Single-row and multi-row batches with same column presence produce identical SQL and param count
-  let singlePlan ← match planMerge (M := MOrder) #[m1] with
+  let singlePlan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[m1] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"single planMerge failed: {e}"
   assertEq "SQL is invariant to batch size" singlePlan.sql plan.sql
   assertEq "param count is invariant to batch size" singlePlan.params.size plan.params.size
 
   -- Multi-row diagnostic SELECT uses unnest
-  let diag? := plan.diagnoseMissing? plan.expectedKeys
-  match diag? with
-  | some diag =>
+  match plan.plan.diagnostics? with
+  | some factory =>
+    let diags ← IO.ofExcept <| (factory #[0, 1]).mapError (IO.userError ∘ toString)
+    let some diag := diags[0]? | throw <| IO.userError "expected diagnostic statement"
     assertTrue "multi-row diagnostic uses unnest"
-      (diag.sql.contains "WHERE (\"id\", \"tenantId\") IN (SELECT * FROM unnest($1::uuid[], $2::uuid[]))")
-    assertEq "multi-row diagnostic binds 2 column arrays" diag.params.size 2
+      (diag.sql.contains "JOIN unnest($1::uuid[], $2::uuid[]) AS _v(\"k_0\", \"k_1\")")
+    assertEq "multi-row diagnostic binds 2 column arrays" diag.binds.size 2
   | none => throw <| IO.userError "expected diagnostic SQL for versioned model"
 
   -- Composite PK with owner tenant inside PK (no separate tenant column)
   let mem : MMembership.Merge := { userId := userId1, tenantId := tenant1, role := "admin" }
-  let memPlan ← match planMerge (M := MMembership) #[mem] with
+  let memPlan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MMembership) #[mem] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge membership failed: {e}"
   assertTrue "composite PK joins both columns"
@@ -263,7 +266,7 @@ public def testMergeSqlRendering : IO Unit := do
 
   -- Unversioned global model
   let g : MGlobalItem.Merge := { id := globalId1, code := "X" }
-  let gPlan ← match planMerge (M := MGlobalItem) #[g] with
+  let gPlan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MGlobalItem) #[g] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge global failed: {e}"
   assertTrue "unversioned global has unguarded WHEN MATCHED"
@@ -274,7 +277,7 @@ public def testMergeSqlRendering : IO Unit := do
   -- Mixed createdAt/updatedAt presence emits boolean mask arrays and CASE WHEN
   let ts ← Std.Time.Timestamp.now
   let mMixed : MOrder.Merge := { m1 with createdAt := .present ⟨ts⟩, updatedAt := .present ⟨ts⟩ }
-  let mixedPlan ← match planMerge (M := MOrder) #[mMixed, m2] with
+  let mixedPlan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[mMixed, m2] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge mixed failed: {e}"
   assertTrue "mixed presence binds boolean mask arrays"
@@ -286,7 +289,7 @@ public def testMergeSqlRendering : IO Unit := do
 
   -- Composite custom PK model (Translation)
   let tr : MTranslation.Merge := { language := ⟨"en"⟩, key := "hello", value := "Hello" }
-  let trPlan ← match planMerge (M := MTranslation) #[tr] with
+  let trPlan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MTranslation) #[tr] with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"planMerge translation failed: {e}"
   assertTrue "translation joins on language and key"
@@ -294,12 +297,12 @@ public def testMergeSqlRendering : IO Unit := do
 
 @[test "SqlValue.toPgArrayLiteral escapes special characters and distinguishes NULL from \"NULL\"."]
 public def testPgArrayLiteralEncoding : IO Unit := do
-  assertEq "empty array" (AppFrame.Postgres.SqlValue.toPgArrayLiteral #[]) "{}"
+  assertEq "empty array" (AppFrame.Postgres.toPgArrayLiteral #[]) "{}"
   assertEq "text with specials and NULL"
-    (AppFrame.Postgres.SqlValue.toPgArrayLiteral #[.text "a,b", .text "x\"y\\z", .text "NULL", .text "", .null])
+    (AppFrame.Postgres.toPgArrayLiteral #[.text "a,b", .text "x\"y\\z", .text "NULL", .text "", .null])
     "{\"a,b\",\"x\\\"y\\\\z\",\"NULL\",\"\",NULL}"
   assertEq "scalar ints and bools"
-    (AppFrame.Postgres.SqlValue.toPgArrayLiteral #[.int64 1, .int64 (-2), .bool true, .null])
+    (AppFrame.Postgres.toPgArrayLiteral #[.int64 1, .int64 (-2), .bool true, .null])
     "{1,-2,true,NULL}"
 
 end AppFrameTests.Repository.Mergeable

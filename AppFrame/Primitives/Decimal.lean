@@ -1,7 +1,7 @@
 module
 
 public import AppFrame.Validation
-public import AppFrame.Postgres
+public import AppFrame.Sql
 public import AppFrame.Json
 public import AppFrame.Schema
 
@@ -37,13 +37,13 @@ end Decimal
 public instance {p s : Nat} : ToString (Decimal p s) where
   toString d := d.value
 
-public instance {p s : Nat} : AppFrame.Postgres.PgType (Decimal p s) where
-  pgType := .numeric (precision := some p) (scale := some (s : Int))
+public instance {p s : Nat} : AppFrame.Sql.SqlType (Decimal p s) where
+  sqlType := .decimal (precision := some p) (scale := some (s : Int))
 
-public instance {p s : Nat} : AppFrame.Postgres.ToSqlValue (Decimal p s) where
+public instance {p s : Nat} : AppFrame.Sql.ToSqlValue (Decimal p s) where
   toSqlValue d := .decimal d.value
 
-public instance {p s : Nat} : AppFrame.Postgres.FromSqlValue (Decimal p s) where
+public instance {p s : Nat} : AppFrame.Sql.FromSqlValue (Decimal p s) where
   fromSqlValue
     | .decimal str => .ok ⟨str⟩
     | v => .error s!"expected decimal, got {v.kindName}"

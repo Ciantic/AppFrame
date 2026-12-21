@@ -11,6 +11,7 @@ import AppFrame.Repository.Insertable.SQLx
 import AppFrame.Repository.Patchable.SQLx
 import AppFrame.Repository.Deleteable.SQLx
 public import AppFrameTests.Harness
+import AppFrameTests.DbHarness
 
 namespace AppFrameTests.Repository.CustomPermissions
 
@@ -223,19 +224,14 @@ where
     | .error _ => true
     | .ok _ => false
 
-@[test db "Custom state-driven repository permissions without UserService."]
+@[test db postgres "Custom state-driven repository permissions without UserService."]
 public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
-  for stmt in Postgres.Ddl.emitSchemaStatements [
-    Postgres.Table.schema CpEstate,
-    Postgres.Table.schema CpBuilding,
-    Postgres.Table.schema CpEstateMember,
-    Postgres.Table.schema CpBuildingMember
-  ] do
-    let _ ← db.execute stmt
-  let _ ← db.execute "DELETE FROM \"cp_building_members\""
-  let _ ← db.execute "DELETE FROM \"cp_estate_members\""
-  let _ ← db.execute "DELETE FROM \"cp_buildings\""
-  let _ ← db.execute "DELETE FROM \"cp_estates\""
+  AppFrameTests.DbHarness.resetTables db [
+    Sql.Table.schema CpEstate,
+    Sql.Table.schema CpBuilding,
+    Sql.Table.schema CpEstateMember,
+    Sql.Table.schema CpBuildingMember
+  ]
 
   let aliceId : CpUserId := ⟨mkUuid "0010"⟩
   let bobId : CpUserId := ⟨mkUuid "0020"⟩
@@ -256,20 +252,22 @@ public def testCustomPermissionsDb (db : SQLx.Db) : IO Unit := do
     #[bldg2, aliceId]
 
   let state : CustomAppState := { db }
+  let unwrap {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) : IO (Api.Route SOut SIn) :=
+    match r with | .ok x => pure x | .error e => throw <| IO.userError s!"route error: {e}"
   let router : Api.Router CustomAppState :=
     (Api.Router.empty : Api.Router (State.WithCtx UserSession CustomAppState))
       -- Authenticated-only estate creation via publicInsertRoute
-      |>.addRoute (publicInsertRoute CpEstate "/api/estates")
+      |>.addRoute (← unwrap (publicInsertRoute CpEstate "/api/estates" (target := db.target)))
       -- One-off inline closure via authorizeRows on publicDeleteRoute
-      |>.addRoute (authorizeRows (publicDeleteRoute CpEstate "/api/estates") fun st entries => do
+      |>.addRoute (authorizeRows (← unwrap (publicDeleteRoute CpEstate "/api/estates" (target := db.target))) fun st entries => do
         let db : SQLx.Db := State.FromState.fromState st
         let sess : UserSession := State.FromState.fromState st
         requireEstateMembers db sess.userId (entries.map (·.id)))
       -- Policy-driven building routes via QueryAuthorizer / InsertAuthorizer / PatchAuthorizer / DeleteAuthorizer
-      |>.addRoute (queryRoute CpBuilding "/api/buildings")
-      |>.addRoute (insertRoute CpBuilding "/api/buildings")
-      |>.addRoute (patchRoute CpBuilding "/api/buildings")
-      |>.addRoute (deleteRoute CpBuilding "/api/buildings")
+      |>.addRoute (← unwrap (queryRoute CpBuilding "/api/buildings" (target := db.target)))
+      |>.addRoute (← unwrap (insertRoute CpBuilding "/api/buildings" (target := db.target)))
+      |>.addRoute (← unwrap (patchRoute CpBuilding "/api/buildings" (target := db.target)))
+      |>.addRoute (← unwrap (deleteRoute CpBuilding "/api/buildings" (target := db.target)))
       |>.withMiddleware authenticateHeader
 
   let findEp (m p : String) :=

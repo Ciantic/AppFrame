@@ -17,6 +17,18 @@ public structure TestCase where
   description : String := ""
   run : IO Unit
 
+public inductive DbBackendFilter where
+  | postgres
+  | sqlite
+  | both
+  deriving BEq, Repr
+
+public inductive DbTestBackend where
+  | both
+  | postgres
+  | sqlite
+  deriving BEq, Repr
+
 /-- A group of related cases.
 
 `name` is the production namespace under test (for example
@@ -26,69 +38,111 @@ it. -/
 public structure TestSuite where
   name : String
   isDb : Bool := false
+  backend? : Option String := none
   cases : List TestCase
 
 /-- Fully qualified test name, used for display and substring filtering. -/
 public def TestSuite.fullName (suite : TestSuite) (tc : TestCase) : String :=
-  s!"{suite.name}.{tc.name}"
+  match suite.backend? with
+  | some b => s!"{suite.name}[{b}].{tc.name}"
+  | none => s!"{suite.name}.{tc.name}"
 
 public structure RunOptions where
   filter? : Option String := none
   unitOnly : Bool := false
   dbOnly : Bool := false
   listOnly : Bool := false
+  backend : DbBackendFilter := .both
+
+private def parseBackendArg (raw : String) : IO DbBackendFilter :=
+  match raw.toLower with
+  | "postgres" => pure .postgres
+  | "sqlite" => pure .sqlite
+  | "both" => pure .both
+  | other => throw <| IO.userError s!"Unknown --backend value '{other}'; expected postgres, sqlite, or both"
 
 public def parseArgs (args : List String) : IO RunOptions := do
   let mut opts : RunOptions := {}
-  for arg in args do
-    match arg with
-    | "--unit" => opts := { opts with unitOnly := true }
-    | "--db" => opts := { opts with dbOnly := true }
-    | "--list" => opts := { opts with listOnly := true }
-    | _ =>
-      if arg.startsWith "--" then
-        throw <| IO.userError s!"Unknown option '{arg}'"
-      else if opts.filter?.isNone then
-        opts := { opts with filter? := some arg }
-      else
-        throw <| IO.userError s!"Unexpected extra argument '{arg}'"
+  let mut backendExplicit := false
+  let mut remaining := args
+  while !remaining.isEmpty do
+    match remaining with
+    | [] => break
+    | arg :: rest =>
+      remaining := rest
+      match arg with
+      | "--unit" => opts := { opts with unitOnly := true }
+      | "--db" => opts := { opts with dbOnly := true }
+      | "--list" => opts := { opts with listOnly := true }
+      | "--backend" =>
+        match remaining with
+        | val :: rest2 =>
+          remaining := rest2
+          opts := { opts with backend := ← parseBackendArg val }
+          backendExplicit := true
+        | [] =>
+          throw <| IO.userError "Missing value for --backend (expected postgres, sqlite, or both)"
+      | _ =>
+        if arg.startsWith "--backend=" then
+          let val := (arg.drop "--backend=".length).toString
+          opts := { opts with backend := ← parseBackendArg val }
+          backendExplicit := true
+        else if arg.startsWith "--" then
+          throw <| IO.userError s!"Unknown option '{arg}'"
+        else if opts.filter?.isNone then
+          opts := { opts with filter? := some arg }
+        else
+          throw <| IO.userError s!"Unexpected extra argument '{arg}'"
   if opts.unitOnly && opts.dbOnly then
     throw <| IO.userError "Cannot specify both --unit and --db"
+  if opts.unitOnly && backendExplicit then
+    throw <| IO.userError "Cannot specify --backend with --unit"
   return opts
 
-public def matchesFilter (opts : RunOptions) (suiteName caseName : String) : Bool :=
+public def matchesFilter (opts : RunOptions) (fullName : String) : Bool :=
   match opts.filter? with
   | none => true
-  | some f =>
-    let full := s!"{suiteName}.{caseName}".toLower
-    let needle := f.toLower
-    full.contains needle
+  | some f => fullName.toLower.contains f.toLower
 
 private def includeSuite (opts : RunOptions) (suite : TestSuite) : Bool :=
   if opts.unitOnly then !suite.isDb
-  else if opts.dbOnly then suite.isDb
-  else true
+  else if opts.dbOnly then
+    if !suite.isDb then false
+    else
+      match opts.backend, suite.backend? with
+      | .both, _ => true
+      | .postgres, some "postgres" => true
+      | .sqlite, some "sqlite" => true
+      | _, none => true
+      | _, _ => false
+  else
+    if !suite.isDb then true
+    else
+      match opts.backend, suite.backend? with
+      | .both, _ => true
+      | .postgres, some "postgres" => true
+      | .sqlite, some "sqlite" => true
+      | _, none => true
+      | _, _ => false
 
-public def runSuites (suites : List TestSuite) (opts : RunOptions) : IO Unit := do
-  if opts.listOnly then
-    let mut matched : Nat := 0
-    for suite in suites do
-      if includeSuite opts suite then
-        for tc in suite.cases do
-          if matchesFilter opts suite.name tc.name then
-            let desc := if tc.description.isEmpty then "" else s!" — {tc.description}"
-            IO.println s!"{suite.fullName tc}{desc}"
-            matched := matched + 1
-    if matched == 0 then
-      throw <| IO.userError "No tests matched the given filter"
-    return
-  let mut passed : Nat := 0
-  let mut failures : Array (String × String) := #[]
+public def hasMatchingTests (suites : List TestSuite) (opts : RunOptions) : Bool :=
+  suites.any fun suite =>
+    includeSuite opts suite &&
+      suite.cases.any fun tc => matchesFilter opts (suite.fullName tc)
+
+public structure RunSummary where
+  passed : Nat := 0
+  failures : Array (String × String) := #[]
+
+public def runSuitesAccum (suites : List TestSuite) (opts : RunOptions)
+    (summary : RunSummary := {}) : IO RunSummary := do
+  let mut passed := summary.passed
+  let mut failures := summary.failures
   for suite in suites do
     if includeSuite opts suite then
       for tc in suite.cases do
-        if matchesFilter opts suite.name tc.name then
-          let fullName := suite.fullName tc
+        let fullName := suite.fullName tc
+        if matchesFilter opts fullName then
           try
             tc.run
             IO.println s!"PASS {fullName}"
@@ -97,14 +151,34 @@ public def runSuites (suites : List TestSuite) (opts : RunOptions) : IO Unit := 
             let msg := err.toString
             IO.println s!"FAIL {fullName}: {msg}"
             failures := failures.push (fullName, msg)
-  let failed := failures.size
-  if passed == 0 && failed == 0 then
+  return { passed, failures }
+
+public def finishSummary (summary : RunSummary) : IO Unit := do
+  let failed := summary.failures.size
+  if summary.passed == 0 && failed == 0 then
     throw <| IO.userError "No tests matched the given filter"
-  IO.println s!"Passed: {passed}, Failed: {failed}"
+  IO.println s!"Passed: {summary.passed}, Failed: {failed}"
   if failed > 0 then
-    for (name, msg) in failures do
+    for (name, msg) in summary.failures do
       IO.eprintln s!"  {name}: {msg}"
     throw <| IO.userError s!"{failed} test(s) failed"
+
+public def runSuites (suites : List TestSuite) (opts : RunOptions) : IO Unit := do
+  if opts.listOnly then
+    let mut matched : Nat := 0
+    for suite in suites do
+      if includeSuite opts suite then
+        for tc in suite.cases do
+          let fullName := suite.fullName tc
+          if matchesFilter opts fullName then
+            let desc := if tc.description.isEmpty then "" else s!" — {tc.description}"
+            IO.println s!"{fullName}{desc}"
+            matched := matched + 1
+    if matched == 0 then
+      throw <| IO.userError "No tests matched the given filter"
+    return
+  let summary ← runSuitesAccum suites opts
+  finishSummary summary
 
 public def assertTrue (label : String) (cond : Bool) : IO Unit := do
   if !cond then
@@ -151,6 +225,7 @@ applies the database handle when building their closures. -/
 private structure TestEntry where
   suite : String
   isDb : Bool
+  dbBackend : DbTestBackend := .both
   name : String
   description : String
   decl : Lean.Name
@@ -237,6 +312,18 @@ private meta def addTestEntry (decl : Lean.Name) (stx : Lean.Syntax)
       else throwError "unknown `@[test ...]` argument `{arg}`; expected `db`"
     else
       throwError "malformed `@[test]` attribute"
+  let dbBackend : DbTestBackend ←
+    if stx[2].isNone then
+      pure .both
+    else if !isDb then
+      throwError "backend qualifier is only valid on `@[test db ...]`"
+    else if stx[2][0].isIdent then
+      let arg := stx[2][0].getId
+      if arg == `postgres then pure .postgres
+      else if arg == `sqlite then pure .sqlite
+      else throwError "unknown `@[test db ...]` backend `{arg}`; expected `postgres` or `sqlite`"
+    else
+      throwError "malformed `@[test db ...]` backend qualifier"
   if Lean.isPrivateName decl then
     throwError "test case `{decl}` must be `public` so `#collectTests` can reference it"
   let ns ← Lean.getCurrNamespace
@@ -247,10 +334,10 @@ private meta def addTestEntry (decl : Lean.Name) (stx : Lean.Syntax)
     throwError "test case `{decl}` must be named `test` plus lowerCamelCase \
       (for example `testRouteMetadata`); got `{raw}`"
   let description ←
-    if stx[2].isNone then
+    if stx[3].isNone then
       pure (humanize name)
     else
-      match stx[2][0].isStrLit? with
+      match stx[3][0].isStrLit? with
       | some description => pure description
       | none => throwError "malformed `@[test]` description; expected a string literal"
   let env ← Lean.getEnv
@@ -258,28 +345,26 @@ private meta def addTestEntry (decl : Lean.Name) (stx : Lean.Syntax)
       (fun e => e.suite == suite && e.isDb == isDb && e.name == name) then
     throwError "duplicate test case `{suite}.{name}`"
   Lean.modifyEnv fun env =>
-    testEntriesExt.addEntry env { suite, isDb, name, description, decl }
+    testEntriesExt.addEntry env { suite, isDb, dbBackend, name, description, decl }
 
-syntax (name := testAttr) "test" (ppSpace ident)? (ppSpace str)? : attr
+syntax (name := testAttr) "test" (ppSpace ident)? (ppSpace ident)? (ppSpace str)? : attr
 
 meta initialize Lean.registerBuiltinAttribute {
   name := `testAttr
-  descr := "Register a test case; `@[test db]` for a case taking a `SQLx.Db`"
+  descr := "Register a test case; `@[test db]` / `@[test db postgres]` / `@[test db sqlite]` for DB cases"
   applicationTime := .afterTypeChecking
   add := addTestEntry
 }
 
 open Lean Elab Command
 
-/-- Emit the `unitSuites` and `dbSuites pool` definitions from all imported
-`@[test]` declarations. Run once, after the test module imports. -/
+/-- Emit `unitSuites`, `postgresDbSuites`, `sqliteDbSuites`, and list-only stubs
+from all imported `@[test]` declarations. Run once, after the test module imports. -/
 elab "#collectTests" : command => do
   let env ← getEnv
   let entries := testEntriesExt.getState env
   if entries.isEmpty then
     throwError "no `@[test]` declarations found; did `Main.lean` import the test modules?"
-  -- Re-check duplicates across all imported modules; the attribute can only see
-  -- the entries in its own import environment, so sibling modules need this pass.
   let mut seen : Array (String × Bool × String) := #[]
   for entry in entries do
     let key := (entry.suite, entry.isDb, entry.name)
@@ -287,40 +372,55 @@ elab "#collectTests" : command => do
       throwError "duplicate test case `{entry.suite}.{entry.name}` \
         (isDb: {entry.isDb}) across test modules"
     seen := seen.push key
-  let mut keys : Array (String × Bool) := #[]
-  for entry in entries do
-    unless keys.contains (entry.suite, entry.isDb) do
-      keys := keys.push (entry.suite, entry.isDb)
-  -- Build generated names with `mkIdent` so they resolve unhygienically in the
-  -- calling module (`Main.lean` refers to them by their plain names).
   let dbId := mkIdent `db
-  let mkCase (withDb : Bool) (entry : TestEntry) : CommandElabM (TSyntax `term) := do
+  let mkCase (withDb : Bool) (stub : Bool) (entry : TestEntry) : CommandElabM (TSyntax `term) := do
     let nameLit := Syntax.mkStrLit entry.name
     let descLit := Syntax.mkStrLit entry.description
     let fn := mkIdent entry.decl
-    if withDb then
+    if stub then
+      `(TestCase.mk $nameLit $descLit (pure ()))
+    else if withDb then
       `(TestCase.mk $nameLit $descLit ($fn $dbId))
     else
       `(TestCase.mk $nameLit $descLit $fn)
-  let mut unitCases : Array (TSyntax `term) := #[]
-  let mut dbCases : Array (TSyntax `term) := #[]
-  for (ns, isDb) in keys do
-    let entries := entries.filter fun e => e.suite == ns && e.isDb == isDb
-    let cases ← entries.mapM (mkCase isDb)
-    let nsLit := Syntax.mkStrLit ns
-    let casesTerm ← `([$cases,*])
-    let suiteTerm : TSyntax `term ←
-      if isDb then `(TestSuite.mk $nsLit true $casesTerm)
-      else `(TestSuite.mk $nsLit false $casesTerm)
-    if isDb then
-      dbCases := dbCases.push suiteTerm
-    else
-      unitCases := unitCases.push suiteTerm
+  let buildSuites (filtered : Array TestEntry) (isDb : Bool) (backendName? : Option String)
+      (stub : Bool) : CommandElabM (Array (TSyntax `term)) := do
+    let mut namespaces : Array String := #[]
+    for e in filtered do
+      unless namespaces.contains e.suite do
+        namespaces := namespaces.push e.suite
+    let mut out : Array (TSyntax `term) := #[]
+    for ns in namespaces do
+      let nsEntries := filtered.filter (·.suite == ns)
+      let cases ← nsEntries.mapM (mkCase isDb stub)
+      let nsLit := Syntax.mkStrLit ns
+      let casesTerm ← `([$cases,*])
+      let suiteTerm : TSyntax `term ←
+        match backendName? with
+        | none => `(TestSuite.mk $nsLit false none $casesTerm)
+        | some b =>
+          let bLit := Syntax.mkStrLit b
+          `(TestSuite.mk $nsLit true (some $bLit) $casesTerm)
+      out := out.push suiteTerm
+    pure out
+  let unitEntries := entries.filter (!·.isDb)
+  let pgEntries := entries.filter fun e => e.isDb && match e.dbBackend with | .both | .postgres => true | .sqlite => false
+  let sqEntries := entries.filter fun e => e.isDb && match e.dbBackend with | .both | .sqlite => true | .postgres => false
+  let unitCases ← buildSuites unitEntries false none false
+  let pgCases ← buildSuites pgEntries true (some "postgres") false
+  let sqCases ← buildSuites sqEntries true (some "sqlite") false
+  let pgListCases ← buildSuites pgEntries true (some "postgres") true
+  let sqListCases ← buildSuites sqEntries true (some "sqlite") true
   let unitSuitesId := mkIdent `unitSuites
-  let dbSuitesId := mkIdent `dbSuites
+  let pgSuitesId := mkIdent `postgresDbSuites
+  let sqSuitesId := mkIdent `sqliteDbSuites
+  let pgListId := mkIdent `postgresDbListSuites
+  let sqListId := mkIdent `sqliteDbListSuites
   let dbTy := mkIdent `AppFrame.SQLx.Db
   elabCommand (← `(private def $unitSuitesId : List TestSuite := [$unitCases,*]))
-  elabCommand (← `(private def $dbSuitesId ($dbId : $dbTy) :
-      List TestSuite := [$dbCases,*]))
+  elabCommand (← `(private def $pgSuitesId ($dbId : $dbTy) : List TestSuite := [$pgCases,*]))
+  elabCommand (← `(private def $sqSuitesId ($dbId : $dbTy) : List TestSuite := [$sqCases,*]))
+  elabCommand (← `(private def $pgListId : List TestSuite := [$pgListCases,*]))
+  elabCommand (← `(private def $sqListId : List TestSuite := [$sqListCases,*]))
 
 end AppFrameTests.Harness

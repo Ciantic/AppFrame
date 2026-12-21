@@ -1,35 +1,38 @@
 module
 
 public import AppFrame.Repository.Insertable
+public import AppFrame.Planning
 public import AppFrame.SQLx.Core
 
 namespace AppFrame.SQLx
 
 open AppFrame.Repository.Insertable
 
-/-- Execute a previously planned `InsertPlan α` on a `Db` inside a transaction or savepoint.
-Classifies PostgreSQL `23505` (unique violation) as `.conflict` and `23503` (foreign key violation)
-as `.foreignKeyViolation`, rolling back the transaction/savepoint cleanly on constraint errors. -/
+private def mapInsertExecError : WriteExecError → InsertError
+  | .planError pe => .planError pe
+  | .defaultGenerationFailed m f r d => .defaultGenerationFailed m f r d
+  | .notFound d => .sqlError s!"unexpected missing row during insert: {d}"
+  | .versionConflict d => .conflict d
+  | .decodeError d => .sqlError d
+  | .driverError derr =>
+    match derr.kind with
+    | .uniqueViolation => .conflict derr.toString
+    | .foreignKeyViolation => .foreignKeyViolation derr.toString
+    | .busy => .busy derr.toString
+    | _ => .sqlError derr.toString
+
+/-- Execute a previously planned `InsertPlan α` on a `Db` inside a transaction or savepoint. -/
 public def Db.executeInsertPlan {α : Type} (self : Db) (plan : InsertPlan α) :
     IO (Except InsertError (Array α)) := do
-  self.withTxIf fun db => do
-    try
-      let rows ← db.query plan.rendered.sql plan.rendered.params
-      match plan.decodeRows rows with
-      | .ok decoded => return (true, .ok decoded)
-      | .error err => return (false, .error (.sqlError err))
-    catch e =>
-      let msg := toString e
-      match classifySqlError msg with
-      | .uniqueViolation => return (false, .error (.conflict msg))
-      | .foreignKeyViolation => return (false, .error (.foreignKeyViolation msg))
-      | _ => throw e
+  match ← self.executeWritePlan plan.plan with
+  | .ok rows => return .ok rows
+  | .error err => return .error (mapInsertExecError err)
 
 /-- Insert a batch of `Insertable.Insert M` records and return their primary keys. -/
 public def Db.insert {M : Type} [Insertable M] (self : Db)
     (inserts : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
     IO (Except InsertError (Array (Insertable.Key M))) := do
-  match planInsert (M := M) inserts limits with
+  match AppFrame.Planning.planInsert (M := M) (target := self.target) inserts limits with
   | .error err => return .error err
   | .ok plan => self.executeInsertPlan plan
 
@@ -47,7 +50,7 @@ public def Db.insertOne {M : Type} [Insertable M] (self : Db)
 public def Db.insertReturning {M : Type} [Insertable M] (self : Db)
     (inserts : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
     IO (Except InsertError (Array M)) := do
-  match planInsertReturning (M := M) inserts limits with
+  match AppFrame.Planning.planInsertReturning (M := M) (target := self.target) inserts limits with
   | .error err => return .error err
   | .ok plan => self.executeInsertPlan plan
 

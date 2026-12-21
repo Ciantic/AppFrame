@@ -1,6 +1,7 @@
 module
 
 import AppFrame.FFI.PgtestServer
+import AppFrame.Postgres
 import AppFrame.SQLx
 import ExampleCustomRepositoryPermissions.Models
 import ExampleCustomRepositoryPermissions.Router
@@ -19,8 +20,11 @@ public def main : IO Unit := do
       match schemaRows[0]? with
       | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
       | none => "public"
-    for stmt in postgresSchema.map ({ · with schemaName := schema })
-        |> Postgres.Ddl.emitSchemaStatements do
+    let stmts ← match tables.map ({ · with schemaName := some schema })
+        |> Postgres.Ddl.emitSchemaStatements with
+      | .ok stmts => pure stmts
+      | .error err => throw <| IO.userError s!"DDL error: {err}"
+    for stmt in stmts do
       let _ ← pool.execute stmt
 
     let aliceId : UserId := ⟨⟨"01950000-0000-7000-8000-000000000010"⟩⟩
@@ -61,8 +65,11 @@ public def main : IO Unit := do
     IO.println s!"  curl -X PATCH -H 'x-user-id: {aliceId.value.value}' -H 'Content-Type: application/json' -d '[\{\"id\":\"{bldgS1.value.value}\",\"name\":\"S1-updated\"}]' http://{addr}/api/buildings  # 200"
     IO.println s!"  curl -X PATCH -H 'x-user-id: {aliceId.value.value}' -H 'Content-Type: application/json' -d '[\{\"id\":\"{bldgS1.value.value}\",\"estateId\":\"{estateNorth.value.value}\"}]' http://{addr}/api/buildings  # 403"
 
+    let router ← match buildRouter with
+      | .ok r => pure r
+      | .error err => throw <| IO.userError s!"Router error: {err}"
     let server := HTTP.Server.withState state
-      |>.addEndpoints buildRouter.toHttpEndpoints
+      |>.addEndpoints router.toHttpEndpoints
     server.serve addr
 
 end ExampleCustomRepositoryPermissions
