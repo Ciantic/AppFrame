@@ -19,7 +19,7 @@ import {
   queryInvoiceRow,
   CreatedAtSchema,
   DeletedAtSchema,
-  InsertHttpErrorSchema,
+  InsertApiErrorSchema,
   InvoiceFieldSchema,
   InvoiceFilterSchema,
   InvoiceIdSchema,
@@ -28,7 +28,7 @@ import {
   MoneySchema,
   type CreatedAt,
   type DeletedAt,
-  type InsertHttpError,
+  type InsertApiError,
   type InvoiceField,
   type InvoiceFilter,
   type InvoiceId,
@@ -54,7 +54,7 @@ const _schemaTypeChecks: [
   AssertExact<z.output<typeof InvoiceInsertSchema>, InvoiceInsert>,
   AssertExact<z.output<typeof InvoiceProjectionSchema>, InvoiceProjection>,
   AssertExact<z.output<typeof InvoiceFilterSchema>, InvoiceFilter>,
-  AssertExact<z.output<typeof InsertHttpErrorSchema>, InsertHttpError>,
+  AssertExact<z.output<typeof InsertApiErrorSchema>, InsertApiError>,
 ] = [true, true, true, true, true, true, true, true, true, true];
 void _schemaTypeChecks;
 
