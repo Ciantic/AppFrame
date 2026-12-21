@@ -15,6 +15,8 @@ run_cmd do
 
 private def token : IO String := pure "generated"
 
+private def probe : Backend := ⟨"probe"⟩
+
 @[db_default (label := byBackend (probe := app token))]
 private structure Note where
   id : String
@@ -28,8 +30,6 @@ private structure Summary where
 
 private def relation : Relations.Relation Note Summary :=
   { name := "summaries", cardinality := .many, includable := true, joinColumns := [("id", "id")] }
-
-private def probe : Backend := ⟨"probe"⟩
 
 private def sourceName : QuerySource → Except PlanError String
   | .table schema _ => .ok s!"READ {schema.name}"

@@ -1,6 +1,7 @@
 module
 
 public import AppFrame
+public import AppFrame.Postgres.Target
 public import AppFrame.UserService
 public import ExampleBackend.InvoicingService.Primitives
 public import ExampleBackend.InvoicingService.Models.Customer
@@ -20,7 +21,7 @@ namespace InvoicingService
     netAmount, taxAmount, totalAmount : (eq, gt, gte, lt, lte, between)
   },
   db_query_permission invoice:query and customer:query,
-  db_subquery (postgres := r#"
+  db_subquery (AppFrame.Sql.Backend.postgres := r#"
     SELECT
       i."tenantId",
       i."customerId",

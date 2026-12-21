@@ -2,6 +2,8 @@ module
 
 import AppFrame
 import AppFrame.Planning
+import AppFrame.Postgres.Target
+import AppFrame.Sqlite.Target
 public import AppFrame.Db
 import AppFrame.Repository.Queryable.Db
 import AppFrame.Repository.Insertable.Db
@@ -398,7 +400,7 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
     totalSum : (eq, gt, gte, lt, lte)
   },
   db_subquery (
-    postgres := r#"
+    AppFrame.Sql.Backend.postgres := r#"
       SELECT
         o."orgId" AS "orgId",
         COUNT(*) AS "orderCount",
@@ -408,7 +410,7 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
         AND o."orgId" IS NOT NULL
       GROUP BY o."orgId"
     "#,
-    sqlite := r#"
+    AppFrame.Sql.Backend.sqlite := r#"
       SELECT
         o."orgId" AS "orgId",
         COUNT(*) AS "orderCount",

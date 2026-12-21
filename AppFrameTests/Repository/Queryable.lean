@@ -310,7 +310,7 @@ public def testFromJsonWithIncludes : IO Unit := do
     orderCount : (eq, gte),
     totalSum : (eq, gt, gte, lt, lte)
   },
-  db_subquery (postgres := r#"
+  db_subquery (AppFrame.Sql.Backend.postgres := r#"
     SELECT o."orgId", COUNT(*) AS "orderCount", COALESCE(SUM(o."total"), 0)::BIGINT AS "totalSum"
     FROM "test_orders" o
     GROUP BY o."orgId";
@@ -323,7 +323,7 @@ private structure OrgOrderTotals where
 
 @[db_order (tiebreaker := [orgId]),
   db_query_ops { orgId : (eq) },
-  db_subquery (postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
+  db_subquery (AppFrame.Sql.Backend.postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
 private structure OrgOrderTotalsTiebreakerOnly where
   orgId : OrgId
   totalSum : Int64 := 0
@@ -331,7 +331,7 @@ private structure OrgOrderTotalsTiebreakerOnly where
 
 @[db_order (totalSum, tiebreaker := []),
   db_query_ops { orgId : (eq) },
-  db_subquery (postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
+  db_subquery (AppFrame.Sql.Backend.postgres := "SELECT o.\"orgId\", SUM(o.\"total\")::BIGINT AS \"totalSum\" FROM \"test_orders\" o GROUP BY o.\"orgId\"")]
 private structure OrgOrderTotalsNoTb where
   orgId : OrgId
   totalSum : Int64 := 0

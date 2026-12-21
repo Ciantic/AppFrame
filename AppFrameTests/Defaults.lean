@@ -69,7 +69,7 @@ private structure DefItem where
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, DbMergeable, BEq, Repr
 
 @[db_default (
-  receivedAt := byBackend (postgres := sql "clock_timestamp()::text", sqlite := app nextReceiptTime),
+  receivedAt := byBackend (Backend.postgres := sql "clock_timestamp()::text", Backend.sqlite := app nextReceiptTime),
   sampledAt := app nextSample
 )]
 private structure DefReceipt where
@@ -78,7 +78,7 @@ private structure DefReceipt where
   sampledAt : String
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
-@[db_default (pgOnly := byBackend (postgres := sql "'pg-only'"))]
+@[db_default (pgOnly := byBackend (Backend.postgres := sql "'pg-only'"))]
 private structure DefPgOnly where
   id : DefItemId
   pgOnly : String

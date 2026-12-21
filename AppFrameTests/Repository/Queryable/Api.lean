@@ -6,6 +6,7 @@ import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
 import AppFrame.Postgres
+import AppFrame.Sqlite.Target
 import AppFrame.Batching
 import AppFrame.Repository.Queryable.Db
 import AppFrame.Repository.Queryable.Api
@@ -726,12 +727,12 @@ public def testQueryRoutesDb (db : AppFrame.Db) : IO Unit := do
     invoiceCount : (eq, gte)
   },
   db_subquery (
-    postgres := r#"
+    AppFrame.Sql.Backend.postgres := r#"
       SELECT "tenantId", COUNT(*) AS "invoiceCount"
       FROM "q_invoices"
       GROUP BY "tenantId"
     "#,
-    sqlite := r#"
+    AppFrame.Sql.Backend.sqlite := r#"
       SELECT "tenantId", COUNT(*) AS "invoiceCount"
       FROM "q_invoices"
       GROUP BY "tenantId"

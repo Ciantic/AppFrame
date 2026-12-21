@@ -243,6 +243,32 @@ private def unwrapOptionExpr (ty : Lean.Expr) : Lean.Expr × Bool :=
   else
     (ty, false)
 
+/-- Resolve a backend identifier to an `AppFrame.Sql.Backend` constant and extract its name.
+Uses `whnf` so both `@[expose]` imported constants (e.g. `Backend.postgres`) and same-file
+definitions (e.g. `private def probe : Backend := ⟨"probe"⟩`) work without `meta`. -/
+public def resolveBackendConst (attrLabel : String) (idStx : Lean.Ident) : Lean.CoreM Backend := do
+  let resolvedName ← Lean.resolveGlobalConstNoOverload idStx
+  let env ← Lean.getEnv
+  let some cinfo := env.find? resolvedName
+    | throwErrorAt idStx "{attrLabel} backend `{resolvedName}` not found"
+  if !cinfo.levelParams.isEmpty then
+    throwErrorAt idStx "{attrLabel} backend `{resolvedName}` must be monomorphic"
+  let nameStr ← Lean.Meta.MetaM.run' do
+    let expectedTy := Lean.mkConst ``AppFrame.Sql.Backend
+    if !(← Lean.Meta.isDefEq cinfo.type expectedTy) then
+      throwErrorAt idStx "{attrLabel} backend `{resolvedName}` has type `{cinfo.type}`, expected `AppFrame.Sql.Backend`"
+    let reduced ← Lean.Meta.whnf (Lean.mkConst resolvedName)
+    if !reduced.isAppOfArity ``AppFrame.Sql.Backend.mk 1 then
+      throwErrorAt idStx "{attrLabel} backend `{resolvedName}` must reduce to `Backend.mk \"...\"` (if defined in another module, mark it `@[expose]`)"
+    let nameExpr ← Lean.Meta.whnf reduced.appArg!
+    match nameExpr with
+    | .lit (.strVal s) => return s
+    | _ =>
+      throwErrorAt idStx "{attrLabel} backend `{resolvedName}` must have a string literal name, got `{nameExpr}`"
+  if nameStr.isEmpty then
+    throwErrorAt idStx "{attrLabel} backend `{resolvedName}` must not have an empty name"
+  return ⟨nameStr⟩
+
 /-- Resolve and type-check an `app <ident>` generator against `expectedTy` (`IO expectedTy`). -/
 private def resolveAndCheckAppGenerator (declLabel : String) (appIdent : Lean.Ident)
     (expectedTy : Lean.Expr) : Lean.CoreM Lean.Name := do
@@ -328,11 +354,10 @@ private def parseDefaultSpec (declLabel : String) (expectedTy : Lean.Expr)
     for entry in elems do
       match entry with
       | `(dbDefaultBranchEntry| $engStx:ident := $bval:dbDefaultVal) =>
-        let eng := engStx.getId.toString
+        let id ← resolveBackendConst "@[db_default]" engStx
         let branch ← parseDefaultVal declLabel expectedTy (allowSql := true) bval
-        let id : Backend := ⟨eng⟩
         if (branches.lookup id).isSome then
-          throwErrorAt engStx "@[db_default] duplicate branch {eng} for {declLabel}"
+          throwErrorAt engStx "@[db_default] duplicate branch {id.displayName} for {declLabel}"
         branches := (id, branch) :: branches
       | _ =>
         throwErrorAt entry "@[db_default] invalid `byBackend` entry for {declLabel}"
