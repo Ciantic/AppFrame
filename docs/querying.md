@@ -1,6 +1,6 @@
 # Querying, Wire Format, and Split-Query Includes
 
-`AppFrame.Repository.Queryable` provides a type-safe query builder, a canonical JSON wire format (`Query ↔ JSON`), target-aware SQL `SELECT` planning (`AppFrame.Planning` for PostgreSQL and SQLite), and batched split-query `include` execution on top of `AppFrame.Sql.Table` and `AppFrame.Db`.
+`DbQueryable` gives Lean callers and JSON clients a shared vocabulary for filters, ordering and includes. The chosen dialect compiles the query and its child templates. The repository decodes results and assembles the requested projections. See [why each dialect builds its own SQL](database-design.md).
 
 ## Why One Shared Query AST
 
@@ -8,7 +8,7 @@ Without a shared query layer, every endpoint or repository method either hand-wr
 
 1. **In Lean (`M.cols` + `Query M`)**: column handles carry their Lean value type, allowed operators, and sortability at the type level, so invalid filters or unsortable `orderBy` columns fail to compile via `by decide`.
 2. **Over JSON (`Query.fromJson?` / `Query.toJson`)**: external requests decode into the exact same `RawQuery` AST, checked against the model's `Queryable` metadata and `QueryLimits`, and serialize back losslessly.
-3. **In SQL (`renderSelect` / `renderChildBatchSelect`)**: all identifiers are double-quoted from `TableSchema` metadata and all values are bound as positional `$1, $2, ...` `SqlValue` parameters.
+3. **In SQL**, the dialect quotes identifiers and assigns placeholders to bound values. PostgreSQL uses `$1, $2, ...` and SQLite uses `?`.
 
 ## Making a `DbTable` Model Queryable
 
@@ -73,12 +73,12 @@ Unselected columns stay `Present.absent` (omitted from `Lean.toJson`), while sel
 When you want to inspect or print the rendered SQL and bound parameters before hitting PostgreSQL (or validate and inspect a query without executing it at all), plan the query first into a typed `QueryPlan α` and execute it later:
 
 ```lean
-let plan ← IO.ofExcept <| (q.planProjections (graph := graph)).mapError IO.userError
+let plan ← IO.ofExcept <| (q.planProjections (target := db.target) (graph := graph)).mapError (IO.userError ∘ toString)
 IO.println plan -- prints root SQL, params, and all planned split-query include SQLs
 let projs ← db.executePlan plan
 ```
 
-All three execution modes have matching pure planning functions (`q.planModels`, `q.planProjections`, `q.planInto Dto`) returning `Except String (QueryPlan α)`, which can be executed on a `Db` (pool-backed or transactional) via `executePlan`. `QueryPlan` exposes `plan.sql`, `plan.params`, `plan.includes` (each carrying its rendered `sql` and `params : Array (Option SqlValue)`, with `none` for unbound parent join-key params and `some v` for known filter/limit/offset params), `plan.allSql`, and a `ToString` instance. The `queryModels`, `queryProjections`, and `queryInto` methods remain as one-step shorthands.
+All three execution modes have matching pure planning functions (`q.planModels`, `q.planProjections`, `q.planInto Dto`) returning `Except Sql.PlanError (QueryPlan α)`, which can be executed on a `Db` (pool-backed or transactional) via `executePlan`. `QueryPlan` exposes `plan.sql`, `plan.params`, `plan.includes` (each carrying its rendered `sqlTemplate` and `previewParams : Array (Option SqlValue)`, with `none` for unbound parent join-key params and `some v` for known filter/limit/offset params), `plan.allSql`, and a `ToString` instance. The `queryModels`, `queryProjections`, and `queryInto` methods remain as one-step shorthands.
 
 ## JSON Wire Format (`Query ↔ JSON`)
 
@@ -138,7 +138,7 @@ deriving instance Repository.Queryable.HasQueryGraph for Invoice, Customer
 
 When executing `queryProjections`, `AppFrame.Repository.Queryable.Db` uses **batched split queries** rather than SQL `JOIN`s:
 - It internally selects any parent `joinColumns` needed by active `include`s (keeping them `.absent` in the final `Projection` if not requested in `select`).
-- For each active `include` branch, it collects the distinct non-null parent join keys and runs one batched query (`= ANY($1)` for single-column keys, `unnest(...)` for composite keys), then stitches the decoded child projections back onto the parents in Lean.
+- For each active `include` branch, it collects the distinct non-null parent join keys and asks the dialect for the child statements. PostgreSQL can bind arrays of keys. SQLite chunks the keys to fit its bind budget. Lean attaches the decoded children to their parents.
 - When a `.many` include specifies `limit` or `offset`, the child query uses `ROW_NUMBER() OVER (PARTITION BY ...)` so paging applies **per parent** rather than globally.
 
 ## Optional HTTP Query `Route`s
@@ -150,11 +150,11 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (queryRoute)
 
-public def buildRouter : IO (Api.Router AppState) :=
-  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
-    |>.addRoute (queryRoute Invoice "/api/invoices")
-    |>.addRoute (queryRoute Customer "/api/customers" (defaultLimit := 25) (maxLimit := 100))
-    |>.withMiddleware UserService.Permissions.authenticate
+public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+  let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
+  let r ← r.addRouteE (queryRoute Invoice "/api/invoices" (target := target))
+  let r ← r.addRouteE (queryRoute Customer "/api/customers" (target := target) (defaultLimit := 25) (maxLimit := 100))
+  return r.withMiddleware UserService.Permissions.authenticate
 ```
 
 `queryRoute` is a plain Lean function, not a macro. The route's state type `S` and the instances it needs are resolved from the expected type at the use site, so it composes straight into a router pipeline and the same model can be exposed on several routers — or twice in the same one — without clashes.
@@ -167,16 +167,12 @@ When you *do* want a reusable named route, bind the result in your own `def`: th
 public def invoiceQueryRoute {S : Type}
     [State.FromState S AppFrame.Db]
     [State.FromState S UserService.Permissions.Principal]
-    [UserService.Permissions.ScopedPermissionChecker S] :
-    Api.Route S (State.WithCtx (Api.Validated (Query Invoice)) S) :=
-  queryRoute Invoice "/api/invoices"
+    [UserService.Permissions.ScopedPermissionChecker S] (target : Sql.Dialect) :
+    Except Sql.PlanError (Api.Route S (State.WithCtx (Api.Validated (Query Invoice)) S)) :=
+  queryRoute Invoice "/api/invoices" (target := target)
 
-let authed := Api.Router.empty
-  |>.addRoute invoiceQueryRoute
-  |>.addRoute customerQueryRoute
-
-let router := Api.Router.empty
-  |>.scope UserService.Permissions.authenticate authed
+-- Inside buildRouter, with an authenticated router r
+let r ← r.addRouteE (invoiceQueryRoute target)
 ```
 
 The binders are exactly the ones the route requires (see the authorization rules below): `[FromState S Db]` always, plus `[FromState S Principal]` when auth is enabled, plus `[ScopedPermissionChecker S]` for write-guarded models.
@@ -198,7 +194,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
   ```lean
   @[db_query_permission customer:query and invoice:query,
     db_query_ops { tenantId : (eq, any) },
-    db_subquery r#"SELECT ..."#]
+    db_subquery (postgres := r#"SELECT ..."#)]
   public structure CustomerInvoiceSummary where
     tenantId : UserService.TenantId
     ...
@@ -210,7 +206,7 @@ Under the hood, `queryRoute` composes `AppFrame.Repository.Queryable.Api.publicQ
 
 ## Subquery-Backed Queryables (`@[db_subquery]`)
 
-Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP BY` summaries, and multi-table reporting projections can derive `DbQueryable` directly from an inline SQL subquery using `@[db_subquery r#"..."#]`, without deriving `DbTable` or `DbInsertable`:
+Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP BY` summaries, and multi-table reporting projections can derive `DbQueryable` directly from an inline SQL subquery using `@[db_subquery (postgres := "...", sqlite := "...")]`, without deriving `DbTable` or `DbInsertable`:
 
 ```lean
 @[db_order (invoiceCount, totalAmount, tiebreaker := [tenantId, customerId]),
@@ -218,7 +214,7 @@ Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP B
     tenantId, customerId : (eq, any),
     totalAmount : (eq, gt, gte, lt, lte, between)
   },
-  db_subquery r#"
+  db_subquery (postgres := r#"
     SELECT
       i."tenantId",
       i."customerId",
@@ -228,7 +224,7 @@ Not every read endpoint maps 1:1 to a physical table. Aggregated views, `GROUP B
     WHERE i."deletedAt" IS NULL
       AND i."customerId" IS NOT NULL
     GROUP BY i."tenantId", i."customerId"
-  "#]
+  "#)]
 public structure CustomerInvoiceSummary where
   tenantId : UserService.TenantId
   customerId : CustomerId
@@ -239,7 +235,7 @@ public structure CustomerInvoiceSummary where
 
 At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `queryRoute`, tenant-scoped `Permissions`, and SDK schema generation.
 
-Practical caveats for `@[db_subquery]`:
+The example supplies only PostgreSQL SQL. Planning it for SQLite fails with `PlanError.missingSubqueryVariant`. See [the SQLite guide](sqlite.md) for a two-dialect example.
 
 - **Double-quote camelCase aliases**: PostgreSQL folds unquoted identifiers to lowercase, so output columns with camelCase names must be quoted (e.g. `AS "totalAmount"`) to match `SchemaNaming` column names.
 - **Cast `SUM` / `COUNT` types when needed**: PostgreSQL `SUM(bigint)` returns `NUMERIC`, whereas `Int64` (and `Money`) decodes `BIGINT`. Cast explicitly with `::BIGINT` where appropriate.

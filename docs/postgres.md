@@ -1,20 +1,20 @@
-# PostgreSQL Types, Columns, and Table Deriving
+# PostgreSQL types, columns and table deriving
 
-`AppFrame.Postgres` ([AppFrame/Postgres.lean](../AppFrame/Postgres.lean)) lets you derive a `TableSchema` directly from a plain Lean `structure` and emit PostgreSQL DDL as pure strings—so schemas can be inspected, unit-tested, and applied without an external migration tool.
+Derive the logical schema once with `DbTable`. The [PostgreSQL dialect](../AppFrame/Postgres.lean) turns that schema into PostgreSQL types and DDL. This lets you inspect the schema offline and reuse the model with [other dialects](database-design.md).
 
-## Mapping Lean Types with `PgType` and `@[db_write_guard]`
+## Mapping Lean types and declaring write guards
 
-`class PgType (α : Type)` ([AppFrame/Postgres/PgType.lean](../AppFrame/Postgres/PgType.lean)) maps each Lean field type to a `PgTypeKind` and `nullable : Bool := false`.
+[SqlType](../AppFrame/Sql/Type.lean) describes the logical kind and nullability of a field. The [PostgreSQL codec](../AppFrame/Postgres/Codec.lean) maps that kind to a physical `PgTypeKind` with `toPgTypeKind`.
 
-- `Option α` automatically inherits `PgType α` with `nullable := true`.
-- `List α` and `Array α` map to PostgreSQL arrays (`.array (PgType.pgType α)`, emitted as `<elem>[]`) whenever `α` has a `PgType` instance, and fall back to `.jsonb` at `low` priority otherwise.
+- `Option α` automatically inherits `SqlType α` with `nullable := true`.
+- `List α` and `Array α` map to PostgreSQL arrays (`.array (SqlType.sqlType α)`, emitted as `<elem>[]`) whenever `α` has a `SqlType` instance, and fall back to `.jsonb` at `low` priority otherwise.
 - `AppFrame.Sql.Column` ([Sql/Deriving/Column.lean](../AppFrame/Sql/Deriving/Column.lean), also included in `AppFrame.DbColumn`, which pairs single-field structs with `Transparent` and inductives/multi-field structs with `Payload`) derives `SqlType` at `low` priority by forwarding the inner field's mapping for `AppFrame.Transparent` single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions or non-transparent structures (including multi-field JSONB structs) to `.jsonb`. `AppFrame.Primitives.UuidV7` uses `deriving Transparent` and defines custom `SqlType`, `ToSqlValue`, and `FromSqlValue` instances so UUIDs map to `.uuid` rather than `.text`.
 
 To support scoped write predicates and guard-scoped foreign keys without coupling `AppFrame.Sql` to `AppFrame.UserService`, models declare their guard columns explicitly with `@[db_write_guard (col1, ...)]` (for example `@[db_write_guard (tenantId)]`, `@[db_write_guard (userId)]`, or `@[db_write_guard (tenantId, userId)]`). `deriving AppFrame.Sql.Table` records those columns on `TableSchema.writeGuards` and emits a `WriteGuards M [...]` typeclass instance that higher-level authorization layers (such as `AppFrame.UserService`) inspect.
 
 ## Binding Parameters (`ToSqlValue`) and Decoding Rows (`FromSqlValue`)
 
-HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips. `AppFrame.Postgres` defines a single `SqlValue` representation in [AppFrame/Postgres/SqlValue.lean](../AppFrame/Postgres/SqlValue.lean) with two directional typeclasses:
+HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips. The shared [SqlValue](../AppFrame/Sql/Value.lean) representation has two directional typeclasses.
 
 - **`ToSqlValue α`** encodes Lean values into `SqlValue` for query parameters. A `CoeHead` instance lets any `ToSqlValue` value be passed directly inside parameter arrays, and `Option α` maps `none` to `.null`:
   ```lean
@@ -45,7 +45,7 @@ Adding `deriving AppFrame.Sql.Table` ([AppFrame/Sql/Deriving/Table.lean](../AppF
    - Use `rel.inverse (name := "...") (cardinality := .many)` for reverse navigation edges (which automatically clears `foreignKey := none`).
    - At compile time, `@[db_relation]` checks that `joinColumns` reference real fields on `Src` and `Dst` with definitionally equal unwrapped types, that `cardinality` matches local nullability (`.one` vs `.optionalOne`), and that `DbTable` has not already been derived for `Src`. `deriving DbTable` then verifies that `Dst` has a derived `Table`, that `refColumns` match `Dst`'s primary key or a unique constraint, and that when `Src` and `Dst` share write-guard columns, the foreign key includes `(wg, wg)` in `joinColumns` unless `guardScoped := false`.
    - When `index := true` (the default), `DbTable` emits an index on `fk.columns` unless it is already covered by a prefix of the table's primary key, unique constraints, or an earlier index. Non-PK `*Id` columns without a `@[db_relation]` foreign key are allowed and emit no foreign key.
-3. **Automatic defaults**: `Primitives.UuidV7` declares `@[db_default uuidV7]` (propagated through single-field `*Id` wrappers on non-foreign-key columns), `CreatedAt` and `UpdatedAt` declare `@[db_default now]`, `Version` declares `@[db_default literal 0]`, and `List _` / `Array _` columns default to empty collections (`'{}'::<elem>[]` / `'[]'::jsonb` on PostgreSQL, `'[]'` on SQLite). Foreign-key columns (from `@[db_relation]` or non-`id` `*Id` columns) never inherit type-level `@[db_default]` defaults, and any column can override or unset its default with `@[db_default (field := literal "...")]`, `@[db_default (field := app myGen)]`, `@[db_default (field := byBackend (...))]`, or `@[db_default (field := none)]`. See [SQLite & Multi-Backend Architecture](sqlite.md) for details on semantic defaults.
+3. **Automatic defaults**: `Primitives.UuidV7` declares `@[db_default uuidV7]` (propagated through single-field `*Id` wrappers on non-foreign-key columns), `CreatedAt` and `UpdatedAt` declare `@[db_default now]`, `Version` declares `@[db_default literal 0]`, and `List _` / `Array _` columns default to empty collections (`'{}'::<elem>[]` / `'[]'::jsonb` on PostgreSQL, `'[]'` on SQLite). Foreign-key columns (from `@[db_relation]` or non-`id` `*Id` columns) never inherit type-level `@[db_default]` defaults, and any column can override or unset its default with `@[db_default (field := literal "...")]`, `@[db_default (field := app myGen)]`, `@[db_default (field := byBackend (...))]`, or `@[db_default (field := none)]`. See [Using SQLite](sqlite.md) for details on semantic defaults.
 4. **Naming (`SchemaNaming`)**: By default, columns keep their Lean `camelCase` names (`"createdAt"`, `"tenantId"`) and table names are pluralized `snake_case` (`InvoiceRow` → `"invoice_rows"`, `Tenant` → `"tenants"`).
 
 ## Emitting DDL
@@ -55,7 +55,7 @@ Adding `deriving AppFrame.Sql.Table` ([AppFrame/Sql/Deriving/Table.lean](../AppF
 ```lean
 open AppFrame
 
--- Inspect DDL for all UserService and InvoicingService tables:
+-- Inspect DDL for UserService tables
 #eval Postgres.Ddl.emitSchema AppFrame.UserService.tables
 ```
 

@@ -28,15 +28,16 @@ Documentation uses canonical declaration names; application code typically opens
 
 ## Contents
 
+- [Why each dialect builds its own SQL](database-design.md) — how a batch crosses the repository, dialect and driver boundaries.
 - [Adding a database dialect](dialects.md) — pure compilers, drivers and a standalone test package.
 - [Deriving and JSON](deriving-and-json.md) — `AppFrame.Payload`, `AppFrame.Transparent`, `AppFrame.DbTable` / `AppFrame.DbColumn`, transparent JSON, `tryDerive`, and scalar JSON instances.
 - [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
 - [Schemas & Zod / TypeScript SDK](zod.md) — `AppFrame.Schema` neutral AST & registry, `AppFrame.SDK.Zod`, `ApiSpec`, and TypeScript SDK emission.
-- [SQLite & Multi-Backend Architecture](sqlite.md) — `AppFrame.Sql`, `AppFrame.Sqlite`, `AppFrame.Planning`, semantic `@[db_default ...]`, `@[db_subquery]`, SQLite storage encodings, and `busy` handling.
+- [Using SQLite](sqlite.md) — `AppFrame.Sql`, `AppFrame.Sqlite`, `AppFrame.Planning`, semantic `@[db_default ...]`, `@[db_subquery]`, SQLite storage encodings, and `busy` handling.
 - [PostgreSQL Schema & Table Deriving](postgres.md) — `SqlType`, `ToSqlValue`/`FromSqlValue`, `@[db_write_guard]`, `deriving AppFrame.Sql.Table`, guard-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [Querying, Wire Format, and Includes](querying.md) — `deriving DbQueryable`, `M.cols`, `Query ↔ JSON` wire format, `QueryGraph`, and batched split-query `include` execution.
-- [Inserting, Batch Validation, and HTTP Insert Routes](inserting.md) — `deriving DbKeys` (`M.PK` / `M.PKV`), `deriving DbInsertable`, `M.Insert`, `planInsert`, PostgreSQL constraint classification, and `insertRoute`.
+- [Inserting, Batch Validation, and HTTP Insert Routes](inserting.md) — `deriving DbKeys` (`M.PK` / `M.PKV`), `deriving DbInsertable`, `M.Insert`, `planInsert`, driver error classification, and `insertRoute`.
 - [Patching, Optimistic Concurrency, and HTTP Patch Routes](patching.md) — `deriving DbPatchable`, `M.Patch`, `M.emptyPatch`, `planPatch`, version-conflict diagnosis, and `patchRoute`.
 - [Merging (Full-Record Upsert), Optimistic Concurrency, and HTTP Put Routes](merging.md) — `deriving DbMergeable`, `M.Merge`, `M.toMerge`, `MergeOutcome` / `MergeAction`, `planMerge`, and `mergeRoute`.
 - [Hard Deleting, Concurrency Checks, and HTTP Delete Routes](deleting.md) — `deriving DbDeleteable`, `M.Delete` (with optional write guards), `M.toDelete`, `planDelete`, and `deleteRoute`.

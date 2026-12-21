@@ -10,7 +10,7 @@ Inside **static Lean application code**, however, the desired row shape is known
 
 - The DTO **owns the projection shape** (`SELECT` columns and nested `include` targets), verified against `M` and its relations at compile time.
 - The `Query M` **owns the query clauses** (`filters`, `orderBy`, `limit`, `offset`, and optional per-relation `includeMany` / `includeRef` overrides).
-- Both `queryProjections` (dynamic) and `queryInto` (static DTO) share the same SQL renderer (`renderSelect` / `renderChildBatchSelect`) and batched split-query execution (`fetchChildBatch`), while `queryInto` decodes child `SqlRow`s directly into child DTOs instead of serializing through `Lean.Json`.
+- Both projection modes use the selected dialect’s root and child planners. The static path decodes child rows directly into DTOs.
 
 ## Scalar DTO Projections
 
@@ -115,12 +115,12 @@ let summaries : Array InvoiceSummary ←
   )
 ```
 
-Under the hood, `QueryProjection` automatically adds any parent `joinColumns` (such as `"customerId"` and `"tenantId"`) to the root `SELECT` internally, fetches each relation in a single batched query using `fetchChildBatch`, recursively decodes child `SqlRow`s into `CustomerSummary` and `InvoiceRowSummary`, and attaches them to each parent struct.
+Under the hood, `QueryProjection` automatically adds any parent `joinColumns` (such as `"customerId"` and `"tenantId"`) to the root `SELECT` internally, uses `fetchChildBatch` to execute one or more statements per relation within the dialect’s bind budget, recursively decodes child `SqlRow`s into `CustomerSummary` and `InvoiceRowSummary`, and attaches them to each parent struct.
 
-To inspect or print the exact root and nested split-query SQL (including DTO `select` columns and auto-added relation join columns) before running it, plan first with `q.planInto InvoiceSummary` and then execute with `db.executePlan plan`:
+To inspect or print the exact root and nested split-query SQL (including DTO `select` columns and auto-added relation join columns) before running it, plan first with `q.planInto InvoiceSummary (target := db.target)` and then execute with `db.executePlan plan`:
 
 ```lean
-let plan ← IO.ofExcept <| (q.planInto InvoiceSummary).mapError IO.userError
+let plan ← IO.ofExcept <| (q.planInto InvoiceSummary (target := db.target)).mapError (IO.userError ∘ toString)
 IO.println plan
 let summaries ← db.executePlan plan
 ```

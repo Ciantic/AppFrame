@@ -1,6 +1,6 @@
 # Patching, Optimistic Concurrency, and HTTP Patch Routes
 
-`AppFrame.Repository.Patchable` derives typed partial-update contracts (`M.Patch`) from `DbTable` + `DbKeys` models, plans single-row and set-based batch `UPDATE ... RETURNING` statements with optimistic-concurrency version checks, classifies missing rows vs version conflicts and constraint errors, and optionally builds authenticated `PATCH` routes via `patchRoute`.
+`DbPatchable` derives a typed `M.Patch` payload that keeps identity, version checks and optional changes separate. PostgreSQL can update a whole batch using `UPDATE ... FROM unnest(...)`. SQLite builds individual updates. A stale version rolls back the batch on either database. See [why each dialect builds its own SQL](database-design.md).
 
 ## Why Derive `M.Patch` With Required Identity + `Present` Fields
 
@@ -35,7 +35,7 @@ let updated ← db.patchOneReturning (M := Invoice) {
 - **Versioned models**: `Patchable.Result M := M.PKV` — returns the primary key plus the **new** incremented `version`, so callers can chain subsequent patches without re-querying.
 - **Unversioned models**: `Patchable.Result M := M.PK` — returns the primary key.
 
-## Patching in Lean (`SQLx` and `PatchPlan`)
+## Patching in Lean (`AppFrame.Db` and `PatchPlan`)
 
 Use `db.patch` / `db.patchOne` to update rows and return `M.PKV` / `M.PK`, or `db.patchReturning` / `db.patchOneReturning` to decode full `M` rows from `RETURNING`:
 
@@ -56,7 +56,7 @@ All execution runs inside `db.withTxIf`:
 To inspect generated SQL before executing, call `planPatch` or `planPatchReturning`:
 
 ```lean
-let plan ← IO.ofExcept <| (planPatch (M := Invoice) batch).mapError (IO.userError ∘ toString)
+let plan ← IO.ofExcept <| (AppFrame.Planning.planPatch (M := Invoice) (target := db.target) batch).mapError (IO.userError ∘ toString)
 IO.println plan
 let res ← db.executePatchPlan plan
 ```
@@ -70,11 +70,11 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (patchRoute)
 
-public def buildRouter : IO (Api.Router AppState) :=
-  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
-    |>.addRoute (patchRoute Invoice "/api/invoices")
-    |>.addRoute (patchRoute Customer "/api/customers" (maxBatchSize := 500))
-    |>.withMiddleware UserService.Permissions.authenticate
+public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+  let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
+  let r ← r.addRouteE (patchRoute Invoice "/api/invoices" (target := target))
+  let r ← r.addRouteE (patchRoute Customer "/api/customers" (target := target) (maxBatchSize := 500))
+  return r.withMiddleware UserService.Permissions.authenticate
 ```
 
 `patchRoute` creates a `PATCH` route accepting `Array M.Patch` and returning `200 OK` with `Array (Patchable.Result M)`:
@@ -87,5 +87,5 @@ public def buildRouter : IO (Api.Router AppState) :=
 ## Caveats and Current Scope
 
 - **Non-empty patches**: each record in a `Patch` batch must have at least one `.present` patchable column (`emptyPatch` otherwise), avoiding no-op version bumps.
-- **Batch limits and column-array binding (`PatchLimits`)**: multi-row `renderPatch` binds one typed array parameter per active column via `FROM unnest($1::..., ...)`, keeping SQL text and parameter count `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches). Array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row. `PatchLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
+- **Batch limits and column-array binding (`PatchLimits`)**: the PostgreSQL batch compiler binds one typed array parameter per active column via `FROM unnest($1::..., ...)`, keeping SQL text and parameter count `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches). Array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row. `PatchLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
 - **Immutable identity**: primary keys, `tenantId`, and `version` are required key/concurrency fields on `M.Patch` and are not themselves patchable.

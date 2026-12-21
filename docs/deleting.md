@@ -1,6 +1,6 @@
 # Hard Deleting, Concurrency Checks, and HTTP Delete Routes
 
-`AppFrame.Repository.Deleteable` derives typed hard-delete contracts (`M.Delete`) from `DbTable` + `DbKeys` models, plans single-row and set-based batch `DELETE ... RETURNING` statements with optimistic-concurrency version checks, classifies missing rows vs version conflicts and foreign-key violations, and optionally builds authenticated `DELETE` routes via `deleteRoute`.
+`DbDeleteable` derives a typed `M.Delete` payload with keys, write guards and optional concurrency checks. PostgreSQL can delete several rows with one set-based statement. SQLite builds a delete per item. Both return the deleted keys and roll back the batch on a conflict. See [why each dialect builds its own SQL](database-design.md).
 
 ## Why Hard `DELETE` Ignores `deletedAt`
 
@@ -33,7 +33,7 @@ Because a deleted row no longer exists (so there is no incremented version), `De
 - `db.delete` / `db.deleteOne` return `Array M.PK` / `M.PK` in input order.
 - `db.deleteReturning` / `db.deleteOneReturning` return the full deleted `M` row(s) via `RETURNING`.
 
-## Deleting in Lean (`SQLx` and `DeletePlan`)
+## Deleting in Lean (`AppFrame.Db` and `DeletePlan`)
 
 ```lean
 let deletedKeys ← db.delete (M := Invoice) #[invoice1.toDelete, invoice2.toDelete]
@@ -49,7 +49,7 @@ All execution runs inside `db.withTxIf`:
 To inspect generated SQL before executing, call `planDelete` or `planDeleteReturning`:
 
 ```lean
-let plan ← IO.ofExcept <| (planDelete (M := Invoice) batch).mapError (IO.userError ∘ toString)
+let plan ← IO.ofExcept <| (AppFrame.Planning.planDelete (M := Invoice) (target := db.target) batch).mapError (IO.userError ∘ toString)
 IO.println plan
 let res ← db.executeDeletePlan plan
 ```
@@ -63,11 +63,11 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (deleteRoute)
 
-public def buildRouter : IO (Api.Router AppState) :=
-  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
-    |>.addRoute (deleteRoute Invoice "/api/invoices")
-    |>.addRoute (deleteRoute Customer "/api/customers" (maxBatchSize := 500))
-    |>.withMiddleware UserService.Permissions.authenticate
+public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+  let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
+  let r ← r.addRouteE (deleteRoute Invoice "/api/invoices" (target := target))
+  let r ← r.addRouteE (deleteRoute Customer "/api/customers" (target := target) (maxBatchSize := 500))
+  return r.withMiddleware UserService.Permissions.authenticate
 ```
 
 `deleteRoute` creates a `DELETE` route accepting `Array M.Delete` and returning `200 OK` with `Array M.PK`:
@@ -79,5 +79,5 @@ public def buildRouter : IO (Api.Router AppState) :=
 
 ## Caveats and Current Scope
 
-- **Batch limits and column-array binding (`DeleteLimits`)**: multi-row `renderDelete` binds one typed array parameter per identity/version column via `USING unnest($1::..., ...)`, keeping SQL text and parameter count `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches). `DeleteLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
+- **Batch limits and column-array binding (`DeleteLimits`)**: the PostgreSQL batch compiler binds one typed array parameter per identity/version column via `USING unnest($1::..., ...)`, keeping SQL text and parameter count `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches). `DeleteLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
 - **Hard delete only**: `Deleteable` always executes `DELETE FROM`; use `Patchable` if you want to set `deletedAt` for a soft delete.

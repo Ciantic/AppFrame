@@ -1,6 +1,6 @@
 # Inserting, Batch Validation, and HTTP Insert Routes
 
-`AppFrame.Repository.Insertable` derives typed insert contracts (`M.Insert`) from `DbTable` models, plans parameterized multi-row `INSERT ... SELECT ... FROM unnest(...) RETURNING ...` statements with column-array bind parameters and per-row `DEFAULT` support, classifies PostgreSQL constraint errors (`23505` / `23503`), and optionally builds authenticated `POST` routes via `insertRoute`.
+`DbInsertable` derives a typed `M.Insert` payload. Send a batch to `db.insert` to get its keys, or to `db.insertReturning` to get the saved models. PostgreSQL packs rows into column arrays for `unnest`. SQLite builds an insert per row. Both execute the batch atomically. See [why each dialect builds its own SQL](database-design.md).
 
 ## Why Derive `M.Insert` Instead of Using `M` Directly
 
@@ -9,8 +9,8 @@ A full database model `M` includes server-managed columns such as `version`, `cr
 `deriving DbInsertable` derives `M.Insert` directly from the model's `Table` metadata and field types:
 
 - **`Primitives.Version`**: omitted from `M.Insert` and from the `INSERT` column list so the database applies `DEFAULT 0` (declared via `@[db_default literal 0]`).
-- **Non-nullable DB-defaulted columns** (columns whose type or field carries `@[db_default]`—such as `Primitives.UuidV7` / `*Id` primary keys, `Primitives.CreatedAt`, and `Primitives.UpdatedAt`—excluding foreign-key columns from `@[db_relation]` or non-`id` `*Id` fields and fields unset with `@[db_default (field := none)]`): become `AppFrame.Repository.Present T := .absent` on `M.Insert` ([AppFrame/Repository/Present.lean](../AppFrame/Repository/Present.lean)). When omitted (or `null` in JSON), they decode as `.absent` and SQL emits `DEFAULT` in that cell (`uuidv7()` / `now()` / custom SQL); when supplied, `.present v` binds `$N`.
-- **Nullable DB-defaulted columns** (`Option T` or `Primitives.DeletedAt` with `@[db_default]`): become `AppFrame.Repository.Present (Option T) := .absent` (`Present DeletedAt := .absent`) on `M.Insert`—the same `Present` wrapper used by `M.Projection` and future `M.Patch`. `.absent` (omitted in JSON) emits SQL `DEFAULT`, `.present none` / `.present {}` (explicit JSON `null`) binds SQL `NULL`, and `.present (some v)` binds `$N`.
+- **Non-nullable DB-defaulted columns** (columns whose type or field carries `@[db_default]`—such as `Primitives.UuidV7` / `*Id` primary keys, `Primitives.CreatedAt`, and `Primitives.UpdatedAt`—excluding foreign-key columns from `@[db_relation]` or non-`id` `*Id` fields and fields unset with `@[db_default (field := none)]`): become `AppFrame.Repository.Present T := .absent` on `M.Insert` ([AppFrame/Repository/Present.lean](../AppFrame/Repository/Present.lean)). When omitted (or `null` in JSON), they decode as `.absent` and the dialect chooses how to supply the default. A supplied `.present v` binds the value.
+- **Nullable DB-defaulted columns** (`Option T` or `Primitives.DeletedAt` with `@[db_default]`): become `AppFrame.Repository.Present (Option T) := .absent` (`Present DeletedAt := .absent`) on `M.Insert`—the same `Present` wrapper used by `M.Projection` and `M.Patch`. `.absent` (omitted in JSON) requests the declared default, `.present none` / `.present {}` (explicit JSON `null`) binds SQL `NULL`, and `.present (some v)` binds the supplied value.
 - **Plain nullable columns** (`Option T` and `Primitives.DeletedAt` without `@[db_default]`): keep their plain `Option T := none` / `DeletedAt := {}` type; JSON accepts either omission or explicit `null` and SQL binds `NULL`.
 - **Non-nullable columns with a Lean default** (such as `total : Int64 := 0` or `tags : List String := []`): keep their non-nullable type and Lean default on `M.Insert`. JSON callers may omit the field (falling back to the Lean default), while explicit `null` is rejected.
 - **Required non-nullable columns** (such as non-nullable `tenantId`, non-defaulted or composite primary keys, and required scalars): remain required in both Lean and JSON. Optional owner-tenant columns (`tenantId : Option TenantId`, such as on `UserService.ApiKey`) default to `none` and accept omission or explicit `null`, representing global (unscoped) records that require the global insert permission rather than a tenant-scoped permission.
@@ -61,21 +61,21 @@ public structure Invoice where
 
 `DbInsertable` does not derive keys itself: it requires the `Keys M` instance (it reports a "add `deriving DbKeys`" error otherwise) and sets `Insertable.Key M := M.PK`. `Translation.Insert` keeps both key fields required, `Translation.PK` is `{ language, key }`, and `insert` returns `Array Translation.PK` while `insertReturning` returns full `Translation` rows. See [ExampleBackend/InvoicingService/Models/Translation.lean](../ExampleBackend/InvoicingService/Models/Translation.lean).
 
-## Inserting in Lean (`SQLx` and `InsertPlan`)
+## Inserting in Lean (`AppFrame.Db` and `InsertPlan`)
 
 Use `db.insert` to insert a batch and return primary keys, `insertOne` for a single record, or `insertReturning` / `insertOneReturning` to decode full `M` rows from `RETURNING`:
 
 ```lean
 let keys ← db.insert (M := Invoice) #[
   { tenantId := tid, number := some "INV-1", totalAmount := { amount := 100 } },
-  { id := some clientId, tenantId := tid, totalAmount := { amount := 200 } }
+  { id := .present clientId, tenantId := tid, totalAmount := { amount := 200 } }
 ]
 ```
 
 To inspect the generated SQL and bound parameters without executing against PostgreSQL, plan first with `planInsert` or `planInsertReturning`:
 
 ```lean
-let plan ← IO.ofExcept <| (planInsert (M := Invoice) batch).mapError (IO.userError ∘ toString)
+let plan ← IO.ofExcept <| (AppFrame.Planning.planInsert (M := Invoice) (target := db.target) batch).mapError (IO.userError ∘ toString)
 IO.println plan
 let res ← db.executeInsertPlan plan
 ```
@@ -91,11 +91,11 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (insertRoute)
 
-public def buildRouter : IO (Api.Router AppState) :=
-  (Api.Router.empty : Api.Router (State.WithCtx Principal AppState))
-    |>.addRoute (insertRoute Invoice "/api/invoices")
-    |>.addRoute (insertRoute Customer "/api/customers" (maxBatchSize := 500))
-    |>.withMiddleware UserService.Permissions.authenticate
+public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+  let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
+  let r ← r.addRouteE (insertRoute Invoice "/api/invoices" (target := target))
+  let r ← r.addRouteE (insertRoute Customer "/api/customers" (target := target) (maxBatchSize := 500))
+  return r.withMiddleware UserService.Permissions.authenticate
 ```
 
 `insertRoute` is a plain Lean function that creates a `POST` route accepting `Array M.Insert` and returning `201 Created` with `Array (Insertable.Key M)`. Like `queryRoute`, the state type and instances are resolved from the expected type at the use site, so the same model can be mounted on several routers without clashes.
@@ -106,9 +106,9 @@ To give a route a name, bind the result in your own `def`; the signature supplie
 public def invoiceInsertRoute {S : Type}
     [State.FromState S AppFrame.Db]
     [State.FromState S UserService.Permissions.Principal]
-    [UserService.Permissions.ScopedPermissionChecker S] :
-    Api.Route S (State.WithCtx (Api.Validated (Array (Insertable.Insert Invoice))) S) :=
-  insertRoute Invoice "/api/invoices"
+    [UserService.Permissions.ScopedPermissionChecker S] (target : Sql.Dialect) :
+    Except Sql.PlanError (Api.Route S (State.WithCtx (Api.Validated (Array (Insertable.Insert Invoice))) S)) :=
+  insertRoute Invoice "/api/invoices" (target := target)
 ```
 
 The route then provides:
@@ -120,6 +120,6 @@ The route then provides:
 
 ## Caveats and Current Scope
 
-- **Batch limits and column-array binding (`InsertLimits`)**: `renderInsert` binds one typed array parameter per active column via `SELECT ... FROM unnest($1::..., ...)`, so the SQL text and parameter count stay `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches and keeping query shapes stable for plan caching). Columns omitted across the entire batch are dropped from `INSERT (...)` so PostgreSQL applies table defaults natively; columns with mixed present/absent rows bind a `boolean[]` mask alongside the value array and fall back to the column's `@[db_default]` expression per row; array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row. `InsertLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
+- **Batch limits and column-array binding (`InsertLimits`)**: the PostgreSQL compiler binds one typed array parameter per active column via `SELECT ... FROM unnest($1::..., ...)`, so the SQL text and parameter count stay `O(columns)` regardless of batch size (avoiding PostgreSQL's 65,535 bind-parameter ceiling on large batches and keeping query shapes stable for plan caching). Columns omitted across the entire batch are dropped from `INSERT (...)` so PostgreSQL applies table defaults natively; columns with mixed present/absent rows bind a `boolean[]` mask alongside the value array and fall back to the column's `@[db_default]` expression per row; array-typed columns (such as `text[]`) are bound as `text[]` of PostgreSQL array literals and cast back per row. `InsertLimits.maxBatchSize` defaults to `1000` to bound payload and transaction size.
 - **Non-dependent Lean defaults**: non-nullable fields on `M` with a zero-argument default expression become optional in `M.Insert` JSON; fields whose default expression depends on earlier fields remain required.
 - **Partial `RETURNING` projections**: `planInsert` returns primary keys (`Insertable.Key M`) and `planInsertReturning` returns full `M` rows; custom DTO `RETURNING` projections are not part of `Insertable`.

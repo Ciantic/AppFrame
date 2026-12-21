@@ -4,6 +4,8 @@ A batch of two inserts can be one PostgreSQL statement with two rows packed into
 
 There are two extension points. [Sql.Dialect](../AppFrame/Dialect.lean) compiles logical operations to statements without opening a connection. [Driver](../AppFrame/Db.lean) supplies the database operations that execute them. Both are ordinary Lean records, so an application can use several implementations at once and pass them explicitly.
 
+For the reasoning behind these boundaries, see [Why each dialect builds its own SQL](database-design.md).
+
 ## Try a separate package
 
 [The downstream test](../TestExternalDialect/Main.lean) implements a tiny command language and an in-memory test driver. Run it from the project root.

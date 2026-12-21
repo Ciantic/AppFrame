@@ -1,15 +1,14 @@
-# SQLite & Multi-Backend Architecture
+# Using SQLite
 
-AppFrame supports both **PostgreSQL** and **SQLite** from the same backend-agnostic domain models. Rather than hiding dialect differences behind leaky string interpolation, AppFrame separates **what your model means** from **how a database stores and queries it**.
+SQLite lets you run a repository against a local file or a fresh in-memory database. The same Lean model can also target PostgreSQL. Choose the dialect when opening the pool and use the handle’s `db.target` to plan the schema and queries.
 
-## Mental Model: Three Layers
+Start with [the runnable task example](../ExampleSqliteMinimal/Main.lean). It inserts two rows, then deliberately submits a stale version to demonstrate rollback.
 
-1. **Backend-agnostic models (`AppFrame.Sql`, `AppFrame`):**
-   Models declare logical column types (`SqlTypeKind`), semantic defaults (`@[db_default ...]`), primary keys, write guards, and relations without importing PostgreSQL, SQLite, or SQLx. A model module that imports only `AppFrame` compiles independently of any database driver.
-2. **Isolated dialect backends (`AppFrame.Postgres`, `AppFrame.Sqlite`):**
-   Each backend owns its own DDL emitter, value codec, default lowering, and query/write SQL planners. Neither backend imports the other.
-3. **Target-aware planning & execution (`AppFrame.Planning`, `AppFrame.Db`):**
-   Every `AppFrame.Db` handle carries a read-only `target : Sql.Dialect` with a compiler, backend identifier and bind budget. Repository routes take an explicit `(target : Sql.Dialect)` at registration time, validate model capabilities up front, and verify `db.target` before executing any query or write.
+```sh
+lake exe example-sqlite-minimal
+```
+
+## Open a pool and apply the schema
 
 ```lean
 import AppFrame
@@ -28,7 +27,7 @@ SQLx.withPool "sqlite::memory:" (target := .sqlite) fun db => do
   ...
 ```
 
-See [ExampleSqliteMinimal/Main.lean](../ExampleSqliteMinimal/Main.lean) for a complete runnable program (`lake exe example-sqlite-minimal`) that requires no PostgreSQL server.
+The SQLite dialect can issue several statements for a single call to `insertReturning`. AppFrame runs them together in one transaction. See [why each dialect builds its own SQL](database-design.md) for a comparison with PostgreSQL.
 
 ## Semantic Defaults (`@[db_default ...]`)
 
