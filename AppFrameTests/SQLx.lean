@@ -113,8 +113,7 @@ public def testTypedBindsAndExecute (db : AppFrame.Db) : IO Unit := do
       t TIME NOT NULL,
       meta JSONB NOT NULL,
       tags TEXT[] NOT NULL,
-      nums INT4[] NOT NULL,
-      dur INTERVAL NOT NULL
+      nums INT4[] NOT NULL
     )"
   let _ ← db.execute "DELETE FROM sqlx_runner_test"
 
@@ -130,9 +129,9 @@ public def testTypedBindsAndExecute (db : AppFrame.Db) : IO Unit := do
   let sampleVersion : AppFrame.Primitives.Version := ⟨9000000000⟩
   let sampleDeletedAt : AppFrame.Primitives.DeletedAt := {}
   let insertedRows ← db.query
-    "INSERT INTO sqlx_runner_test (id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, INTERVAL '2 days 03:00:00')
-     RETURNING id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums, dur"
+    "INSERT INTO sqlx_runner_test (id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+     RETURNING id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums"
     #[
       (42 : Int32),
       (7 : Int16),
@@ -173,7 +172,6 @@ public def testTypedBindsAndExecute (db : AppFrame.Db) : IO Unit := do
   expectCol "insert" ins "meta" sampleJson
   expectCol "insert" ins "tags" (#["a", "b"] : Array String)
   expectCol "insert" ins "nums" (#[10, 20] : Array Int)
-  expectCol "insert" ins "dur" (AppFrame.Sql.SqlValue.interval 0 2 10800000000)
 
   let updated ← db.execute
     "UPDATE sqlx_runner_test SET name = $1, tags = $2 WHERE id = $3"

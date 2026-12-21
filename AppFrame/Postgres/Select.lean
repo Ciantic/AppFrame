@@ -10,7 +10,7 @@ namespace AppFrame.Postgres.Select
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
-open AppFrame.Postgres (PgTypeKind quoteDmlTable quoteIdent toPgTypeKind)
+open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent)
 
 private def orderDirToSql : OrderDir → String
   | .asc => "ASC"
@@ -321,10 +321,10 @@ private def renderParentKeyPredicateTemplate (cols : List ColMeta) (joinColumns 
       let (_, targetCol) := manyCols[idx]!
       let some colMeta := findCol? cols targetCol
         | throw (.invalidPlan s!"unknown target join column '{targetCol}'")
-      let pgTy := toPgTypeKind colMeta.sqlType
+      let pgTy := pgTypeSql colMeta.sqlType
       let ph := s!"${idx + 1}"
       targetIdents := targetIdents ++ [quoteIdent targetCol]
-      unnestExprs := unnestExprs ++ [s!"{ph}::{pgTy.toSql}[]"]
+      unnestExprs := unnestExprs ++ [s!"{ph}::{pgTy}[]"]
       colTypes := colTypes ++ [colMeta.sqlType]
     let lhs := "(" ++ String.intercalate ", " targetIdents ++ ")"
     let rhs := "SELECT * FROM unnest(" ++ String.intercalate ", " unnestExprs ++ ")"

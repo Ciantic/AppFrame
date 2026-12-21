@@ -78,7 +78,7 @@ public def validateOpForColumn (modelName : String) (col : ColMeta) (op : QueryO
   if op == .like then
     throw (.unsupportedOperator .sqlite modelName col.name "like")
   match col.sqlType with
-  | .json | .jsonb | .array _ =>
+  | .json | .array _ =>
     if op == .isNull && col.nullable then
       pure ()
     else

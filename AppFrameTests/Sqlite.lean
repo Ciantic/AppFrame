@@ -103,7 +103,7 @@ private structure SqRouteState where
   db : AppFrame.Db
   deriving State.FromState
 
-@[test "SQLite DDL and planner reject unsupported types, namespaces, RLS, and operators."]
+@[test "SQLite DDL and planner reject unsupported types, namespaces, and operators."]
 public def testSqliteCapabilityRejections : IO Unit := do
   -- Decimal precision > 18 rejected
   match Planning.emitSchemaStatements .sqlite [Sql.Table.schema SqWideDecimal] with
@@ -116,12 +116,6 @@ public def testSqliteCapabilityRejections : IO Unit := do
   | .error (.unsupportedFeature .sqlite _ detail) =>
     assertTrue "schema namespace error mentions custom" (detail.contains "custom")
   | other => throw <| IO.userError s!"expected unsupportedFeature for schemaName, got {repr other}"
-
-  -- RLS rejected
-  let rlsSchema : TableSchema := { Sql.Table.schema SqVersioned with rlsEnabled := true }
-  match Planning.emitSchemaStatements .sqlite [rlsSchema] with
-  | .error (.unsupportedFeature .sqlite _ _) => pure ()
-  | other => throw <| IO.userError s!"expected unsupportedFeature for RLS, got {repr other}"
 
   -- `like` operator rejected at route registration on SQLite
   match Queryable.Api.publicQueryRoute (S := SqRouteState) SqLikeModel "/api/sq-like" (database := .single .sqlite) with
@@ -140,9 +134,9 @@ public def testSqliteStorageBoundaries (db : Db) : IO Unit := do
       { name := "med", sqlType := .int32 },
       { name := "t", sqlType := .plainTime },
       { name := "dt", sqlType := .plainDateTime },
-      { name := "raw", sqlType := .bytea },
-      { name := "j", sqlType := .jsonb },
-      { name := "optJ", sqlType := .jsonb, nullable := true }
+      { name := "raw", sqlType := .bytes },
+      { name := "j", sqlType := .json },
+      { name := "optJ", sqlType := .json, nullable := true }
     ]
   }
   resetTables db [Sql.Table.schema SqRichModel, lowLevelSchema]
@@ -212,9 +206,9 @@ public def testSqliteStorageBoundaries (db : Db) : IO Unit := do
       { alias := "med", sqlType := .int32 },
       { alias := "t", sqlType := .plainTime },
       { alias := "dt", sqlType := .plainDateTime },
-      { alias := "raw", sqlType := .bytea },
-      { alias := "j", sqlType := .jsonb },
-      { alias := "optJ", sqlType := .jsonb, nullable := true }]
+      { alias := "raw", sqlType := .bytes },
+      { alias := "j", sqlType := .json },
+      { alias := "optJ", sqlType := .json, nullable := true }]
   assertEq "llRows count" llRows.size 2
   expectCol "Int16 min" llRows[0]! "small" (-32768 : Int16)
   expectCol "Int32 max" llRows[0]! "med" (2147483647 : Int32)

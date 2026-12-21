@@ -28,7 +28,7 @@ private def columnCheckClause? (c : ColumnDef) : Option String :=
   | .boolean => some (s!" CHECK ({wrapNullable s!"{q} IN (0, 1)"})")
   | .int16 => some (s!" CHECK ({wrapNullable s!"{q} BETWEEN -32768 AND 32767"})")
   | .int32 => some (s!" CHECK ({wrapNullable s!"{q} BETWEEN -2147483648 AND 2147483647"})")
-  | .json | .jsonb => some (s!" CHECK ({wrapNullable s!"json_valid({q})"})")
+  | .json => some (s!" CHECK ({wrapNullable s!"json_valid({q})"})")
   | .array _ => some (s!" CHECK ({wrapNullable s!"json_valid({q}) AND json_type({q}) = 'array'"})")
   | _ => none
 
@@ -89,9 +89,6 @@ public def emitIndex (tableName : String) (idx : Index) : Except PlanError Strin
 
 public def emitCreateTableStatements (t : TableSchema) : Except PlanError (List String) := do
   let tblIdent ← quoteTable t
-  if t.rlsEnabled then
-    throw (.unsupportedFeature .sqlite "row-level security"
-      s!"table '{t.name}' enables PostgreSQL row-level security, which SQLite does not support")
   let mut items : List String := []
   for col in t.columns do
     items := items ++ [← emitColumn t.name t.primaryKey col]

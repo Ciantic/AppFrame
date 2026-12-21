@@ -35,38 +35,6 @@ private def optStringToStx : Option String → Lean.Elab.Command.CommandElabM (L
   | some s => `(some $(Lean.Syntax.mkStrLit s))
   | none => `(none)
 
-/-- Reduce a `SqlType.sqlType fieldTy` expression into a concrete `SqlTypeKind` for compile-time checks. -/
-private partial def reduceSqlTypeKind (e : Lean.Expr) : Lean.Meta.MetaM (Option SqlTypeKind) := do
-  let e ← Lean.Meta.whnf e
-  match e.getAppFn.constName? with
-  | some ``SqlTypeKind.int16 => return some .int16
-  | some ``SqlTypeKind.int32 => return some .int32
-  | some ``SqlTypeKind.int64 => return some .int64
-  | some ``SqlTypeKind.float32 => return some .float32
-  | some ``SqlTypeKind.float64 => return some .float64
-  | some ``SqlTypeKind.money => return some .money
-  | some ``SqlTypeKind.decimal => return some (.decimal none none)
-  | some ``SqlTypeKind.text => return some .text
-  | some ``SqlTypeKind.bytea => return some .bytea
-  | some ``SqlTypeKind.plainDateTime => return some .plainDateTime
-  | some ``SqlTypeKind.timestamp => return some .timestamp
-  | some ``SqlTypeKind.plainDate => return some .plainDate
-  | some ``SqlTypeKind.plainTime => return some .plainTime
-  | some ``SqlTypeKind.timetz => return some .timetz
-  | some ``SqlTypeKind.interval => return some .interval
-  | some ``SqlTypeKind.boolean => return some .boolean
-  | some ``SqlTypeKind.uuid => return some .uuid
-  | some ``SqlTypeKind.jsonb => return some .jsonb
-  | some ``SqlTypeKind.json => return some .json
-  | some ``SqlTypeKind.array =>
-    let args := e.getAppArgs
-    if h : 0 < args.size then
-      let elem? ← reduceSqlTypeKind args[0]
-      return elem?.map SqlTypeKind.array
-    else
-      return none
-  | _ => return none
-
 private def validateDefaultValueForKind (label : String) (dv : DefaultValue) (kind : SqlTypeKind) :
     Lean.CoreM Unit := do
   match dv with

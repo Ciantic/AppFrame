@@ -46,28 +46,30 @@ public def testToAndFromSqlValue : IO Unit := do
   assertTrue "ToSqlValue Uuid" (AppFrame.Sql.toSqlValue uuid == .uuid uuid.value)
   assertTrue "ToSqlValue EmailAddress" (AppFrame.Sql.toSqlValue email == .text email.value)
   assertTrue "ToSqlValue Version" (AppFrame.Sql.toSqlValue version == .int64 0)
-  assertTrue "ToSqlValue CreatedAt" (AppFrame.Sql.toSqlValue createdAt == .timestamptz "1970-01-01T00:00:00Z")
+  assertTrue "ToSqlValue CreatedAt" (AppFrame.Sql.toSqlValue createdAt == .timestamp "1970-01-01T00:00:00Z")
   assertTrue "ToSqlValue DeletedAt none" (AppFrame.Sql.toSqlValue deletedAt == .null)
-  assertTrue "ToSqlValue DeletedAt some" (AppFrame.Sql.toSqlValue deletedAtSet == .timestamptz "1970-01-01T00:00:00Z")
+  assertTrue "ToSqlValue DeletedAt some" (AppFrame.Sql.toSqlValue deletedAtSet == .timestamp "1970-01-01T00:00:00Z")
   assertTrue "ToSqlValue derived Primitive" (AppFrame.Sql.toSqlValue wrappedEmail == .text email.value)
 
   assertTrue "FromSqlValue Uuid" ((AppFrame.Sql.fromSqlValue (.uuid uuid.value) |>.toOption) == some uuid)
   assertTrue "FromSqlValue EmailAddress" ((AppFrame.Sql.fromSqlValue (.text email.value) |>.toOption) == some email)
   assertTrue "FromSqlValue Version" ((AppFrame.Sql.fromSqlValue (.int64 3) |>.toOption) == some (⟨3⟩ : AppFrame.Primitives.Version))
-  assertTrue "FromSqlValue CreatedAt" ((AppFrame.Sql.fromSqlValue (.timestamptz "1970-01-01T00:00:00Z") |>.toOption) == some createdAt)
+  assertTrue "FromSqlValue CreatedAt" ((AppFrame.Sql.fromSqlValue (.timestamp "1970-01-01T00:00:00Z") |>.toOption) == some createdAt)
   assertTrue "FromSqlValue DeletedAt null" ((AppFrame.Sql.fromSqlValue .null |>.toOption) == some deletedAt)
-  assertTrue "FromSqlValue DeletedAt some" ((AppFrame.Sql.fromSqlValue (.timestamptz "1970-01-01T00:00:00Z") |>.toOption) == some deletedAtSet)
+  assertTrue "FromSqlValue DeletedAt some" ((AppFrame.Sql.fromSqlValue (.timestamp "1970-01-01T00:00:00Z") |>.toOption) == some deletedAtSet)
   assertTrue "FromSqlValue derived Primitive" ((AppFrame.Sql.fromSqlValue (.text email.value) |>.toOption) == some wrappedEmail)
 
   assertTrue "SqlType List String" (AppFrame.Sql.SqlType.sqlType (List String) == .array .text)
   assertTrue "SqlType Array Int32" (AppFrame.Sql.SqlType.sqlType (Array Int32) == .array .int32)
   assertTrue "SqlType List ContactEmailWrapper" (AppFrame.Sql.SqlType.sqlType (List ContactEmailWrapper) == .array .text)
-  assertTrue "SqlType List JsonOnlyItem fallback" (AppFrame.Sql.SqlType.sqlType (List JsonOnlyItem) == .jsonb)
-  assertEq "Postgres.Codec.typeToSql array" (AppFrame.Postgres.PgTypeKind.toSql (.array .text)) "text[]"
-  assertEq "Postgres.Codec.typeToSql numeric unconstrained" (AppFrame.Postgres.PgTypeKind.toSql (.numeric none none)) "numeric"
-  assertEq "Postgres.Codec.typeToSql numeric precision" (AppFrame.Postgres.PgTypeKind.toSql (.numeric (some 10) none)) "numeric(10)"
-  assertEq "Postgres.Codec.typeToSql numeric precision+scale" (AppFrame.Postgres.PgTypeKind.toSql (.numeric (some 10) (some 2))) "numeric(10, 2)"
-  assertEq "Postgres.Codec.typeToSql numeric negative scale" (AppFrame.Postgres.PgTypeKind.toSql (.numeric (some 10) (some (-2)))) "numeric(10, -2)"
+  assertTrue "SqlType List JsonOnlyItem fallback" (AppFrame.Sql.SqlType.sqlType (List JsonOnlyItem) == .json)
+  assertEq "Postgres.Codec.pgTypeSql array" (AppFrame.Postgres.pgTypeSql (.array .text)) "text[]"
+  assertEq "Postgres.Codec.pgTypeSql numeric unconstrained" (AppFrame.Postgres.pgTypeSql (.decimal none none)) "numeric"
+  assertEq "Postgres.Codec.pgTypeSql numeric precision" (AppFrame.Postgres.pgTypeSql (.decimal (some 10) none)) "numeric(10)"
+  assertEq "Postgres.Codec.pgTypeSql numeric precision+scale" (AppFrame.Postgres.pgTypeSql (.decimal (some 10) (some 2))) "numeric(10, 2)"
+  assertEq "Postgres.Codec.pgTypeSql numeric negative scale" (AppFrame.Postgres.pgTypeSql (.decimal (some 10) (some (-2)))) "numeric(10, -2)"
+  assertEq "Postgres.Codec.pgTypeSql json" (AppFrame.Postgres.pgTypeSql .json) "jsonb"
+  assertEq "Postgres.Codec.pgTypeSql bytes" (AppFrame.Postgres.pgTypeSql .bytes) "bytea"
 
   let tags : List String := ["a", "b"]
   assertTrue "ToSqlValue List String" (AppFrame.Sql.toSqlValue tags == .array #[.text "a", .text "b"])
@@ -75,8 +77,8 @@ public def testToAndFromSqlValue : IO Unit := do
   assertTrue "ToSqlValue Array ContactEmailWrapper" (AppFrame.Sql.toSqlValue #[wrappedEmail] == .array #[.text email.value])
   assertTrue "FromSqlValue Array ContactEmailWrapper" ((AppFrame.Sql.fromSqlValue (.array #[.text email.value]) |>.toOption) == some #[wrappedEmail])
   let jsonItems : List JsonOnlyItem := [{ label := "x" }]
-  assertTrue "ToSqlValue List JsonOnlyItem fallback" (AppFrame.Sql.toSqlValue jsonItems == .jsonb (Lean.toJson jsonItems))
-  assertTrue "FromSqlValue List JsonOnlyItem fallback" ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.toJson jsonItems)) |>.toOption) == some jsonItems)
+  assertTrue "ToSqlValue List JsonOnlyItem fallback" (AppFrame.Sql.toSqlValue jsonItems == .json (Lean.toJson jsonItems))
+  assertTrue "FromSqlValue List JsonOnlyItem fallback" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson jsonItems)) |>.toOption) == some jsonItems)
 
 @[test "`SqlRow` lookup by name and index, including NULL columns."]
 public def testSqlRow : IO Unit := do
@@ -89,15 +91,15 @@ public def testSqlRow : IO Unit := do
 @[test "Struct DB column."]
 public def testStructDbColumn : IO Unit := do
   let addr : AddressJsonb := { street := "Main St 1", city := "Helsinki" }
-  assertTrue "AddressJsonb SqlType" (AppFrame.Sql.SqlType.sqlType AddressJsonb == .jsonb)
-  assertTrue "AddressJsonb ToSqlValue" (AppFrame.Sql.toSqlValue addr == .jsonb (Lean.toJson addr))
-  assertTrue "AddressJsonb FromSqlValue" ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.toJson addr)) |>.toOption) == some addr)
+  assertTrue "AddressJsonb SqlType" (AppFrame.Sql.SqlType.sqlType AddressJsonb == .json)
+  assertTrue "AddressJsonb ToSqlValue" (AppFrame.Sql.toSqlValue addr == .json (Lean.toJson addr))
+  assertTrue "AddressJsonb FromSqlValue" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson addr)) |>.toOption) == some addr)
 
   let sfn : SingleFieldNote := { note := ⟨"a@b.com"⟩ }
-  assertTrue "SingleFieldNote SqlType is jsonb" (AppFrame.Sql.SqlType.sqlType SingleFieldNote == .jsonb)
+  assertTrue "SingleFieldNote SqlType is json" (AppFrame.Sql.SqlType.sqlType SingleFieldNote == .json)
   assertTrue "SingleFieldNote ToJson is object" (Lean.toJson sfn == Lean.Json.mkObj [("note", Lean.Json.str "a@b.com")])
-  assertTrue "SingleFieldNote ToSqlValue is jsonb" (AppFrame.Sql.toSqlValue sfn == .jsonb (Lean.toJson sfn))
-  assertTrue "SingleFieldNote FromSqlValue" ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.toJson sfn)) |>.toOption) == some sfn)
+  assertTrue "SingleFieldNote ToSqlValue is json" (AppFrame.Sql.toSqlValue sfn == .json (Lean.toJson sfn))
+  assertTrue "SingleFieldNote FromSqlValue" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson sfn)) |>.toOption) == some sfn)
   assertTrue "SingleFieldNote Zod is object" (AppFrame.SDK.Zod.toZodString SingleFieldNote == "z.object({\n  note: z.email().brand<\"EmailAddress\">(),\n})")
   match AppFrame.Validation.validate ({ note := ⟨"bad"⟩ } : SingleFieldNote) with
   | .ok _ => throw <| IO.userError "FAIL [SingleFieldNote invalid]: expected error"
@@ -105,8 +107,8 @@ public def testStructDbColumn : IO Unit := do
     assertTrue "SingleFieldNote validation field prefix" (errs.size == 1 && errs[0]!.field == some "note" && errs[0]!.code == "invalid_email")
 
   let cols := (AppFrame.Sql.Table.schema (α := CustomerWithAddress)).columns
-  assertTrue "CustomerWithAddress address col jsonb" (cols.any fun c => c.name == "address" && c.sqlType == .jsonb)
-  assertTrue "CustomerWithAddress note col jsonb" (cols.any fun c => c.name == "note" && c.sqlType == .jsonb)
+  assertTrue "CustomerWithAddress address col json" (cols.any fun c => c.name == "address" && c.sqlType == .json)
+  assertTrue "CustomerWithAddress note col json" (cols.any fun c => c.name == "note" && c.sqlType == .json)
 
 private structure FkTenantId where
   value : AppFrame.Primitives.UuidV7

@@ -58,12 +58,12 @@ private meta def mkSqlType (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       let cmd ← if isPriv then
         `(
           instance (priority := low) : AppFrame.Sql.SqlType $declId where
-            sqlType := AppFrame.Sql.SqlTypeKind.jsonb
+            sqlType := AppFrame.Sql.SqlTypeKind.json
         )
       else
         `(
           public instance (priority := low) : AppFrame.Sql.SqlType $declId where
-            sqlType := AppFrame.Sql.SqlTypeKind.jsonb
+            sqlType := AppFrame.Sql.SqlTypeKind.json
         )
       Lean.Elab.Command.elabCommand cmd
       return true
@@ -76,7 +76,7 @@ private meta def mkSqlType (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       if isNullaryInductive env indInfo then
         `(AppFrame.Sql.SqlTypeKind.text)
       else
-        `(AppFrame.Sql.SqlTypeKind.jsonb)
+        `(AppFrame.Sql.SqlTypeKind.json)
     let cmd ← if isPriv then
       `(
         instance (priority := low) : AppFrame.Sql.SqlType $declId where

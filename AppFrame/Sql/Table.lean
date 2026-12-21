@@ -74,7 +74,6 @@ public structure TableSchema where
   columns : List ColumnDef := []
   primaryKey : List String := []
   writeGuards : List String := []
-  rlsEnabled : Bool := false
   uniqueConstraints : List (List String) := []
   indexes : List Index := []
   foreignKeys : List ForeignKey := []

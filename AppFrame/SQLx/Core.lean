@@ -50,19 +50,17 @@ private partial def sqlValueToFfiValue (backend : Backend) : SqlValue → AppFra
   | .float32 v => .float32 v
   | .float64 v => .float64 v
   | .text v => .text v
-  | .bytea v => .bytea v
+  | .bytes v => .bytea v
   | .uuid v => .uuid v
-  | .timestamptz v => .timestamptz v
-  | .timestamp v => .timestamp v
-  | .date v => .date v
-  | .time v => .time v
+  | .timestamp v => .timestamptz v
+  | .plainDateTime v => .timestamp v
+  | .plainDate v => .date v
+  | .plainTime v => .time v
   | .decimal v => .decimal v
-  | .interval m d us => .interval us m d
   | .json v => .json v.compress
-  | .jsonb v => .jsonb v.compress
   | .array vs elemType =>
     let elemName := match backend, elemType with
-      | .postgres, some k => (AppFrame.Postgres.toPgTypeKind k).toSql
+      | .postgres, some k => AppFrame.Postgres.pgTypeSql k
       | _, _ => ""
     .array elemName (vs.map (sqlValueToFfiValue backend))
 
@@ -79,22 +77,18 @@ private partial def ffiValueToSqlValue : AppFrame.FFI.SQLx.FFISqlValue → IO Sq
   | .float32 v => pure (.float32 v)
   | .float64 v => pure (.float64 v)
   | .text v => pure (.text v)
-  | .bytea v => pure (.bytea v)
+  | .bytea v => pure (.bytes v)
   | .uuid v => pure (.uuid v)
-  | .timestamptz v => pure (.timestamptz v)
-  | .timestamp v => pure (.timestamp v)
-  | .date v => pure (.date v)
-  | .time v => pure (.time v)
+  | .timestamptz v => pure (.timestamp v)
+  | .timestamp v => pure (.plainDateTime v)
+  | .date v => pure (.plainDate v)
+  | .time v => pure (.plainTime v)
   | .decimal v => pure (.decimal v)
-  | .interval us m d => pure (.interval m d us)
-  | .json s =>
+  | .interval _ _ _ => throw <| IO.userError "Unsupported INTERVAL column from database"
+  | .json s | .jsonb s =>
     match Lean.Json.parse s with
     | .ok j => pure (.json j)
     | .error err => throw <| IO.userError s!"Invalid JSON from database column: {err}"
-  | .jsonb s =>
-    match Lean.Json.parse s with
-    | .ok j => pure (.jsonb j)
-    | .error err => throw <| IO.userError s!"Invalid JSONB from database column: {err}"
   | .array _ vs => do
     let decoded ← vs.mapM ffiValueToSqlValue
     return .array decoded
@@ -139,15 +133,9 @@ private def driver (pool : AppFrame.FFI.SQLx.Pool) (backend : Backend) (config :
       toSession := session backend (.inr tx)
       commit := do return (← AppFrame.FFI.SQLx.txCommit tx).mapError ofFFI
       rollback := do return (← AppFrame.FFI.SQLx.txRollback tx).mapError ofFFI
-      savepoint := fun name => control tx <|
-        if backend == .postgres then Postgres.Transaction.savepointSql name
-        else Sqlite.Transaction.savepointSql name
-      release := fun name => control tx <|
-        if backend == .postgres then Postgres.Transaction.releaseSavepointSql name
-        else Sqlite.Transaction.releaseSavepointSql name
-      rollbackTo := fun name => control tx <|
-        if backend == .postgres then Postgres.Transaction.rollbackToSavepointSql name
-        else Sqlite.Transaction.rollbackToSavepointSql name
+      savepoint := fun name => control tx s!"SAVEPOINT {name}"
+      release := fun name => control tx s!"RELEASE SAVEPOINT {name}"
+      rollbackTo := fun name => control tx s!"ROLLBACK TO SAVEPOINT {name}"
     }
 
 private def validateUrlScheme (target : Dialect) (url : String) : Except String Unit :=

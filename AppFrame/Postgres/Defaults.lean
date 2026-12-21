@@ -45,8 +45,8 @@ public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) :
     | .appGen _ => return none
   | none =>
     if col.implicitEmptyCollectionDefault then
-      match toPgTypeKind col.sqlType with
-      | .array elem => return some ("'{}'::" ++ elem.toSql ++ "[]")
+      match col.sqlType with
+      | .array elem => return some ("'{}'::" ++ pgTypeSql elem ++ "[]")
       | _ => return some "'[]'::jsonb"
     else
       return none

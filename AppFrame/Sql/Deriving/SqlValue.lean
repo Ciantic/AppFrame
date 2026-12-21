@@ -57,13 +57,13 @@ private meta def mkToSqlValue (declNames : Array Lean.Name) : Lean.Elab.Command.
       let cmd ← if isPriv then
         `(
           instance (priority := low) [Lean.ToJson $declId] : AppFrame.Sql.ToSqlValue $declId where
-            toSqlValue x := AppFrame.Sql.SqlValue.jsonb (Lean.toJson x)
+            toSqlValue x := AppFrame.Sql.SqlValue.json (Lean.toJson x)
         )
       else
         let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlValue)
         `(
           public def $helperId [Lean.ToJson $declId] (x : $declId) : AppFrame.Sql.SqlValue :=
-            AppFrame.Sql.SqlValue.jsonb (Lean.toJson x)
+            AppFrame.Sql.SqlValue.json (Lean.toJson x)
 
           public instance (priority := low) [Lean.ToJson $declId] : AppFrame.Sql.ToSqlValue $declId where
             toSqlValue := $helperId
@@ -102,13 +102,13 @@ private meta def mkToSqlValue (declNames : Array Lean.Name) : Lean.Elab.Command.
       let cmd ← if isPriv then
         `(
           instance (priority := low) [Lean.ToJson $declId] : AppFrame.Sql.ToSqlValue $declId where
-            toSqlValue x := AppFrame.Sql.SqlValue.jsonb (Lean.toJson x)
+            toSqlValue x := AppFrame.Sql.SqlValue.json (Lean.toJson x)
         )
       else
         let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_toSqlValue)
         `(
           public def $helperId [Lean.ToJson $declId] (x : $declId) : AppFrame.Sql.SqlValue :=
-            AppFrame.Sql.SqlValue.jsonb (Lean.toJson x)
+            AppFrame.Sql.SqlValue.json (Lean.toJson x)
 
           public instance (priority := low) [Lean.ToJson $declId] : AppFrame.Sql.ToSqlValue $declId where
             toSqlValue := $helperId
@@ -150,18 +150,16 @@ private meta def mkFromSqlValue (declNames : Array Lean.Name) : Lean.Elab.Comman
         `(
           instance (priority := low) [Lean.FromJson $declId] : AppFrame.Sql.FromSqlValue $declId where
             fromSqlValue
-              | AppFrame.Sql.SqlValue.jsonb j => Lean.fromJson? j
               | AppFrame.Sql.SqlValue.json j => Lean.fromJson? j
-              | v => AppFrame.Sql.expectMismatch "json/jsonb" v
+              | v => AppFrame.Sql.expectMismatch "json" v
         )
       else
         let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromSqlValue)
         `(
           public def $helperId [Lean.FromJson $declId] (v : AppFrame.Sql.SqlValue) : Except String $declId :=
             match v with
-            | AppFrame.Sql.SqlValue.jsonb j => Lean.fromJson? j
             | AppFrame.Sql.SqlValue.json j => Lean.fromJson? j
-            | v => AppFrame.Sql.expectMismatch "json/jsonb" v
+            | v => AppFrame.Sql.expectMismatch "json" v
 
           public instance (priority := low) [Lean.FromJson $declId] : AppFrame.Sql.FromSqlValue $declId where
             fromSqlValue := $helperId
@@ -205,18 +203,16 @@ private meta def mkFromSqlValue (declNames : Array Lean.Name) : Lean.Elab.Comman
         `(
           instance (priority := low) [Lean.FromJson $declId] : AppFrame.Sql.FromSqlValue $declId where
             fromSqlValue
-              | AppFrame.Sql.SqlValue.jsonb j => Lean.fromJson? j
               | AppFrame.Sql.SqlValue.json j => Lean.fromJson? j
-              | v => AppFrame.Sql.expectMismatch "json/jsonb" v
+              | v => AppFrame.Sql.expectMismatch "json" v
         )
       else
         let helperId := Lean.mkIdent (`_root_ ++ declName ++ `_fromSqlValue)
         `(
           public def $helperId [Lean.FromJson $declId] (v : AppFrame.Sql.SqlValue) : Except String $declId :=
             match v with
-            | AppFrame.Sql.SqlValue.jsonb j => Lean.fromJson? j
             | AppFrame.Sql.SqlValue.json j => Lean.fromJson? j
-            | v => AppFrame.Sql.expectMismatch "json/jsonb" v
+            | v => AppFrame.Sql.expectMismatch "json" v
 
           public instance (priority := low) [Lean.FromJson $declId] : AppFrame.Sql.FromSqlValue $declId where
             fromSqlValue := $helperId

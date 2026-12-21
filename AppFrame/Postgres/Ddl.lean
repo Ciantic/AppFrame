@@ -8,7 +8,7 @@ public import AppFrame.Postgres.Defaults
 namespace AppFrame.Postgres.Ddl
 
 open AppFrame.Sql
-open AppFrame.Postgres (quoteDdlTable quoteIdent toPgTypeKind)
+open AppFrame.Postgres (quoteDdlTable quoteIdent pgTypeSql)
 
 public def onDeleteToSql : OnDeleteAction → String
   | .noAction => "NO ACTION"
@@ -21,8 +21,8 @@ private def joinIdents (cols : List String) : String :=
   cols.map quoteIdent |> String.intercalate ", "
 
 public def emitColumn (tableName : String) (c : ColumnDef) : Except PlanError String := do
-  let pgTy := toPgTypeKind c.sqlType
-  let base := s!"{quoteIdent c.name} {pgTy.toSql}"
+  let pgTy := pgTypeSql c.sqlType
+  let base := s!"{quoteIdent c.name} {pgTy}"
   let genExpr? ← match c.generatedSql with
     | some bsql =>
       match bsql.forBackend .postgres with
@@ -87,8 +87,6 @@ public def emitCreateTableStatements (t : TableSchema) : Except PlanError (List 
   let mut stmts : List String := [createStmt]
   for idx in t.indexes do
     stmts := stmts ++ [← emitIndex t.schemaName t.name idx]
-  if t.rlsEnabled then
-    stmts := stmts ++ [s!"ALTER TABLE {quoteDdlTable t.schemaName t.name} ENABLE ROW LEVEL SECURITY;"]
   return stmts
 
 public def emitCreateTable (t : TableSchema) : Except PlanError String := do

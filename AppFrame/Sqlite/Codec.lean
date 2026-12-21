@@ -31,8 +31,8 @@ public def physicalType (modelName fieldName : String) (kind : SqlTypeKind) :
   match kind with
   | .int16 | .int32 | .int64 | .boolean | .timestamp => .ok "INT"
   | .float32 | .float64 => .ok "REAL"
-  | .bytea => .ok "BLOB"
-  | .text | .uuid | .plainDate | .plainTime | .plainDateTime | .json | .jsonb => .ok "TEXT"
+  | .bytes => .ok "BLOB"
+  | .text | .uuid | .plainDate | .plainTime | .plainDateTime | .json => .ok "TEXT"
   | .decimal (some p) (some s) =>
     if p == 0 || p > 18 || s < 0 || s > (p : Int) then
       .error (.unsupportedType .sqlite modelName fieldName
@@ -48,9 +48,6 @@ public def physicalType (modelName fieldName : String) (kind : SqlTypeKind) :
     else
       .error (.unsupportedType .sqlite modelName fieldName
         s!"collection element type '{elem}' is not supported on SQLite")
-  | other =>
-    .error (.unsupportedType .sqlite modelName fieldName
-      s!"PostgreSQL-specific type '{other}' is not supported on SQLite")
 
 private def pow10 (n : Nat) : Int :=
   let rec go : Nat → Int → Int
@@ -131,12 +128,12 @@ public def timestampToEpochMicros (ts : Std.Time.Timestamp) : Except String Int6
     throw s!"timestamp microseconds {micros} overflows signed 64-bit integer"
   return Int64.ofInt micros
 
-/-- Convert signed UTC epoch microseconds (`Int64`) to an ISO-8601 UTC string for `SqlValue.timestamptz`. -/
+/-- Convert signed UTC epoch microseconds (`Int64`) to a `Std.Time.Timestamp`. -/
 public def epochMicrosToTimestamp (us : Int64) : Std.Time.Timestamp :=
   let nanos : Int := us.toInt * 1000
   Std.Time.Timestamp.ofNanosecondsSinceUnixEpoch ⟨nanos⟩
 
-/-- Convert a `SqlValue.timestamptz` ISO-8601 string into signed UTC epoch microseconds (`Int64`). -/
+/-- Convert a `SqlValue.timestamp` ISO-8601 string into signed UTC epoch microseconds (`Int64`). -/
 public def parseTimestamptzToMicros (raw : String) : Except String Int64 := do
   let s := raw.trimAscii.toString
   let withoutOffset :=
@@ -165,7 +162,7 @@ public def parseTimestamptzToMicros (raw : String) : Except String Int64 := do
       throw s!"timestamp '{raw}' overflows signed 64-bit microseconds"
     return Int64.ofInt total
   | .error err =>
-    throw s!"invalid timestamptz '{raw}': {err}"
+    throw s!"invalid timestamp '{raw}': {err}"
 
 /-- Format signed UTC epoch microseconds (`Int64`) as canonical ISO-8601 UTC string. -/
 public def formatMicrosToTimestamptz (us : Int64) : String :=
@@ -195,7 +192,7 @@ public def normalizeLocalDateTime (raw : String) : Except String String := do
     return s!"{datePart}T{normTime}"
   | _ => throw s!"invalid local datetime '{raw}'"
 
-/-- Encode a logical `SqlValue` into a SQLite storage `SqlValue` (`null`, `int64`, `float64`, `text`, `bytea`)
+/-- Encode a logical `SqlValue` into a SQLite storage `SqlValue` (`null`, `int64`, `float64`, `text`, `bytes`)
 according to its expected logical `SqlTypeKind`. -/
 public partial def encodeStorageValue (v : SqlValue) (kind? : Option SqlTypeKind := none) :
     Except String SqlValue := do
@@ -208,16 +205,16 @@ public partial def encodeStorageValue (v : SqlValue) (kind? : Option SqlTypeKind
   | .float32 f => return .float64 f.toFloat
   | .float64 f => return .float64 f
   | .text s => return .text s
-  | .bytea bs => return .bytea bs
+  | .bytes bs => return .bytes bs
   | .uuid s => return .text s.toLower
-  | .timestamptz s =>
+  | .timestamp s =>
     let us ← parseTimestamptzToMicros s
     return .int64 us
-  | .timestamp s =>
+  | .plainDateTime s =>
     let norm ← normalizeLocalDateTime s
     return .text norm
-  | .date s => return .text s
-  | .time s =>
+  | .plainDate s => return .text s
+  | .plainTime s =>
     let norm ← normalizeLocalTime s
     return .text norm
   | .decimal s =>
@@ -229,9 +226,7 @@ public partial def encodeStorageValue (v : SqlValue) (kind? : Option SqlTypeKind
     | _ =>
       -- Fallback when no column metadata is attached (e.g. raw query)
       return .text s
-  | .interval _ _ _ =>
-    throw "PostgreSQL interval values are not supported on SQLite"
-  | .json j | .jsonb j =>
+  | .json j =>
     return .text j.compress
   | .array vs _ =>
     let jsonElems := vs.map SqlValue.toJson
@@ -319,9 +314,9 @@ public def decodeStorageValue (raw : SqlValue) (kind : SqlTypeKind) (nullable : 
       match raw with
       | .text s => return .text s
       | other => throw s!"expected SQLite text, got {other.kindName}"
-    | .bytea =>
+    | .bytes =>
       match raw with
-      | .bytea bs => return .bytea bs
+      | .bytes bs => return .bytes bs
       | other => throw s!"expected SQLite blob, got {other.kindName}"
     | .uuid =>
       match raw with
@@ -330,23 +325,23 @@ public def decodeStorageValue (raw : SqlValue) (kind : SqlTypeKind) (nullable : 
       | other => throw s!"expected SQLite text for uuid, got {other.kindName}"
     | .timestamp =>
       match raw with
-      | .int64 us => return .timestamptz (formatMicrosToTimestamptz us)
-      | .timestamptz s => return .timestamptz s
+      | .int64 us => return .timestamp (formatMicrosToTimestamptz us)
+      | .timestamp s => return .timestamp s
       | other => throw s!"expected SQLite integer microseconds for timestamp, got {other.kindName}"
     | .plainDateTime =>
       match raw with
-      | .text s => return .timestamp s
-      | .timestamp s => return .timestamp s
+      | .text s => return .plainDateTime s
+      | .plainDateTime s => return .plainDateTime s
       | other => throw s!"expected SQLite text for plainDateTime, got {other.kindName}"
     | .plainDate =>
       match raw with
-      | .text s => return .date s
-      | .date s => return .date s
+      | .text s => return .plainDate s
+      | .plainDate s => return .plainDate s
       | other => throw s!"expected SQLite text for plainDate, got {other.kindName}"
     | .plainTime =>
       match raw with
-      | .text s => return .time s
-      | .time s => return .time s
+      | .text s => return .plainTime s
+      | .plainTime s => return .plainTime s
       | other => throw s!"expected SQLite text for plainTime, got {other.kindName}"
     | .decimal (some p) (some sc) =>
       if sc < 0 then throw s!"negative decimal scale {sc} unsupported on SQLite"
@@ -356,14 +351,15 @@ public def decodeStorageValue (raw : SqlValue) (kind : SqlTypeKind) (nullable : 
         return .decimal str
       | .decimal s => return .decimal s
       | other => throw s!"expected SQLite integer for decimal({p}, {sc}), got {other.kindName}"
-    | .json | .jsonb =>
+    | .decimal _ _ =>
+      throw "unbounded decimal is not supported on SQLite"
+    | .json =>
       match raw with
       | .text s =>
         match Lean.Json.parse s with
-        | .ok j => return .jsonb j
+        | .ok j => return .json j
         | .error err => throw s!"invalid JSON text in SQLite column: {err}"
-      | .jsonb j => return .jsonb j
-      | .json j => return .jsonb j
+      | .json j => return .json j
       | other => throw s!"expected SQLite JSON text, got {other.kindName}"
     | .array elemKind =>
       match raw with
@@ -376,7 +372,5 @@ public def decodeStorageValue (raw : SqlValue) (kind : SqlTypeKind) (nullable : 
         | .error err => throw s!"invalid JSON array in SQLite column: {err}"
       | .array vs _ => return .array vs (some elemKind)
       | other => throw s!"expected SQLite JSON array text, got {other.kindName}"
-    | other =>
-      throw s!"unsupported SQLite result column kind '{other}'"
 
 end AppFrame.Sqlite

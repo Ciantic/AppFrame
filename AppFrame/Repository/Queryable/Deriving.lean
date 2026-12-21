@@ -26,34 +26,6 @@ private def unwrapArrayElemExpr? (ty : Lean.Expr) : Option Lean.Expr :=
   else
     none
 
-private partial def parseSqlTypeKindExpr? (e : Lean.Expr) : Option AppFrame.Sql.SqlTypeKind :=
-  match e.getAppFn.constName? with
-  | some ``AppFrame.Sql.SqlTypeKind.int16 => some .int16
-  | some ``AppFrame.Sql.SqlTypeKind.int32 => some .int32
-  | some ``AppFrame.Sql.SqlTypeKind.int64 => some .int64
-  | some ``AppFrame.Sql.SqlTypeKind.float32 => some .float32
-  | some ``AppFrame.Sql.SqlTypeKind.float64 => some .float64
-  | some ``AppFrame.Sql.SqlTypeKind.money => some .money
-  | some ``AppFrame.Sql.SqlTypeKind.decimal => some (.decimal none none)
-  | some ``AppFrame.Sql.SqlTypeKind.text => some .text
-  | some ``AppFrame.Sql.SqlTypeKind.bytea => some .bytea
-  | some ``AppFrame.Sql.SqlTypeKind.plainDateTime => some .plainDateTime
-  | some ``AppFrame.Sql.SqlTypeKind.timestamp => some .timestamp
-  | some ``AppFrame.Sql.SqlTypeKind.plainDate => some .plainDate
-  | some ``AppFrame.Sql.SqlTypeKind.plainTime => some .plainTime
-  | some ``AppFrame.Sql.SqlTypeKind.timetz => some .timetz
-  | some ``AppFrame.Sql.SqlTypeKind.interval => some .interval
-  | some ``AppFrame.Sql.SqlTypeKind.boolean => some .boolean
-  | some ``AppFrame.Sql.SqlTypeKind.uuid => some .uuid
-  | some ``AppFrame.Sql.SqlTypeKind.jsonb => some .jsonb
-  | some ``AppFrame.Sql.SqlTypeKind.json => some .json
-  | some ``AppFrame.Sql.SqlTypeKind.array =>
-    if e.getAppNumArgs == 1 then
-      (parseSqlTypeKindExpr? e.appArg!).map .array
-    else
-      none
-  | _ => none
-
 private def validateOpForSqlType (declName fieldName : Lean.Name) (op : QueryOp)
     (sqlType? : Option AppFrame.Sql.SqlTypeKind) (nullable : Bool) : Lean.Elab.Command.CommandElabM Unit := do
   match op with
@@ -82,7 +54,7 @@ private def validateOpForSqlType (declName fieldName : Lean.Name) (op : QueryOp)
     match sqlType? with
     | some st =>
       match st with
-      | .boolean | .bytea | .json | .jsonb | .array _ =>
+      | .boolean | .bytes | .json | .array _ =>
         throwError "DbQueryable: `{op.toWireName}` is not supported on `{declName}.{fieldName}` (sqlType `{st}`)"
       | _ => pure ()
     | none => pure ()
@@ -163,8 +135,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
             | some elemTy => pure (some (← Lean.PrettyPrinter.delab elemTy))
             | none => pure none
           let sqlTypeExpr ← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType.sqlType #[body]
-          let sqlTypeVal ← Lean.Meta.whnf sqlTypeExpr
-          let sqlType? := parseSqlTypeKindExpr? sqlTypeVal
+          let sqlType? ← AppFrame.Sql.reduceSqlTypeKind sqlTypeExpr
           let nullableExpr ← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType.nullable #[body]
           let nullableVal ← Lean.Meta.whnf nullableExpr
           let isDeletedAt := innerTy.getAppFn.constName?.map (·.getString!) == some "DeletedAt"

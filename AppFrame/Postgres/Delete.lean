@@ -8,7 +8,7 @@ namespace AppFrame.Postgres.Delete
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Deleteable
-open AppFrame.Postgres (quoteDmlTable quoteIdent toPgTypeKind)
+open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent)
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except DeleteError (Array ResultColumn) := do
@@ -69,11 +69,11 @@ private def buildDiagnostic (input : WriteInput Unit)
     let mut joinPreds : Array String := #[]
     let mut colIdx := 0
     for (col, sqlTy) in pkCols do
-      let pgTy := toPgTypeKind sqlTy
+      let pgTy := pgTypeSql sqlTy
       let alias := s!"k_{colIdx}"
       let colVals := encodedPks.map fun row => row[colIdx]?.getD .null
       binds := binds.push (.const (.array colVals (some sqlTy)))
-      unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy.toSql}[]"
+      unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
       aliasCols := aliasCols.push (quoteIdent alias)
       if colVals.any (· == .null) then
         joinPreds := joinPreds.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
@@ -82,14 +82,14 @@ private def buildDiagnostic (input : WriteInput Unit)
       colIdx := colIdx + 1
     let mut wgIdx := 0
     for (col, sqlTy) in wgCols do
-      let pgTy := toPgTypeKind sqlTy
+      let pgTy := pgTypeSql sqlTy
       let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
       if hasPresent then
         let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
         let alias := s!"wg_{wgIdx}"
         let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
         binds := binds.push (.const (.array colVals (some sqlTy)))
-        unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy.toSql}[]"
+        unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         aliasCols := aliasCols.push (quoteIdent alias)
         if hasAbsent then
           joinPreds := joinPreds.push s!"(_v.{quoteIdent alias} IS NULL OR _t.{quoteIdent col} = _v.{quoteIdent alias})"
@@ -181,11 +181,11 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
       let mut whereClauses : Array String := #[]
       let mut idx := 0
       for (col, sqlTy) in pkCols do
-        let pgTy := toPgTypeKind sqlTy
+        let pgTy := pgTypeSql sqlTy
         let alias := s!"k_{idx}"
         let colVals := encodedPks.map fun row => row[idx]?.getD .null
         binds := binds.push (.const (.array colVals (some sqlTy)))
-        unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy.toSql}[]"
+        unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         valuesCols := valuesCols.push (quoteIdent alias)
         if colVals.any (· == .null) then
           whereClauses := whereClauses.push s!"_t.{quoteIdent col} IS NOT DISTINCT FROM _v.{quoteIdent alias}"
@@ -195,14 +195,14 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
 
       let mut wgIdx := 0
       for (col, sqlTy) in wgCols do
-        let pgTy := toPgTypeKind sqlTy
+        let pgTy := pgTypeSql sqlTy
         let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
         if hasPresent then
           let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
           let alias := s!"wg_{wgIdx}"
           let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
           binds := binds.push (.const (.array colVals (some sqlTy)))
-          unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy.toSql}[]"
+          unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
           valuesCols := valuesCols.push (quoteIdent alias)
           if hasAbsent then
             whereClauses := whereClauses.push s!"(_v.{quoteIdent alias} IS NULL OR _t.{quoteIdent col} = _v.{quoteIdent alias})"

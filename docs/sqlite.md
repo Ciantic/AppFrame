@@ -102,8 +102,8 @@ SQLite tables are emitted as `STRICT` tables with explicit `NOT NULL` on primary
 
 Attempting to emit DDL, plan a query, or register a route for any of these on `.sqlite` returns `Except.error (PlanError ...)` before execution:
 
-- Schema namespaces (`TableSchema.schemaName := some "..."`) and Row-Level Security (`rlsEnabled := true`)
-- PostgreSQL-only types (`interval`, `money`, `inet`, `cidr`, `tsvector`, geometric types, `Decimal` with `p > 18`)
+- Schema namespaces (`TableSchema.schemaName := some "..."`)
+- `Decimal` with `p > 18`
 - Query operators `like` and JSON/collection operators (`contains`, `overlaps`, `containsAll` on arrays/JSON) — `isNull` is supported
 - `ON DELETE SET DEFAULT` on a foreign key whose column uses an application-generated default
 

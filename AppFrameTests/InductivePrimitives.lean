@@ -130,10 +130,9 @@ public def testTaggedUnions : IO Unit := do
   assertJsonRoundtrip "PaymentMethod.cash" pmCash
   assertJsonRoundtrip "PaymentMethod.bankTransfer" pmBank
   assertJsonRoundtrip "PaymentMethod.card" pmCard
-  assertTrue "PaymentMethod PgType" (AppFrame.Sql.SqlType.sqlType PaymentMethod == .jsonb)
-  assertTrue "PaymentMethod ToSqlValue" (AppFrame.Sql.toSqlValue pmCard == .jsonb (Lean.toJson pmCard))
-  assertTrue "PaymentMethod FromSqlValue jsonb" ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.toJson pmCard)) |>.toOption) == some pmCard)
-  assertTrue "PaymentMethod FromSqlValue json" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson pmBank)) |>.toOption) == some pmBank)
+  assertTrue "PaymentMethod SqlType" (AppFrame.Sql.SqlType.sqlType PaymentMethod == .json)
+  assertTrue "PaymentMethod ToSqlValue" (AppFrame.Sql.toSqlValue pmCard == .json (Lean.toJson pmCard))
+  assertTrue "PaymentMethod FromSqlValue json" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson pmCard)) |>.toOption) == some pmCard)
   assertTrue "PaymentMethod FromSqlValue mismatch" ((AppFrame.Sql.fromSqlValue (α := PaymentMethod) (.text "cash")).isOk == false)
   let pmSet : Std.HashSet PaymentMethod := Std.HashSet.ofList [pmCash, pmCard, pmCard]
   assertTrue "PaymentMethod HashSet" (pmSet.size == 2 && pmSet.contains pmCard)
@@ -143,9 +142,9 @@ public def testTaggedUnions : IO Unit := do
 
   let pubEvt : PublicEvent := .renamed "Acme"
   assertJsonRoundtrip "PublicEvent" pubEvt
-  assertTrue "PublicEvent PgType" (AppFrame.Sql.SqlType.sqlType PublicEvent == .jsonb)
-  assertTrue "PublicEvent ToSqlValue" (AppFrame.Sql.toSqlValue pubEvt == .jsonb (Lean.toJson pubEvt))
-  assertTrue "PublicEvent FromSqlValue" ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.toJson pubEvt)) |>.toOption) == some pubEvt)
+  assertTrue "PublicEvent SqlType" (AppFrame.Sql.SqlType.sqlType PublicEvent == .json)
+  assertTrue "PublicEvent ToSqlValue" (AppFrame.Sql.toSqlValue pubEvt == .json (Lean.toJson pubEvt))
+  assertTrue "PublicEvent FromSqlValue" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson pubEvt)) |>.toOption) == some pubEvt)
   assertTrue "PublicEvent Zod" (AppFrame.SDK.Zod.toZodString PublicEvent == "z.discriminatedUnion(\"kind\", [z.object({\n  kind: z.literal(\"created\"),\n}), z.object({\n  kind: z.literal(\"renamed\"),\n  newName: z.string(),\n})])")
 
   let omittedCcJson := Lean.Json.mkObj [("kind", Lean.Json.str "email"), ("addr", Lean.Json.str "a@b.com")]
@@ -160,16 +159,16 @@ public def testOverridesAndRecursive : IO Unit := do
 
   let customJsonVal : CustomJsonOverridden := .one "abc"
   assertTrue "CustomJsonOverridden ToSqlValue picks up custom ToJson"
-    (AppFrame.Sql.toSqlValue customJsonVal == .jsonb (Lean.Json.str "one:abc"))
+    (AppFrame.Sql.toSqlValue customJsonVal == .json (Lean.Json.str "one:abc"))
   assertTrue "CustomJsonOverridden FromSqlValue picks up custom FromJson"
-    ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.Json.str "one:abc")) |>.toOption) == some customJsonVal)
+    ((AppFrame.Sql.fromSqlValue (.json (Lean.Json.str "one:abc")) |>.toOption) == some customJsonVal)
 
   let recExpr : RecursiveExpr := .neg (.lit 42)
   assertTrue "RecursiveExpr json"
     (Lean.toJson recExpr == Lean.Json.mkObj [("kind", Lean.Json.str "neg"), ("inner", Lean.Json.mkObj [("kind", Lean.Json.str "lit"), ("n", Lean.toJson (42 : Int))])])
   assertJsonRoundtrip "RecursiveExpr" recExpr
-  assertTrue "RecursiveExpr PgType" (AppFrame.Sql.SqlType.sqlType RecursiveExpr == .jsonb)
-  assertTrue "RecursiveExpr FromSqlValue" ((AppFrame.Sql.fromSqlValue (.jsonb (Lean.toJson recExpr)) |>.toOption) == some recExpr)
+  assertTrue "RecursiveExpr SqlType" (AppFrame.Sql.SqlType.sqlType RecursiveExpr == .json)
+  assertTrue "RecursiveExpr FromSqlValue" ((AppFrame.Sql.fromSqlValue (.json (Lean.toJson recExpr)) |>.toOption) == some recExpr)
   assertTrue "RecursiveExpr Zod getter"
     ((AppFrame.SDK.Zod.toZodRefString RecursiveExpr).contains "get inner() { return RecursiveExprSchema; },")
 
@@ -177,7 +176,7 @@ public def testOverridesAndRecursive : IO Unit := do
 public def testModelAndValidationIntegration : IO Unit := do
   let orderCols := (AppFrame.Sql.Table.schema (α := InductiveOrderModel)).columns
   assertTrue "InductiveOrderModel status col text" (orderCols.any fun c => c.name == "status" && c.sqlType == .text)
-  assertTrue "InductiveOrderModel payment col jsonb" (orderCols.any fun c => c.name == "payment" && c.sqlType == .jsonb)
+  assertTrue "InductiveOrderModel payment col json" (orderCols.any fun c => c.name == "payment" && c.sqlType == .json)
   let orderRef := AppFrame.SDK.Zod.toZodRefString InductiveOrderModel
   assertTrue "InductiveOrderModel Zod ref status" (orderRef.contains "status: InvoiceStatusSchema,")
   assertTrue "InductiveOrderModel Zod ref payment" (orderRef.contains "payment: PaymentMethodSchema,")
