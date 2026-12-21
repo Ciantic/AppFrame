@@ -5,8 +5,8 @@ import AppFrame.State
 import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
 import AppFrame.HTTP
-import AppFrame.Postgres
-import AppFrame.Sqlite
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 public import AppFrame.Database
 public import AppFrameTests.Harness
 
@@ -83,12 +83,10 @@ private def tx (ops : Array BatchEntry) := BatchEntry.transaction none false ops
 private def call (op : String) := BatchEntry.request none op
 
 @[test db postgres "Service placement selects the right pool and validates the whole batch before writing."]
-public def testPlacement (reporting : Db) : IO Unit := do
+public def testPlacement (reporting : Db .postgres) : IO Unit := do
   let url ← FFI.PgtestServer.start
-  SQLx.withPool url fun business => do
-    SQLx.withPool "sqlite::memory:" (target := .sqlite) fun cache => do
-      assertTrue "backend mismatch" (Database.ofDb (slot := `business) (backend := .postgres)
-        (schemas := [orders, audit]) cache).toOption.isNone
+  SQLx.withPool url (target := .postgres) fun business => do
+    SQLx.withPool (b := .sqlite) "sqlite::memory:" (target := .sqlite) fun cache => do
       assertTrue "missing FK target" (Database.ofDb (slot := `split) (backend := .postgres)
         (schemas := [audit]) business).toOption.isNone
       assertTrue "duplicate table" (Database.ofDb (slot := `duplicate) (backend := .postgres)
@@ -98,11 +96,12 @@ public def testPlacement (reporting : Db) : IO Unit := do
         business := ← IO.ofExcept (Database.ofDb business)
         cache := ← IO.ofExcept (Database.ofDb cache) }
       let ctx : State.WithCtx String AppState := ⟨"request", state⟩
-      let source : RouteDatabase (State.WithCtx String AppState) := .service orders
+      let source : RouteDatabase (State.WithCtx String AppState) .postgres := .service orders
       assertTrue "missing route table" (source.checkTable { name := "reports" }).toOption.isNone
       assertEq "composed schema" ((← IO.ofExcept (Database.tables Business)).map (·.name)) ["orders", "audit"]
-      for db in [reporting, business, cache] do
-        discard <| db.execute "CREATE TABLE placement_test (id INT PRIMARY KEY)"
+      discard <| reporting.execute "CREATE TABLE placement_test (id INT PRIMARY KEY)"
+      discard <| business.execute "CREATE TABLE placement_test (id INT PRIMARY KEY)"
+      discard <| cache.execute "CREATE TABLE placement_test (id INT PRIMARY KEY)"
       let router : Api.Router (State.WithCtx String AppState) := Api.Router.empty
         |>.addRoute writeOrder.route
         |>.addRoute auditOrder.route
@@ -121,8 +120,11 @@ public def testPlacement (reporting : Db) : IO Unit := do
         | throw <| IO.userError s!"shared read or rollback failed: {Lean.toJson rolled}"
       assertEq "shared rollback" (← business.query "SELECT * FROM placement_test").size 0
       discard <| IO.ofExcept (← run #[tx #[call "writeOrder"], tx #[call "writeReport"], tx #[call "writeCache"]])
-      for (db, id) in [(business, 1), (reporting, 2), (cache, 3)] do
-        assertEq "independent commits" (← db.query s!"SELECT id FROM placement_test WHERE id = {id}").size 1
-        discard <| db.execute "DROP TABLE placement_test"
+      assertEq "independent commits" (← business.query "SELECT id FROM placement_test WHERE id = 1").size 1
+      discard <| business.execute "DROP TABLE placement_test"
+      assertEq "independent commits" (← reporting.query "SELECT id FROM placement_test WHERE id = 2").size 1
+      discard <| reporting.execute "DROP TABLE placement_test"
+      assertEq "independent commits" (← cache.query "SELECT id FROM placement_test WHERE id = 3").size 1
+      discard <| cache.execute "DROP TABLE placement_test"
 
 end AppFrameTests.Database

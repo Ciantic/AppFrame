@@ -1,6 +1,7 @@
 module
 
 public import AppFrame
+public import AppFrame.Postgres
 
 namespace ExampleCustomRepositoryPermissions
 
@@ -48,10 +49,10 @@ public structure BuildingMember where
   deriving DbTable, DbKeys, DbInsertable
 
 public def tables : List Sql.TableSchema := [
-  Sql.Table.schema Estate,
-  Sql.Table.schema Building,
-  Sql.Table.schema EstateMember,
-  Sql.Table.schema BuildingMember
+  Sql.Table.schema (b := .postgres) Estate,
+  Sql.Table.schema (b := .postgres) Building,
+  Sql.Table.schema (b := .postgres) EstateMember,
+  Sql.Table.schema (b := .postgres) BuildingMember
 ]
 
 end ExampleCustomRepositoryPermissions

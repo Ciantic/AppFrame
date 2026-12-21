@@ -10,6 +10,7 @@ public import AppFrame.Repository.Deleteable
 
 namespace AppFrame.Repository
 
+open AppFrame.Sql (Backend)
 open AppFrame.Repository.Queryable
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
@@ -17,7 +18,7 @@ open AppFrame.Repository.Mergeable
 open AppFrame.Repository.Deleteable
 
 /-- Inputs passed to `QueryAuthorizer.authorize` after `?q=` decoding and validation. -/
-public structure QueryAuthContext (M : Type) [Queryable M] where
+public structure QueryAuthContext (M : Type) where
   query : Query M
   graph : QueryGraph
   limits : QueryLimits
@@ -25,28 +26,28 @@ public structure QueryAuthContext (M : Type) [Queryable M] where
 /-- State-driven authorization hook for `GET` query routes on model `M`.
 Returning `.ok q'` lets the authorizer scope or rewrite the query (for example by appending
 filters) before SQL execution; returning `.error resp` short-circuits the request. -/
-public class QueryAuthorizer (S : Type) (M : Type) [Queryable M] where
+public class QueryAuthorizer (S : Type) (M : Type) [QueryableMeta M] where
   authorize : S → QueryAuthContext M → IO (Except AppFrame.Api.Response (Query M))
   updateMeta : QueryGraph → AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta := fun _ m => m
 
-/-- State-driven authorization hook for batch `POST` insert routes on model `M`. -/
-public class InsertAuthorizer (S : Type) (M : Type) [Insertable M] where
-  authorize : S → Array (Insertable.Insert M) → IO (Except AppFrame.Api.Response Unit)
+/-- State-driven authorization hook for batch `POST` insert routes on model `M` on backend `b`. -/
+public class InsertAuthorizer (b : Backend) (S : Type) (M : Type) [Insertable b M] where
+  authorize : S → Array (Insertable.Insert b M) → IO (Except AppFrame.Api.Response Unit)
   updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta := id
 
-/-- State-driven authorization hook for batch `PATCH` update routes on model `M`. -/
-public class PatchAuthorizer (S : Type) (M : Type) [Patchable M] where
-  authorize : S → Array (Patchable.Patch M) → IO (Except AppFrame.Api.Response Unit)
+/-- State-driven authorization hook for batch `PATCH` update routes on model `M` on backend `b`. -/
+public class PatchAuthorizer (b : Backend) (S : Type) (M : Type) [Patchable b M] where
+  authorize : S → Array (Patchable.Patch b M) → IO (Except AppFrame.Api.Response Unit)
   updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta := id
 
-/-- State-driven authorization hook for batch `PUT` merge routes on model `M`. -/
-public class MergeAuthorizer (S : Type) (M : Type) [Mergeable M] where
-  authorize : S → Array (Mergeable.Merge M) → IO (Except AppFrame.Api.Response Unit)
+/-- State-driven authorization hook for batch `PUT` merge routes on model `M` on backend `b`. -/
+public class MergeAuthorizer (b : Backend) (S : Type) (M : Type) [Mergeable b M] where
+  authorize : S → Array (Mergeable.Merge b M) → IO (Except AppFrame.Api.Response Unit)
   updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta := id
 
-/-- State-driven authorization hook for batch `DELETE` routes on model `M`. -/
-public class DeleteAuthorizer (S : Type) (M : Type) [Deleteable M] where
-  authorize : S → Array (Deleteable.Delete M) → IO (Except AppFrame.Api.Response Unit)
+/-- State-driven authorization hook for batch `DELETE` routes on model `M` on backend `b`. -/
+public class DeleteAuthorizer (b : Backend) (S : Type) (M : Type) [Deleteable b M] where
+  authorize : S → Array (Deleteable.Delete b M) → IO (Except AppFrame.Api.Response Unit)
   updateMeta : AppFrame.Api.RouteMeta → AppFrame.Api.RouteMeta := id
 
 private def rowAuthMiddleware {S R : Type}
@@ -62,13 +63,13 @@ private def rowAuthMiddleware {S R : Type}
     |>.withMeta updateMeta
 
 /-- Attach `QueryAuthorizer S M` to a `Query M` route in `afterValidation`. -/
-public def withQueryAuthorizer (M : Type) [Queryable M] [OptQueryGraph M]
+public def withQueryAuthorizer {b : Backend} (M : Type) [Queryable b M] [OptQueryGraph b M]
     {S : Type} [QueryAuthorizer S M]
     (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S))
     (graph? : Option QueryGraph := none)
     (limits : QueryLimits := {}) :
     AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
-  let effectiveGraph := graph?.getD (OptQueryGraph.graph M)
+  let effectiveGraph := graph?.getD (OptQueryGraph.graph b M)
   let mw :
       AppFrame.Api.Middleware
         (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S)
@@ -81,37 +82,37 @@ public def withQueryAuthorizer (M : Type) [Queryable M] [OptQueryGraph M]
       |>.withMeta (QueryAuthorizer.updateMeta S M effectiveGraph)
   route.withAfterValidation mw
 
-/-- Attach `InsertAuthorizer S M` to an `Insertable` route in `afterValidation`. -/
-public def withInsertAuthorizer (M : Type) [Insertable M]
-    {S : Type} [InsertAuthorizer S M]
-    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S)) :
-    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
+/-- Attach `InsertAuthorizer b S M` to an `Insertable` route in `afterValidation`. -/
+public def withInsertAuthorizer {b : Backend} (M : Type) [Insertable b M]
+    {S : Type} [InsertAuthorizer b S M]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert b M))) S)) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert b M))) S) :=
   route.withAfterValidation
-    (rowAuthMiddleware (InsertAuthorizer.authorize (M := M)) (InsertAuthorizer.updateMeta S M))
+    (rowAuthMiddleware (InsertAuthorizer.authorize (b := b) (M := M)) (InsertAuthorizer.updateMeta b S M))
 
-/-- Attach `PatchAuthorizer S M` to a `Patchable` route in `afterValidation`. -/
-public def withPatchAuthorizer (M : Type) [Patchable M]
-    {S : Type} [PatchAuthorizer S M]
-    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S)) :
-    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
+/-- Attach `PatchAuthorizer b S M` to a `Patchable` route in `afterValidation`. -/
+public def withPatchAuthorizer {b : Backend} (M : Type) [Patchable b M]
+    {S : Type} [PatchAuthorizer b S M]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch b M))) S)) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch b M))) S) :=
   route.withAfterValidation
-    (rowAuthMiddleware (PatchAuthorizer.authorize (M := M)) (PatchAuthorizer.updateMeta S M))
+    (rowAuthMiddleware (PatchAuthorizer.authorize (b := b) (M := M)) (PatchAuthorizer.updateMeta b S M))
 
-/-- Attach `MergeAuthorizer S M` to a `Mergeable` route in `afterValidation`. -/
-public def withMergeAuthorizer (M : Type) [Mergeable M]
-    {S : Type} [MergeAuthorizer S M]
-    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S)) :
-    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
+/-- Attach `MergeAuthorizer b S M` to a `Mergeable` route in `afterValidation`. -/
+public def withMergeAuthorizer {b : Backend} (M : Type) [Mergeable b M]
+    {S : Type} [MergeAuthorizer b S M]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge b M))) S)) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge b M))) S) :=
   route.withAfterValidation
-    (rowAuthMiddleware (MergeAuthorizer.authorize (M := M)) (MergeAuthorizer.updateMeta S M))
+    (rowAuthMiddleware (MergeAuthorizer.authorize (b := b) (M := M)) (MergeAuthorizer.updateMeta b S M))
 
-/-- Attach `DeleteAuthorizer S M` to a `Deleteable` route in `afterValidation`. -/
-public def withDeleteAuthorizer (M : Type) [Deleteable M]
-    {S : Type} [DeleteAuthorizer S M]
-    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S)) :
-    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
+/-- Attach `DeleteAuthorizer b S M` to a `Deleteable` route in `afterValidation`. -/
+public def withDeleteAuthorizer {b : Backend} (M : Type) [Deleteable b M]
+    {S : Type} [DeleteAuthorizer b S M]
+    (route : AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete b M))) S)) :
+    AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete b M))) S) :=
   route.withAfterValidation
-    (rowAuthMiddleware (DeleteAuthorizer.authorize (M := M)) (DeleteAuthorizer.updateMeta S M))
+    (rowAuthMiddleware (DeleteAuthorizer.authorize (b := b) (M := M)) (DeleteAuthorizer.updateMeta b S M))
 
 /-- Attach a one-off post-validation query authorizer closure to a `Query M` route (for example `publicQueryRoute`). -/
 public def authorizeQuery {M S : Type}

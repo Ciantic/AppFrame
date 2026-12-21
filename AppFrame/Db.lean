@@ -61,30 +61,29 @@ private inductive DbInner where
   | pool (driver : Driver)
   | tx (tx : Transaction) (depth : Nat) (txTimestamp : Std.Time.Timestamp)
 
-public structure Db where
+public structure Db (b : Backend) where
   private mk ::
-  target : Dialect
+  target : Dialect b
   private inner : DbInner
   private clock : IO Std.Time.Timestamp
   private uuidV7Gen : IO String
 
 /-- Pair a compiler with a compatible driver. The caller manages the lifetime of the pool. -/
-public def Db.ofDriver (target : Dialect) (driver : Driver) : Db :=
+public def Db.ofDriver {b : Backend} (target : Dialect b) (driver : Driver) : Db b :=
   ⟨target, .pool driver, driver.clock, driver.uuidV7Gen⟩
 
-private def Db.session (db : Db) : Session :=
+private def Db.session {b : Backend} (db : Db b) : Session :=
   match db.inner with
   | .pool driver => driver.toSession
   | .tx tx _ _ => tx.toSession
 
-/-- Validate and normalize rows against `resultColumns`. -/
-private def normalizeRowsForResultCols (dialect : Dialect)
+/-- Validate rows against `resultColumns` (checking duplicates, missing columns, and non-nullability). -/
+private def normalizeRowsForResultCols
     (resultColumns : Array ResultColumn) (rows : Array SqlRow) : Except String (Array SqlRow) := do
   if resultColumns.isEmpty then
     return rows
   let mut out : Array SqlRow := Array.mkEmpty rows.size
   for row in rows do
-    -- Reject duplicate output column aliases
     let mut seenNames : Array String := Array.mkEmpty row.columns.size
     for (name, _) in row.columns do
       if seenNames.contains name then
@@ -94,49 +93,49 @@ private def normalizeRowsForResultCols (dialect : Dialect)
     for rc in resultColumns do
       let some rawVal := row.getRaw? rc.alias
         | throw s!"missing expected result column '{rc.alias}'"
-      let normVal ← (dialect.decodeStorage rawVal rc.sqlType rc.nullable).mapError
-        fun err => s!"column '{rc.alias}': {err}"
-      normCols := normCols.push (rc.alias, normVal)
+      if rawVal == .null && !rc.nullable then
+        throw s!"column '{rc.alias}': unexpected SQL NULL"
+      normCols := normCols.push (rc.alias, rawVal)
     out := out.push { columns := normCols }
   return out
 
 /-- Execute a parameterized query returning raw `SqlRow`s or a structured `DriverError`. -/
-public def Db.queryRaw (self : Db) (sql : String)
+public def Db.queryRaw {b : Backend} (self : Db b) (sql : String)
     (params : Array SqlValue := #[]) : IO (Except DriverError (Array SqlRow)) := do
   self.session.query sql params
 
 /-- Execute a parameterized statement returning affected rows or a structured `DriverError`. -/
-public def Db.executeRaw (self : Db) (sql : String)
+public def Db.executeRaw {b : Backend} (self : Db b) (sql : String)
     (params : Array SqlValue := #[]) : IO (Except DriverError UInt64) := do
   self.session.execute sql params
 
 /-- Execute a parameterized query returning native storage `SqlRow`s (dialect-specific escape hatch). -/
-public def Db.query (self : Db) (sql : String)
+public def Db.query {b : Backend} (self : Db b) (sql : String)
     (params : Array SqlValue := #[]) : IO (Array SqlRow) := do
   match ← self.queryRaw sql params with
   | .ok rows => return rows
   | .error err => throw <| IO.userError err.toString
 
 /-- Execute a parameterized statement returning the number of affected rows. -/
-public def Db.execute (self : Db) (sql : String)
+public def Db.execute {b : Backend} (self : Db b) (sql : String)
     (params : Array SqlValue := #[]) : IO UInt64 := do
   match ← self.executeRaw sql params with
   | .ok n => return n
   | .error err => throw <| IO.userError err.toString
 
-/-- Execute a parameterized query and normalize result columns according to `resultColumns`. -/
-public def Db.queryTyped (self : Db) (sql : String)
+/-- Execute a parameterized query and validate result columns according to `resultColumns`. -/
+public def Db.queryTyped {b : Backend} (self : Db b) (sql : String)
     (params : Array SqlValue := #[]) (resultColumns : Array ResultColumn := #[]) :
     IO (Array SqlRow) := do
   if params.size > self.target.bindBudget then
     throw <| IO.userError (PlanError.bindBudgetExceeded self.target.backend params.size self.target.bindBudget).toString
   let rows ← self.query sql params
-  match normalizeRowsForResultCols self.target resultColumns rows with
+  match normalizeRowsForResultCols resultColumns rows with
   | .ok norm => return norm
   | .error err => throw <| IO.userError err
 
-/-- Execute a compiled `Statement` (resolving constant binds) and normalize result columns. -/
-public def Db.queryStatement (self : Db) (stmt : Statement) : IO (Array SqlRow) := do
+/-- Execute a compiled `Statement` (resolving constant binds) and validate result columns. -/
+public def Db.queryStatement {b : Backend} (self : Db b) (stmt : Statement) : IO (Array SqlRow) := do
   let params ← match stmt.resolveBinds #[] with
     | .ok ps => pure ps
     | .error err => throw <| IO.userError err
@@ -144,7 +143,7 @@ public def Db.queryStatement (self : Db) (stmt : Statement) : IO (Array SqlRow) 
 
 /-- Execute a compiled `Statement` returning `Except DriverError (Except String (Array SqlRow))`
 so callers can distinguish driver failures from result-decoding failures. -/
-public def Db.queryStatementRaw (self : Db) (stmt : Statement) (slotValues : Array SqlValue := #[]) :
+public def Db.queryStatementRaw {b : Backend} (self : Db b) (stmt : Statement) (slotValues : Array SqlValue := #[]) :
     IO (Except DriverError (Except String (Array SqlRow))) := do
   let params ← match stmt.resolveBinds slotValues with
     | .ok ps => pure ps
@@ -154,11 +153,11 @@ public def Db.queryStatementRaw (self : Db) (stmt : Statement) (slotValues : Arr
   match ← self.queryRaw stmt.sql params with
   | .error derr => return .error derr
   | .ok rows =>
-    return .ok (normalizeRowsForResultCols self.target stmt.resultColumns rows)
+    return .ok (normalizeRowsForResultCols stmt.resultColumns rows)
 
 /-- Structured variant of `Db.withTxIf` that preserves `DriverError` on begin, commit, rollback,
 and savepoint statements (so callers can distinguish `SqlErrorKind.busy` on `BEGIN IMMEDIATE`). -/
-public def Db.withTxIfRaw (self : Db) (f : Db → IO (Bool × α)) : IO (Except DriverError α) := do
+public def Db.withTxIfRaw {b : Backend} (self : Db b) (f : Db b → IO (Bool × α)) : IO (Except DriverError α) := do
   match self.inner with
   | .pool p =>
     let tx ← match ← p.beginTx with
@@ -207,13 +206,13 @@ public def Db.withTxIfRaw (self : Db) (f : Db → IO (Bool × α)) : IO (Except 
 /-- Run `f` inside a database transaction,
 or inside a nested `SAVEPOINT` when `self` is already transactional.
 Captures a single UTC timestamp at outer transaction start and propagates it into nested savepoints. -/
-public def Db.withTxIf (self : Db) (f : Db → IO (Bool × α)) : IO α := do
+public def Db.withTxIf {b : Backend} (self : Db b) (f : Db b → IO (Bool × α)) : IO α := do
   match ← self.withTxIfRaw f with
   | .ok res => return res
   | .error err => throw <| IO.userError err.toString
 
 /-- Run `f` inside a transaction, or a nested `SAVEPOINT` when `self` is already transactional. -/
-public def Db.withTx (self : Db) (f : Db → IO α) : IO α :=
+public def Db.withTx {b : Backend} (self : Db b) (f : Db b → IO α) : IO α :=
   self.withTxIf fun db => do
     let res ← f db
     return (true, res)
@@ -233,23 +232,23 @@ private def attachTag (tag? : Option RowTag) (rows : Array SqlRow) : Array SqlRo
   | none => rows
   | some tag => rows.map fun r => { columns := r.columns.push (tag.column, tag.value) }
 
-private def fillGenSlots (db : Db) (txTs : Std.Time.Timestamp)
+private def fillGenSlots {b : Backend} (db : Db b) (txTs : Std.Time.Timestamp)
     (slots : Array GenSlot) (resolver : DefaultResolver) :
     IO (Except WriteExecError (Array SqlValue)) := do
   let mut values : Array SqlValue := Array.mkEmpty slots.size
   for slot in slots do
     let valRes : Except String SqlValue ← match slot.source with
-      | .now => pure (.ok (toSqlValue txTs))
+      | .now => pure (db.target.encodeTimestamp txTs)
       | .uuidV7 =>
         try
           let u ← db.uuidV7Gen
-          pure (.ok (.uuid u.toLower))
+          pure (.ok (db.target.encodeUuid u))
         catch e =>
           pure (.error (toString e))
       | .app _ =>
-        match resolver db.target.backend slot.colIndex with
+        match resolver slot.colIndex with
         | none =>
-          pure (.error s!"no runtime default resolver registered for {slot.modelName}.{slot.fieldName} on {db.target.backend.displayName}")
+          pure (.error s!"no runtime default resolver registered for {slot.modelName}.{slot.fieldName} on {b.displayName}")
         | some action =>
           try
             let v ← action
@@ -265,9 +264,6 @@ private def fillGenSlots (db : Db) (txTs : Std.Time.Timestamp)
       if v == .null then
         return .error (.defaultGenerationFailed slot.modelName slot.fieldName slot.rowIndex
           "generator returned SQL NULL")
-      if !v.matchesKind slot.sqlType then
-        return .error (.defaultGenerationFailed slot.modelName slot.fieldName slot.rowIndex
-          s!"generator returned {v.kindName}, expected {slot.sqlType}")
       values := values.push v
   return .ok values
 
@@ -293,7 +289,7 @@ private def findMissingOrdinals {α : Type} (plan : WritePlan α)
 /-- Execute a compiled `WritePlan α` atomically inside one `withTxIf`.
 Checks target/budget before invoking generators, fills slots in order, runs all steps,
 diagnoses missed rows if versioned, decodes results, and commits only on full success. -/
-public def Db.executeWritePlan {α : Type} (self : Db) (plan : WritePlan α) :
+public def Db.executeWritePlan {b : Backend} {α : Type} (self : Db b) (plan : WritePlan α) :
     IO (Except WriteExecError (Array α)) := do
   if plan.target.backend != self.target.backend then
     return .error (.planError (.targetMismatch plan.target.backend self.target.backend))

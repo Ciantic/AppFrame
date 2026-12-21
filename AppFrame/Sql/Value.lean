@@ -2,11 +2,10 @@ module
 
 public import Std.Time
 public import Lean.Data.Json
-public import AppFrame.Sql.Type
 
 namespace AppFrame.Sql
 
-/-- Logical typed SQL value used for both bind parameters and decoded result columns. -/
+/-- Logical/storage SQL value used for bind parameters and decoded result columns. -/
 public inductive SqlValue where
   | null
   | bool (v : Bool)
@@ -24,7 +23,7 @@ public inductive SqlValue where
   | plainTime (v : String)
   | decimal (v : String)
   | json (v : Lean.Json)
-  | array (v : Array SqlValue) (elemType : Option SqlTypeKind := none)
+  | array (v : Array SqlValue) (elemType : Option String := none)
 
 public partial def sqlValueBeq : SqlValue → SqlValue → Bool
   | .null, .null => true
@@ -124,68 +123,9 @@ public def kindName : SqlValue → String
   | .json _ => "json"
   | .array _ _ => "array"
 
-/-- Check whether `v` is compatible with the expected logical `SqlTypeKind` (ignoring nullability). -/
-public partial def matchesKind (v : SqlValue) (kind : SqlTypeKind) : Bool :=
-  match v, kind with
-  | .null, _ => true
-  | .bool _, .boolean => true
-  | .int16 _, .int16 => true
-  | .int32 _, .int32 => true
-  | .int64 _, .int64 => true
-  | .float32 _, .float32 => true
-  | .float64 _, .float64 => true
-  | .text _, .text => true
-  | .bytes _, .bytes => true
-  | .uuid _, .uuid => true
-  | .timestamp _, .timestamp => true
-  | .plainDateTime _, .plainDateTime => true
-  | .plainDate _, .plainDate => true
-  | .plainTime _, .plainTime => true
-  | .decimal _, .decimal _ _ => true
-  | .json _, .json => true
-  | .array vs _, .array elemKind => vs.all (matchesKind · elemKind)
-  | _, _ => false
-
 end SqlValue
 
-/-- Typeclass for encoding Lean values as typed `SqlValue`s. -/
-public class ToSqlValue (α : Type) where
-  toSqlValue : α → SqlValue
-
-/-- Encode a value into a typed `SqlValue` using its `ToSqlValue` instance. -/
-public def toSqlValue [ToSqlValue α] (v : α) : SqlValue :=
-  ToSqlValue.toSqlValue v
-
-public instance [ToSqlValue α] : CoeHead α SqlValue where
-  coe := toSqlValue
-
-public instance : ToSqlValue SqlValue where
-  toSqlValue := id
-
-public instance : ToSqlValue String where
-  toSqlValue := .text
-
-public instance : ToSqlValue Bool where
-  toSqlValue := .bool
-
-public instance : ToSqlValue Int16 where
-  toSqlValue := .int16
-
-public instance : ToSqlValue Int32 where
-  toSqlValue := .int32
-
-public instance : ToSqlValue Int64 where
-  toSqlValue := .int64
-
-public instance : ToSqlValue Float32 where
-  toSqlValue := .float32
-
-public instance : ToSqlValue Float where
-  toSqlValue := .float64
-
-public instance : ToSqlValue ByteArray where
-  toSqlValue := .bytes
-
+/-- Format a UTC timestamp as a canonical ISO-8601 string with microsecond precision when non-zero. -/
 public def formatTimestampUtc (ts : Std.Time.Timestamp) : String :=
   let totalNanos : Int := ts.toNanosecondsSinceUnixEpoch.val
   let secInt : Int := totalNanos.fdiv 1000000000
@@ -202,181 +142,36 @@ public def formatTimestampUtc (ts : Std.Time.Timestamp) : String :=
     let body := if base.endsWith "Z" then (base.dropEnd 1).toString else base
     s!"{body}.{padded}Z"
 
-public instance : ToSqlValue Std.Time.Timestamp where
-  toSqlValue ts := formatTimestampUtc ts |> .timestamp
-
-public instance : ToSqlValue Std.Time.PlainDateTime where
-  toSqlValue pdt :=
-    pdt.toLeanDateTimeString |> .plainDateTime
-
-public instance : ToSqlValue Std.Time.PlainDate where
-  toSqlValue d :=
-    d.toLeanDateString |> .plainDate
-
-public instance : ToSqlValue Std.Time.PlainTime where
-  toSqlValue t :=
-    t.toLeanTime24Hour |> .plainTime
-
-public instance : ToSqlValue Lean.Json where
-  toSqlValue := .json
-
-public instance [ToSqlValue α] : ToSqlValue (Option α) where
-  toSqlValue
-    | none => .null
-    | some v => toSqlValue v
-
-public instance [ToSqlValue α] [SqlType α] : ToSqlValue (List α) where
-  toSqlValue xs := .array (xs.toArray.map toSqlValue) (some (SqlType.sqlType α))
-
-public instance [ToSqlValue α] [SqlType α] : ToSqlValue (Array α) where
-  toSqlValue xs := .array (xs.map toSqlValue) (some (SqlType.sqlType α))
-
-public instance (priority := low) [Lean.ToJson α] : ToSqlValue (List α) where
-  toSqlValue xs := Lean.toJson xs |> .json
-
-public instance (priority := low) [Lean.ToJson α] : ToSqlValue (Array α) where
-  toSqlValue xs := Lean.toJson xs |> .json
-
-/-- Typeclass for decoding a typed `SqlValue` into a Lean value. -/
-public class FromSqlValue (α : Type) where
-  fromSqlValue : SqlValue → Except String α
-
-/-- Decode a `SqlValue` using its `FromSqlValue` instance. -/
-public def fromSqlValue [FromSqlValue α] (v : SqlValue) : Except String α :=
-  FromSqlValue.fromSqlValue v
+/-- Parse an ISO-8601 UTC timestamp string (supporting `Z`, `+00:00`, and fractional seconds). -/
+public def parseTimestampUtc (s : String) : Except String Std.Time.Timestamp :=
+  let withoutOffset :=
+    if s.endsWith "+00:00" then (s.dropEnd 6).toString ++ "Z"
+    else s
+  let (normalized, extraNanosRes) : String × Except String Nat :=
+    if withoutOffset.endsWith "Z" then
+      let body := (withoutOffset.dropEnd 1).toString
+      match body.splitOn "." with
+      | [whole, frac] =>
+        let fracDigits := frac.take 9 |>.toString
+        if !fracDigits.toList.all Char.isDigit then
+          (whole ++ "Z", .error s!"invalid fractional seconds in timestamp '{s}'")
+        else
+          let padded := fracDigits ++ String.ofList (List.replicate (9 - fracDigits.length) '0')
+          match padded.toNat? with
+          | some ns => (whole ++ "Z", .ok ns)
+          | none => (whole ++ "Z", .error s!"invalid fractional seconds in timestamp '{s}'")
+      | _ => (withoutOffset, .ok 0)
+    else
+      (withoutOffset, .ok 0)
+  match extraNanosRes, Std.Time.DateTime.fromISO8601String normalized with
+  | .error err, _ => .error err
+  | .ok extraNanos, .ok dt =>
+    let baseNanos : Int := dt.toTimestamp.toNanosecondsSinceUnixEpoch.val
+    .ok (Std.Time.Timestamp.ofNanosecondsSinceUnixEpoch ⟨baseNanos + Int.ofNat extraNanos⟩)
+  | _, .error err => .error s!"invalid timestamp '{s}': {err}"
 
 public def expectMismatch (expected : String) (v : SqlValue) : Except String α :=
   .error s!"expected {expected}, got {v.kindName}"
-
-public instance : FromSqlValue SqlValue where
-  fromSqlValue := .ok
-
-public instance : FromSqlValue String where
-  fromSqlValue
-    | .text s => .ok s
-    | v => expectMismatch "text" v
-
-public instance : FromSqlValue Bool where
-  fromSqlValue
-    | .bool b => .ok b
-    | v => expectMismatch "bool" v
-
-public instance : FromSqlValue Int16 where
-  fromSqlValue
-    | .int16 n => .ok n
-    | v => expectMismatch "int16" v
-
-public instance : FromSqlValue Int32 where
-  fromSqlValue
-    | .int32 n => .ok n
-    | v => expectMismatch "int32" v
-
-public instance : FromSqlValue Int64 where
-  fromSqlValue
-    | .int64 n => .ok n
-    | v => expectMismatch "int64" v
-
-public instance : FromSqlValue Float32 where
-  fromSqlValue
-    | .float32 f => .ok f
-    | v => expectMismatch "float32" v
-
-public instance : FromSqlValue Float where
-  fromSqlValue
-    | .float64 f => .ok f
-    | v => expectMismatch "float64" v
-
-public instance : FromSqlValue ByteArray where
-  fromSqlValue
-    | .bytes bs => .ok bs
-    | v => expectMismatch "bytes" v
-
-public instance : FromSqlValue Std.Time.Timestamp where
-  fromSqlValue
-    | .timestamp s =>
-      let withoutOffset :=
-        if s.endsWith "+00:00" then (s.dropEnd 6).toString ++ "Z"
-        else s
-      let (normalized, extraNanosRes) : String × Except String Nat :=
-        if withoutOffset.endsWith "Z" then
-          let body := (withoutOffset.dropEnd 1).toString
-          match body.splitOn "." with
-          | [whole, frac] =>
-            let fracDigits := frac.take 9 |>.toString
-            if !fracDigits.toList.all Char.isDigit then
-              (whole ++ "Z", .error s!"invalid fractional seconds in timestamp '{s}'")
-            else
-              let padded := fracDigits ++ String.ofList (List.replicate (9 - fracDigits.length) '0')
-              match padded.toNat? with
-              | some ns => (whole ++ "Z", .ok ns)
-              | none => (whole ++ "Z", .error s!"invalid fractional seconds in timestamp '{s}'")
-          | _ => (withoutOffset, .ok 0)
-        else
-          (withoutOffset, .ok 0)
-      match extraNanosRes, Std.Time.DateTime.fromISO8601String normalized with
-      | .error err, _ => .error err
-      | .ok extraNanos, .ok dt =>
-        let baseNanos : Int := dt.toTimestamp.toNanosecondsSinceUnixEpoch.val
-        .ok (Std.Time.Timestamp.ofNanosecondsSinceUnixEpoch ⟨baseNanos + Int.ofNat extraNanos⟩)
-      | _, .error err => .error s!"invalid timestamp '{s}': {err}"
-    | v => expectMismatch "timestamp" v
-
-public instance : FromSqlValue Std.Time.PlainDateTime where
-  fromSqlValue
-    | .plainDateTime s =>
-      let normalized := s.replace " " "T"
-      match Std.Time.PlainDateTime.fromLeanDateTimeString normalized with
-      | .ok dt => .ok dt
-      | .error err => .error s!"invalid plainDateTime '{s}': {err}"
-    | v => expectMismatch "plainDateTime" v
-
-public instance : FromSqlValue Std.Time.PlainDate where
-  fromSqlValue
-    | .plainDate s =>
-      match Std.Time.PlainDate.fromLeanDateString s with
-      | .ok d => .ok d
-      | .error err => .error s!"invalid plainDate '{s}': {err}"
-    | v => expectMismatch "plainDate" v
-
-public instance : FromSqlValue Std.Time.PlainTime where
-  fromSqlValue
-    | .plainTime s =>
-      match Std.Time.PlainTime.fromLeanTime24Hour s with
-      | .ok t => .ok t
-      | .error err => .error s!"invalid plainTime '{s}': {err}"
-    | v => expectMismatch "plainTime" v
-
-public instance : FromSqlValue Lean.Json where
-  fromSqlValue
-    | .json j => .ok j
-    | v => expectMismatch "json" v
-
-public instance [FromSqlValue α] : FromSqlValue (Option α) where
-  fromSqlValue
-    | .null => .ok none
-    | v => some <$> fromSqlValue v
-
-public instance [FromSqlValue α] : FromSqlValue (List α) where
-  fromSqlValue
-    | .array vs _ => (vs.mapM fromSqlValue).map Array.toList
-    | v => expectMismatch "array" v
-
-public instance [FromSqlValue α] : FromSqlValue (Array α) where
-  fromSqlValue
-    | .array vs _ => vs.mapM fromSqlValue
-    | v => expectMismatch "array" v
-
-public instance (priority := low) [Lean.FromJson α] : FromSqlValue (List α) where
-  fromSqlValue
-    | .json j => Lean.fromJson? j
-    | .array vs _ => (vs.mapM fun elem => Lean.fromJson? elem.toJson).map Array.toList
-    | v => expectMismatch "json/array" v
-
-public instance (priority := low) [Lean.FromJson α] : FromSqlValue (Array α) where
-  fromSqlValue
-    | .json j => Lean.fromJson? j
-    | .array vs _ => vs.mapM fun elem => Lean.fromJson? elem.toJson
-    | v => expectMismatch "json/array" v
 
 /-- A single row returned by a SQL query, pairing column names with typed `SqlValue`s. -/
 public structure SqlRow where
@@ -389,22 +184,6 @@ namespace SqlRow
 public def getRaw? (row : SqlRow) (col : String) : Option SqlValue :=
   row.columns.findSome? fun (name, val) => if name == col then some val else none
 
-/-- Decode a named column using `FromSqlValue`. -/
-public def get [FromSqlValue α] (row : SqlRow) (col : String) : Except String α := do
-  let some val := row.getRaw? col
-    | .error s!"missing column '{col}'"
-  match fromSqlValue val with
-  | .ok v => .ok v
-  | .error err => .error s!"column '{col}': {err}"
-
-/-- Decode a column by 0-based index using `FromSqlValue`. -/
-public def getAt [FromSqlValue α] (row : SqlRow) (idx : Nat) : Except String α := do
-  let some (col, val) := row.columns[idx]?
-    | .error s!"column index {idx} out of bounds (row has {row.columns.size} columns)"
-  match fromSqlValue val with
-  | .ok v => .ok v
-  | .error err => .error s!"column '{col}' (index {idx}): {err}"
-
 public instance : Lean.ToJson SqlRow where
   toJson row :=
     row.columns.toList
@@ -412,5 +191,42 @@ public instance : Lean.ToJson SqlRow where
       |> Lean.Json.mkObj
 
 end SqlRow
+
+/-- Parse a `PlainTime` string in `HH:MM:SS` or `HH:MM:SS.fffffffff` format. -/
+public def parsePlainTime (s : String) : Except String Std.Time.PlainTime :=
+  let raw := s.trimAscii.toString
+  match raw.splitOn "." with
+  | [hms] => Std.Time.PlainTime.fromLeanTime24Hour hms
+  | [hms, frac] =>
+    match Std.Time.PlainTime.fromLeanTime24Hour hms with
+    | .error err => .error err
+    | .ok base =>
+      if frac.isEmpty || !frac.toList.all Char.isDigit then
+        .error s!"invalid fractional seconds '{frac}'"
+      else
+        let fracDigits := frac.take 9 |>.toString
+        let padded := fracDigits ++ String.ofList (List.replicate (9 - fracDigits.length) '0')
+        match padded.toNat? with
+        | some ns =>
+          if h : ns ≤ 999999999 then
+            .ok (Std.Time.PlainTime.ofHourMinuteSecondsNano base.hour base.minute base.second ⟨ns, by omega⟩)
+          else
+            .error s!"fractional seconds out of range '{frac}'"
+        | none => .error s!"invalid fractional seconds '{frac}'"
+  | _ => .error s!"invalid plainTime format '{s}'"
+
+/-- Parse a `PlainDateTime` string in `YYYY-MM-DD[T ]HH:MM:SS[.fffffffff]` format. -/
+public def parsePlainDateTime (s : String) : Except String Std.Time.PlainDateTime :=
+  let normalized := s.trimAscii.toString.replace " " "T"
+  match normalized.splitOn "T" with
+  | [datePart, timePart] =>
+    match Std.Time.PlainDate.fromLeanDateString datePart, parsePlainTime timePart with
+    | .ok d, .ok t => .ok { date := d, time := t }
+    | .error err, _ => .error s!"invalid plainDateTime '{s}': {err}"
+    | _, .error err => .error s!"invalid plainDateTime '{s}': {err}"
+  | _ =>
+    match Std.Time.PlainDateTime.fromLeanDateTimeString normalized with
+    | .ok dt => .ok dt
+    | .error err => .error s!"invalid plainDateTime '{s}': {err}"
 
 end AppFrame.Sql

@@ -3,7 +3,7 @@ module
 import Lean.Data.Json
 import AppFrame
 import AppFrame.Planning
-import AppFrame.Sqlite
+public import AppFrame.Sqlite
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
@@ -100,18 +100,18 @@ private structure SqVersioned where
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
 private structure SqRouteState where
-  db : AppFrame.Db
+  db : AppFrame.Db .sqlite
   deriving State.FromState
 
 @[test "SQLite DDL and planner reject unsupported types, namespaces, and operators."]
 public def testSqliteCapabilityRejections : IO Unit := do
   -- Decimal precision > 18 rejected
-  match Planning.emitSchemaStatements .sqlite [Sql.Table.schema SqWideDecimal] with
+  match Planning.emitSchemaStatements .sqlite [Sql.Table.schema (b := .sqlite) SqWideDecimal] with
   | .error (.unsupportedType .sqlite "sq_wide_decimals" "amount" _) => pure ()
   | other => throw <| IO.userError s!"expected unsupportedType for Decimal 19 2, got {repr other}"
 
   -- Schema namespace rejected
-  let nsSchema : TableSchema := { Sql.Table.schema SqVersioned with schemaName := some "custom" }
+  let nsSchema : TableSchema := { Sql.Table.schema (b := .sqlite) SqVersioned with schemaName := some "custom" }
   match Planning.emitSchemaStatements .sqlite [nsSchema] with
   | .error (.unsupportedFeature .sqlite _ detail) =>
     assertTrue "schema namespace error mentions custom" (detail.contains "custom")
@@ -124,22 +124,22 @@ public def testSqliteCapabilityRejections : IO Unit := do
   | .ok _ => throw <| IO.userError "expected SQLite route registration to reject `like` operator"
 
 @[test db sqlite "SQLite storage boundaries: ints, Decimal(18,4), pre-epoch timestamps, dates/times, JSON null vs SQL NULL, arrays, CHECK constraints."]
-public def testSqliteStorageBoundaries (db : Db) : IO Unit := do
+public def testSqliteStorageBoundaries (db : Db .sqlite) : IO Unit := do
   let lowLevelSchema : TableSchema := {
     name := "sq_low_level"
     primaryKey := ["id"]
     columns := [
-      { name := "id", sqlType := .uuid, primaryKey := true },
-      { name := "small", sqlType := .int16 },
-      { name := "med", sqlType := .int32 },
-      { name := "t", sqlType := .plainTime },
-      { name := "dt", sqlType := .plainDateTime },
-      { name := "raw", sqlType := .bytes },
-      { name := "j", sqlType := .json },
-      { name := "optJ", sqlType := .json, nullable := true }
+      { name := "id", storage := Sql.SqlColumn.storage (b := .sqlite) String, primaryKey := true },
+      { name := "small", storage := Sql.SqlColumn.storage (b := .sqlite) Int16 },
+      { name := "med", storage := Sql.SqlColumn.storage (b := .sqlite) Int32 },
+      { name := "t", storage := Sql.SqlColumn.storage (b := .sqlite) Std.Time.PlainTime },
+      { name := "dt", storage := Sql.SqlColumn.storage (b := .sqlite) Std.Time.PlainDateTime },
+      { name := "raw", storage := Sql.SqlColumn.storage (b := .sqlite) ByteArray },
+      { name := "j", storage := Sql.SqlColumn.storage (b := .sqlite) Lean.Json },
+      { name := "optJ", storage := Sql.SqlColumn.storage (b := .sqlite) Lean.Json, nullable := true }
     ]
   }
-  resetTables db [Sql.Table.schema SqRichModel, lowLevelSchema]
+  resetTables db [Sql.Table.schema (b := .sqlite) SqRichModel, lowLevelSchema]
 
   -- Pre-epoch timestamp (-0.5s before 1970-01-01T00:00:00Z = 1969-12-31T23:59:59.500000Z)
   let preEpoch := Std.Time.Timestamp.ofNanosecondsSinceUnixEpoch (-500000000)
@@ -192,32 +192,36 @@ public def testSqliteStorageBoundaries (db : Db) : IO Unit := do
   -- Low-level storage boundaries: Int16, Int32, PlainTime, PlainDateTime, ByteArray, JSON "null" vs SQL NULL
   let id1 := "01950000-0000-7000-8000-000000000555"
   let id2 := "01950000-0000-7000-8000-000000000556"
+  let encT ← IO.ofExcept <| SqlColumn.encode (b := .sqlite) t
+  let encDt ← IO.ofExcept <| SqlColumn.encode (b := .sqlite) dt
+  let encRaw ← IO.ofExcept <| SqlColumn.encode (b := .sqlite) raw
+  let encEmptyRaw ← IO.ofExcept <| SqlColumn.encode (b := .sqlite) ByteArray.empty
   discard <| db.execute
     "INSERT INTO \"sq_low_level\" (\"id\", \"small\", \"med\", \"t\", \"dt\", \"raw\", \"j\", \"optJ\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-    #[.text id1, .int16 (-32768), .int32 2147483647, toSqlValue t, toSqlValue dt, toSqlValue raw, .text "null", .null]
+    #[.text id1, .int16 (-32768), .int32 2147483647, encT, encDt, encRaw, .text "null", .null]
   discard <| db.execute
     "INSERT INTO \"sq_low_level\" (\"id\", \"small\", \"med\", \"t\", \"dt\", \"raw\", \"j\", \"optJ\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
-    #[.text id2, .int16 32767, .int32 (-2147483648), toSqlValue t, toSqlValue dt, toSqlValue ByteArray.empty, .text "{\"ok\":true}", .text "null"]
+    #[.text id2, .int16 32767, .int32 (-2147483648), encT, encDt, encEmptyRaw, .text "{\"ok\":true}", .text "null"]
 
   let llRows ← db.queryTyped
     "SELECT \"small\", \"med\", \"t\", \"dt\", \"raw\", \"j\", \"optJ\" FROM \"sq_low_level\" ORDER BY \"id\""
     #[]
-    #[{ alias := "small", sqlType := .int16 },
-      { alias := "med", sqlType := .int32 },
-      { alias := "t", sqlType := .plainTime },
-      { alias := "dt", sqlType := .plainDateTime },
-      { alias := "raw", sqlType := .bytes },
-      { alias := "j", sqlType := .json },
-      { alias := "optJ", sqlType := .json, nullable := true }]
+    #[{ alias := "small" },
+      { alias := "med" },
+      { alias := "t" },
+      { alias := "dt" },
+      { alias := "raw" },
+      { alias := "j" },
+      { alias := "optJ", nullable := true }]
   assertEq "llRows count" llRows.size 2
-  expectCol "Int16 min" llRows[0]! "small" (-32768 : Int16)
-  expectCol "Int32 max" llRows[0]! "med" (2147483647 : Int32)
-  expectCol "PlainTime roundtrip" llRows[0]! "t" t
-  expectCol "PlainDateTime roundtrip" llRows[0]! "dt" dt
-  expectCol "ByteArray roundtrip" llRows[0]! "raw" raw
-  expectCol "JSON null in non-nullable j" llRows[0]! "j" Lean.Json.null
-  expectCol "SQL NULL in nullable optJ" llRows[0]! "optJ" (none : Option Lean.Json)
-  expectCol "JSON null in nullable optJ distinct from SQL NULL" llRows[1]! "optJ" (some Lean.Json.null)
+  expectCol .sqlite "Int16 min" llRows[0]! "small" (-32768 : Int16)
+  expectCol .sqlite "Int32 max" llRows[0]! "med" (2147483647 : Int32)
+  expectCol .sqlite "PlainTime roundtrip" llRows[0]! "t" t
+  expectCol .sqlite "PlainDateTime roundtrip" llRows[0]! "dt" dt
+  expectCol .sqlite "ByteArray roundtrip" llRows[0]! "raw" raw
+  expectCol .sqlite "JSON null in non-nullable j" llRows[0]! "j" Lean.Json.null
+  expectCol .sqlite "SQL NULL in nullable optJ" llRows[0]! "optJ" (none : Option Lean.Json)
+  expectCol .sqlite "JSON null in nullable optJ distinct from SQL NULL" llRows[1]! "optJ" (some Lean.Json.null)
 
   -- CHECK constraint rejects out-of-range int16
   assertThrows "CHECK rejects int16 overflow" do
@@ -236,8 +240,8 @@ public def testSqliteStorageBoundaries (db : Db) : IO Unit := do
     discard <| db.execute "UPDATE \"sq_rich_models\" SET \"tags\" = '{\"a\":1}'"
 
 @[test db sqlite "Composite-key includes chunk cleanly under small bindBudget with shared key components and per-parent limits."]
-public def testCompositeIncludeChunking (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema SqCompParent, Sql.Table.schema SqCompChild]
+public def testCompositeIncludeChunking (db : Db .sqlite) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := .sqlite) SqCompParent, Sql.Table.schema (b := .sqlite) SqCompChild]
   discard <| db.insert (M := SqCompParent) #[
     { k1 := "A", k2 := "1", name := "A1" },
     { k1 := "A", k2 := "2", name := "A2" },
@@ -255,7 +259,7 @@ public def testCompositeIncludeChunking (db : Db) : IO Unit := do
   ]
 
   -- Plan with tiny bindBudget := 6 so 5 composite parents (10 binds) MUST split into multiple chunks!
-  let tinyTarget : Dialect := { Dialect.sqlite with bindBudget := 6 }
+  let tinyTarget : Dialect .sqlite := { Dialect.sqlite with bindBudget := 6 }
   let q := SqCompParent.query
     |>.includeMany sqCompChildrenRel (
       SqCompChild.query
@@ -263,7 +267,7 @@ public def testCompositeIncludeChunking (db : Db) : IO Unit := do
         |>.orderBy [SqCompChild.cols.seq.desc]
         |>.limit 1
     )
-  let plan ← IO.ofExcept <| (q.planProjections tinyTarget (graph := HasQueryGraph.graph SqCompParent)).mapError (IO.userError ∘ toString)
+  let plan ← IO.ofExcept <| (q.planProjections tinyTarget (graph := HasQueryGraph.graph (b := .sqlite) SqCompParent)).mapError (IO.userError ∘ toString)
   -- Verify chunking produces multiple statements when instantiated with 5 composite keys
   let some inc := plan.includes[0]? | throw <| IO.userError "missing children include"
   let keyTuples : Array (Array SqlValue) := #[
@@ -290,12 +294,12 @@ public def testCompositeIncludeChunking (db : Db) : IO Unit := do
   assertEq "B2 top seq" (← findTopSeq "B2") (some 50)
   assertEq "C1 top seq" (← findTopSeq "C1") (some 60)
 
-@[test db "UserService membershipPermissionChecker chunks cleanly across 205 tenants and sees in-tx changes."]
-public def testMembershipCheckerChunkingAndTx (db : Db) : IO Unit := do
+@[test db sqlite "UserService membershipPermissionChecker chunks cleanly across 205 tenants and sees in-tx changes."]
+public def testMembershipCheckerChunkingAndTx (db : Db .sqlite) : IO Unit := do
   resetTables db [
-    Sql.Table.schema UserService.Tenant,
-    Sql.Table.schema UserService.User,
-    Sql.Table.schema UserService.Membership
+    Sql.Table.schema (b := .sqlite) UserService.Tenant,
+    Sql.Table.schema (b := .sqlite) UserService.User,
+    Sql.Table.schema (b := .sqlite) UserService.Membership
   ]
   let uid : UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
   discard <| db.insert (M := UserService.User) #[{ id := .present uid, userName := "chunk-user" }]
@@ -330,8 +334,8 @@ public def testMembershipCheckerChunkingAndTx (db : Db) : IO Unit := do
     assertTrue "in-tx grant visible to tx checker" (← txChecker.checkAll principal #[.tenant missingTid pRead])
 
 @[test db sqlite "Nested transaction rollback on stale version leaves outer SQLite transaction usable."]
-public def testNestedTxStaleVersionRecovery (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema SqVersioned]
+public def testNestedTxStaleVersionRecovery (db : Db .sqlite) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := .sqlite) SqVersioned]
   let item ← match ← db.insertOneReturning (M := SqVersioned) { label := "v0" } with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"seed failed: {e}"
@@ -350,25 +354,18 @@ public def testNestedTxStaleVersionRecovery (db : Db) : IO Unit := do
       | .error e => throw <| IO.userError s!"patch v2 failed: {e}"
     assertEq "outer tx committed version 2" v2.version.value 2
 
-@[test db sqlite "Route target mismatch is rejected before execution."]
-public def testRouteTargetMismatch (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema SqVersioned]
-  -- Build a Postgres-targeted insert route, then invoke it against a SQLite Db!
-  let pgRoute : Api.Route SqRouteState _ ← match Insertable.Api.publicInsertRoute SqVersioned "/api/pg-only" (database := .single .postgres) with
-    | .ok r => pure r
-    | .error e => throw <| IO.userError s!"route build failed: {e}"
-  let ep := pgRoute.toHttpEndpoint?.get!
-  let res ← ep.handler ({ db } : SqRouteState) {
-    method := "POST"
-    path := "/api/pg-only"
-    body := "[{\"label\":\"oops\"}]"
-  }
-  assertEq "target mismatch returns 500" res.status 500
+private example : True := by
+  fail_if_success have := inferInstanceAs (State.FromState SqRouteState (Db .postgres))
+  trivial
+
+@[test db sqlite "Postgres-targeted insert routes reject SQLite state at compile time."]
+public def testRouteTargetMismatch (db : Db .sqlite) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := .sqlite) SqVersioned]
   let rows ← db.query "SELECT count(*) AS cnt FROM \"sq_versioneds\""
-  expectCol "zero rows written on target mismatch" rows[0]! "cnt" (0 : Int64)
+  expectCol .sqlite "zero rows written" rows[0]! "cnt" (0 : Int64)
 
 @[test db sqlite "SQLite file pool contention returns .busy (HTTP 503) without retry, and recovers after writer releases."]
-public def testSqliteBusy503AndRecovery (_db : Db) : IO Unit := do
+public def testSqliteBusy503AndRecovery (_db : Db .sqlite) : IO Unit := do
   let tmpPath := ".lake/build/appframe_sqlite_busy_test.db"
   -- Clean up any stale files from previous runs
   for suffix in ["", "-wal", "-shm"] do
@@ -376,7 +373,7 @@ public def testSqliteBusy503AndRecovery (_db : Db) : IO Unit := do
   try
     let url := s!"sqlite:{tmpPath}"
     SQLx.withPool url (target := .sqlite) (config := { maxConnections := some 1, busyTimeoutMs := 50, createIfMissing := true }) fun poolA => do
-      resetTables poolA [Sql.Table.schema SqVersioned]
+      resetTables poolA [Sql.Table.schema (b := .sqlite) SqVersioned]
       SQLx.withPool url (target := .sqlite) (config := { maxConnections := some 1, busyTimeoutMs := 50 }) fun poolB => do
         let route : Api.Route SqRouteState _ ← match Insertable.Api.publicInsertRoute SqVersioned "/api/sq-v" (database := .single .sqlite) with
           | .ok r => pure r
@@ -385,9 +382,11 @@ public def testSqliteBusy503AndRecovery (_db : Db) : IO Unit := do
 
         -- Hold a write transaction open on poolA while poolB tries to write
         poolA.withTx fun txA => do
-          discard <| txA.insertOne (M := SqVersioned) { label := "from-A" }
+          let rowA : SqVersioned.Insert := { label := "from-A" }
+          discard <| txA.insertOne (b := .sqlite) (M := SqVersioned) rowA
           -- Direct repository call on poolB must return .busy
-          match ← poolB.insertOne (M := SqVersioned) { label := "from-B-busy" } with
+          let rowB : SqVersioned.Insert := { label := "from-B-busy" }
+          match ← poolB.insertOne (b := .sqlite) (M := SqVersioned) rowB with
           | .error (.busy _) => pure ()
           | .error e => throw <| IO.userError s!"expected .busy from poolB, got {e}"
           | .ok _ => throw <| IO.userError "expected .busy from poolB, got ok"

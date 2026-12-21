@@ -14,11 +14,11 @@ public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
     | none => FFI.PgtestServer.start
-  SQLx.withPool url fun pool => do
+  SQLx.withPool url (target := .postgres) fun pool => do
     let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
     let schema :=
       match schemaRows[0]? with
-      | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
+      | some row => (Sql.SqlRow.get .postgres row "schema" : Except String String) |>.toOption |>.getD "public"
       | none => "public"
     let stmts ← match tables.map ({ · with schemaName := some schema })
         |> Postgres.Ddl.emitSchemaStatements with
@@ -39,19 +39,19 @@ public def main : IO Unit := do
     let _ ← pool.execute
       "INSERT INTO \"estates\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[estateNorth, "North", estateSouth, "South"]
+      #[.uuid estateNorth.value.value, .text "North", .uuid estateSouth.value.value, .text "South"]
     let _ ← pool.execute
       "INSERT INTO \"buildings\" (\"id\", \"estateId\", \"name\") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[bldgN1, estateNorth, "N1", bldgS1, estateSouth, "S1", bldgS2, estateSouth, "S2"]
+      #[.uuid bldgN1.value.value, .uuid estateNorth.value.value, .text "N1", .uuid bldgS1.value.value, .uuid estateSouth.value.value, .text "S1", .uuid bldgS2.value.value, .uuid estateSouth.value.value, .text "S2"]
     let _ ← pool.execute
       "INSERT INTO \"estate_members\" (\"estateId\", \"userId\") VALUES ($1, $2)
        ON CONFLICT (\"estateId\", \"userId\") DO NOTHING"
-      #[estateNorth, aliceId]
+      #[.uuid estateNorth.value.value, .uuid aliceId.value.value]
     let _ ← pool.execute
       "INSERT INTO \"building_members\" (\"buildingId\", \"userId\") VALUES ($1, $2)
        ON CONFLICT (\"buildingId\", \"userId\") DO NOTHING"
-      #[bldgS1, aliceId]
+      #[.uuid bldgS1.value.value, .uuid aliceId.value.value]
 
     let state : AppState := { db := pool }
     let addr := "127.0.0.1:3000"

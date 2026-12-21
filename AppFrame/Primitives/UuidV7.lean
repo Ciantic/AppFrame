@@ -10,16 +10,9 @@ public structure UuidV7 where
   value : String
   deriving Transparent
 
-public instance : AppFrame.Sql.SqlType UuidV7 where
-  sqlType := .uuid
-
-public instance : AppFrame.Sql.ToSqlValue UuidV7 where
-  toSqlValue u := .uuid u.value
-
-public instance : AppFrame.Sql.FromSqlValue UuidV7 where
-  fromSqlValue
-    | .uuid s => .ok ⟨s⟩
-    | v => .error s!"expected uuid, got {v.kindName}"
+public instance : AppFrame.Sql.ColumnMeta UuidV7 where
+  supportsUuidV7Default := true
+  isComparable := true
 
 public instance : AppFrame.Validation.Validatable UuidV7 where
   validate u := (fun v => ⟨v⟩) <$> AppFrame.Validation.uuidv7 "invalid_uuidv7" "must be a valid UUIDv7" u.value

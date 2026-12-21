@@ -11,11 +11,11 @@ public inductive SchemaObject where
   | tableSchema (schema : Sql.TableSchema)
   | querySource (source : QuerySource)
 
-public def SchemaObject.table (M : Type) [Sql.Table M] : SchemaObject :=
-  .tableSchema (Sql.Table.schema M)
+public def SchemaObject.table {b : Sql.Backend} (M : Type) [Sql.Table b M] : SchemaObject :=
+  .tableSchema (Sql.Table.schema b M)
 
-public def SchemaObject.subquery (M : Type) [Queryable M] : SchemaObject :=
-  .querySource (Queryable.source M)
+public def SchemaObject.subquery {b : Sql.Backend} (M : Type) [Queryable b M] : SchemaObject :=
+  .querySource (Queryable.source b M)
 
 /-- Declare each service as a named opaque value to preserve its identity in DbFor. -/
 public structure ServiceSchema where

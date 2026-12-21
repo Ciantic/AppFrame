@@ -3,6 +3,8 @@ module
 import AppFrame
 import AppFrame.UserService
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Patchable.Db
 import AppFrameTests.DbHarness
@@ -14,7 +16,6 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Patchable
-open AppFrame.Sql (toSqlValue)
 open AppFrameTests.Harness
 
 private structure PDbOrgId where
@@ -60,11 +61,21 @@ private structure PDbTranslation where
   value : String
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
-private def setupTables (db : Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+  [Sql.SqlColumn b Primitives.LanguageCode]
+
+private def setupTables (db : Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema PDbOrg,
-    Sql.Table.schema PDbOrder,
-    Sql.Table.schema PDbTranslation
+    Sql.Table.schema (b := b) PDbOrg,
+    Sql.Table.schema (b := b) PDbOrder,
+    Sql.Table.schema (b := b) PDbTranslation
   ]
   discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_p_db_orgs_name\" ON \"p_db_orgs\" (\"name\")"
 
@@ -77,8 +88,7 @@ private def tenant2 : AppFrame.UserService.TenantId :=
 private def missingOrderId : PDbOrderId :=
   ⟨⟨"aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"⟩⟩
 
-@[test db "Single-row patch updates only present fields, increments version, and returns PKV."]
-public def testSinglePatchAndVersionBump (db : Db) : IO Unit := do
+private def runSinglePatchAndVersionBump (db : Db b) : IO Unit := do
   setupTables db
   let org ← match ← db.insertOneReturning (M := PDbOrg) { name := "Acme" } with
     | .ok r => pure r
@@ -118,8 +128,7 @@ public def testSinglePatchAndVersionBump (db : Db) : IO Unit := do
   assertEq "number cleared to none" updated.number none
   assertEq "orgId preserved" updated.orgId (some org.id)
 
-@[test db "Batch patch handles heterogeneous columns, preserves input order, and rolls back on version conflict."]
-public def testBatchPatchHeterogeneousAndRollback (db : Db) : IO Unit := do
+private def runBatchPatchHeterogeneousAndRollback (db : Db b) : IO Unit := do
   setupTables db
   let inserted ← match ← db.insertReturning (M := PDbOrder) #[
       { tenantId := tenant1, number := some "A", total := 10 },
@@ -169,13 +178,13 @@ public def testBatchPatchHeterogeneousAndRollback (db : Db) : IO Unit := do
   | .ok _ => throw <| IO.userError "expected versionConflict, got ok"
 
   -- Verify o0 was NOT modified (total still 10, version still 1)
-  let rows ← db.query "SELECT \"total\", \"version\" FROM \"p_db_orders\" WHERE \"id\" = $1" #[toSqlValue o0.id]
+  let oidParam ← IO.ofExcept <| Sql.SqlColumn.encode (b := b) o0.id
+  let rows ← db.query "SELECT \"total\", \"version\" FROM \"p_db_orders\" WHERE \"id\" = $1" #[oidParam]
   assertEq "o0 still exists" rows.size 1
-  AppFrameTests.DbHarness.expectCol "o0 total rolled back" rows[0]! "total" (10 : Int64)
-  AppFrameTests.DbHarness.expectCol "o0 version rolled back" rows[0]! "version" (1 : Int64)
+  AppFrameTests.DbHarness.expectCol b "o0 total rolled back" rows[0]! "total" (10 : Int64)
+  AppFrameTests.DbHarness.expectCol b "o0 version rolled back" rows[0]! "version" (1 : Int64)
 
-@[test db "Patch diagnoses notFound for missing row or mismatched tenantId, and handles unversioned composite PK."]
-public def testNotFoundCrossTenantAndUnversioned (db : Db) : IO Unit := do
+private def runNotFoundCrossTenantAndUnversioned (db : Db b) : IO Unit := do
   setupTables db
   let o ← match ← db.insertOneReturning (M := PDbOrder) { tenantId := tenant1, total := 10 } with
     | .ok r => pure r
@@ -213,8 +222,7 @@ public def testNotFoundCrossTenantAndUnversioned (db : Db) : IO Unit := do
   assertEq "translation[0] language" t0.language "fi"
   assertEq "translation[1] language" t1.language "en"
 
-@[test db "Unique and FK violations during patch roll back nested savepoints cleanly."]
-public def testConstraintErrorsAndSavepoints (db : Db) : IO Unit := do
+private def runConstraintErrorsAndSavepoints (db : Db b) : IO Unit := do
   setupTables db
   let _org1 ← match ← db.insertOneReturning (M := PDbOrg) { name := "Alpha" } with
     | .ok r => pure r
@@ -248,7 +256,34 @@ public def testConstraintErrorsAndSavepoints (db : Db) : IO Unit := do
     | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
 
     -- Outer tx survived and sees total = 55
-    let rows ← tx.query "SELECT \"total\" FROM \"p_db_orders\" WHERE \"id\" = $1" #[toSqlValue order.id]
-    AppFrameTests.DbHarness.expectCol "outer tx survived savepoint rollbacks" rows[0]! "total" (55 : Int64)
+    let oidParam ← IO.ofExcept <| Sql.SqlColumn.encode (b := b) order.id
+    let rows ← tx.query "SELECT \"total\" FROM \"p_db_orders\" WHERE \"id\" = $1" #[oidParam]
+    AppFrameTests.DbHarness.expectCol b "outer tx survived savepoint rollbacks" rows[0]! "total" (55 : Int64)
+
+@[test db postgres "Single patch and version bump."]
+public def testSinglePatchAndVersionBumpPg (db : Db .postgres) : IO Unit := runSinglePatchAndVersionBump db
+
+@[test db sqlite "Single patch and version bump."]
+public def testSinglePatchAndVersionBumpSq (db : Db .sqlite) : IO Unit := runSinglePatchAndVersionBump db
+
+@[test db postgres "Batch patch heterogeneous and rollback."]
+public def testBatchPatchHeterogeneousAndRollbackPg (db : Db .postgres) : IO Unit := runBatchPatchHeterogeneousAndRollback db
+
+@[test db sqlite "Batch patch heterogeneous and rollback."]
+public def testBatchPatchHeterogeneousAndRollbackSq (db : Db .sqlite) : IO Unit := runBatchPatchHeterogeneousAndRollback db
+
+@[test db postgres "Patch notFound, cross-tenant, and unversioned."]
+public def testNotFoundCrossTenantAndUnversionedPg (db : Db .postgres) : IO Unit := runNotFoundCrossTenantAndUnversioned db
+
+@[test db sqlite "Patch notFound, cross-tenant, and unversioned."]
+public def testNotFoundCrossTenantAndUnversionedSq (db : Db .sqlite) : IO Unit := runNotFoundCrossTenantAndUnversioned db
+
+@[test db postgres "Patch constraint errors and savepoints."]
+public def testConstraintErrorsAndSavepointsPg (db : Db .postgres) : IO Unit := runConstraintErrorsAndSavepoints db
+
+@[test db sqlite "Patch constraint errors and savepoints."]
+public def testConstraintErrorsAndSavepointsSq (db : Db .sqlite) : IO Unit := runConstraintErrorsAndSavepoints db
+
+end
 
 end AppFrameTests.Repository.Patchable.SQLx

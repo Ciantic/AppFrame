@@ -16,7 +16,7 @@ open AppFrame
 open AppFrame.Repository.Api (queryRoute publicInsertRoute insertRoute patchRoute deleteRoute)
 
 public structure AppState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   deriving State.Stateful
 
 @[http_route text get "/health", not_batchable]

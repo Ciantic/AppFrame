@@ -53,8 +53,8 @@ public def mergeErrorToApiError : MergeError → MergeApiError
   | .sqlError _ => .internalError
 
 /-- Compute the default `operationId` for a `Mergeable` model `M` (e.g. `Invoice` → `"mergeInvoice"`). -/
-public def defaultMergeOperationId (M : Type) [Mergeable M] : String :=
-  match (Mergeable.entityName M).toList with
+public def defaultMergeOperationId {b : AppFrame.Sql.Backend} (M : Type) [Mergeable b M] : String :=
+  match (Mergeable.entityName b M).toList with
   | [] => "merge"
   | c :: rest => s!"merge{String.ofList (c.toUpper :: rest)}"
 
@@ -66,8 +66,8 @@ private def mergeRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
 
 /-- Build an unauthenticated composable `Api.Route` (`PUT`) for a `Mergeable` model `M` on the selected database. -/
 public def publicMergeRoute (M : Type) (path : String)
-    {S : Type} [Mergeable M]
-    (database : RouteDatabase S)
+    {S : Type} {b : AppFrame.Sql.Backend} [Mergeable b M]
+    (database : RouteDatabase S b)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -75,18 +75,18 @@ public def publicMergeRoute (M : Type) (path : String)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
     Except PlanError
-      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S)) := do
+      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge b M))) S)) := do
   let _ := hPath
   let _ := hBatch
-  database.checkTable (Mergeable.table M)
-  AppFrame.Planning.validateTableSchema database.target (Mergeable.table M)
+  database.checkTable (Mergeable.table b M)
+  AppFrame.Planning.validateTableSchema database.target (Mergeable.table b M)
   let limits : MergeLimits := { maxBatchSize }
-  let opId := operationId.getD (defaultMergeOperationId M)
+  let opId := operationId.getD (defaultMergeOperationId (b := b) M)
   let validateMw :
       AppFrame.Api.Middleware S
-        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge b M))) S) :=
     AppFrame.Api.Route.validateExcept fun _ req => do
-      match (req.json : Except String (Array (Mergeable.Merge M))) with
+      match (req.json : Except String (Array (Mergeable.Merge b M))) with
       | .error err =>
         return .error (AppFrame.Api.Response.badRequestJson err)
       | .ok rawItems =>
@@ -94,19 +94,17 @@ public def publicMergeRoute (M : Type) (path : String)
         | .errors errs =>
           return .error (AppFrame.Api.Response.validationError errs)
         | .ok validItems =>
-          match checkBatchPreconditions (M := M) validItems limits with
+          match checkBatchPreconditions (b := b) (M := M) validItems limits with
           | .error err =>
             return .error (AppFrame.Api.ApiError.toResponse (mergeErrorToApiError err))
           | .ok () =>
             return .ok validItems
   let handleFn :
       AppFrame.Api.Handler
-        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S) :=
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge b M))) S) :=
     fun w _req => do
-      let db : AppFrame.Db := database.get w.inner
-      if db.target.backend != database.target.backend then
-        return AppFrame.Api.ApiError.toResponse MergeApiError.internalError
-      match ← AppFrame.Db.merge (M := M) db w.ctx.val limits with
+      let db : AppFrame.Db b := database.get w.inner
+      match ← AppFrame.Db.merge (b := b) (M := M) db w.ctx.val limits with
       | .ok results =>
         return AppFrame.Api.Response.json results (status := 200)
       | .error err =>
@@ -120,18 +118,18 @@ public def publicMergeRoute (M : Type) (path : String)
       batchable
       transactional
       databaseKeys := [database.key]
-      bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Mergeable.Merge M)))
-      outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (MergeOutcome (Mergeable.Result M))))
+      bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Mergeable.Merge b M)))
+      outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (MergeOutcome (Mergeable.Result b M))))
       errors := mergeRouteErrors
     }
   }
 
 /-- Build an authorized composable `Api.Route` (`PUT`) for a `Mergeable` model `M` on the selected database,
-dispatching authorization to the `MergeAuthorizer S M` instance for state `S`. -/
+dispatching authorization to the `MergeAuthorizer b S M` instance for state `S`. -/
 public def mergeRoute (M : Type) (path : String)
-    {S : Type} [Mergeable M]
-    [AppFrame.Repository.MergeAuthorizer S M]
-    (database : RouteDatabase S)
+    {S : Type} {b : AppFrame.Sql.Backend} [Mergeable b M]
+    [AppFrame.Repository.MergeAuthorizer b S M]
+    (database : RouteDatabase S b)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -139,7 +137,7 @@ public def mergeRoute (M : Type) (path : String)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
     Except PlanError
-      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S)) := do
+      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge b M))) S)) := do
   let base ← publicMergeRoute M path
     (database := database)
     (operationId := operationId)
@@ -148,6 +146,6 @@ public def mergeRoute (M : Type) (path : String)
     (transactional := transactional)
     (hPath := hPath)
     (hBatch := hBatch)
-  return AppFrame.Repository.withMergeAuthorizer M base
+  return AppFrame.Repository.withMergeAuthorizer (b := b) M base
 
 end AppFrame.Repository.Mergeable.Api

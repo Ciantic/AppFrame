@@ -87,7 +87,7 @@ public def testMergeDerivingAndJson : IO Unit := do
   assertTrue "updatedAt defaults to absent" (m.updatedAt == .absent)
   assertTrue "deletedAt defaults to {}" (m.deletedAt == {})
   assertTrue "extractWriteGuardJson? present"
-    (Mergeable.extractWriteGuardJson? (M := MOrder) m "tenantId" == some (Lean.toJson tenant1))
+    (Mergeable.extractWriteGuardJson? (b := .postgres) (M := MOrder) m "tenantId" == some (Lean.toJson tenant1))
 
   let ts ← Std.Time.Timestamp.now
   let fullOrder : MOrder := {
@@ -234,9 +234,9 @@ public def testMergeSqlRendering : IO Unit := do
   assertTrue "returns merge_action()" (sql.contains "RETURNING merge_action() AS \"_mergeAction\"")
   assertEq "column-array param count (k_0, tenant, ver, number, total, tags, deletedAt)" plan.params.size 7
   assertEq "ver param binds int8 array with null and 2"
-    plan.params[2]? (some (AppFrame.Sql.SqlValue.array #[.null, .int64 2] (some .int64)))
+    plan.params[2]? (some (AppFrame.Sql.SqlValue.array #[.null, .int64 2] (some "int8")))
   assertEq "tags param binds text array of PG array literals"
-    plan.params[5]? (some (AppFrame.Sql.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
+    plan.params[5]? (some (AppFrame.Sql.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some "text")))
 
   -- Single-row and multi-row batches with same column presence produce identical SQL and param count
   let singlePlan ← match AppFrame.Planning.planMerge (target := .postgres) (M := MOrder) #[m1] with

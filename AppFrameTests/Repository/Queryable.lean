@@ -76,9 +76,9 @@ private def linesRel : Relations.Relation TestOrder TestOrderLine :=
 deriving instance HasQueryGraph for TestOrder
 
 private def buildTestGraph : Except String QueryGraph := do
-  let g := QueryGraph.empty
-  let g ← g.addRelation orgRel
-  g.addRelation linesRel
+  let g : QueryGraph := QueryGraph.empty
+  let g ← g.addRelation (b := .postgres) orgRel
+  g.addRelation (b := .postgres) linesRel
 
 @[test "Typed builder and wire round trip."]
 public def testTypedBuilderAndWireRoundTrip : IO Unit := do
@@ -110,7 +110,7 @@ public def testTypedBuilderAndWireRoundTrip : IO Unit := do
       |>.limit 20
       |>.offset 40
   let json := q.toJson
-  let parsed : Query TestOrder ← match Query.fromJson? json graph with
+  let parsed : Query TestOrder ← match Query.fromJson? .postgres json graph with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "wire round-trip JSON is idempotent" (parsed.toJson == json)
@@ -133,7 +133,7 @@ public def testKeyCollisionFallbackRoundTrip : IO Unit := do
   let json := q.toJson
   let jsonStr := json.compress
   assertTrue "collision falls back to explicit and" (jsonStr.contains "\"and\"")
-  let parsed : Query TestOrder ← match Query.fromJson? json with
+  let parsed : Query TestOrder ← match Query.fromJson? .postgres json (graph := HasQueryGraph.graph (b := .postgres) TestOrder) with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"collision round-trip failed: {e}"
   assertTrue "collision round-trip JSON is idempotent" (parsed.toJson == json)
@@ -150,7 +150,7 @@ public def testJsonValidationErrors : IO Unit := do
     match Lean.Json.parse s with
     | .error e => throw <| IO.userError s!"bad test json {label}: {e}"
     | .ok j =>
-      match (Query.fromJson? j graph limits : Except String (Query TestOrder)) with
+      match (Query.fromJson? .postgres j graph limits : Except String (Query TestOrder)) with
       | .ok q => throw <| IO.userError s!"FAIL [{label}]: expected error, got {repr q}"
       | .error _ => pure ()
 
@@ -232,8 +232,8 @@ public def testSqlRendering : IO Unit := do
       |>.offset 1).raw
   let tpl ← match AppFrame.Postgres.Select.childPlanner .postgres
       ["lines"]
-      (Queryable.source TestOrderLine)
-      (Queryable.columns TestOrderLine)
+      (Queryable.source .postgres TestOrderLine)
+      (Queryable.columns .postgres TestOrderLine)
       [("id", "orderId")]
       childRaw
       true [] {} with
@@ -267,11 +267,11 @@ private structure TestOrderBrief where
 @[test "`@[projection_of]` metadata and relation lookup."]
 public def testProjectionOfMetadata : IO Unit := do
   assertTrue "selectCols match DTO fields"
-    (QueryProjection.selectCols TestOrder TestOrderBrief == ["id", "number", "total"])
+    (@QueryProjection.selectCols .postgres TestOrder TestOrderBrief inferInstance inferInstance == ["id", "number", "total"])
   assertTrue "extraJoinCols empty for scalar DTO"
-    (QueryProjection.extraJoinCols TestOrder TestOrderBrief == [])
+    (@QueryProjection.extraJoinCols .postgres TestOrder TestOrderBrief inferInstance inferInstance == [])
   assertTrue "relationNames empty for scalar DTO"
-    (QueryProjection.relationNames TestOrder TestOrderBrief == [])
+    (@QueryProjection.relationNames .postgres TestOrder TestOrderBrief inferInstance inferInstance == [])
 
 @[test "From JSON with includes."]
 public def testFromJsonWithIncludes : IO Unit := do
@@ -299,7 +299,7 @@ public def testFromJsonWithIncludes : IO Unit := do
       |>.orderBy [c.total.desc]
       |>.limit 20
   let json := Lean.toJson q
-  let parsed : Query TestOrder ← match Lean.fromJson? json with
+  let parsed : Query TestOrder ← match Query.fromJson? .postgres json (graph := HasQueryGraph.graph (b := .postgres) TestOrder) with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "round-trip JSON is idempotent" (parsed.toJson == json)
@@ -349,12 +349,12 @@ private def orgTotalsRel : Relations.Relation Org OrgOrderTotals :=
 
 @[test "Subquery Queryable SQL, primary key tie-breaker, relations, and wire round-trip."]
 public def testSubqueryQueryable : IO Unit := do
-  let .subquery _ _ omitted _ := Queryable.source OrgOrderTotalsTiebreakerOnly
+  let .subquery _ _ omitted _ := Queryable.source .postgres OrgOrderTotalsTiebreakerOnly
     | throw <| IO.userError "expected subquery without declared dependencies"
   assertEq "omitted reads defaults to an empty list" omitted []
-  match Queryable.source OrgOrderTotals with
+  match Queryable.source .postgres OrgOrderTotals with
   | .subquery name sql reads tb =>
-    assertEq "subquery dependencies" reads [Sql.Table.schema TestOrder]
+    assertEq "subquery dependencies" reads [Sql.Table.schema (b := .postgres) TestOrder]
     assertTrue "source name is OrgOrderTotals" (name == "OrgOrderTotals")
     assertTrue "postgres SQL present" (sql.forBackend .postgres |>.isSome)
     assertTrue "tiebreaker from @[db_order]" (tb == ["orgId"])
@@ -389,9 +389,9 @@ public def testSubqueryQueryable : IO Unit := do
 
   -- Relations both from and to a subquery model, including paged .many with ROW_NUMBER()
   let graph ← match (do
-    let g := QueryGraph.empty
-    let g ← g.addRelation orgOrderTotalsOrgRel
-    g.addRelation orgTotalsRel) with
+    let g : QueryGraph := QueryGraph.empty
+    let g ← g.addRelation (b := .postgres) orgOrderTotalsOrgRel
+    g.addRelation (b := .postgres) orgTotalsRel) with
     | .ok g => pure g
     | .error e => throw <| IO.userError s!"subquery graph failed: {e}"
 
@@ -408,7 +408,7 @@ public def testSubqueryQueryable : IO Unit := do
 
   -- Wire JSON round-trip
   let wireJson := Lean.toJson q
-  let decoded : Query OrgOrderTotals ← match Query.fromJson? wireJson graph with
+  let decoded : Query OrgOrderTotals ← match Query.fromJson? .postgres wireJson graph with
     | .ok dq => pure dq
     | .error e => throw <| IO.userError s!"Query.fromJson? failed: {e}"
   assertTrue "subquery Query wire round-trip" (decoded.toJson == wireJson)

@@ -9,7 +9,15 @@ namespace AppFrame.Postgres.Patch
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Patchable
-open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent toPgArrayLiteral)
+open AppFrame.Postgres (quoteDmlTable quoteIdent toPgArrayLiteral)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except PatchError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .postgres tableName colName err)
+
+private def requireStoragePlan (tableName colName : String) (s : Except String ColumnStorage) :
+    Except PlanError ColumnStorage :=
+  s.mapError fun err => .unsupportedType .postgres tableName colName err
 
 private inductive CellSource where
   | absent
@@ -17,24 +25,21 @@ private inductive CellSource where
   | generated (slotIdx : Nat)
   deriving Inhabited
 
-private def isArraySqlType : SqlTypeKind → Bool
-  | .array _ => true
-  | _ => false
-
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except PatchError (Array ResultColumn) := do
   let mut out : Array ResultColumn := Array.mkEmpty returningCols.length
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
-private def packColumnBind (spec : PatchColumnSpec) (cells : Array CellSource) :
+private def packColumnBind (entityName : String) (spec : PatchColumnSpec) (cells : Array CellSource) :
     Except PatchError (String × Bind) := do
-  let pgTy := pgTypeSql spec.sqlType
+  let st ← requireStorage entityName spec.name spec.storage
+  let pgTy := st.ddlType
   let hasSlots := cells.any fun c => match c with | .generated _ => true | _ => false
-  if isArraySqlType spec.sqlType then
+  if st.isArray then
     if !hasSlots then
       let mut textVals : Array SqlValue := Array.mkEmpty cells.size
       for cell in cells do
@@ -44,7 +49,7 @@ private def packColumnBind (spec : PatchColumnSpec) (cells : Array CellSource) :
         | .supplied other =>
           throw (.sqlError s!"expected array SqlValue for column '{spec.name}', got {other.kindName}")
         | .generated _ => unreachable!
-      return ("text", .const (.array textVals (some .text)))
+      return ("text", .const (.array textVals (some "text")))
     else
       let resolveFn : Array SqlValue → Except String SqlValue := fun slotVals => do
         let mut textVals : Array SqlValue := Array.mkEmpty cells.size
@@ -60,7 +65,7 @@ private def packColumnBind (spec : PatchColumnSpec) (cells : Array CellSource) :
           | .null => textVals := textVals.push .null
           | .array elems _ => textVals := textVals.push (.text (toPgArrayLiteral elems))
           | other => throw s!"expected array SqlValue for column '{spec.name}', got {other.kindName}"
-        return .array textVals (some .text)
+        return .array textVals (some "text")
       return ("text", .computed s!"array({spec.name})" resolveFn)
   else
     if !hasSlots then
@@ -68,7 +73,7 @@ private def packColumnBind (spec : PatchColumnSpec) (cells : Array CellSource) :
         | .absent => .null
         | .supplied v => v
         | .generated _ => .null
-      return (pgTy, .const (.array colVals (some spec.sqlType)))
+      return (pgTy, .const (.array colVals (some pgTy)))
     else
       let resolveFn : Array SqlValue → Except String SqlValue := fun slotVals => do
         let mut colVals : Array SqlValue := Array.mkEmpty cells.size
@@ -81,7 +86,7 @@ private def packColumnBind (spec : PatchColumnSpec) (cells : Array CellSource) :
               | some sv => pure sv
               | none => throw s!"missing generated slot #{idx} for column '{spec.name}'"
           colVals := colVals.push v
-        return .array colVals (some spec.sqlType)
+        return .array colVals (some pgTy)
       return (pgTy, .computed s!"array({spec.name})" resolveFn)
 
 private def buildDiagnostic (input : WriteInput PatchColumnSpec)
@@ -96,8 +101,8 @@ private def buildDiagnostic (input : WriteInput PatchColumnSpec)
   if pkCols.isEmpty then
     return #[]
   let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
-  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
-    { alias := c, sqlType := ty, nullable := false }
+  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, _) =>
+    { alias := c, nullable := false }
   if missingPatches.size == 1 then
     let some p := missingPatches[0]? | return #[]
     let pkVals := p.pk
@@ -134,10 +139,11 @@ private def buildDiagnostic (input : WriteInput PatchColumnSpec)
     let mut joinPreds : Array String := #[]
     let mut colIdx := 0
     for (col, sqlTy) in pkCols do
-      let pgTy := pgTypeSql sqlTy
+      let st ← requireStoragePlan input.entityName col sqlTy
+      let pgTy := st.ddlType
       let alias := s!"k_{colIdx}"
       let colVals := encodedPks.map fun row => row[colIdx]?.getD .null
-      binds := binds.push (.const (.array colVals (some sqlTy)))
+      binds := binds.push (.const (.array colVals (some pgTy)))
       unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
       aliasCols := aliasCols.push (quoteIdent alias)
       if colVals.any (· == .null) then
@@ -147,13 +153,14 @@ private def buildDiagnostic (input : WriteInput PatchColumnSpec)
       colIdx := colIdx + 1
     let mut wgIdx := 0
     for (col, sqlTy) in wgCols do
-      let pgTy := pgTypeSql sqlTy
+      let st ← requireStoragePlan input.entityName col sqlTy
+      let pgTy := st.ddlType
       let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
       if hasPresent then
         let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
         let alias := s!"wg_{wgIdx}"
         let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
-        binds := binds.push (.const (.array colVals (some sqlTy)))
+        binds := binds.push (.const (.array colVals (some pgTy)))
         unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         aliasCols := aliasCols.push (quoteIdent alias)
         if hasAbsent then
@@ -198,7 +205,7 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
         match Defaults.resolve entityName spec.name dspec with
         | .ok pgDef =>
           if let .appGen _ := pgDef then
-            if (resolver .postgres spec.colIndex).isNone then
+            if (resolver spec.colIndex).isNone then
               throw (.planError (.invalidPlan
                 s!"missing runtime default resolver for {entityName}.{spec.name} on PostgreSQL"))
           resolvedDefaults := resolvedDefaults.push (some pgDef)
@@ -235,7 +242,6 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
                 colIndex := spec.colIndex
                 modelName := entityName
                 fieldName := spec.name
-                sqlType := spec.sqlType
                 source := .app decl
               }
               pure (CellSource.generated slotIdx)
@@ -325,10 +331,11 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
 
       let mut idx := 0
       for (col, sqlTy) in pkCols do
-        let pgTy := pgTypeSql sqlTy
+        let st ← requireStorage entityName col sqlTy
+        let pgTy := st.ddlType
         let alias := s!"k_{idx}"
         let colVals := encodedPks.map fun row => row[idx]?.getD .null
-        binds := binds.push (.const (.array colVals (some sqlTy)))
+        binds := binds.push (.const (.array colVals (some pgTy)))
         unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         valuesCols := valuesCols.push (quoteIdent alias)
         if colVals.any (· == .null) then
@@ -339,13 +346,14 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
 
       let mut wgIdx := 0
       for (col, sqlTy) in wgCols do
-        let pgTy := pgTypeSql sqlTy
+        let st ← requireStorage entityName col sqlTy
+        let pgTy := st.ddlType
         let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
         if hasPresent then
           let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
           let alias := s!"wg_{wgIdx}"
           let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
-          binds := binds.push (.const (.array colVals (some sqlTy)))
+          binds := binds.push (.const (.array colVals (some pgTy)))
           unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
           valuesCols := valuesCols.push (quoteIdent alias)
           if hasAbsent then
@@ -360,7 +368,7 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
           let some verVal := item.version
             | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
           verVals := verVals.push verVal
-        binds := binds.push (.const (.array verVals (some .int64)))
+        binds := binds.push (.const (.array verVals (some "int8")))
         unnestArgs := unnestArgs.push s!"${binds.size}::int8[]"
         valuesCols := valuesCols.push (quoteIdent "ver")
         setClauses := setClauses.push s!"{quoteIdent vc} = _t.{quoteIdent vc} + 1"
@@ -369,7 +377,8 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
       for colIdx in [:patchCols.length] do
         let some spec := patchCols[colIdx]? | throw (.sqlError "patch column index out of bounds")
         let cells := cellMatrix[colIdx]!
-        let pgTy := pgTypeSql spec.sqlType
+        let st ← requireStorage entityName spec.name spec.storage
+        let pgTy := st.ddlType
         let hasPresent := cells.any fun c => match c with | .absent => false | _ => true
         let hasAbsent := cells.any fun c => match c with | .absent => true | _ => false
         if !hasPresent then
@@ -378,12 +387,12 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
               setClauses := setClauses.push s!"{quoteIdent spec.name} = {expr}"
         else if !hasAbsent then
           let vAlias := s!"v_{colIdx}"
-          let (bindElemTy, colBind) ← packColumnBind spec cells
+          let (bindElemTy, colBind) ← packColumnBind entityName spec cells
           binds := binds.push colBind
           unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
           valuesCols := valuesCols.push (quoteIdent vAlias)
           let valExpr :=
-            if isArraySqlType spec.sqlType then
+            if st.isArray then
               s!"_v.{quoteIdent vAlias}::{pgTy}"
             else
               s!"_v.{quoteIdent vAlias}"
@@ -393,15 +402,15 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
           let vAlias := s!"v_{colIdx}"
           let maskVals := cells.map fun c =>
             SqlValue.bool (match c with | .absent => false | _ => true)
-          binds := binds.push (.const (.array maskVals (some .boolean)))
+          binds := binds.push (.const (.array maskVals (some "boolean")))
           unnestArgs := unnestArgs.push s!"${binds.size}::boolean[]"
           valuesCols := valuesCols.push (quoteIdent mAlias)
-          let (bindElemTy, colBind) ← packColumnBind spec cells
+          let (bindElemTy, colBind) ← packColumnBind entityName spec cells
           binds := binds.push colBind
           unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
           valuesCols := valuesCols.push (quoteIdent vAlias)
           let valExpr :=
-            if isArraySqlType spec.sqlType then
+            if st.isArray then
               s!"_v.{quoteIdent vAlias}::{pgTy}"
             else
               s!"_v.{quoteIdent vAlias}"

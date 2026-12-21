@@ -3,6 +3,8 @@ module
 import AppFrame
 import AppFrame.UserService
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Mergeable.Db
 import AppFrameTests.DbHarness
@@ -14,7 +16,6 @@ open AppFrame
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
 open AppFrame.Repository.Mergeable
-open AppFrame.Sql (toSqlValue)
 open AppFrameTests.Harness
 
 private structure MDbOrgId where
@@ -71,12 +72,22 @@ private structure MDbTranslation where
   value : String
   deriving DbTable, DbKeys, DbMergeable, BEq, Repr
 
-private def setupTables (db : Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+  [Sql.SqlColumn b Primitives.LanguageCode]
+
+private def setupTables (db : Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema MDbOrg,
-    Sql.Table.schema MDbOrder,
-    Sql.Table.schema MDbTenantNote,
-    Sql.Table.schema MDbTranslation
+    Sql.Table.schema (b := b) MDbOrg,
+    Sql.Table.schema (b := b) MDbOrder,
+    Sql.Table.schema (b := b) MDbTenantNote,
+    Sql.Table.schema (b := b) MDbTranslation
   ]
   discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_m_db_orgs_name\" ON \"m_db_orgs\" (\"name\")"
   discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_m_db_orders_number\" ON \"m_db_orders\" (\"number\")"
@@ -105,8 +116,7 @@ private def missingOrgId : MDbOrgId :=
 private def noteId1 : MDbNoteId :=
   ⟨⟨"cccccccc-cccc-7ccc-8ccc-cccccccccccc"⟩⟩
 
-@[test db "Single-row merge inserts new row, updates existing row with version bump, preserves createdAt, and clears omitted nullable fields."]
-public def testSingleMergeInsertAndUpdate (db : Db) : IO Unit := do
+private def runSingleMergeInsertAndUpdate (db : Db b) : IO Unit := do
   setupTables db
   let org ← match ← db.insertOneReturning (M := MDbOrg) { name := "Acme" } with
     | .ok r => pure r
@@ -145,8 +155,7 @@ public def testSingleMergeInsertAndUpdate (db : Db) : IO Unit := do
   assertEq "omitted nullable field cleared to none" upd.value.number none
   assertEq "createdAt preserved on update" upd.value.createdAt ins.value.createdAt
 
-@[test db "Mixed batch merge inserts and updates in one statement, preserves input order, and rolls back on version conflict or notFound."]
-public def testMixedBatchMergeAndRollback (db : Db) : IO Unit := do
+private def runMixedBatchMergeAndRollback (db : Db b) : IO Unit := do
   setupTables db
   let seeded ← match ← db.mergeOneReturning (M := MDbOrder) {
       id := orderId1
@@ -221,13 +230,13 @@ public def testMixedBatchMergeAndRollback (db : Db) : IO Unit := do
   | .ok _ => throw <| IO.userError "expected notFound for multi-row missing batch, got ok"
 
   -- Verify orderId2 was NOT modified by any rolled-back batch
-  let rows ← db.query "SELECT \"total\", \"version\" FROM \"m_db_orders\" WHERE \"id\" = $1" #[toSqlValue orderId2]
+  let oidParam ← IO.ofExcept <| Sql.SqlColumn.encode (b := b) orderId2
+  let rows ← db.query "SELECT \"total\", \"version\" FROM \"m_db_orders\" WHERE \"id\" = $1" #[oidParam]
   assertEq "orderId2 still exists" rows.size 1
-  AppFrameTests.DbHarness.expectCol "orderId2 total rolled back" rows[0]! "total" (20 : Int64)
-  AppFrameTests.DbHarness.expectCol "orderId2 version rolled back" rows[0]! "version" (0 : Int64)
+  AppFrameTests.DbHarness.expectCol b "orderId2 total rolled back" rows[0]! "total" (20 : Int64)
+  AppFrameTests.DbHarness.expectCol b "orderId2 version rolled back" rows[0]! "version" (0 : Int64)
 
-@[test db "Cross-tenant PK collision fails with notFound without leaking or overwriting another tenant's row."]
-public def testCrossTenantIsolation (db : Db) : IO Unit := do
+private def runCrossTenantIsolation (db : Db b) : IO Unit := do
   setupTables db
   -- Versioned model
   let seeded ← match ← db.mergeOneReturning (M := MDbOrder) {
@@ -269,12 +278,12 @@ public def testCrossTenantIsolation (db : Db) : IO Unit := do
   | .ok _ => throw <| IO.userError "expected notFound on cross-tenant unversioned merge, got ok"
 
   -- Verify Tenant 1's note is untouched
-  let rows ← db.query "SELECT \"body\" FROM \"m_db_tenant_notes\" WHERE \"id\" = $1" #[toSqlValue noteId1]
+  let nidParam ← IO.ofExcept <| Sql.SqlColumn.encode (b := b) noteId1
+  let rows ← db.query "SELECT \"body\" FROM \"m_db_tenant_notes\" WHERE \"id\" = $1" #[nidParam]
   assertEq "note exists" rows.size 1
-  AppFrameTests.DbHarness.expectCol "note body untouched" rows[0]! "body" "tenant1 secret"
+  AppFrameTests.DbHarness.expectCol b "note body untouched" rows[0]! "body" "tenant1 secret"
 
-@[test db "Unversioned composite-PK model supports idempotent batch upsert and constraint errors classify cleanly."]
-public def testUnversionedCompositePkAndConstraints (db : Db) : IO Unit := do
+private def runUnversionedCompositePkAndConstraints (db : Db b) : IO Unit := do
   setupTables db
   let r1 ← match ← db.merge (M := MDbTranslation) #[
       { language := "en", key := "hello", value := "Hello" },
@@ -316,5 +325,31 @@ public def testUnversionedCompositePkAndConstraints (db : Db) : IO Unit := do
   | .error (.foreignKeyViolation _) => pure ()
   | .error e => throw <| IO.userError s!"expected foreignKeyViolation, got {e}"
   | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
+
+@[test db postgres "Single merge insert and update."]
+public def testSingleMergeInsertAndUpdatePg (db : Db .postgres) : IO Unit := runSingleMergeInsertAndUpdate db
+
+@[test db sqlite "Single merge insert and update."]
+public def testSingleMergeInsertAndUpdateSq (db : Db .sqlite) : IO Unit := runSingleMergeInsertAndUpdate db
+
+@[test db postgres "Mixed batch merge and rollback."]
+public def testMixedBatchMergeAndRollbackPg (db : Db .postgres) : IO Unit := runMixedBatchMergeAndRollback db
+
+@[test db sqlite "Mixed batch merge and rollback."]
+public def testMixedBatchMergeAndRollbackSq (db : Db .sqlite) : IO Unit := runMixedBatchMergeAndRollback db
+
+@[test db postgres "Merge cross-tenant isolation."]
+public def testCrossTenantIsolationPg (db : Db .postgres) : IO Unit := runCrossTenantIsolation db
+
+@[test db sqlite "Merge cross-tenant isolation."]
+public def testCrossTenantIsolationSq (db : Db .sqlite) : IO Unit := runCrossTenantIsolation db
+
+@[test db postgres "Merge unversioned composite PK and constraints."]
+public def testUnversionedCompositePkAndConstraintsPg (db : Db .postgres) : IO Unit := runUnversionedCompositePkAndConstraints db
+
+@[test db sqlite "Merge unversioned composite PK and constraints."]
+public def testUnversionedCompositePkAndConstraintsSq (db : Db .sqlite) : IO Unit := runUnversionedCompositePkAndConstraints db
+
+end
 
 end AppFrameTests.Repository.Mergeable.SQLx

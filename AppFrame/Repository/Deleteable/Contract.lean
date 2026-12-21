@@ -8,7 +8,7 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Deleteable
 
-open AppFrame.Sql (PlanError SqlRow SqlTypeKind SqlValue TableSchema)
+open AppFrame.Sql (PlanError SqlRow SqlValue TableSchema)
 open AppFrame.Repository (Statement WritePlan)
 
 /-- Safety bounds applied to batch deletes. -/

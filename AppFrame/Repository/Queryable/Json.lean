@@ -6,17 +6,17 @@ public import AppFrame.Repository.Queryable.Graph
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Sql (SqlTypeKind SqlValue)
+open AppFrame.Sql (SqlValue)
 
 private def filterLeafToKV (field : String) (op : QueryOp) (val : FilterValue) : String × Lean.Json :=
   match op, val with
-  | .eq, .scalar j _ => (field, j)
+  | .eq, .scalar j => (field, j)
   | .isNull, .isNull true => (field, Lean.Json.null)
   | .isNull, .isNull false => (s!"{field}__isNull", Lean.Json.bool false)
-  | .between, .range lo hi _ _ => (s!"{field}__between", Lean.Json.arr #[lo, hi])
-  | _, .list js _ _ => (s!"{field}__{op.toWireName}", Lean.Json.arr js)
-  | _, .scalar j _ => (s!"{field}__{op.toWireName}", j)
-  | _, .range lo hi _ _ => (s!"{field}__{op.toWireName}", Lean.Json.arr #[lo, hi])
+  | .between, .range lo hi => (s!"{field}__between", Lean.Json.arr #[lo, hi])
+  | _, .list js => (s!"{field}__{op.toWireName}", Lean.Json.arr js)
+  | _, .scalar j => (s!"{field}__{op.toWireName}", j)
+  | _, .range lo hi => (s!"{field}__{op.toWireName}", Lean.Json.arr #[lo, hi])
   | _, .isNull b => (s!"{field}__{op.toWireName}", Lean.Json.bool b)
 
 mutual
@@ -143,10 +143,6 @@ private def parseNatBound (fieldName : String) (j : Lean.Json) : Except String N
       return n.mantissa.toNat
   | _ => .error s!"`{fieldName}` must be an integer"
 
-private def elemSqlTypeOf : SqlTypeKind → Option SqlTypeKind
-  | .array inner => some inner
-  | _ => none
-
 private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp) (val : Lean.Json) :
     Except String RawFilter := do
   if !(col.allowedOps.contains op) then
@@ -162,13 +158,11 @@ private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp
       | _ => .error s!"operator '{op.toWireName}' on column '{col.name}' expects an array"
     if arr.isEmpty then
       .error s!"operator '{op.toWireName}' on column '{col.name}' requires a non-empty array"
-    let mut sqlVals : Array SqlValue := #[]
     for item in arr do
       if item.isNull then
         .error s!"operator '{op.toWireName}' on column '{col.name}' does not allow null elements"
-      let sv ← col.decodeJson item
-      sqlVals := sqlVals.push sv
-    return .leaf col.name op (.list arr sqlVals (some col.sqlType))
+      let _ ← col.decodeJson item
+    return .leaf col.name op (.list arr)
   | .overlaps | .containsAll =>
     let arr ← match val with
       | .arr xs => pure xs
@@ -177,13 +171,11 @@ private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp
       .error s!"operator '{op.toWireName}' on column '{col.name}' requires a non-empty array"
     let some decElem := col.decodeJsonElem
       | .error s!"operator '{op.toWireName}' requires an array column ('{col.name}')"
-    let mut sqlVals : Array SqlValue := #[]
     for item in arr do
       if item.isNull then
         .error s!"operator '{op.toWireName}' on column '{col.name}' does not allow null elements"
-      let sv ← decElem item
-      sqlVals := sqlVals.push sv
-    return .leaf col.name op (.list arr sqlVals (elemSqlTypeOf col.sqlType))
+      let _ ← decElem item
+    return .leaf col.name op (.list arr)
   | .between =>
     let arr ← match val with
       | .arr xs => pure xs
@@ -194,24 +186,25 @@ private def parseFilterLeaf (_cols : List ColMeta) (col : ColMeta) (op : QueryOp
     let hiJson := arr[1]!
     if loJson.isNull || hiJson.isNull then
       .error s!"operator 'between' on column '{col.name}' does not allow null bounds"
-    let loSql ← col.decodeJson loJson
-    let hiSql ← col.decodeJson hiJson
-    return .leaf col.name .between (.range loJson hiJson loSql hiSql)
+    let _ ← col.decodeJson loJson
+    let _ ← col.decodeJson hiJson
+    return .leaf col.name .between (.range loJson hiJson)
   | .contains =>
     if val.isNull then
       .error s!"operator 'contains' on column '{col.name}' does not allow null"
-    match col.sqlType, col.decodeJsonElem with
-    | .array _, some decElem =>
-      let sv ← decElem val
-      return .leaf col.name .contains (.scalar val sv)
+    let isArray := match col.storage with | .ok s => s.isArray | .error _ => false
+    match isArray, col.decodeJsonElem with
+    | true, some decElem =>
+      let _ ← decElem val
+      return .leaf col.name .contains (.scalar val)
     | _, _ =>
-      let sv ← col.decodeJson val
-      return .leaf col.name .contains (.scalar val sv)
+      let _ ← col.decodeJson val
+      return .leaf col.name .contains (.scalar val)
   | _ =>
     if val.isNull then
       .error s!"operator '{op.toWireName}' on column '{col.name}' does not allow null"
-    let sv ← col.decodeJson val
-    return .leaf col.name op (.scalar val sv)
+    let _ ← col.decodeJson val
+    return .leaf col.name op (.scalar val)
 
 private partial def parseFilterObjAux (cols : List ColMeta) (limits : QueryLimits)
     (depth : Nat) (nodeCount : Nat) (j : Lean.Json) : Except String (List RawFilter × Nat) := do
@@ -342,14 +335,11 @@ public def RawQuery.fromJson? (source : QuerySource) (cols : List ColMeta) (j : 
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) : Except String RawQuery :=
   parseRawQueryAt source.name cols j graph limits 0
 
-/-- Parse a wire-format `Lean.Json` into a typed `Query M`. -/
-public def Query.fromJson? {M : Type} [Queryable M] (j : Lean.Json)
+/-- Parse a wire-format `Lean.Json` into a typed `Query M` for backend `b`. -/
+public def Query.fromJson? (b : AppFrame.Sql.Backend) {M : Type} [Queryable b M] (j : Lean.Json)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) : Except String (Query M) := do
-  let raw ← RawQuery.fromJson? (Queryable.source M) (Queryable.columns M) j graph limits
+  let raw ← RawQuery.fromJson? (Queryable.source b M) (Queryable.columns b M) j graph limits
   return { raw }
-
-public instance {M : Type} [Queryable M] [HasQueryGraph M] : Lean.FromJson (Query M) where
-  fromJson? j := Query.fromJson? j (HasQueryGraph.graph M)
 
 private def base64CharValue? (c : Char) : Option UInt8 :=
   if 'A' ≤ c && c ≤ 'Z' then

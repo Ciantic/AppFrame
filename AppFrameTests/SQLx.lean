@@ -5,6 +5,7 @@ import AppFrame.Primitives
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
+public import AppFrame.Postgres
 import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
 public import AppFrameTests.Harness
@@ -16,14 +17,14 @@ open AppFrameTests.Harness
 open AppFrameTests.DbHarness
 
 private structure TestAppState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   label : String
   dupA : Nat
   dupB : Nat
   deriving AppFrame.State.FromState
 
 private structure TestBatchState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   deriving AppFrame.State.FromState
 
 private structure TestDbPayload where
@@ -38,23 +39,23 @@ private def testStaticText : String :=
   "static-ok"
 
 @[http_route text get "/sqlx-test-db-text"]
-private def testDbText (db : AppFrame.Db) : IO String := do
+private def testDbText (db : AppFrame.Db .postgres) : IO String := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows |>.compress
 
 @[http_route json post "/sqlx-test-db-json"]
-private def testDbJson (req : AppFrame.HTTP.Request) (db : AppFrame.Db) (label : String) : IO TestDbPayload := do
+private def testDbJson (req : AppFrame.HTTP.Request) (db : AppFrame.Db .postgres) (label : String) : IO TestDbPayload := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   let schema ← match rows[0]? with
     | some r =>
-      match (r.get "schema" : Except String String) with
+      match (AppFrame.Sql.SqlRow.get .postgres r "schema" : Except String String) with
       | .ok s => pure s
       | .error err => throw <| IO.userError s!"FAIL [testDbJson]: {err}"
     | none => throw <| IO.userError "FAIL [testDbJson]: missing row"
   pure { label, method := req.method, path := req.path, schema }
 
 @[http_route text post "/sqlx-test-tx-insert"]
-private def testTxInsert (req : AppFrame.HTTP.Request) (db : AppFrame.Db) : IO String :=
+private def testTxInsert (req : AppFrame.HTTP.Request) (db : AppFrame.Db .postgres) : IO String :=
   db.withTx fun tx => do
     let _ ← tx.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
       #[.int32 100, .text req.body]
@@ -64,7 +65,7 @@ private def testTxInsert (req : AppFrame.HTTP.Request) (db : AppFrame.Db) : IO S
     return Lean.toJson rows |>.compress
 
 @[http_route text post "/sqlx-test-tx-no-tx"]
-private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.Db) : IO String := do
+private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.Db .postgres) : IO String := do
   let _ ← db.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)"
     #[.int32 200, .text req.body]
   if req.body == "fail" then
@@ -72,28 +73,28 @@ private def testTxNoTx (req : AppFrame.HTTP.Request) (db : AppFrame.Db) : IO Str
   let rows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   return Lean.toJson rows |>.compress
 
-private def ensureNestTable (db : AppFrame.Db) : IO Unit := do
+private def ensureNestTable (db : AppFrame.Db .postgres) : IO Unit := do
   let _ ← db.execute "DROP TABLE IF EXISTS nest_test"
   let _ ← db.execute "CREATE TABLE nest_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
 
 @[test db postgres "Basic query and schema."]
-public def testBasicQueryAndSchema (db : AppFrame.Db) : IO Unit := do
+public def testBasicQueryAndSchema (db : AppFrame.Db .postgres) : IO Unit := do
   let basicRows ← db.query "SELECT 1 AS one, 'hello' AS greeting, true AS flag, NULL::text AS empty"
   assertEq "basic row count" basicRows.size 1
   let row0 := basicRows[0]!
-  expectCol "basic" row0 "one" (1 : Int32)
-  expectCol "basic" row0 "greeting" ("hello" : String)
-  expectCol "basic" row0 "flag" true
-  expectCol "basic" row0 "empty" (none : Option String)
+  expectCol .postgres "basic" row0 "one" (1 : Int32)
+  expectCol .postgres "basic" row0 "greeting" ("hello" : String)
+  expectCol .postgres "basic" row0 "flag" true
+  expectCol .postgres "basic" row0 "empty" (none : Option String)
 
   let schemaRows ← db.query "SELECT current_schema()::text AS schema"
   assertEq "schema row count" schemaRows.size 1
-  match (schemaRows[0]!.get "schema" : Except String String) with
+  match (AppFrame.Sql.SqlRow.get .postgres schemaRows[0]! "schema" : Except String String) with
   | .error err => throw <| IO.userError s!"FAIL [schema]: missing/invalid 'schema': {err}"
   | .ok schema => assertTrue "schema starts with test_" (schema.startsWith "test_")
 
 @[test db postgres "Typed binds and execute."]
-public def testTypedBindsAndExecute (db : AppFrame.Db) : IO Unit := do
+public def testTypedBindsAndExecute (db : AppFrame.Db .postgres) : IO Unit := do
   let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS sqlx_runner_test (
       id INT4 PRIMARY KEY,
@@ -128,61 +129,74 @@ public def testTypedBindsAndExecute (db : AppFrame.Db) : IO Unit := do
   let sampleJson := Lean.Json.mkObj [("k", Lean.Json.str "v")]
   let sampleVersion : AppFrame.Primitives.Version := ⟨9000000000⟩
   let sampleDeletedAt : AppFrame.Primitives.DeletedAt := {}
+  let encVersion ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleVersion
+  let encDecimal ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleDecimal
+  let encDeletedAt ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleDeletedAt
+  let encBytes ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleBytes
+  let encUuid ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleUuid
+  let encCreatedAt ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleCreatedAt
+  let encNaiveTs ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleNaiveTs
+  let encDate ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleDate
+  let encTime ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleTime
+  let encJson ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) sampleJson
+  let encTags ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) (#["a", "b"] : Array String)
+  let encNums ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) (#[10, 20] : Array Int32)
   let insertedRows ← db.query
     "INSERT INTO sqlx_runner_test (id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
      RETURNING id, small, big, flag, f32, ratio, amount, name, note, raw_bytes, uid, created_at, naive_ts, d, t, meta, tags, nums"
     #[
-      (42 : Int32),
-      (7 : Int16),
-      sampleVersion,
-      true,
-      (2.5 : Float32),
-      (1.5 : Float),
-      sampleDecimal,
-      "widget",
-      sampleDeletedAt,
-      sampleBytes,
-      sampleUuid,
-      sampleCreatedAt,
-      sampleNaiveTs,
-      sampleDate,
-      sampleTime,
-      sampleJson,
-      (#["a", "b"] : Array String),
-      (#[10, 20] : Array Int32)
+      .int32 42,
+      .int16 7,
+      encVersion,
+      .bool true,
+      .float32 2.5,
+      .float64 1.5,
+      encDecimal,
+      .text "widget",
+      encDeletedAt,
+      encBytes,
+      encUuid,
+      encCreatedAt,
+      encNaiveTs,
+      encDate,
+      encTime,
+      encJson,
+      encTags,
+      encNums
     ]
   assertEq "insert row count" insertedRows.size 1
   let ins := insertedRows[0]!
-  expectCol "insert" ins "id" (42 : Int32)
-  expectCol "insert" ins "small" (7 : Int16)
-  expectCol "insert" ins "big" sampleVersion
-  expectCol "insert" ins "flag" true
-  expectCol "insert" ins "f32" (2.5 : Float32)
-  expectCol "insert" ins "ratio" (1.5 : Float)
-  expectCol "insert" ins "amount" sampleDecimal
-  expectCol "insert" ins "name" ("widget" : String)
-  expectCol "insert" ins "note" sampleDeletedAt
-  expectCol "insert" ins "raw_bytes" sampleBytes
-  expectCol "insert" ins "uid" sampleUuid
-  expectCol "insert" ins "created_at" sampleCreatedAt
-  expectCol "insert" ins "naive_ts" sampleNaiveTs
-  expectCol "insert" ins "d" sampleDate
-  expectCol "insert" ins "t" sampleTime
-  expectCol "insert" ins "meta" sampleJson
-  expectCol "insert" ins "tags" (#["a", "b"] : Array String)
-  expectCol "insert" ins "nums" (#[10, 20] : Array Int)
+  expectCol .postgres "insert" ins "id" (42 : Int32)
+  expectCol .postgres "insert" ins "small" (7 : Int16)
+  expectCol .postgres "insert" ins "big" sampleVersion
+  expectCol .postgres "insert" ins "flag" true
+  expectCol .postgres "insert" ins "f32" (2.5 : Float32)
+  expectCol .postgres "insert" ins "ratio" (1.5 : Float)
+  expectCol .postgres "insert" ins "amount" sampleDecimal
+  expectCol .postgres "insert" ins "name" ("widget" : String)
+  expectCol .postgres "insert" ins "note" sampleDeletedAt
+  expectCol .postgres "insert" ins "raw_bytes" sampleBytes
+  expectCol .postgres "insert" ins "uid" sampleUuid
+  expectCol .postgres "insert" ins "created_at" sampleCreatedAt
+  expectCol .postgres "insert" ins "naive_ts" sampleNaiveTs
+  expectCol .postgres "insert" ins "d" sampleDate
+  expectCol .postgres "insert" ins "t" sampleTime
+  expectCol .postgres "insert" ins "meta" sampleJson
+  expectCol .postgres "insert" ins "tags" (#["a", "b"] : Array String)
+  expectCol .postgres "insert" ins "nums" (#[10, 20] : Array Int)
 
+  let emptyTags ← IO.ofExcept <| AppFrame.Sql.SqlColumn.encode (b := .postgres) (#[] : Array String)
   let updated ← db.execute
     "UPDATE sqlx_runner_test SET name = $1, tags = $2 WHERE id = $3"
-    #[.text "gadget", (#[] : Array String), .int32 42]
+    #[.text "gadget", emptyTags, .int32 42]
   assertEq "execute rowsAffected" updated 1
-  let emptyTagRows ← db.query "SELECT tags FROM sqlx_runner_test WHERE id = $1" #[(42 : Int32)]
+  let emptyTagRows ← db.query "SELECT tags FROM sqlx_runner_test WHERE id = $1" #[.int32 42]
   assertEq "empty tags row count" emptyTagRows.size 1
-  expectCol "empty tags" emptyTagRows[0]! "tags" (#[] : Array String)
+  expectCol .postgres "empty tags" emptyTagRows[0]! "tags" (#[] : Array String)
 
-@[test db "Transaction commit, rollback, and nesting."]
-public def testTransactions (db : AppFrame.Db) : IO Unit := do
+@[test db postgres "Transaction commit, rollback, and nesting."]
+public def testTransactions (db : AppFrame.Db .postgres) : IO Unit := do
   let _ ← db.execute "DROP TABLE IF EXISTS tx_test"
   let _ ← db.execute "CREATE TABLE tx_test (id BIGINT PRIMARY KEY, label TEXT NOT NULL)"
   db.withTx fun tx => do
@@ -196,11 +210,11 @@ public def testTransactions (db : AppFrame.Db) : IO Unit := do
 
   let txRows ← db.query "SELECT id, label FROM tx_test ORDER BY id"
   assertEq "tx select count" txRows.size 1
-  expectCol "tx select" txRows[0]! "id" (1 : Int64)
-  expectCol "tx select" txRows[0]! "label" ("committed" : String)
+  expectCol .postgres "tx select" txRows[0]! "id" (1 : Int64)
+  expectCol .postgres "tx select" txRows[0]! "label" ("committed" : String)
 
 @[test db postgres "HTTP state built from a database handle and nested transaction."]
-public def testHttpStateDi (db : AppFrame.Db) : IO Unit := do
+public def testHttpStateDi (db : AppFrame.Db .postgres) : IO Unit := do
   let appState : TestAppState := {
     db
     label := "runner-di"
@@ -238,12 +252,12 @@ public def testHttpStateDi (db : AppFrame.Db) : IO Unit := do
     | .error err => throw <| IO.userError s!"FAIL [http di db json]: missing schema: {err}"
     | .ok s => assertTrue "http di db json schema" (s.startsWith "test_")
 
-  let directDb : AppFrame.Db := AppFrame.State.FromState.fromState appState
+  let directDb : AppFrame.Db .postgres := AppFrame.State.FromState.fromState appState
   let directRows ← directDb.query "SELECT current_schema()::text AS schema"
   assertEq "FromState Db direct" directRows.size 1
 
-@[test db "Nested Db transactions direct and HTTP."]
-public def testNestedTxDirectAndHttp (db : AppFrame.Db) : IO Unit := do
+@[test db postgres "Nested Db transactions direct and HTTP."]
+public def testNestedTxDirectAndHttp (db : AppFrame.Db .postgres) : IO Unit := do
   ensureNestTable db
   db.withTx fun outer => do
     let _ ← outer.execute "INSERT INTO nest_test (id, label) VALUES ($1, $2)" #[.int32 1, .text "outer"]
@@ -260,8 +274,8 @@ public def testNestedTxDirectAndHttp (db : AppFrame.Db) : IO Unit := do
 
   let nestRows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   assertEq "Db nested direct count" nestRows.size 2
-  expectCol "Db nested direct 0" nestRows[0]! "id" (1 : Int64)
-  expectCol "Db nested direct 1" nestRows[1]! "id" (2 : Int64)
+  expectCol .postgres "Db nested direct 0" nestRows[0]! "id" (1 : Int64)
+  expectCol .postgres "Db nested direct 1" nestRows[1]! "id" (2 : Int64)
 
   let appState : TestAppState := {
     db
@@ -277,7 +291,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.Db) : IO Unit := do
     txRoute.handler appState { method := "POST", path := "/sqlx-test-tx-insert", body := "fail" }
   let topRows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   assertEq "http tx top count" topRows.size 1
-  expectCol "http tx top" topRows[0]! "label" ("top-ok" : String)
+  expectCol .postgres "http tx top" topRows[0]! "label" ("top-ok" : String)
 
   let noTxRoute : AppFrame.HTTP.Endpoint TestAppState := (testTxNoTx.route (S := TestAppState)).toHttpEndpoint?.get!
   let _ ← db.execute "DELETE FROM nest_test"
@@ -285,7 +299,7 @@ public def testNestedTxDirectAndHttp (db : AppFrame.Db) : IO Unit := do
     noTxRoute.handler appState { method := "POST", path := "/sqlx-test-tx-no-tx", body := "fail" }
   let noTxRows ← db.query "SELECT id, label FROM nest_test ORDER BY id"
   assertEq "http tx no-tx count" noTxRows.size 1
-  expectCol "http tx no-tx" noTxRows[0]! "id" (200 : Int64)
+  expectCol .postgres "http tx no-tx" noTxRows[0]! "id" (200 : Int64)
 
   let _ ← db.execute "DELETE FROM nest_test"
   let batchRoute : AppFrame.HTTP.Endpoint TestBatchState := (testTxInsert.route (S := TestBatchState)).toHttpEndpoint?.get!
@@ -314,14 +328,14 @@ public def testNestedTxDirectAndHttp (db : AppFrame.Db) : IO Unit := do
 
 -- Uses `@[test db postgres]` so `--unit` and SQLite-only runs skip PgtestServer startup.
 @[test db postgres "Isolated pools keep separate transactions and connections."]
-public def testIsolatedPools (_db : AppFrame.Db) : IO Unit := do
+public def testIsolatedPools (_db : AppFrame.Db .postgres) : IO Unit := do
   let urlA ← AppFrame.FFI.PgtestServer.start
   let urlB ← AppFrame.FFI.PgtestServer.start
-  AppFrame.SQLx.withPool urlA fun poolA =>
-    AppFrame.SQLx.withPool urlB fun poolB => do
+  AppFrame.SQLx.withPool urlA (target := .postgres) fun poolA =>
+    AppFrame.SQLx.withPool urlB (target := .postgres) fun poolB => do
       let _ ← poolA.execute "CREATE TABLE only_in_a (id INT4)"
       let regRows ← poolB.query "SELECT to_regclass('only_in_a')::text AS tbl"
       assertEq "isolated pools count" regRows.size 1
-      expectCol "isolated pools" regRows[0]! "tbl" (none : Option String)
+      expectCol .postgres "isolated pools" regRows[0]! "tbl" (none : Option String)
 
 end AppFrameTests.SQLx

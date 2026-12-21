@@ -1,6 +1,8 @@
 module
 
 import AppFrame.FFI.PgtestServer
+import AppFrame.Postgres
+import AppFrame.Sqlite
 import AppFrame.SQLx
 import AppFrameTests.Harness
 import AppFrameTests.Primitives
@@ -40,6 +42,7 @@ import AppFrameTests.UserService.Permissions.SQLx
 import AppFrameTests.ModelIsolation
 import AppFrameTests.Defaults
 import AppFrameTests.Sqlite
+import AppFrameTests.SqlColumnOverride
 
 -- Every `@[test]` declaration in the imported modules becomes a suite case;
 -- `#collectTests` emits `unitSuites` and `dbSuites pool` from the environment.
@@ -61,6 +64,6 @@ public def main (args : List String) : IO Unit := do
       AppFrameTests.Harness.runSuitesAccum (sqliteDbSuites pool) opts summary
   if needPostgres then
     let url ← AppFrame.FFI.PgtestServer.start
-    summary ← AppFrame.SQLx.withPool url (config := { maxConnections := some 4, minConnections := 1 }) fun pool =>
+    summary ← AppFrame.SQLx.withPool url (target := .postgres) (config := { maxConnections := some 4, minConnections := 1 }) fun pool =>
       AppFrameTests.Harness.runSuitesAccum (postgresDbSuites pool) opts summary
   AppFrameTests.Harness.finishSummary summary

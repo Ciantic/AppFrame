@@ -39,10 +39,10 @@ public def resolveFor (spec : DefaultSpec) (backend : Backend) : Option DefaultB
 end DefaultSpec
 
 /-- Runtime resolver for user-declared `app` default actions on a model.
-Keyed by target `Backend` and 0-based column ordinal in `TableSchema.columns`. -/
-public abbrev DefaultResolver := Backend → Nat → Option (IO SqlValue)
+Keyed by 0-based column ordinal in `TableSchema.columns`. -/
+public abbrev DefaultResolver := Nat → Option (IO SqlValue)
 
-/-- Empty `DefaultResolver` returning `none` for all backends and columns. -/
-public def emptyDefaultResolver : DefaultResolver := fun _ _ => none
+/-- Empty `DefaultResolver` returning `none` for all columns. -/
+public def emptyDefaultResolver : DefaultResolver := fun _ => none
 
 end AppFrame.Sql

@@ -45,7 +45,7 @@ private def deriveDatabaseState (names : Array Name) : Elab.Command.CommandElabM
         unless rest.isAppOf ``List.cons do
           throwError "expected a concrete service list on {field}"
         let schema ← whnf rest.getAppArgs[1]!
-        let .const key _ := schema | throwError "expected a named opaque service schema on {field}"
+        let .const key _ := schema.getAppFn | throwError "expected a named opaque service schema on {field}"
         if let some prev := services.find? key then
           throwError "duplicate service {key} on {prev} and {field}"
         services := services.insert key field

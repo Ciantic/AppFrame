@@ -3,6 +3,7 @@ module
 import AppFrame.Postgres
 
 import AppFrame
+import AppFrame.Postgres
 import AppFrame.Planning
 import AppFrame.SDK.Zod
 import AppFrame.UserService
@@ -85,19 +86,19 @@ private def globalId2 : DGlobalItemId :=
 @[test "Derived M.Delete includes optional write guards, deduplicates PK write guards, and derives Validatable."]
 public def testDeleteTypesAndValidation : IO Unit := do
   let d : DOrder.Delete := { id := orderId1, tenantId := some tenant1, version := { value := 3 } }
-  assertEq "Delete extracts PK" (Deleteable.extractKey (M := DOrder) d).id orderId1
+  assertEq "Delete extracts PK" (Deleteable.extractKey (b := .postgres) (M := DOrder) d).id orderId1
   assertTrue "Delete validates" (AppFrame.Validation.validate d).isOk
 
   let dNote : DTenantNote.Delete := { id := globalId1, tenantId := some tenant1 }
-  assertEq "DTenantNote.Delete extracts PK" (Deleteable.extractKey (M := DTenantNote) dNote).id globalId1
+  assertEq "DTenantNote.Delete extracts PK" (Deleteable.extractKey (b := .postgres) (M := DTenantNote) dNote).id globalId1
   assertTrue "DTenantNote.Delete validates" (AppFrame.Validation.validate dNote).isOk
 
   -- When tenantId is already part of composite PK, Delete aliases PK without duplicate fields
   let memPk : DMembership.PK := { userId := userId1, tenantId := tenant1 }
   let memDel : DMembership.Delete := memPk
   assertEq "composite PK tenantId deduplicated" memDel.tenantId tenant1
-  assertEq "pkColumns count for DMembership" (Deleteable.pkColumns DMembership).length 2
-  assertEq "separate writeGuardColumns count for DMembership" (Deleteable.writeGuardColumns DMembership).length 0
+  assertEq "pkColumns count for DMembership" (Deleteable.pkColumns (b := .postgres) DMembership).length 2
+  assertEq "separate writeGuardColumns count for DMembership" (Deleteable.writeGuardColumns (b := .postgres) DMembership).length 0
 
 @[test "Derived M.Delete, M.toDelete, JSON round-trip, and required-field rejection."]
 public def testDeleteDerivingAndJson : IO Unit := do

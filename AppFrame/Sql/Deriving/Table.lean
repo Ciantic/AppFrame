@@ -35,64 +35,49 @@ private def optStringToStx : Option String → Lean.Elab.Command.CommandElabM (L
   | some s => `(some $(Lean.Syntax.mkStrLit s))
   | none => `(none)
 
-private def validateDefaultValueForKind (label : String) (dv : DefaultValue) (kind : SqlTypeKind) :
+private def validateDefaultValueForMeta (label : String) (dv : DefaultValue) (cm : ColumnMetaInfo) :
     Lean.CoreM Unit := do
   match dv with
   | .text _ =>
-    match kind with
-    | .text => pure ()
-    | _ =>
-      throwError "@[db_default] text literal on {label} is incompatible with logical type `{kind}`"
+    if !cm.supportsTextLiteral then
+      throwError "@[db_default] text literal on {label} is incompatible with column type"
   | .integer n =>
-    match kind with
-    | .int16 =>
-      if n < -32768 || n > 32767 then
-        throwError "@[db_default] integer literal {n} on {label} overflows `int16` (-32768..32767)"
-    | .int32 =>
-      if n < -2147483648 || n > 2147483647 then
-        throwError "@[db_default] integer literal {n} on {label} overflows `int32`"
-    | .int64 =>
-      if n < -9223372036854775808 || n > 9223372036854775807 then
-        throwError "@[db_default] integer literal {n} on {label} overflows `int64`"
-    | _ =>
-      throwError "@[db_default] integer literal on {label} is incompatible with logical type `{kind}`"
+    match cm.intLiteralBounds? with
+    | some (lo, hi) =>
+      if n < lo || n > hi then
+        throwError "@[db_default] integer literal {n} on {label} overflows bounds ({lo}..{hi})"
+    | none =>
+      throwError "@[db_default] integer literal on {label} is incompatible with column type"
   | .boolean _ =>
-    match kind with
-    | .boolean => pure ()
-    | _ =>
-      throwError "@[db_default] boolean literal on {label} is incompatible with logical type `{kind}`"
+    if !cm.supportsBoolLiteral then
+      throwError "@[db_default] boolean literal on {label} is incompatible with column type"
   | .now =>
-    match kind with
-    | .timestamp => pure ()
-    | _ =>
-      throwError "@[db_default] `now` on {label} requires an instant (`timestamp`) column, got `{kind}`"
+    if !cm.supportsNowDefault then
+      throwError "@[db_default] `now` on {label} requires a timestamp column"
   | .uuidV7 =>
-    match kind with
-    | .uuid => pure ()
-    | _ =>
-      throwError "@[db_default] `uuidV7` on {label} requires a `uuid` column, got `{kind}`"
+    if !cm.supportsUuidV7Default then
+      throwError "@[db_default] `uuidV7` on {label} requires a UUID column"
   | .app _ => pure ()
 
-private def validateDefaultSpecForKind (label : String) (spec : DefaultSpec) (kind : SqlTypeKind) :
+private def validateDefaultSpecForMeta (label : String) (spec : DefaultSpec) (cm : ColumnMetaInfo) :
     Lean.CoreM Unit := do
   match spec with
-  | .common dv => validateDefaultValueForKind label dv kind
+  | .common dv => validateDefaultValueForMeta label dv cm
   | .byBackend branches =>
     for (_, branch) in branches do
       if let .value dv := branch then
-        validateDefaultValueForKind label dv kind
+        validateDefaultValueForMeta label dv cm
 
 /-- Build an `IO SqlValue` action syntax calling `fnName`, wrapping through `wrapperChain`
-(outermost to innermost), validating with `Validatable` if available, and encoding with `toSqlValue`. -/
+(outermost to innermost), validating with `Validatable` if available, and encoding with `SqlColumn.encode (b := b)`. -/
 private def mkAppGeneratorActionStx (fnName : Lean.Name) (wrapperChain : Array Lean.Name)
-    (innerTy : Lean.Expr) (innerTyStx : Lean.TSyntax `term) :
+    (innerTy : Lean.Expr) (innerTyStx : Lean.TSyntax `term) (bIdent : Lean.Ident) :
     Lean.Elab.Command.CommandElabM (Lean.TSyntax `term) := do
   let fnIdent := Lean.mkIdent fnName
   let hasValidatable ← Lean.Elab.Command.liftTermElabM do
     let inst? ← Lean.Meta.synthInstance?
       (← Lean.Meta.mkAppM ``AppFrame.Validation.Validatable #[innerTy])
     return inst?.isSome
-  -- Build wrapping expression from innermost to outermost
   let mut wrappedExpr : Lean.TSyntax `term ← `(rawVal)
   for wrapperName in wrapperChain.reverse do
     let wIdent := Lean.mkIdent wrapperName
@@ -102,7 +87,10 @@ private def mkAppGeneratorActionStx (fnName : Lean.Name) (wrapperChain : Array L
       let rawVal ← ($fnIdent)
       let val : $innerTyStx := $wrappedExpr
       match AppFrame.Validation.Validatable.validate val with
-      | .ok normalized => return AppFrame.Sql.toSqlValue normalized
+      | .ok normalized =>
+        match AppFrame.Sql.SqlColumn.encode (b := $bIdent) normalized with
+        | .ok sv => return sv
+        | .error err => throw (IO.userError s!"generated default encode failed: {err}")
       | .error errs =>
         let msg := errs.toList.map (fun e => e.message) |> String.intercalate "; "
         throw (IO.userError s!"generated default failed validation: {msg}"))
@@ -110,7 +98,9 @@ private def mkAppGeneratorActionStx (fnName : Lean.Name) (wrapperChain : Array L
     `(do
       let rawVal ← ($fnIdent)
       let val : $innerTyStx := $wrappedExpr
-      return AppFrame.Sql.toSqlValue val)
+      match AppFrame.Sql.SqlColumn.encode (b := $bIdent) val with
+      | .ok sv => return sv
+      | .error err => throw (IO.userError s!"generated default encode failed: {err}"))
 
 private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandElabM Bool := do
   if declNames.size != 1 then return false
@@ -132,8 +122,11 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
       if !fkColNames.contains formatted then
         fkColNames := fkColNames.push formatted
 
+  let bIdent := Lean.mkIdent `b
   let mut colStxs : Array (Lean.TSyntax `term) := #[]
   let mut resolverAlts : Array (Lean.TSyntax ``Lean.Parser.Term.matchAlt) := #[]
+  let mut uniqueFieldTyKeys : Array String := #[]
+  let mut sqlColBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder) := #[]
   let mut hasId := false
   let mut writeGuardCols : Array String := #[]
   let mut idCols : Array String := #[]
@@ -143,19 +136,18 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection {projName}"
-    let (fieldTyStx, innerTy, innerTyStx, kind?) ← Lean.Elab.Command.liftTermElabM do
+    let (fieldTyStx, innerTy, innerTyStx, colMeta?, tyKey) ← Lean.Elab.Command.liftTermElabM do
       Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
         let stx ← Lean.PrettyPrinter.delab body
         let (inner, _) := unwrapOption body
         let innerStx ← Lean.PrettyPrinter.delab inner
-        let sqlTypeInst? ← Lean.Meta.synthInstance?
-          (← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType #[body])
-        let k? ← match sqlTypeInst? with
-          | some inst =>
-            let kindExpr ← Lean.Meta.mkAppOptM ``AppFrame.Sql.SqlType.sqlType #[some body, some inst]
-            reduceSqlTypeKind kindExpr
-          | none => pure none
-        return (stx, inner, innerStx, k?)
+        let cm? ← synthColumnMeta body
+        let key := toString innerStx.raw
+        return (stx, inner, innerStx, cm?, key)
+
+    if !uniqueFieldTyKeys.contains tyKey then
+      uniqueFieldTyKeys := uniqueFieldTyKeys.push tyKey
+      sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $innerTyStx]))
 
     let rawName := fieldName.toString
     let colName := SchemaNaming.formatColumnName naming rawName
@@ -179,7 +171,6 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
     let isFk := fkColNames.contains colName || (isFkCandidate && !isId)
 
-    -- Reject explicit field-level defaults on write guards
     if isWriteGuard then
       if let some (some _) := getDbFieldDefault env declName fieldName then
         throwError "DbTable: `@[db_default]` cannot be declared on write-guard field `{declName}.{fieldName}`"
@@ -189,7 +180,6 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
       | .ok r => pure r
       | .error err => throwError "DbTable: {err}"
 
-    -- Validate Version initial value = 0
     if innerConstName.map (·.getString!) == some "Version" then
       match resolved? with
       | some { spec := .common (.integer 0), .. } => pure ()
@@ -199,20 +189,19 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
       | _ =>
         throwError "DbTable: `Version` field `{declName}.{fieldName}` must have initial default `literal 0`"
 
-    if let (some resolved, some kind) := (resolved?, kind?) then
-      Lean.Elab.Command.liftCoreM <| validateDefaultSpecForKind s!"`{declName}.{fieldName}`" resolved.spec kind
+    if let (some resolved, some cm) := (resolved?, colMeta?) then
+      Lean.Elab.Command.liftCoreM <| validateDefaultSpecForMeta s!"`{declName}.{fieldName}`" resolved.spec cm
 
-    -- Collect runtime `app` default resolver arms for this column
     if let some resolved := resolved? then
       let colIdxLit := Lean.Syntax.mkNumLit (toString colIdx)
       match resolved.spec with
       | .common (.app fnName) =>
-        let action ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx
+        let action ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx bIdent
         resolverAlts := resolverAlts.push (← `(Lean.Parser.Term.matchAltExpr| | _, $colIdxLit => some ($action)))
       | .byBackend branches =>
         for (id, branch) in branches do
           if let .value (.app fnName) := branch then
-            let action ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx
+            let action ← mkAppGeneratorActionStx fnName resolved.wrapperChain innerTy innerTyStx bIdent
             let name := Lean.Syntax.mkStrLit id.name
             resolverAlts := resolverAlts.push (← `(Lean.Parser.Term.matchAltExpr| | $name, $colIdxLit => some ($action)))
       | _ => pure ()
@@ -235,8 +224,8 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
 
     let colStx ← `(
       { name := $colNameLit
-        sqlType := AppFrame.Sql.SqlType.sqlType $fieldTyStx
-        nullable := AppFrame.Sql.SqlType.nullable $fieldTyStx
+        storage := AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fieldTyStx)
+        nullable := AppFrame.Sql.SqlColumn.nullable (b := $bIdent) (α := $fieldTyStx)
         primaryKey := $isPkColIdent
         unique := false
         isWriteGuard := $isWgIdent
@@ -329,13 +318,13 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     else
       let fallbackAlt ← `(Lean.Parser.Term.matchAltExpr| | _, _ => none)
       let allAlts := resolverAlts.push fallbackAlt
-      `(fun backend colIdx => match backend.name, colIdx with $allAlts:matchAlt*)
+      `(fun colIdx => match ($bIdent : AppFrame.Sql.Backend).name, colIdx with $allAlts:matchAlt*)
 
   let tableNameLit := Lean.Syntax.mkStrLit tableName
   let declId := Lean.mkIdent declName
   let cmd ← if Lean.isPrivateName declName then
     `(
-      instance : AppFrame.Sql.Table $declId where
+      instance {$bIdent : AppFrame.Sql.Backend} $sqlColBinders:instBinder* : AppFrame.Sql.Table $bIdent $declId where
         schema :=
           { name := $tableNameLit
             columns := [$[$colStxs],*]
@@ -349,7 +338,7 @@ private def mkTable (declNames : Array Lean.Name) : Lean.Elab.Command.CommandEla
     )
   else
     `(
-      public instance : AppFrame.Sql.Table $declId where
+      public instance {$bIdent : AppFrame.Sql.Backend} $sqlColBinders:instBinder* : AppFrame.Sql.Table $bIdent $declId where
         schema :=
           { name := $tableNameLit
             columns := [$[$colStxs],*]

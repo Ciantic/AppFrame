@@ -9,7 +9,11 @@ namespace AppFrame.Sqlite.Patch
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Patchable
-open AppFrame.Sqlite (encodeStorageValue physicalType quoteIdent quoteTable)
+open AppFrame.Sqlite (quoteIdent quoteTable)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except PatchError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .sqlite tableName colName err)
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except PatchError (Array ResultColumn) := do
@@ -17,14 +21,8 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
-
-private def makeEncodedSlotBind (slotIdx : Nat) (label : String) (sqlType : SqlTypeKind) : Bind :=
-  Bind.computed s!"slot #{slotIdx} ({label})" fun slotVals => do
-    let some v := slotVals[slotIdx]?
-      | throw s!"missing generated slot #{slotIdx} ({label})"
-    encodeStorageValue v (some sqlType)
 
 private def buildDiagnostic (input : WriteInput PatchColumnSpec)
     (target : Target) (patches : Array WriteRow) (missingOrdinals : Array Nat) :
@@ -36,8 +34,8 @@ private def buildDiagnostic (input : WriteInput PatchColumnSpec)
   if pkCols.isEmpty then
     return #[]
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
-    { alias := c, sqlType := ty, nullable := false }
+  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, _) =>
+    { alias := c, nullable := false }
 
   let mut stmts : Array Statement := #[]
   for idx in missingOrdinals do
@@ -46,24 +44,18 @@ private def buildDiagnostic (input : WriteInput PatchColumnSpec)
       let wgVals := p.guards
       let mut binds : Array Bind := #[]
       let mut whereClauses : Array String := #[]
-      for ((col, ty), v) in pkCols.zip pkVals.toList do
+      for ((col, _), v) in pkCols.zip pkVals.toList do
         if v == .null then
           whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
         else
-          let enc ← match encodeStorageValue v (some ty) with
-            | .ok sv => pure sv
-            | .error err => throw (.invalidPlan err)
-          binds := binds.push (.const enc)
+          binds := binds.push (.const v)
           whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
-      for ((col, ty), vOpt) in wgCols.zip wgVals.toList do
+      for ((col, _), vOpt) in wgCols.zip wgVals.toList do
         if let some v := vOpt then
           if v == .null then
             whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
           else
-            let enc ← match encodeStorageValue v (some ty) with
-              | .ok sv => pure sv
-              | .error err => throw (.invalidPlan err)
-            binds := binds.push (.const enc)
+            binds := binds.push (.const v)
             whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
       if binds.size > target.bindBudget then
         throw (.bindBudgetExceeded .sqlite binds.size target.bindBudget)
@@ -97,8 +89,7 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
     | .error pe => throw (.planError pe)
 
   for tc in table.columns do
-    if let .error pe := physicalType entityName tc.name tc.sqlType then
-      throw (.planError pe)
+    let _ ← requireStorage entityName tc.name tc.storage
 
   -- Resolve UpdatedAt defaults for SQLite upfront
   let mut resolvedDefaults : Array (Option Defaults.SqliteDefault) := Array.mkEmpty patchCols.length
@@ -109,7 +100,7 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
         match Defaults.resolve entityName spec.name dspec with
         | .ok sqDef =>
           if let .appGen (.app _) := sqDef then
-            if (resolver .sqlite spec.colIndex).isNone then
+            if (resolver spec.colIndex).isNone then
               throw (.planError (.invalidPlan
                 s!"missing runtime default resolver for {entityName}.{spec.name} on SQLite"))
           resolvedDefaults := resolvedDefaults.push (some sqDef)
@@ -140,10 +131,7 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
         | throw (.sqlError "patch column index out of bounds")
       match encoded[colIdx]! with
       | some v =>
-        let enc ← match encodeStorageValue v (some spec.sqlType) with
-          | .ok sv => pure sv
-          | .error err => throw (.sqlError err)
-        binds := binds.push (.const enc)
+        binds := binds.push (.const v)
         setClauses := setClauses.push s!"{quoteIdent spec.name} = ?"
       | none =>
         if spec.isUpdatedAt then
@@ -159,10 +147,9 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
               colIndex := spec.colIndex
               modelName := entityName
               fieldName := spec.name
-              sqlType := spec.sqlType
               source := src
             }
-            binds := binds.push (makeEncodedSlotBind slotIdx s!"{entityName}.{spec.name}" spec.sqlType)
+            binds := binds.push (.slot slotIdx s!"{entityName}.{spec.name}")
             setClauses := setClauses.push s!"{quoteIdent spec.name} = ?"
           | none => pure ()
 
@@ -177,32 +164,23 @@ public def compilePatch (target : Target) (input : WriteInput PatchColumnSpec)
       throw (.sqlError s!"encoded write-guard length {wgVals.size} does not match write-guard column count {wgCols.length}")
 
     let mut whereClauses : Array String := #[]
-    for ((col, ty), v) in pkCols.zip pkVals.toList do
+    for ((col, _), v) in pkCols.zip pkVals.toList do
       if v == .null then
         whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
       else
-        let enc ← match encodeStorageValue v (some ty) with
-          | .ok sv => pure sv
-          | .error err => throw (.sqlError err)
-        binds := binds.push (.const enc)
+        binds := binds.push (.const v)
         whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
-    for ((col, ty), vOpt) in wgCols.zip wgVals.toList do
+    for ((col, _), vOpt) in wgCols.zip wgVals.toList do
       if let some v := vOpt then
         if v == .null then
           whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
         else
-          let enc ← match encodeStorageValue v (some ty) with
-            | .ok sv => pure sv
-            | .error err => throw (.sqlError err)
-          binds := binds.push (.const enc)
+          binds := binds.push (.const v)
           whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
     if let some vc := versionCol? then
       let some verVal := item.version
         | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
-      let enc ← match encodeStorageValue verVal (some .int64) with
-        | .ok sv => pure sv
-        | .error err => throw (.sqlError err)
-      binds := binds.push (.const enc)
+      binds := binds.push (.const verVal)
       whereClauses := whereClauses.push s!"{quoteIdent vc} = ?"
 
     if binds.size > target.bindBudget then

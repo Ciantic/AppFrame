@@ -84,7 +84,8 @@ AppFrameTests/
 │   ├── JsonSchema.lean        -- AppFrame.SDK.JsonSchema
 │   └── TypeScript.lean        -- AppFrame.SDK.Spec + AppFrame.SDK.TypeScript
 ├── InductivePrimitives.lean   -- Inductive deriving DbColumn / Payload (enum + tagged union)
-├── Postgres.lean              -- Pure ToSqlValue / FromSqlValue / SqlRow (no DB)
+├── Postgres.lean              -- Pure SqlColumn .postgres / SqlRow (no DB)
+├── SqlColumnOverride.lean     -- Per-backend SqlColumn overrides (unit + Postgres + SQLite)
 ├── FFI/
 │   └── RegEx.lean             -- RegEx FFI + Validation.pattern (no DB)
 ├── State.lean                 -- FromState / SetState / WithCtx (no DB)

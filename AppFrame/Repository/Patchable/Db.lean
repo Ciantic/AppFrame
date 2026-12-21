@@ -21,47 +21,47 @@ private def mapPatchExecError : WriteExecError → PatchError
     | .busy => .busy derr.toString
     | _ => .sqlError derr.toString
 
-/-- Execute a previously planned `PatchPlan α` on a `Db` inside a transaction or savepoint. -/
-public def Db.executePatchPlan {α : Type} (self : Db) (plan : PatchPlan α) :
+/-- Execute a previously planned `PatchPlan α` on a `Db b` inside a transaction or savepoint. -/
+public def Db.executePatchPlan {b : AppFrame.Sql.Backend} {α : Type} (self : Db b) (plan : PatchPlan α) :
     IO (Except PatchError (Array α)) := do
   match ← self.executeWritePlan plan.plan with
   | .ok rows => return .ok rows
   | .error err => return .error (mapPatchExecError err)
 
-/-- Patch a batch of `Patchable.Patch M` records and return `Patchable.Result M` in input order. -/
-public def Db.patch {M : Type} [Patchable M] (self : Db)
-    (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
-    IO (Except PatchError (Array (Patchable.Result M))) := do
-  match AppFrame.Planning.planPatch (M := M) (target := self.target) patches limits with
+/-- Patch a batch of `Patchable.Patch b M` records and return `Patchable.Result b M` in input order. -/
+public def Db.patch {b : AppFrame.Sql.Backend} {M : Type} [Patchable b M] (self : Db b)
+    (patches : Array (Patchable.Patch b M)) (limits : PatchLimits := {}) :
+    IO (Except PatchError (Array (Patchable.Result b M))) := do
+  match AppFrame.Planning.planPatch (b := b) (M := M) (target := self.target) patches limits with
   | .error err => return .error err
   | .ok plan => self.executePatchPlan plan
 
-/-- Patch a single `Patchable.Patch M` record and return its `Patchable.Result M`. -/
-public def Db.patchOne {M : Type} [Patchable M] (self : Db)
-    (item : Patchable.Patch M) : IO (Except PatchError (Patchable.Result M)) := do
+/-- Patch a single `Patchable.Patch b M` record and return its `Patchable.Result b M`. -/
+public def Db.patchOne {b : AppFrame.Sql.Backend} {M : Type} [Patchable b M] (self : Db b)
+    (item : Patchable.Patch b M) : IO (Except PatchError (Patchable.Result b M)) := do
   match ← self.patch (M := M) #[item] with
   | .error err => return .error err
   | .ok results =>
     match results[0]? with
     | some r => return .ok r
-    | none => return .error (.sqlError s!"patchOne for '{Patchable.entityName M}' returned no result")
+    | none => return .error (.sqlError s!"patchOne for '{Patchable.entityName b M}' returned no result")
 
-/-- Patch a batch of `Patchable.Patch M` records and return full `M` rows via `RETURNING` in input order. -/
-public def Db.patchReturning {M : Type} [Patchable M] (self : Db)
-    (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
+/-- Patch a batch of `Patchable.Patch b M` records and return full `M` rows via `RETURNING` in input order. -/
+public def Db.patchReturning {b : AppFrame.Sql.Backend} {M : Type} [Patchable b M] (self : Db b)
+    (patches : Array (Patchable.Patch b M)) (limits : PatchLimits := {}) :
     IO (Except PatchError (Array M)) := do
-  match AppFrame.Planning.planPatchReturning (M := M) (target := self.target) patches limits with
+  match AppFrame.Planning.planPatchReturning (b := b) (M := M) (target := self.target) patches limits with
   | .error err => return .error err
   | .ok plan => self.executePatchPlan plan
 
-/-- Patch a single `Patchable.Patch M` record and return the full `M` row via `RETURNING`. -/
-public def Db.patchOneReturning {M : Type} [Patchable M] (self : Db)
-    (item : Patchable.Patch M) : IO (Except PatchError M) := do
+/-- Patch a single `Patchable.Patch b M` record and return the full `M` row via `RETURNING`. -/
+public def Db.patchOneReturning {b : AppFrame.Sql.Backend} {M : Type} [Patchable b M] (self : Db b)
+    (item : Patchable.Patch b M) : IO (Except PatchError M) := do
   match ← self.patchReturning (M := M) #[item] with
   | .error err => return .error err
   | .ok rows =>
     match rows[0]? with
     | some r => return .ok r
-    | none => return .error (.sqlError s!"patchOneReturning for '{Patchable.entityName M}' returned no row")
+    | none => return .error (.sqlError s!"patchOneReturning for '{Patchable.entityName b M}' returned no row")
 
 end AppFrame

@@ -37,7 +37,7 @@ public def resolve (modelName fieldName : String) (spec : DefaultSpec) :
 
 /-- Resolve the DDL `DEFAULT` clause expression for a column on SQLite, if any.
 Application-generated defaults have no DDL `DEFAULT`. -/
-public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) :
+public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) (storage : ColumnStorage) :
     Except PlanError (Option String) := do
   match col.defaultSpec with
   | some spec =>
@@ -47,7 +47,7 @@ public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) :
     | .appGen _ => return none
   | none =>
     if col.implicitEmptyCollectionDefault then
-      return some "'[]'"
+      return some (storage.emptyCollectionDefault?.getD "'[]'")
     else
       return none
 

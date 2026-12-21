@@ -9,7 +9,11 @@ namespace AppFrame.Sqlite.Merge
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Mergeable
-open AppFrame.Sqlite (encodeStorageValue physicalType quoteIdent quoteTable)
+open AppFrame.Sqlite (quoteIdent quoteTable)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except MergeError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .sqlite tableName colName err)
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except MergeError (Array ResultColumn) := do
@@ -17,16 +21,10 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
-private def makeEncodedSlotBind (slotIdx : Nat) (label : String) (sqlType : SqlTypeKind) : Bind :=
-  Bind.computed s!"slot #{slotIdx} ({label})" fun slotVals => do
-    let some v := slotVals[slotIdx]?
-      | throw s!"missing generated slot #{slotIdx} ({label})"
-    encodeStorageValue v (some sqlType)
-
-private def identityCols (input : WriteInput MergeColumnSpec) : List (String × SqlTypeKind) :=
+private def identityCols (input : WriteInput MergeColumnSpec) : List (String × Except String ColumnStorage) :=
   input.pkColumns ++ input.guardColumns
 
 private def encodeIdentity (item : WriteRow) : Array SqlValue :=
@@ -42,8 +40,8 @@ private def buildDiagnostic (input : WriteInput MergeColumnSpec)
   if pkCols.isEmpty || idCols.isEmpty then
     return #[]
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
-    { alias := c, sqlType := ty, nullable := false }
+  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, _) =>
+    { alias := c, nullable := false }
 
   let mut stmts : Array Statement := #[]
   for idx in missingOrdinals do
@@ -51,14 +49,11 @@ private def buildDiagnostic (input : WriteInput MergeColumnSpec)
       let idVals := encodeIdentity m
       let mut binds : Array Bind := #[]
       let mut whereClauses : Array String := #[]
-      for ((col, ty), v) in idCols.zip idVals.toList do
+      for ((col, _), v) in idCols.zip idVals.toList do
         if v == .null then
           whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
         else
-          let enc ← match encodeStorageValue v (some ty) with
-            | .ok sv => pure sv
-            | .error err => throw (.invalidPlan err)
-          binds := binds.push (.const enc)
+          binds := binds.push (.const v)
           whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
       if binds.size > target.bindBudget then
         throw (.bindBudgetExceeded .sqlite binds.size target.bindBudget)
@@ -92,21 +87,17 @@ private def buildUpdateStmt (input : WriteInput MergeColumnSpec)
   for colIdx in [:mergeCols.length] do
     let some spec := mergeCols[colIdx]? | throw (.sqlError "merge column index out of bounds")
     if spec.isCreatedAt then
-      -- Never overwrite CreatedAt on UPDATE
       pure ()
     else
       match encodedCells[colIdx]! with
       | some v =>
-        let enc ← match encodeStorageValue v (some spec.sqlType) with
-          | .ok sv => pure sv
-          | .error err => throw (.sqlError err)
-        binds := binds.push (.const enc)
+        binds := binds.push (.const v)
         setClauses := setClauses.push s!"{quoteIdent spec.name} = ?"
       | none =>
         if spec.isUpdatedAt then
           match rowSlots[colIdx]!, resolvedDefaults[colIdx]! with
           | some slotIdx, _ =>
-            binds := binds.push (makeEncodedSlotBind slotIdx s!"{entityName}.{spec.name}" spec.sqlType)
+            binds := binds.push (.slot slotIdx s!"{entityName}.{spec.name}")
             setClauses := setClauses.push s!"{quoteIdent spec.name} = ?"
           | none, some (.sqlExpr expr) =>
             setClauses := setClauses.push s!"{quoteIdent spec.name} = {expr}"
@@ -124,29 +115,20 @@ private def buildUpdateStmt (input : WriteInput MergeColumnSpec)
   let pkVals := item.pk
   let wgVals := item.separateGuards
   let mut whereClauses : Array String := #[]
-  for ((col, ty), v) in pkCols.zip pkVals.toList do
+  for ((col, _), v) in pkCols.zip pkVals.toList do
     if v == .null then
       whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
     else
-      let enc ← match encodeStorageValue v (some ty) with
-        | .ok sv => pure sv
-        | .error err => throw (.sqlError err)
-      binds := binds.push (.const enc)
+      binds := binds.push (.const v)
       whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
-  for ((col, ty), v) in separateWgCols.zip wgVals.toList do
+  for ((col, _), v) in separateWgCols.zip wgVals.toList do
     if v == .null then
       whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
     else
-      let enc ← match encodeStorageValue v (some ty) with
-        | .ok sv => pure sv
-        | .error err => throw (.sqlError err)
-      binds := binds.push (.const enc)
+      binds := binds.push (.const v)
       whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
   if let (some vc, some verVal) := (versionCol?, versionVal?) then
-    let enc ← match encodeStorageValue verVal (some .int64) with
-      | .ok sv => pure sv
-      | .error err => throw (.sqlError err)
-    binds := binds.push (.const enc)
+    binds := binds.push (.const verVal)
     whereClauses := whereClauses.push s!"{quoteIdent vc} = ?"
 
   if binds.size > target.bindBudget then
@@ -174,34 +156,25 @@ private def buildInsertOnConflictStmt (input : WriteInput MergeColumnSpec)
   let mut binds : Array Bind := #[]
 
   let pkVals := item.pk
-  for ((col, ty), v) in pkCols.zip pkVals.toList do
-    let enc ← match encodeStorageValue v (some ty) with
-      | .ok sv => pure sv
-      | .error err => throw (.sqlError err)
+  for ((col, _), v) in pkCols.zip pkVals.toList do
     colNames := colNames.push (quoteIdent col)
-    binds := binds.push (.const enc)
+    binds := binds.push (.const v)
 
   let wgVals := item.separateGuards
-  for ((col, ty), v) in separateWgCols.zip wgVals.toList do
-    let enc ← match encodeStorageValue v (some ty) with
-      | .ok sv => pure sv
-      | .error err => throw (.sqlError err)
+  for ((col, _), v) in separateWgCols.zip wgVals.toList do
     colNames := colNames.push (quoteIdent col)
-    binds := binds.push (.const enc)
+    binds := binds.push (.const v)
 
   for colIdx in [:mergeCols.length] do
     let some spec := mergeCols[colIdx]? | throw (.sqlError "merge column index out of bounds")
     match encodedCells[colIdx]! with
     | some v =>
-      let enc ← match encodeStorageValue v (some spec.sqlType) with
-        | .ok sv => pure sv
-        | .error err => throw (.sqlError err)
       colNames := colNames.push (quoteIdent spec.name)
-      binds := binds.push (.const enc)
+      binds := binds.push (.const v)
     | none =>
       if let some slotIdx := rowSlots[colIdx]! then
         colNames := colNames.push (quoteIdent spec.name)
-        binds := binds.push (makeEncodedSlotBind slotIdx s!"{entityName}.{spec.name}" spec.sqlType)
+        binds := binds.push (.slot slotIdx s!"{entityName}.{spec.name}")
 
   if binds.size > target.bindBudget then
     throw (.planError (.bindBudgetExceeded .sqlite binds.size target.bindBudget))
@@ -234,8 +207,7 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
     | .error pe => throw (.planError pe)
 
   for tc in table.columns do
-    if let .error pe := physicalType entityName tc.name tc.sqlType then
-      throw (.planError pe)
+    let _ ← requireStorage entityName tc.name tc.storage
 
   let mut resolvedDefaults : Array (Option Defaults.SqliteDefault) := Array.mkEmpty mergeCols.length
   for spec in mergeCols do
@@ -244,7 +216,7 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
       match Defaults.resolve entityName spec.name dspec with
       | .ok sqDef =>
         if let .appGen (.app _) := sqDef then
-          if (resolver .sqlite spec.colIndex).isNone then
+          if (resolver spec.colIndex).isNone then
             throw (.planError (.invalidPlan
               s!"missing runtime default resolver for {entityName}.{spec.name} on SQLite"))
         resolvedDefaults := resolvedDefaults.push (some sqDef)
@@ -270,7 +242,6 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
     let isVersionedUpdate := versionCol?.isSome && verVal?.isSome
     let isVersionedInsert := versionCol?.isSome && verVal?.isNone
 
-    -- Allocate GenSlots in (rowIdx, colIdx) order
     let mut rowSlots : Array (Option Nat) := Array.mkEmpty mergeCols.length
     for colIdx in [:mergeCols.length] do
       let some spec := mergeCols[colIdx]?
@@ -292,7 +263,6 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
               colIndex := spec.colIndex
               modelName := entityName
               fieldName := spec.name
-              sqlType := spec.sqlType
               source := src
             }
             rowSlots := rowSlots.push (some slotIdx)
@@ -309,7 +279,6 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
         item encodedCells rowSlots
       steps := steps.push (.statement insStmt (rowIndex? := some rowIdx) (tag? := some insertTag))
     else
-      -- Unversioned merge: try guarded UPDATE first; on 0 rows run INSERT ... ON CONFLICT (pk) DO NOTHING
       let updStmt ← buildUpdateStmt input target tblIdent retSql resultColumns
         item encodedCells resolvedDefaults rowSlots none
       let insStmt ← buildInsertOnConflictStmt input target tblIdent retSql resultColumns

@@ -8,7 +8,7 @@ public import AppFrame.Sqlite.Defaults
 namespace AppFrame.Sqlite.Ddl
 
 open AppFrame.Sql
-open AppFrame.Sqlite (physicalType quoteIdent quoteTable)
+open AppFrame.Sqlite (quoteIdent quoteTable)
 
 public def onDeleteToSql : OnDeleteAction → String
   | .noAction => "NO ACTION"
@@ -20,22 +20,13 @@ public def onDeleteToSql : OnDeleteAction → String
 private def joinIdents (cols : List String) : String :=
   cols.map quoteIdent |> String.intercalate ", "
 
-private def columnCheckClause? (c : ColumnDef) : Option String :=
-  let q := quoteIdent c.name
-  let wrapNullable (cond : String) : String :=
-    if c.nullable then s!"({q} IS NULL OR ({cond}))" else cond
-  match c.sqlType with
-  | .boolean => some (s!" CHECK ({wrapNullable s!"{q} IN (0, 1)"})")
-  | .int16 => some (s!" CHECK ({wrapNullable s!"{q} BETWEEN -32768 AND 32767"})")
-  | .int32 => some (s!" CHECK ({wrapNullable s!"{q} BETWEEN -2147483648 AND 2147483647"})")
-  | .json => some (s!" CHECK ({wrapNullable s!"json_valid({q})"})")
-  | .array _ => some (s!" CHECK ({wrapNullable s!"json_valid({q}) AND json_type({q}) = 'array'"})")
-  | _ => none
-
 public def emitColumn (tableName : String) (pkCols : List String) (c : ColumnDef) :
     Except PlanError String := do
-  let physTy ← physicalType tableName c.name c.sqlType
-  let base := s!"{quoteIdent c.name} {physTy}"
+  let storage ← match c.storage with
+    | .ok s => pure s
+    | .error err => throw (.unsupportedType .sqlite tableName c.name err)
+  let qName := quoteIdent c.name
+  let base := s!"{qName} {storage.ddlType}"
   let genExpr? ← match c.generatedSql with
     | some bsql =>
       match bsql.forBackend .sqlite with
@@ -56,11 +47,13 @@ public def emitColumn (tableName : String) (pkCols : List String) (c : ColumnDef
         throw (.invalidPlan s!"{tableName}.{c.name} cannot combine a default with a generated column")
       pure none
     else
-      Defaults.ddlDefaultExpr? tableName c
+      Defaults.ddlDefaultExpr? tableName c storage
   let defaultClause := match defaultExpr? with
     | some expr => s!" DEFAULT {expr}"
     | none => ""
-  let checkClause := (columnCheckClause? c).getD ""
+  let checkClause := match storage.checkClause? qName with
+    | some cond => s!" CHECK ({cond})"
+    | none => ""
   return base ++ generated ++ nullability ++ defaultClause ++ checkClause
 
 public def emitForeignKey (t : TableSchema) (fk : ForeignKey) : Except PlanError String := do

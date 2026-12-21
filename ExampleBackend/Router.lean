@@ -25,7 +25,7 @@ public structure AppState where
   deriving State.Stateful, DatabaseState
 
 public instance : UserService.Permissions.ScopedPermissionChecker AppState :=
-  .memberships AppState
+  .memberships AppState (b := .postgres)
 
 @[http_route text get "/health", not_batchable]
 public def health : String :=
@@ -33,7 +33,7 @@ public def health : String :=
 
 public def buildRouter : IO (Api.Router AppState) := do
   let mut r : Api.Router (AppFrame.State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let invoices : RouteDatabase (State.WithCtx UserService.Permissions.Principal AppState) :=
+  let invoices : RouteDatabase (State.WithCtx UserService.Permissions.Principal AppState) .postgres :=
     .service InvoicingService.schema
   r ← r.addRouteE (queryRoute Invoice "/api/invoices" (database := invoices))
   r ← r.addRouteE (queryRoute Customer "/api/customers" (database := invoices))

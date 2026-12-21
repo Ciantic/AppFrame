@@ -195,33 +195,67 @@ public def optDefaultSpecToStx : Option DefaultSpec → Lean.Elab.Command.Comman
   | some s => do let sStx ← defaultSpecToStx s; `(some $sStx)
   | none => `(none)
 
-/-- Reduce a `SqlType.sqlType fieldTy` expression into a concrete `SqlTypeKind` for compile-time checks. -/
-public partial def reduceSqlTypeKind (e : Lean.Expr) : Lean.Meta.MetaM (Option SqlTypeKind) := do
-  let e ← Lean.Meta.whnf e
-  match e.getAppFn.constName? with
-  | some ``SqlTypeKind.int16 => return some .int16
-  | some ``SqlTypeKind.int32 => return some .int32
-  | some ``SqlTypeKind.int64 => return some .int64
-  | some ``SqlTypeKind.float32 => return some .float32
-  | some ``SqlTypeKind.float64 => return some .float64
-  | some ``SqlTypeKind.decimal => return some (.decimal none none)
-  | some ``SqlTypeKind.text => return some .text
-  | some ``SqlTypeKind.bytes => return some .bytes
-  | some ``SqlTypeKind.plainDateTime => return some .plainDateTime
-  | some ``SqlTypeKind.timestamp => return some .timestamp
-  | some ``SqlTypeKind.plainDate => return some .plainDate
-  | some ``SqlTypeKind.plainTime => return some .plainTime
-  | some ``SqlTypeKind.boolean => return some .boolean
-  | some ``SqlTypeKind.uuid => return some .uuid
-  | some ``SqlTypeKind.json => return some .json
-  | some ``SqlTypeKind.array =>
-    let args := e.getAppArgs
-    if h : 0 < args.size then
-      let elem? ← reduceSqlTypeKind args[0]
-      return elem?.map SqlTypeKind.array
+/-- Concrete reduced view of `ColumnMeta α` for compile-time validation. -/
+public structure ColumnMetaInfo where
+  nullable : Bool := false
+  supportsTextLiteral : Bool := false
+  intLiteralBounds? : Option (Int × Int) := none
+  supportsBoolLiteral : Bool := false
+  supportsNowDefault : Bool := false
+  supportsUuidV7Default : Bool := false
+  isText : Bool := false
+  isArray : Bool := false
+  isComparable : Bool := false
+  deriving Repr, BEq
+
+/-- Synthesize `ColumnMeta ty` and reduce its fields for compile-time validation. -/
+public def synthColumnMeta (ty : Lean.Expr) : Lean.Meta.MetaM (Option ColumnMetaInfo) := do
+  let inst? ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``ColumnMeta #[ty])
+  let some inst := inst? | return none
+  let evalBool (proj : Lean.Name) : Lean.Meta.MetaM Bool := do
+    let e ← Lean.Meta.mkAppOptM proj #[some ty, some inst]
+    let e ← Lean.Meta.whnf e
+    return e.constName? == some ``Bool.true
+  let evalInt (e : Lean.Expr) : Lean.Meta.MetaM (Option Int) := do
+    let e ← Lean.Meta.whnf e
+    match e with
+    | .app (.const ``Int.ofNat _) n =>
+      let n ← Lean.Meta.whnf n
+      match n with
+      | .lit (.natVal k) => return some (Int.ofNat k)
+      | _ => return none
+    | .app (.const ``Int.negSucc _) n =>
+      let n ← Lean.Meta.whnf n
+      match n with
+      | .lit (.natVal k) => return some (Int.negSucc k)
+      | _ => return none
+    | .lit (.natVal k) => return some (Int.ofNat k)
+    | _ => return none
+  let evalBounds : Lean.Meta.MetaM (Option (Int × Int)) := do
+    let e ← Lean.Meta.mkAppOptM ``ColumnMeta.intLiteralBounds? #[some ty, some inst]
+    let e ← Lean.Meta.whnf e
+    if e.isAppOfArity ``Option.some 2 then
+      let pair ← Lean.Meta.whnf e.appArg!
+      if pair.isAppOfArity ``Prod.mk 4 then
+        let args := pair.getAppArgs
+        match ← evalInt args[2]!, ← evalInt args[3]! with
+        | some lo, some hi => return some (lo, hi)
+        | _, _ => return none
+      else
+        return none
     else
       return none
-  | _ => return none
+  return some {
+    nullable := ← evalBool ``ColumnMeta.nullable
+    supportsTextLiteral := ← evalBool ``ColumnMeta.supportsTextLiteral
+    intLiteralBounds? := ← evalBounds
+    supportsBoolLiteral := ← evalBool ``ColumnMeta.supportsBoolLiteral
+    supportsNowDefault := ← evalBool ``ColumnMeta.supportsNowDefault
+    supportsUuidV7Default := ← evalBool ``ColumnMeta.supportsUuidV7Default
+    isText := ← evalBool ``ColumnMeta.isText
+    isArray := ← evalBool ``ColumnMeta.isArray
+    isComparable := ← evalBool ``ColumnMeta.isComparable
+  }
 
 end
 

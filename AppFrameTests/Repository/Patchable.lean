@@ -3,6 +3,7 @@ module
 import AppFrame.Postgres
 
 import AppFrame
+import AppFrame.Postgres
 import AppFrame.Planning
 import AppFrame.SDK.Zod
 import AppFrame.UserService
@@ -86,7 +87,7 @@ public def testPatchDerivingAndJson : IO Unit := do
   assertTrue "tags defaults to absent" (p.tags == .absent)
   assertTrue "deletedAt defaults to absent" (p.deletedAt == .absent)
   assertTrue "extractWriteGuardJson? present"
-    (Patchable.extractWriteGuardJson? (M := POrder) p "tenantId" == some (Lean.toJson tenant1))
+    (Patchable.extractWriteGuardJson? (b := .postgres) (M := POrder) p "tenantId" == some (Lean.toJson tenant1))
 
   let ts ← Std.Time.Timestamp.now
   let fullOrder : POrder := {

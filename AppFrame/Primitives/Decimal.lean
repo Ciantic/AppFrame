@@ -37,16 +37,8 @@ end Decimal
 public instance {p s : Nat} : ToString (Decimal p s) where
   toString d := d.value
 
-public instance {p s : Nat} : AppFrame.Sql.SqlType (Decimal p s) where
-  sqlType := .decimal (precision := some p) (scale := some (s : Int))
-
-public instance {p s : Nat} : AppFrame.Sql.ToSqlValue (Decimal p s) where
-  toSqlValue d := .decimal d.value
-
-public instance {p s : Nat} : AppFrame.Sql.FromSqlValue (Decimal p s) where
-  fromSqlValue
-    | .decimal str => .ok ⟨str⟩
-    | v => .error s!"expected decimal, got {v.kindName}"
+public instance {p s : Nat} : AppFrame.Sql.ColumnMeta (Decimal p s) where
+  isComparable := true
 
 public instance {p s : Nat} : Lean.ToJson (Decimal p s) where
   toJson d := Lean.Json.str d.value

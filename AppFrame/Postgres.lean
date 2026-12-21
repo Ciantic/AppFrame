@@ -1,6 +1,7 @@
 module
 
 public import AppFrame.Dialect
+public import AppFrame.Postgres.Column
 public import AppFrame.Postgres.Codec
 public import AppFrame.Postgres.Defaults
 public import AppFrame.Postgres.Ddl
@@ -13,16 +14,16 @@ public import AppFrame.Postgres.Merge
 
 namespace AppFrame.Sql
 
-public def Dialect.postgres : Dialect where
-  toTarget := .postgres
+public def Dialect.postgres : Dialect .postgres where
+  bindBudget := Target.postgres.bindBudget
   emitSchemaStatements := Postgres.Ddl.emitSchemaStatements
   emitSchema := Postgres.Ddl.emitSchema
   validateQuerySource := Postgres.Select.validateSource
   renderSelect := fun t src cols q extra limits applyLimit =>
     Postgres.Select.renderSelect t src cols q extra limits applyLimit
   childPlanner := Postgres.Select.childPlanner
-  decodeStorage := fun v _ nullable =>
-    if v == .null && !nullable then .error "unexpected SQL NULL" else .ok v
+  encodeTimestamp := fun ts => .ok (.timestamp (formatTimestampUtc ts))
+  encodeUuid := fun u => .uuid u.toLower
   compileInsert := Postgres.Insert.compileInsert
   compilePatch := Postgres.Patch.compilePatch
   compileDelete := Postgres.Delete.compileDelete

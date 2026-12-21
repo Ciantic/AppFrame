@@ -9,7 +9,7 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Mergeable
 
-open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Sql (ColumnStorage DefaultResolver DefaultSpec PlanError SqlRow SqlValue TableSchema emptyDefaultResolver)
 open AppFrame.Repository (Statement WritePlan)
 
 /-- Synthetic column alias used for `merge_action()` / branch action tagging. -/
@@ -179,7 +179,7 @@ public instance : LawfulFunctor MergePlan where
 /-- Metadata describing a non-key, non-write-guard, non-version column included in `MERGE` statements. -/
 public structure MergeColumnSpec where
   name : String
-  sqlType : SqlTypeKind
+  storage : Except String ColumnStorage
   colIndex : Nat := 0
   nullable : Bool := false
   isCreatedAt : Bool := false

@@ -49,9 +49,7 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       throwError "DbDeleteable does not support generic structures (`{declName}`)"
   | _ => pure ()
 
-  let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
-    pure inst.isSome
+  let hasTable := (AppFrame.Sql.getDbTableMeta env declName).isSome
   if !hasTable then
     throwError "DbDeleteable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
@@ -272,14 +270,26 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | _ => (none : Option Lean.Json)))
       `(fun (x : $deleteAbbrevId) (col : String) => match col with $alts:matchAlt*)
 
+  let bIdent := Lean.mkIdent `b
+  let mut uniqueTyKeys : Array String := #[]
+  let mut sqlColBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder) := #[]
+  for f in fieldInfos do
+    let colTyStx : Lean.TSyntax `term := match f.fieldTyStx with
+      | `(Option $inner) => inner
+      | stx => stx
+    let key := toString colTyStx.raw
+    if !uniqueTyKeys.contains key then
+      uniqueTyKeys := uniqueTyKeys.push key
+      sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $colTyStx]))
+
   let mut pkColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut pkEncodes : Array (Lean.TSyntax `term) := #[]
   for pk in pkFields do
     let pkId := Lean.mkIdent pk.rawName
     let colLit := Lean.Syntax.mkStrLit pk.colName
     let fTy := pk.fieldTyStx
-    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
-    pkEncodes := pkEncodes.push (← `(AppFrame.Sql.toSqlValue x.$pkId))
+    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy))))
+    pkEncodes := pkEncodes.push (← `(← AppFrame.Sql.SqlColumn.encode (b := $bIdent) x.$pkId))
 
   let mut wgColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut wgEncodes : Array (Lean.TSyntax `term) := #[]
@@ -287,8 +297,8 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let wgId := Lean.mkIdent wg.rawName
     let fTy := wg.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit wg.colName
-    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
-    wgEncodes := wgEncodes.push (← `((x.$wgId).map AppFrame.Sql.toSqlValue))
+    wgColSpecs := wgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy))))
+    wgEncodes := wgEncodes.push (← `(← (x.$wgId).mapM (AppFrame.Sql.SqlColumn.encode (b := $bIdent))))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -299,8 +309,8 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
   let encodeVersionExpr ← match versionField? with
     | some vf =>
       let vId := Lean.mkIdent vf.rawName
-      `(fun (x : $deleteAbbrevId) => some (AppFrame.Sql.toSqlValue x.$vId))
-    | none => `(fun (_ : $deleteAbbrevId) => (none : Option AppFrame.Sql.SqlValue))
+      `(fun (x : $deleteAbbrevId) => some <$> AppFrame.Sql.SqlColumn.encode (b := $bIdent) x.$vId)
+    | none => `(fun (_ : $deleteAbbrevId) => (Except.ok none : Except String (Option AppFrame.Sql.SqlValue)))
 
   let rowId := Lean.mkIdent `row
   let mut rowInitArgs : Array (Lean.TSyntax `term) := #[]
@@ -311,13 +321,16 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $bIdent $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let instCmd ← if isPriv then
     `(
-      @[expose] private instance : AppFrame.Repository.Deleteable.Deleteable $declId where
+      @[expose] private instance {$bIdent : AppFrame.Sql.Backend}
+          [AppFrame.Sql.Table $bIdent $declId] [AppFrame.Repository.KeysSql $bIdent $declId]
+          $sqlColBinders:instBinder* :
+          AppFrame.Repository.Deleteable.Deleteable $bIdent $declId where
         entityName := $entityNameLit
-        table := AppFrame.Sql.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $bIdent $declId
         pkColumns := [$[$pkColSpecs],*]
         writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
@@ -335,17 +348,20 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         extractKey := $extractKeyExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
         extractWriteGuardJson? := $extractWriteGuardExpr
-        encodePk x := #[$[$pkEncodes],*]
-        encodeWriteGuards x := #[$[$wgEncodes],*]
+        encodePk x := do return #[$[$pkEncodes],*]
+        encodeWriteGuards x := do return #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
-        decodeKey := AppFrame.Repository.Keys.pkDecodeRow (M := $declId)
+        decodeKey := AppFrame.Repository.KeysSql.pkDecodeRow (b := $bIdent) (M := $declId)
         decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
-      @[expose] public instance : AppFrame.Repository.Deleteable.Deleteable $declId where
+      @[expose] public instance {$bIdent : AppFrame.Sql.Backend}
+          [AppFrame.Sql.Table $bIdent $declId] [AppFrame.Repository.KeysSql $bIdent $declId]
+          $sqlColBinders:instBinder* :
+          AppFrame.Repository.Deleteable.Deleteable $bIdent $declId where
         entityName := $entityNameLit
-        table := AppFrame.Sql.Table.schema $declId
+        table := AppFrame.Sql.Table.schema $bIdent $declId
         pkColumns := [$[$pkColSpecs],*]
         writeGuardColumns := [$[$wgColSpecs],*]
         versionColumn := $versionColExpr
@@ -363,10 +379,10 @@ private def mkDbDeleteable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         extractKey := $extractKeyExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
         extractWriteGuardJson? := $extractWriteGuardExpr
-        encodePk x := #[$[$pkEncodes],*]
-        encodeWriteGuards x := #[$[$wgEncodes],*]
+        encodePk x := do return #[$[$pkEncodes],*]
+        encodeWriteGuards x := do return #[$[$wgEncodes],*]
         encodeVersion? := $encodeVersionExpr
-        decodeKey := AppFrame.Repository.Keys.pkDecodeRow (M := $declId)
+        decodeKey := AppFrame.Repository.KeysSql.pkDecodeRow (b := $bIdent) (M := $declId)
         decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   Lean.Elab.Command.elabCommand instCmd

@@ -2,6 +2,7 @@ module
 
 public meta import Lean
 public meta import AppFrame.Relations.Core
+public meta import AppFrame.Sql.Attributes
 public import AppFrame.Relations.Core
 
 namespace AppFrame.Relations
@@ -227,11 +228,8 @@ meta initialize Lean.registerBuiltinAttribute {
           throwError "@[db_relation] `{decl}` has cardinality `.one` with nullable local join column(s); use `.optionalOne` instead"
         if cardinality == .optionalOne && !anyLocalNullable then
           throwError "@[db_relation] `{decl}` has cardinality `.optionalOne` with non-nullable local join columns; use `.one` instead"
-        if env.contains `AppFrame.Sql.Table then
-          let tableInst? ← Lean.Meta.synthInstance?
-            (← Lean.Meta.mkAppM `AppFrame.Sql.Table #[Lean.mkConst srcType])
-          if tableInst?.isSome then
-            throwError "@[db_relation] `{decl}` declares a foreign key on `{srcType}`, but `AppFrame.Sql.Table {srcType}` has already been derived. Declare `@[db_relation]`s before `deriving instance DbTable for {srcType}`."
+        if (AppFrame.Sql.getDbTableMeta env srcType).isSome then
+          throwError "@[db_relation] `{decl}` declares a foreign key on `{srcType}`, but `AppFrame.Sql.Table` has already been derived for `{srcType}`. Declare `@[db_relation]`s before `deriving instance DbTable for {srcType}`."
 
       return (srcType, dstType, relName, cardinality, includable, joinColumns, foreignKey)
 

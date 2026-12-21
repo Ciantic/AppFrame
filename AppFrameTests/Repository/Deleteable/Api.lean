@@ -5,6 +5,8 @@ import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Postgres
 import AppFrame.SDK
 import AppFrame.Batching
@@ -80,35 +82,35 @@ private structure DHPublicItem where
   label : String
   deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
 
-private structure TestState where
-  db : AppFrame.Db
+private structure TestState (b : Sql.Backend) where
+  db : AppFrame.Db b
   principal : Principal
   checker : PermissionChecker
   deriving AppFrame.State.FromState
 
-private structure NoAuthDeleteState where
-  db : AppFrame.Db
+private structure NoAuthDeleteState (b : Sql.Backend) where
+  db : AppFrame.Db b
   deriving AppFrame.State.FromState
 
-private structure GlobalOnlyDeleteState where
-  db : AppFrame.Db
+private structure GlobalOnlyDeleteState (b : Sql.Backend) where
+  db : AppFrame.Db b
   principal : Principal
   deriving AppFrame.State.FromState
 
 private def _checkPublicDeleteCompiles :
-    Except Sql.PlanError (Api.Route NoAuthDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHPublicItem))) NoAuthDeleteState)) :=
+    Except Sql.PlanError (Api.Route (NoAuthDeleteState .postgres) (State.WithCtx (Api.Validated (Array (Deleteable.Delete .postgres DHPublicItem))) (NoAuthDeleteState .postgres))) :=
   publicDeleteRoute DHPublicItem "/api/dh-public-items" (database := .single .postgres)
 
 private def _checkGlobalDeleteCompiles :
-    Except Sql.PlanError (Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHGlobalItem))) GlobalOnlyDeleteState)) :=
+    Except Sql.PlanError (Api.Route (GlobalOnlyDeleteState .postgres) (State.WithCtx (Api.Validated (Array (Deleteable.Delete .postgres DHGlobalItem))) (GlobalOnlyDeleteState .postgres))) :=
   deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single .postgres)
 
 private def _checkExplicitGlobalDeleteOnTenantCompiles :
-    Except Sql.PlanError (Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) GlobalOnlyDeleteState)) :=
+    Except Sql.PlanError (Api.Route (GlobalOnlyDeleteState .postgres) (State.WithCtx (Api.Validated (Array (Deleteable.Delete .postgres DHOrder))) (GlobalOnlyDeleteState .postgres))) :=
   globalDeleteRoute DHOrder "/api/dh-orders-global" (database := .single .postgres)
 
 private def _checkExplicitTenantDeleteCompiles :
-    Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) TestState)) :=
+    Except Sql.PlanError (Api.Route (TestState .postgres) (State.WithCtx (Api.Validated (Array (Deleteable.Delete .postgres DHOrder))) (TestState .postgres))) :=
   tenantDeleteRoute DHOrder "/api/dh-orders-tenant" (database := .single .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -124,24 +126,24 @@ private def mkPrincipal (perms : List String) : Principal :=
   { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (db : AppFrame.Db) (principal : Principal)
-    (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
+private def mkTestState {b : Sql.Backend} (db : AppFrame.Db b) (principal : Principal)
+    (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState b :=
   { db := db
     principal
     checker := PermissionChecker.ofTenant fun _ tid perm =>
       pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value }
 
-private def deleteJson (router : Api.Router TestState) (state : TestState)
+private def deleteJson {b : Sql.Backend} (router : Api.Router (TestState b)) (state : TestState b)
     (path : String) (body : String) : IO HTTP.Response :=
   match router.toHttpEndpoints.find? (fun e => e.method == "DELETE" && e.path == path) with
   | some ep => ep.handler state { method := "DELETE", path, body }
   | none => throw <| IO.userError s!"no DELETE route for {path}"
 
-private def setupTables (db : AppFrame.Db) : IO Unit := do
+private def setupTables {b : Sql.Backend} [Sql.Table b DHCustomer] [Sql.Table b DHOrder] [Sql.Table b DHGlobalItem] (db : AppFrame.Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema DHCustomer,
-    Sql.Table.schema DHOrder,
-    Sql.Table.schema DHGlobalItem
+    Sql.Table.schema (b := b) DHCustomer,
+    Sql.Table.schema (b := b) DHOrder,
+    Sql.Table.schema (b := b) DHGlobalItem
   ]
 
 private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) :
@@ -150,8 +152,8 @@ private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route S
   | .ok x => pure x
   | .error e => throw <| IO.userError s!"route error: {e}"
 
-private def buildTestRouter (target : Sql.Dialect) : IO (Api.Router TestState) := do
-  let mut r : Api.Router TestState := Api.Router.empty
+private def buildTestRouter {b : Sql.Backend} [Sql.SqlColumn b Primitives.UuidV7] [Sql.SqlColumn b String] [Sql.SqlColumn b Int64] [Sql.SqlColumn b Bool] [Sql.SqlColumn b Std.Time.Timestamp] [Sql.SqlColumn b (List String)] (target : Sql.Dialect b) : IO (Api.Router (TestState b)) := do
+  let mut r : Api.Router (TestState b) := Api.Router.empty
   r := r |>.addRoute (← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (database := .single target)))
   r := r |>.addRoute (← unwrapRoute (deleteRoute DHCustomer "/api/dh-customers" (database := .single target)))
   r := r |>.addRoute (← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single target)))
@@ -160,7 +162,7 @@ private def buildTestRouter (target : Sql.Dialect) : IO (Api.Router TestState) :
 
 @[test "deleteRoute populates RouteMeta with DELETE method, operationId, schemas, errors, and permissions."]
 public def testDeleteRouteMetadata : IO Unit := do
-  let rOrder : Api.Route TestState _ ← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (database := .single .postgres) (maxBatchSize := 2))
+  let rOrder : Api.Route (TestState .postgres) _ ← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (database := .single .postgres) (maxBatchSize := 2))
   assertEq "method" (rOrder.http?.map (·.method)) (some "DELETE")
   assertEq "operationId" rOrder.operationId "deleteDHOrder"
   assertEq "batchable" rOrder.metadata.batchable true
@@ -172,10 +174,10 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertTrue "has versionConflict error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "versionConflict")))
   assertTrue "has foreignKeyViolation error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "foreignKeyViolation")))
 
-  let rGlobal : Api.Route TestState _ ← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single .postgres))
+  let rGlobal : Api.Route (TestState .postgres) _ ← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single .postgres))
   assertEq "global permissions" rGlobal.metadata.permissions ["dhglobalitem:delete"]
 
-  let router : Api.Router TestState :=
+  let router : Api.Router (TestState .postgres) :=
     Api.Router.empty
       |>.addRoute rOrder
       |>.addRoute rGlobal
@@ -184,8 +186,16 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertTrue "Zod emits DHOrderDelete" (zod.contains "DHOrderDeleteSchema")
   assertTrue "Zod emits DHOrderPK" (zod.contains "DHOrderPKSchema")
 
-@[test db "HTTP deleteRoute handles 200, 400, 403, 404, 409, and global cross-tenant override."]
-public def testHttpDeleteFlow (db : AppFrame.Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+
+private def runHttpDeleteFlow (db : AppFrame.Db b) : IO Unit := do
   setupTables db
   let router ← buildTestRouter db.target
 
@@ -254,5 +264,13 @@ public def testHttpDeleteFlow (db : AppFrame.Db) : IO Unit := do
     | throw <| IO.userError s!"expected 2 returned keys, got {decodedKeys.size}"
   assertEq "first deleted id" k0.id ord1.id
   assertEq "second deleted id" k1.id ord2.id
+
+@[test db postgres "HTTP deleteRoute handles 200, 400, 403, 404, 409, and global cross-tenant override."]
+public def testHttpDeleteFlowPg (db : AppFrame.Db .postgres) : IO Unit := runHttpDeleteFlow db
+
+@[test db sqlite "HTTP deleteRoute handles 200, 400, 403, 404, 409, and global cross-tenant override."]
+public def testHttpDeleteFlowSq (db : AppFrame.Db .sqlite) : IO Unit := runHttpDeleteFlow db
+
+end
 
 end AppFrameTests.Repository.Deleteable.Api

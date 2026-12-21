@@ -8,7 +8,7 @@ public import AppFrame.Postgres.Defaults
 namespace AppFrame.Postgres.Ddl
 
 open AppFrame.Sql
-open AppFrame.Postgres (quoteDdlTable quoteIdent pgTypeSql)
+open AppFrame.Postgres (quoteDdlTable quoteIdent)
 
 public def onDeleteToSql : OnDeleteAction → String
   | .noAction => "NO ACTION"
@@ -21,8 +21,11 @@ private def joinIdents (cols : List String) : String :=
   cols.map quoteIdent |> String.intercalate ", "
 
 public def emitColumn (tableName : String) (c : ColumnDef) : Except PlanError String := do
-  let pgTy := pgTypeSql c.sqlType
-  let base := s!"{quoteIdent c.name} {pgTy}"
+  let storage ← match c.storage with
+    | .ok s => pure s
+    | .error err => throw (.unsupportedType .postgres tableName c.name err)
+  let qName := quoteIdent c.name
+  let base := s!"{qName} {storage.ddlType}"
   let genExpr? ← match c.generatedSql with
     | some bsql =>
       match bsql.forBackend .postgres with
@@ -41,11 +44,14 @@ public def emitColumn (tableName : String) (c : ColumnDef) : Except PlanError St
         throw (.invalidPlan s!"{tableName}.{c.name} cannot combine a default with a generated column")
       pure none
     else
-      Defaults.ddlDefaultExpr? tableName c
+      Defaults.ddlDefaultExpr? tableName c storage
   let defaultClause := match defaultExpr? with
     | some expr => s!" DEFAULT {expr}"
     | none => ""
-  return base ++ generated ++ nullability ++ defaultClause
+  let checkClause := match storage.checkClause? qName with
+    | some cond => s!" CHECK ({cond})"
+    | none => ""
+  return base ++ generated ++ nullability ++ defaultClause ++ checkClause
 
 public def emitForeignKey (t : TableSchema) (fk : ForeignKey) : Except PlanError String := do
   if fk.onDelete == .setDefault then

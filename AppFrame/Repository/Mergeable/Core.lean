@@ -11,18 +11,18 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Mergeable
 
-open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Sql (Backend ColumnStorage DefaultResolver DefaultSpec PlanError SqlRow SqlValue TableSchema emptyDefaultResolver)
 open AppFrame.Repository (Statement WritePlan)
 
-/-- Typeclass associating a `DbTable` model `M` with its generated `Merge` contract,
-its `Mergeable.Key M` (`M.PK`) and `Mergeable.Result M` (`M.PKV` for versioned models,
+/-- Typeclass associating a `DbTable` model `M` on backend `b` with its generated `Merge` contract,
+its `Mergeable.Key b M` (`M.PK`) and `Mergeable.Result b M` (`M.PKV` for versioned models,
 `M.PK` for unversioned models), JSON/Schema/Validation instances, and SQL encoding/decoding. -/
-public class Mergeable (M : Type) where
+public class Mergeable (b : Backend) (M : Type) where
   entityName : String
   table : TableSchema
   defaultResolver : DefaultResolver := emptyDefaultResolver
-  pkColumns : List (String × SqlTypeKind)
-  separateWriteGuardColumns : List (String × SqlTypeKind)
+  pkColumns : List (String × Except String ColumnStorage)
+  separateWriteGuardColumns : List (String × Except String ColumnStorage)
   versionColumn : Option String
   mergeColumns : List MergeColumnSpec
   Merge : Type
@@ -46,65 +46,65 @@ public class Mergeable (M : Type) where
   extractKeyFromResult : Result → Key
   extractKeyFromRow : M → Option Key
   extractWriteGuardJson? : Merge → String → Option Lean.Json
-  encodePk : Merge → Array SqlValue
-  encodeSeparateWriteGuards : Merge → Array SqlValue
-  encodeVersion? : Merge → Option SqlValue
-  encodeMergeCells : Merge → Array (Option SqlValue)
+  encodePk : Merge → Except String (Array SqlValue)
+  encodeSeparateWriteGuards : Merge → Except String (Array SqlValue)
+  encodeVersion? : Merge → Except String (Option SqlValue)
+  encodeMergeCells : Merge → Except String (Array (Option SqlValue))
   decodeResult : SqlRow → Except String Result
   decodeRow : SqlRow → Except String M
 
-public instance {M : Type} [Mergeable M] : Lean.FromJson (Mergeable.Merge M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : Lean.FromJson (Mergeable.Merge b M) :=
   Mergeable.mergeFromJson
 
-public instance {M : Type} [Mergeable M] : Lean.ToJson (Mergeable.Merge M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : Lean.ToJson (Mergeable.Merge b M) :=
   Mergeable.mergeToJson
 
-public instance {M : Type} [Mergeable M] : AppFrame.Validation.Validatable (Mergeable.Merge M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : AppFrame.Validation.Validatable (Mergeable.Merge b M) :=
   Mergeable.mergeValidatable
 
-public instance {M : Type} [Mergeable M] : AppFrame.Schema.Schema (Mergeable.Merge M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : AppFrame.Schema.Schema (Mergeable.Merge b M) :=
   Mergeable.mergeSchema
 
-public instance {M : Type} [Mergeable M] : Lean.ToJson (Mergeable.Key M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : Lean.ToJson (Mergeable.Key b M) :=
   Mergeable.keyToJson
 
-public instance {M : Type} [Mergeable M] : Lean.FromJson (Mergeable.Key M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : Lean.FromJson (Mergeable.Key b M) :=
   Mergeable.keyFromJson
 
-public instance {M : Type} [Mergeable M] : AppFrame.Schema.Schema (Mergeable.Key M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : AppFrame.Schema.Schema (Mergeable.Key b M) :=
   Mergeable.keySchema
 
-public instance {M : Type} [Mergeable M] : BEq (Mergeable.Key M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : BEq (Mergeable.Key b M) :=
   Mergeable.keyBeq
 
-public instance {M : Type} [Mergeable M] : Lean.ToJson (Mergeable.Result M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : Lean.ToJson (Mergeable.Result b M) :=
   Mergeable.resultToJson
 
-public instance {M : Type} [Mergeable M] : Lean.FromJson (Mergeable.Result M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : Lean.FromJson (Mergeable.Result b M) :=
   Mergeable.resultFromJson
 
-public instance {M : Type} [Mergeable M] : AppFrame.Schema.Schema (Mergeable.Result M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : AppFrame.Schema.Schema (Mergeable.Result b M) :=
   Mergeable.resultSchema
 
-public instance {M : Type} [Mergeable M] : BEq (Mergeable.Result M) :=
+public instance {b : Backend} {M : Type} [Mergeable b M] : BEq (Mergeable.Result b M) :=
   Mergeable.resultBeq
 
-public instance (priority := low) {M : Type} [Mergeable M] : Coe M (Mergeable.Merge M) where
+public instance (priority := low) {b : Backend} {M : Type} [Mergeable b M] : Coe M (Mergeable.Merge b M) where
   coe := Mergeable.toMerge
 
 /-- Validate batch preconditions (non-empty, `maxBatchSize`, and no duplicate keys in the request). -/
-public def checkBatchPreconditions {M : Type} [Mergeable M]
-    (merges : Array (Mergeable.Merge M)) (limits : MergeLimits := {}) :
+public def checkBatchPreconditions {b : Backend} {M : Type} [Mergeable b M]
+    (merges : Array (Mergeable.Merge b M)) (limits : MergeLimits := {}) :
     Except MergeError Unit := do
   if merges.isEmpty then
     throw .emptyBatch
   if merges.size > limits.maxBatchSize then
     throw (.batchTooLarge merges.size limits.maxBatchSize)
-  let mut seen : Array (Mergeable.Key M) := #[]
+  let mut seen : Array (Mergeable.Key b M) := #[]
   for item in merges do
-    let k := Mergeable.extractKey (M := M) item
+    let k := Mergeable.extractKey (b := b) (M := M) item
     if seen.contains k then
-      throw (.duplicateKey (Mergeable.keyToString (M := M) k))
+      throw (.duplicateKey (Mergeable.keyToString (b := b) (M := M) k))
     seen := seen.push k
 
 /-- Schema for a merge column that accepts `null` (nullable columns, defaulted columns, and

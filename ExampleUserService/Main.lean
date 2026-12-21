@@ -14,7 +14,7 @@ import AppFrame.UserService.Permissions
 open AppFrame
 
 private structure AppState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   auth : UserService.Permissions.RequestAuthenticator
   checker : UserService.Permissions.PermissionChecker
   deriving State.Stateful
@@ -70,13 +70,13 @@ public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
     | none => FFI.PgtestServer.start
-  SQLx.withPool url fun pool => do
+  SQLx.withPool url (target := .postgres) fun pool => do
     let schemaRows ← pool.query "SELECT current_schema()::text AS schema"
     let schema :=
       match schemaRows[0]? with
-      | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "public"
+      | some row => (Sql.SqlRow.get .postgres row "schema" : Except String String) |>.toOption |>.getD "public"
       | none => "public"
-    let stmts ← match UserService.schema.tables.map ({ · with schemaName := some schema })
+    let stmts ← match (UserService.schema .postgres).tables.map ({ · with schemaName := some schema })
         |> Postgres.Ddl.emitSchemaStatements with
       | .ok stmts => pure stmts
       | .error err => throw <| IO.userError s!"DDL error: {err}"
@@ -91,19 +91,20 @@ public def main : IO Unit := do
     let _ ← pool.execute
       "INSERT INTO \"tenants\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[tenant1, "Acme Corp", tenant2, "Beta Corp"]
+      #[.uuid tenant1.value.value, .text "Acme Corp", .uuid tenant2.value.value, .text "Beta Corp"]
     let _ ← pool.execute
       "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[aliceId, "alice", bobId, "bob"]
+      #[.uuid aliceId.value.value, .text "alice", .uuid bobId.value.value, .text "bob"]
 
     -- Seed bob with tenant-scoped `foo:bar` in tenant1 only.
     let fooBar := UserService.Permission.of "foo" "bar"
+    let pArray ← IO.ofExcept <| Sql.SqlColumn.encode (b := .postgres) #[fooBar]
     let _ ← pool.execute
       "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\")
        VALUES ($1, $2, $3)
        ON CONFLICT (\"userId\", \"tenantId\") DO UPDATE SET \"permissions\" = EXCLUDED.\"permissions\""
-      #[bobId, tenant1, #[fooBar]]
+      #[.uuid bobId.value.value, .uuid tenant1.value.value, pArray]
 
     let alice : UserService.Permissions.Principal := {
       subject := .user aliceId (some "alice")

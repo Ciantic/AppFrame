@@ -3,6 +3,8 @@ module
 import AppFrame
 import AppFrame.UserService
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Repository.Insertable.Db
 public import AppFrameTests.Harness
 import AppFrameTests.DbHarness
@@ -69,20 +71,29 @@ private structure IDbTranslation where
   value : String
   deriving DbTable, DbKeys, DbInsertable, BEq, Repr
 
-private def setupTables (db : Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+  [Sql.SqlColumn b Primitives.LanguageCode]
+
+private def setupTables (db : Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema IDbOrg,
-    Sql.Table.schema IDbOrder,
-    Sql.Table.schema IDbMembership,
-    Sql.Table.schema IDbTranslation
+    Sql.Table.schema (b := b) IDbOrg,
+    Sql.Table.schema (b := b) IDbOrder,
+    Sql.Table.schema (b := b) IDbMembership,
+    Sql.Table.schema (b := b) IDbTranslation
   ]
   discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_i_db_orgs_name\" ON \"i_db_orgs\" (\"name\")"
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
 
-@[test db "Batched inserts mix generated and client keys, and `insertReturning` returns versioned rows."]
-public def testMixedBatchAndReturning (db : Db) : IO Unit := do
+private def runMixedBatchAndReturning (db : Db b) : IO Unit := do
   setupTables db
   let orgRes ← db.insertOneReturning (M := IDbOrg) { name := "Acme Corp" }
   let org ← match orgRes with
@@ -122,8 +133,7 @@ public def testMixedBatchAndReturning (db : Db) : IO Unit := do
   assertEq "version defaulted to 0" r0.version.value 0
   assertEq "total preserved" r0.total 500
 
-@[test db "Composite PK conflicts map to conflicts, and missing foreign keys map to FK violations."]
-public def testCompositePkAndConstraintErrors (db : Db) : IO Unit := do
+private def runCompositePkAndConstraintErrors (db : Db b) : IO Unit := do
   setupTables db
   let u1 : IDbUserId := ⟨⟨"01950000-0000-7000-8000-000000000201"⟩⟩
   let mRes ← db.insertOne (M := IDbMembership) { userId := u1, tenantId := tenant1 }
@@ -146,8 +156,7 @@ public def testCompositePkAndConstraintErrors (db : Db) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected foreignKeyViolation, got {e}"
   | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
 
-@[test db "Explicit composite PK inserts return keys and full rows, and reject duplicates."]
-public def testExplicitPrimaryKeyReturning (db : Db) : IO Unit := do
+private def runExplicitPrimaryKeyReturning (db : Db b) : IO Unit := do
   setupTables db
   let key ← match ← db.insertOne (M := IDbTranslation) { language := "en", key := "greeting", value := "Hello" } with
     | .ok k => pure k
@@ -168,8 +177,7 @@ public def testExplicitPrimaryKeyReturning (db : Db) : IO Unit := do
   | .error e => throw <| IO.userError s!"expected conflict on duplicate explicit PK, got {e}"
   | .ok _ => throw <| IO.userError "expected conflict on duplicate explicit PK, got ok"
 
-@[test db "A conflict inside a nested savepoint rolls back without aborting the outer transaction."]
-public def testSavepointIsolation (db : Db) : IO Unit := do
+private def runSavepointIsolation (db : Db b) : IO Unit := do
   setupTables db
   let org1 ← match ← db.insertOneReturning (M := IDbOrg) { name := "UniqueCo" } with
     | .ok o => pure o
@@ -192,5 +200,31 @@ public def testSavepointIsolation (db : Db) : IO Unit := do
     -- Outer tx can still query and see TX-1
     let rows ← tx.query "SELECT \"number\" FROM \"i_db_orders\" WHERE \"number\" = $1" #[.text "TX-1"]
     assertEq "TX-1 survived savepoint rollback" rows.size 1
+
+@[test db postgres "Mixed batch insert and returning."]
+public def testMixedBatchAndReturningPg (db : Db .postgres) : IO Unit := runMixedBatchAndReturning db
+
+@[test db sqlite "Mixed batch insert and returning."]
+public def testMixedBatchAndReturningSq (db : Db .sqlite) : IO Unit := runMixedBatchAndReturning db
+
+@[test db postgres "Composite PK insert and constraint errors."]
+public def testCompositePkAndConstraintErrorsPg (db : Db .postgres) : IO Unit := runCompositePkAndConstraintErrors db
+
+@[test db sqlite "Composite PK insert and constraint errors."]
+public def testCompositePkAndConstraintErrorsSq (db : Db .sqlite) : IO Unit := runCompositePkAndConstraintErrors db
+
+@[test db postgres "Explicit primary key returning."]
+public def testExplicitPrimaryKeyReturningPg (db : Db .postgres) : IO Unit := runExplicitPrimaryKeyReturning db
+
+@[test db sqlite "Explicit primary key returning."]
+public def testExplicitPrimaryKeyReturningSq (db : Db .sqlite) : IO Unit := runExplicitPrimaryKeyReturning db
+
+@[test db postgres "Insert savepoint isolation."]
+public def testSavepointIsolationPg (db : Db .postgres) : IO Unit := runSavepointIsolation db
+
+@[test db sqlite "Insert savepoint isolation."]
+public def testSavepointIsolationSq (db : Db .sqlite) : IO Unit := runSavepointIsolation db
+
+end
 
 end AppFrameTests.Repository.Insertable.SQLx

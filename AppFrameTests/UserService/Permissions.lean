@@ -519,25 +519,25 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
   let prefQOther := UserPref.query |>.filter (UserPref.cols.userId.eq wgAliceId)
   let prefQAll := UserPref.query
   assertTrue "user guard allows own query"
-    ((← AppFrame.Repository.QueryAuthorizer.authorize bobState { query := prefQOwn, graph := QueryGraph.empty, limits := {} }).isOk)
+    ((← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) UserPref .user QueryGraph.empty [AppFrame.UserService.Permission.of "userpref" "query"] bobState prefQOwn).isOk)
   assertTrue "user guard rejects other user's query"
-    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobState { query := prefQOther, graph := QueryGraph.empty, limits := {} }).isOk)
+    (!(← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) UserPref .user QueryGraph.empty [AppFrame.UserService.Permission.of "userpref" "query"] bobState prefQOther).isOk)
   assertTrue "user guard rejects unfiltered query without global perm"
-    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobState { query := prefQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+    (!(← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) UserPref .user QueryGraph.empty [AppFrame.UserService.Permission.of "userpref" "query"] bobState prefQAll).isOk)
   assertTrue "user guard allows unfiltered query with global perm"
-    ((← AppFrame.Repository.QueryAuthorizer.authorize adminState { query := prefQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+    ((← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) UserPref .user QueryGraph.empty [AppFrame.UserService.Permission.of "userpref" "query"] adminState prefQAll).isOk)
 
   let ownPrefPatch : UserPref.Patch := { id := wgNoteId1, userId := some wgBobId, theme := .present "dark" }
   let otherPrefPatch : UserPref.Patch := { id := wgNoteId1, userId := some wgAliceId, theme := .present "dark" }
   let unguardedPrefPatch : UserPref.Patch := { id := wgNoteId1, theme := .present "dark" }
   assertTrue "user guard allows own patch"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) bobState #[ownPrefPatch]).isOk)
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := UserPref) bobState #[ownPrefPatch]).isOk)
   assertTrue "user guard rejects other user's patch"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) bobState #[otherPrefPatch]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := UserPref) bobState #[otherPrefPatch]).isOk)
   assertTrue "user guard rejects unguarded patch without global perm"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) bobState #[unguardedPrefPatch]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := UserPref) bobState #[unguardedPrefPatch]).isOk)
   assertTrue "user guard allows unguarded patch with global perm"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := UserPref) adminState #[unguardedPrefPatch]).isOk)
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := UserPref) adminState #[unguardedPrefPatch]).isOk)
 
   -- PersonalNote (tenantId + userId composite write guard)
   let bobTenantState : TenantUserState := {
@@ -566,19 +566,18 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
 
   for partialQuery in [PersonalNote.query |>.filter (PersonalNote.cols.tenantId.eq t1),
       PersonalNote.query |>.filter (PersonalNote.cols.userId.eq wgBobId)] do
-    let ctx : QueryAuthContext PersonalNote := { query := partialQuery, graph := QueryGraph.empty, limits := {} }
-    assertTrue "partial query requires global permission" (!(← QueryAuthorizer.authorize bobTenantState ctx).isOk)
-    assertTrue "global grant covers partial query" (← QueryAuthorizer.authorize adminTenantState ctx).isOk
+    assertTrue "partial query requires global permission" (!(← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] bobTenantState partialQuery).isOk)
+    assertTrue "global grant covers partial query" (← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] adminTenantState partialQuery).isOk
   assertTrue "composite guard allows matching tenant+user query"
-    ((← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQOwn, graph := QueryGraph.empty, limits := {} }).isOk)
+    ((← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] bobTenantState noteQOwn).isOk)
   assertTrue "composite guard rejects wrong tenant query"
-    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQWrongTenant, graph := QueryGraph.empty, limits := {} }).isOk)
+    (!(← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] bobTenantState noteQWrongTenant).isOk)
   assertTrue "composite guard rejects wrong user query"
-    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQWrongUser, graph := QueryGraph.empty, limits := {} }).isOk)
+    (!(← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] bobTenantState noteQWrongUser).isOk)
   assertTrue "composite guard rejects unfiltered query without global perm"
-    (!(← AppFrame.Repository.QueryAuthorizer.authorize bobTenantState { query := noteQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+    (!(← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] bobTenantState noteQAll).isOk)
   assertTrue "composite guard allows unfiltered query with global perm"
-    ((← AppFrame.Repository.QueryAuthorizer.authorize adminTenantState { query := noteQAll, graph := QueryGraph.empty, limits := {} }).isOk)
+    ((← AppFrame.UserService.Permissions.authorizeScopedQuery (b := .postgres) PersonalNote .tenantUser QueryGraph.empty [AppFrame.UserService.Permission.of "personalnote" "query"] adminTenantState noteQAll).isOk)
 
   let ownNotePatch : PersonalNote.Patch := {
     id := wgNoteId1, tenantId := some t1, userId := some wgBobId, body := .present "hi"
@@ -590,13 +589,13 @@ public def testUserAndCompositeWriteGuardAuth : IO Unit := do
     id := wgNoteId1, body := .present "hi"
   }
   assertTrue "composite guard allows own patch"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) bobTenantState #[ownNotePatch]).isOk)
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) bobTenantState #[ownNotePatch]).isOk)
   assertTrue "composite guard rejects wrong user patch"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) bobTenantState #[wrongUserNotePatch]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) bobTenantState #[wrongUserNotePatch]).isOk)
   assertTrue "composite guard rejects unguarded patch without global perm"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) bobTenantState #[unguardedNotePatch]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) bobTenantState #[unguardedNotePatch]).isOk)
   assertTrue "composite guard allows unguarded patch with global perm"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) adminTenantState #[unguardedNotePatch]).isOk)
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) adminTenantState #[unguardedNotePatch]).isOk)
 
   -- Composite Delete SQL includes both write guards when present, or only the provided subset
   let delBoth : PersonalNote.Delete := { id := wgNoteId1, tenantId := some t1, userId := some wgBobId }
@@ -642,30 +641,30 @@ public def testScopedPermissionCheckerMatrix : IO Unit := do
     calls.modify (·.push checks.size)
     return true } }
   let rows := (Array.replicate 100 ownRow).push { ownRow with tenantId := some t2 }
-  assertTrue "authorize repeated rows" (← PatchAuthorizer.authorize (M := PersonalNote) counting rows).isOk
+  assertTrue "authorize repeated rows" (← PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) counting rows).isOk
   assertEq "one batch of two distinct requirements" (← calls.get) #[2]
   for row in [userWideRow, tenantWideRow, globalRow] do
     assertTrue "incomplete guards require explicit global grant"
-      (!(← PatchAuthorizer.authorize (M := PersonalNote) counting #[ownRow, row]).isOk)
+      (!(← PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) counting #[ownRow, row]).isOk)
   assertEq "missing global grants cannot be delegated" (← calls.get) #[2]
 
   -- Member with tenantUser-only grant: only (some t1, some bobId) is allowed; omitting userId is rejected
   assertTrue "member allows ownRow"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[ownRow]).isOk)
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) memberState #[ownRow]).isOk)
   assertTrue "member rejects tenantWideRow (omitted userId)"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[tenantWideRow]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) memberState #[tenantWideRow]).isOk)
   assertTrue "member rejects userWideRow (omitted tenantId)"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[userWideRow]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) memberState #[userWideRow]).isOk)
   assertTrue "member rejects globalRow"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) memberState #[globalRow]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) memberState #[globalRow]).isOk)
 
   -- Even a tenant-wide grant cannot implicitly relax a composite guard.
   assertTrue "tenantAdmin allows ownRow"
-    ((← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[ownRow]).isOk)
+    ((← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) tenantAdminState #[ownRow]).isOk)
   assertTrue "tenantAdmin needs global permission for partial guards"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[tenantWideRow]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) tenantAdminState #[tenantWideRow]).isOk)
   assertTrue "tenantAdmin rejects globalRow"
-    (!(← AppFrame.Repository.PatchAuthorizer.authorize (M := PersonalNote) tenantAdminState #[globalRow]).isOk)
+    (!(← AppFrame.Repository.PatchAuthorizer.authorize (b := .postgres) (M := PersonalNote) tenantAdminState #[globalRow]).isOk)
 
 end CompositeWriteGuards
 

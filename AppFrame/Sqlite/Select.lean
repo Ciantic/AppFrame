@@ -10,7 +10,14 @@ namespace AppFrame.Sqlite.Select
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
-open AppFrame.Sqlite (encodeStorageValue physicalType quoteIdent quoteTable)
+open AppFrame.Sqlite (quoteIdent quoteTable)
+
+private def requireColStorage (modelName : String) (col : ColMeta) :
+    Except PlanError ColumnStorage :=
+  col.storage.mapError fun err => .unsupportedType .sqlite modelName col.name err
+
+private def decodeFilterJson (col : ColMeta) (j : Lean.Json) : Except PlanError SqlValue :=
+  (col.decodeJson j).mapError fun err => .invalidPlan s!"column '{col.name}': {err}"
 
 private def orderDirToSql : OrderDir → String
   | .asc => "ASC NULLS LAST"
@@ -75,27 +82,20 @@ private def quoteSource (source : QuerySource) : Except PlanError String :=
 /-- Validate that a single operator is supported on `col` in SQLite. -/
 public def validateOpForColumn (modelName : String) (col : ColMeta) (op : QueryOp) :
     Except PlanError Unit := do
-  if op == .like then
-    throw (.unsupportedOperator .sqlite modelName col.name "like")
-  match col.sqlType with
-  | .json | .array _ =>
-    if op == .isNull && col.nullable then
-      pure ()
-    else
-      throw (.unsupportedOperator .sqlite modelName col.name op.toWireName)
-  | _ =>
-    match op with
-    | .overlaps | .containsAll =>
-      throw (.unsupportedOperator .sqlite modelName col.name op.toWireName)
-    | _ => pure ()
+  let st ← requireColStorage modelName col
+  if op == .isNull && col.nullable then
+    return ()
+  if (st.unsupportedOp? op.toWireName).isSome then
+    throw (.unsupportedOperator .sqlite modelName col.name op.toWireName)
+  return ()
 
 /-- Validate that a `QuerySource` and all advertised column types, orderings, and operators
 are supported on SQLite (used at route registration and planning). -/
 public def validateSource (source : QuerySource) (cols : List ColMeta) : Except PlanError Unit := do
   let _ ← quoteSource source
   for col in cols do
-    let _ ← physicalType source.name col.name col.sqlType
-    if col.orderable && (col.sqlType.isJson || col.sqlType.isArray) then
+    let st ← requireColStorage source.name col
+    if col.orderable && !st.orderable then
       throw (.unsupportedFeature .sqlite "ordering on JSON/collection column"
         s!"{source.name}.{col.name} cannot be ordered on SQLite")
     for op in col.allowedOps do
@@ -112,26 +112,20 @@ private def extractText? : SqlValue → Option String
   | .text s => some s
   | _ => none
 
-private def encodeBind (v : SqlValue) (kind? : Option SqlTypeKind := none) :
-    Except PlanError SqlValue :=
-  match encodeStorageValue v kind? with
-  | .ok sv => .ok sv
-  | .error err => .error (.invalidPlan err)
-
 private def checkBudget (target : Target) (bindCount : Nat) : Except PlanError Unit :=
   if bindCount > target.bindBudget then
     .error (.bindBudgetExceeded .sqlite bindCount target.bindBudget)
   else
     .ok ()
 
-private def buildResultCols (cols : List ColMeta) (selectCols : List String) :
+private def buildResultCols (modelName : String) (cols : List ColMeta) (selectCols : List String) :
     Except PlanError (Array ResultColumn) := do
   let mut out : Array ResultColumn := Array.mkEmpty selectCols.length
   for name in selectCols do
     let some col := findCol? cols name
       | throw (.invalidPlan s!"unknown column '{name}' in result projection")
-    let _ ← physicalType "" col.name col.sqlType
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    let _ ← requireColStorage modelName col
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
 private partial def renderFilterNode (modelName : String) (cols : List ColMeta)
@@ -146,50 +140,50 @@ private partial def renderFilterNode (modelName : String) (cols : List ColMeta)
     validateOpForColumn modelName col op
     let qCol := quoteIdent col.name
     match op, val with
-    | .eq, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .eq, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} = ?", params.push enc)
-    | .neq, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .neq, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} != ?", params.push enc)
-    | .gt, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .gt, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} > ?", params.push enc)
-    | .gte, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .gte, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} >= ?", params.push enc)
-    | .lt, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .lt, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} < ?", params.push enc)
-    | .lte, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .lte, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} <= ?", params.push enc)
-    | .between, .range _ _ lo hi =>
-      let encLo ← encodeBind lo (some col.sqlType)
-      let encHi ← encodeBind hi (some col.sqlType)
+    | .between, .range loJson hiJson =>
+      let encLo ← decodeFilterJson col loJson
+      let encHi ← decodeFilterJson col hiJson
       return (s!"{qCol} BETWEEN ? AND ?", params.push encLo |>.push encHi)
-    | .any, .list _ svs _ =>
-      if svs.isEmpty then
+    | .any, .list js =>
+      if js.isEmpty then
         throw (.invalidPlan s!"operator 'any' on column '{field}' requires a non-empty list")
       let mut p := params
       let mut phs : List String := []
-      for sv in svs do
-        if sv == .null then
+      for j in js do
+        if j.isNull then
           throw (.invalidPlan s!"operator 'any' on column '{field}' does not allow null elements")
-        let enc ← encodeBind sv (some col.sqlType)
+        let enc ← decodeFilterJson col j
         p := p.push enc
         phs := phs ++ ["?"]
       let listSql := ", ".intercalate phs
       return (s!"{qCol} IN ({listSql})", p)
-    | .notAny, .list _ svs _ =>
-      if svs.isEmpty then
+    | .notAny, .list js =>
+      if js.isEmpty then
         throw (.invalidPlan s!"operator 'notAny' on column '{field}' requires a non-empty list")
       let mut p := params
       let mut phs : List String := []
-      for sv in svs do
-        if sv == .null then
+      for j in js do
+        if j.isNull then
           throw (.invalidPlan s!"operator 'notAny' on column '{field}' does not allow null elements")
-        let enc ← encodeBind sv (some col.sqlType)
+        let enc ← decodeFilterJson col j
         p := p.push enc
         phs := phs ++ ["?"]
       let listSql := ", ".intercalate phs
@@ -198,17 +192,19 @@ private partial def renderFilterNode (modelName : String) (cols : List ColMeta)
       return (s!"{qCol} IS NULL", params)
     | .isNull, .isNull false =>
       return (s!"{qCol} IS NOT NULL", params)
-    | .iLike, .scalar _ sv =>
-      let enc ← encodeBind sv (some col.sqlType)
+    | .iLike, .scalar j =>
+      let enc ← decodeFilterJson col j
       return (s!"{qCol} LIKE ? ESCAPE '\\'", params.push enc)
-    | .startsWith, .scalar _ sv =>
+    | .startsWith, .scalar j =>
+      let sv ← decodeFilterJson col j
       let some s := extractText? sv
         | throw (.invalidPlan s!"operator 'startsWith' on column '{field}' requires a text value")
       if s.isEmpty then
         return (s!"{qCol} IS NOT NULL", params)
       let p1 := params.push (.int64 (Int64.ofNat s.length)) |>.push (.text s)
       return (s!"substr({qCol}, 1, ?) = ?", p1)
-    | .endsWith, .scalar _ sv =>
+    | .endsWith, .scalar j =>
+      let sv ← decodeFilterJson col j
       let some s := extractText? sv
         | throw (.invalidPlan s!"operator 'endsWith' on column '{field}' requires a text value")
       if s.isEmpty then
@@ -216,7 +212,8 @@ private partial def renderFilterNode (modelName : String) (cols : List ColMeta)
       let len := Int64.ofNat s.length
       let p1 := params.push (.int64 len) |>.push (.int64 len) |>.push (.text s)
       return (s!"(length({qCol}) >= ? AND substr({qCol}, length({qCol}) - ? + 1) = ?)", p1)
-    | .contains, .scalar _ sv =>
+    | .contains, .scalar j =>
+      let sv ← decodeFilterJson col j
       let some s := extractText? sv
         | throw (.invalidPlan s!"operator 'contains' on text column '{field}' requires a text value")
       if s.isEmpty then
@@ -282,7 +279,8 @@ private def renderOrderByClause (source : QuerySource) (cols : List ColMeta)
       | throw (.invalidPlan s!"unknown column '{t.field}' in `orderBy`")
     if !col.orderable then
       throw (.invalidPlan s!"column '{t.field}' is not orderable")
-    if col.sqlType.isJson || col.sqlType.isArray then
+    let st ← requireColStorage source.name col
+    if !st.orderable then
       throw (.unsupportedFeature .sqlite "ordering on JSON/collection column"
         s!"{source.name}.{col.name} cannot be ordered on SQLite")
     resolved := resolved ++ [t]
@@ -300,7 +298,7 @@ public def renderSelect (target : Target) (source : QuerySource) (cols : List Co
     (applyDefaultLimit : Bool := true) : Except PlanError Statement := do
   let fromSql ← quoteSource source
   let selectCols ← resolveSelectCols cols q.select extraSelectCols
-  let resultColumns ← buildResultCols cols selectCols
+  let resultColumns ← buildResultCols source.name cols selectCols
   let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
   let (whereOpt, p1) ← renderTopFilters source.name cols q.filters #[]
   let whereSql := match whereOpt with
@@ -357,15 +355,13 @@ public def compileChildTemplate (target : Target) (path : List String)
     throw (.invalidPlan "include relation has no joinColumns")
   let fromSql ← quoteSource source
   let targetJoinCols := joinColumns.map (·.2)
-  let mut joinColTypes : List SqlTypeKind := []
   for tc in targetJoinCols do
     let some cm := findCol? cols tc
       | throw (.invalidPlan s!"unknown target join column '{tc}'")
-    let _ ← physicalType source.name tc cm.sqlType
-    joinColTypes := joinColTypes ++ [cm.sqlType]
+    let _ ← requireColStorage source.name cm
   let allExtra := dedupStrings (targetJoinCols ++ extraSelectCols)
   let selectCols ← resolveSelectCols cols childQuery.select allExtra
-  let resultColumns ← buildResultCols cols selectCols
+  let resultColumns ← buildResultCols source.name cols selectCols
   let selectSql := selectCols.map quoteIdent |> String.intercalate ", "
   let (childWhereOpt, filterParams) ← renderTopFilters source.name cols childQuery.filters #[]
   let orderSql ← if isMany then renderOrderByClause source cols childQuery.orderBy else pure ""
@@ -410,10 +406,7 @@ public def compileChildTemplate (target : Target) (path : List String)
         let mut chunkParams : Array SqlValue := Array.mkEmpty (chunk.size * keyWidth + staticParams.size)
         for tuple in chunk do
           for kIdx in [:keyWidth] do
-            let rawVal := tuple[kIdx]?.getD .null
-            let kTy := joinColTypes[kIdx]?
-            let enc ← encodeBind rawVal kTy
-            chunkParams := chunkParams.push enc
+            chunkParams := chunkParams.push (tuple[kIdx]?.getD .null)
         for sp in staticParams do
           chunkParams := chunkParams.push sp
         let parentPred := match targetJoinCols with

@@ -81,9 +81,7 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       throwError "DbMergeable does not support generic structures (`{declName}`)"
   | _ => pure ()
 
-  let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
-    pure inst.isSome
+  let hasTable := (AppFrame.Sql.getDbTableMeta env declName).isSome
   if !hasTable then
     throwError "DbMergeable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
@@ -452,14 +450,26 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | _ => (none : Option Lean.Json)))
       `(fun (x : $mergeStructId) (col : String) => match col with $alts:matchAlt*)
 
+  let bIdent := Lean.mkIdent `b
+  let mut uniqueTyKeys : Array String := #[]
+  let mut sqlColBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder) := #[]
+  for f in fieldInfos do
+    let colTyStx : Lean.TSyntax `term := match f.fieldTyStx with
+      | `(Option $inner) => inner
+      | stx => stx
+    let key := toString colTyStx.raw
+    if !uniqueTyKeys.contains key then
+      uniqueTyKeys := uniqueTyKeys.push key
+      sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $colTyStx]))
+
   let mut separateWgColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut separateWgEncodes : Array (Lean.TSyntax `term) := #[]
   for wg in separateWgFields do
     let wgId := Lean.mkIdent wg.rawName
     let fTy := wg.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit wg.colName
-    separateWgColSpecs := separateWgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
-    separateWgEncodes := separateWgEncodes.push (← `(AppFrame.Sql.toSqlValue x.$wgId))
+    separateWgColSpecs := separateWgColSpecs.push (← `(($colLit, AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy))))
+    separateWgEncodes := separateWgEncodes.push (← `(← AppFrame.Sql.SqlColumn.encode (b := $bIdent) x.$wgId))
 
   let mut pkColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut pkEncodes : Array (Lean.TSyntax `term) := #[]
@@ -467,8 +477,8 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let pkId := Lean.mkIdent pk.rawName
     let fTy := pk.fieldTyStx
     let colLit := Lean.Syntax.mkStrLit pk.colName
-    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlType.sqlType $fTy)))
-    pkEncodes := pkEncodes.push (← `(AppFrame.Sql.toSqlValue x.$pkId))
+    pkColSpecs := pkColSpecs.push (← `(($colLit, AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy))))
+    pkEncodes := pkEncodes.push (← `(← AppFrame.Sql.SqlColumn.encode (b := $bIdent) x.$pkId))
 
   let versionColExpr ← match versionField? with
     | some vf =>
@@ -479,8 +489,8 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let encodeVersionExpr ← match versionField? with
     | some vf =>
       let vId := Lean.mkIdent vf.rawName
-      `(fun (x : $mergeStructId) => x.$vId |>.map AppFrame.Sql.toSqlValue)
-    | none => `(fun (_ : $mergeStructId) => (none : Option AppFrame.Sql.SqlValue))
+      `(fun (x : $mergeStructId) => (x.$vId).mapM (AppFrame.Sql.SqlColumn.encode (b := $bIdent)))
+    | none => `(fun (_ : $mergeStructId) => (Except.ok none : Except String (Option AppFrame.Sql.SqlValue)))
 
   let mut mergeColSpecs : Array (Lean.TSyntax `term) := #[]
   let mut encodeMergeCells : Array (Lean.TSyntax `term) := #[]
@@ -494,9 +504,9 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let defaultSpecStx ← AppFrame.Sql.optDefaultSpecToStx f.defaultSpec?
     let specStx ← `(
       { name := $colLit
-        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
+        storage := AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy)
         colIndex := $colIdxLit
-        nullable := AppFrame.Sql.SqlType.nullable $fTy
+        nullable := AppFrame.Sql.SqlColumn.nullable (b := $bIdent) (α := $fTy)
         isCreatedAt := $isCreatedAtIdent
         isUpdatedAt := $isUpdatedAtIdent
         defaultSpec := $defaultSpecStx }
@@ -505,9 +515,9 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
 
     let cellStx ← match f.kind with
       | .dbDefaultOpt | .nullableDbDefault =>
-        `(AppFrame.Repository.Present.toSqlCell x.$fId)
+        `(← AppFrame.Repository.Present.toSqlCell $bIdent x.$fId)
       | .required | .nullableOpt | .defaultedRequired _ =>
-        `(some (AppFrame.Sql.toSqlValue x.$fId))
+        `(some (← AppFrame.Sql.SqlColumn.encode (b := $bIdent) x.$fId))
       | .versionOpt => unreachable!
     encodeMergeCells := encodeMergeCells.push cellStx
 
@@ -520,34 +530,39 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $bIdent $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
-  let (resToJsonExpr, resFromJsonExpr, resSchemaExpr, resBeqExpr, extractKeyFromResExpr, decodeResExpr) ←
+  let (keysSqlBinder, resToJsonExpr, resFromJsonExpr, resSchemaExpr, resBeqExpr, extractKeyFromResExpr, decodeResExpr) ←
     if versionField?.isSome then
       pure (
+        ← `(Lean.Parser.Term.instBinder| [AppFrame.Repository.KeysSql.Versioned $bIdent $declId]),
         ← `(AppFrame.Repository.Keys.Versioned.pkvToJson (M := $declId)),
         ← `(AppFrame.Repository.Keys.Versioned.pkvFromJson (M := $declId)),
         ← `(AppFrame.Repository.Keys.Versioned.pkvSchema (M := $declId)),
         ← `(AppFrame.Repository.Keys.Versioned.pkvBeq (M := $declId)),
         ← `(AppFrame.Repository.Keys.Versioned.pkOfPKV (M := $declId)),
-        ← `(AppFrame.Repository.Keys.Versioned.pkvDecodeRow (M := $declId))
+        ← `(AppFrame.Repository.KeysSql.Versioned.pkvDecodeRow (b := $bIdent) (M := $declId))
       )
     else
       pure (
+        ← `(Lean.Parser.Term.instBinder| [AppFrame.Repository.KeysSql $bIdent $declId]),
         ← `(AppFrame.Repository.Keys.pkToJson (M := $declId)),
         ← `(AppFrame.Repository.Keys.pkFromJson (M := $declId)),
         ← `(AppFrame.Repository.Keys.pkSchema (M := $declId)),
         ← `(AppFrame.Repository.Keys.pkBeq (M := $declId)),
         ← `(fun (k : $keyAbbrevId) => k),
-        ← `(AppFrame.Repository.Keys.pkDecodeRow (M := $declId))
+        ← `(AppFrame.Repository.KeysSql.pkDecodeRow (b := $bIdent) (M := $declId))
       )
 
   let instCmd ← if isPriv then
     `(
-      @[expose] private instance : AppFrame.Repository.Mergeable.Mergeable $declId where
+      @[expose] private instance {$bIdent : AppFrame.Sql.Backend}
+          [AppFrame.Sql.Table $bIdent $declId] $keysSqlBinder:instBinder
+          $sqlColBinders:instBinder* :
+          AppFrame.Repository.Mergeable.Mergeable $bIdent $declId where
         entityName := $entityNameLit
-        table := AppFrame.Sql.Table.schema $declId
-        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
+        table := AppFrame.Sql.Table.schema $bIdent $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $bIdent $declId
         pkColumns := [$[$pkColSpecs],*]
         separateWriteGuardColumns := [$[$separateWgColSpecs],*]
         versionColumn := $versionColExpr
@@ -573,19 +588,22 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         extractKeyFromResult := $extractKeyFromResExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
         extractWriteGuardJson? := $extractWriteGuardExpr
-        encodePk x := #[$[$pkEncodes],*]
-        encodeSeparateWriteGuards x := #[$[$separateWgEncodes],*]
+        encodePk x := do return #[$[$pkEncodes],*]
+        encodeSeparateWriteGuards x := do return #[$[$separateWgEncodes],*]
         encodeVersion? := $encodeVersionExpr
-        encodeMergeCells x := #[$[$encodeMergeCells],*]
+        encodeMergeCells x := do return #[$[$encodeMergeCells],*]
         decodeResult := $decodeResExpr
         decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
-      @[expose] public instance : AppFrame.Repository.Mergeable.Mergeable $declId where
+      @[expose] public instance {$bIdent : AppFrame.Sql.Backend}
+          [AppFrame.Sql.Table $bIdent $declId] $keysSqlBinder:instBinder
+          $sqlColBinders:instBinder* :
+          AppFrame.Repository.Mergeable.Mergeable $bIdent $declId where
         entityName := $entityNameLit
-        table := AppFrame.Sql.Table.schema $declId
-        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
+        table := AppFrame.Sql.Table.schema $bIdent $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $bIdent $declId
         pkColumns := [$[$pkColSpecs],*]
         separateWriteGuardColumns := [$[$separateWgColSpecs],*]
         versionColumn := $versionColExpr
@@ -611,10 +629,10 @@ private def mkDbMergeable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         extractKeyFromResult := $extractKeyFromResExpr
         extractKeyFromRow := AppFrame.Repository.Keys.pkExtract? (M := $declId)
         extractWriteGuardJson? := $extractWriteGuardExpr
-        encodePk x := #[$[$pkEncodes],*]
-        encodeSeparateWriteGuards x := #[$[$separateWgEncodes],*]
+        encodePk x := do return #[$[$pkEncodes],*]
+        encodeSeparateWriteGuards x := do return #[$[$separateWgEncodes],*]
         encodeVersion? := $encodeVersionExpr
-        encodeMergeCells x := #[$[$encodeMergeCells],*]
+        encodeMergeCells x := do return #[$[$encodeMergeCells],*]
         decodeResult := $decodeResExpr
         decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )

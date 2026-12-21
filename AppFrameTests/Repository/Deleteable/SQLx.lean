@@ -3,6 +3,8 @@ module
 import AppFrame
 import AppFrame.UserService
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Deleteable.Db
 import AppFrameTests.DbHarness
@@ -57,11 +59,21 @@ private structure DDbTranslation where
   value : String
   deriving DbTable, DbKeys, DbInsertable, DbDeleteable, BEq, Repr
 
-private def setupTables (db : Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+  [Sql.SqlColumn b Primitives.LanguageCode]
+
+private def setupTables (db : Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema DDbOrg,
-    Sql.Table.schema DDbOrder,
-    Sql.Table.schema DDbTranslation
+    Sql.Table.schema (b := b) DDbOrg,
+    Sql.Table.schema (b := b) DDbOrder,
+    Sql.Table.schema (b := b) DDbTranslation
   ]
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -73,8 +85,7 @@ private def tenant2 : AppFrame.UserService.TenantId :=
 private def missingOrderId : DDbOrderId :=
   ⟨⟨"aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa"⟩⟩
 
-@[test db "Single-row hard delete removes rows regardless of deletedAt and returns PK."]
-public def testSingleHardDeleteIgnoresDeletedAt (db : Db) : IO Unit := do
+private def runSingleHardDeleteIgnoresDeletedAt (db : Db b) : IO Unit := do
   setupTables db
   let nowTs ← Std.Time.Timestamp.now
   let o1 ← match ← db.insertOneReturning (M := DDbOrder) {
@@ -103,11 +114,10 @@ public def testSingleHardDeleteIgnoresDeletedAt (db : Db) : IO Unit := do
   assertTrue "deleted row 2 still had deletedAt" ret2.deletedAt.value.isSome
 
   let remaining ← db.query "SELECT count(*) AS cnt FROM \"d_db_orders\""
-  let cnt ← IO.ofExcept <| AppFrame.Sql.SqlRow.get remaining[0]! "cnt" (α := Int64)
+  let cnt ← IO.ofExcept <| AppFrame.Sql.SqlRow.get b remaining[0]! "cnt" (α := Int64)
   assertEq "all rows hard-deleted" cnt 0
 
-@[test db "Batch delete and deleteReturning preserve input order and work on composite-PK unversioned models."]
-public def testBatchDeleteOrderAndCompositePk (db : Db) : IO Unit := do
+private def runBatchDeleteOrderAndCompositePk (db : Db b) : IO Unit := do
   setupTables db
   let inserted ← match ← db.insertReturning (M := DDbOrder) #[
       { tenantId := tenant1, number := some "A" },
@@ -116,7 +126,7 @@ public def testBatchDeleteOrderAndCompositePk (db : Db) : IO Unit := do
     ] with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"seed batch failed: {e}"
-  let #[a, b, c] := inserted
+  let #[a, ordB, c] := inserted
     | throw <| IO.userError s!"expected 3 inserted orders, got {inserted.size}"
 
   -- Delete in reverse order [C, A]
@@ -129,10 +139,10 @@ public def testBatchDeleteOrderAndCompositePk (db : Db) : IO Unit := do
   assertEq "second returned is A" d1.id a.id
 
   let remaining ← db.queryTyped "SELECT \"id\" FROM \"d_db_orders\"" #[]
-    #[{ alias := "id", sqlType := .uuid, nullable := false }]
+    #[{ alias := "id", nullable := false }]
   assertEq "only B remains" remaining.size 1
-  let remId ← IO.ofExcept <| AppFrame.Sql.SqlRow.get remaining[0]! "id" (α := DDbOrderId)
-  assertEq "remaining id is B" remId b.id
+  let remId ← IO.ofExcept <| AppFrame.Sql.SqlRow.get b remaining[0]! "id" (α := DDbOrderId)
+  assertEq "remaining id is B" remId ordB.id
 
   -- Composite-PK unversioned model
   discard <| db.insert (M := DDbTranslation) #[
@@ -150,8 +160,7 @@ public def testBatchDeleteOrderAndCompositePk (db : Db) : IO Unit := do
   assertEq "translation order 0" tk0.language "fi"
   assertEq "translation order 1" tk1.language "en"
 
-@[test db "Stale version returns .versionConflict and rolls back entire batch; wrong tenant or missing id returns .notFound."]
-public def testVersionConflictNotFoundAndRollback (db : Db) : IO Unit := do
+private def runVersionConflictNotFoundAndRollback (db : Db b) : IO Unit := do
   setupTables db
   let inserted ← match ← db.insertReturning (M := DDbOrder) #[
       { tenantId := tenant1, number := some "GOOD" },
@@ -173,7 +182,7 @@ public def testVersionConflictNotFoundAndRollback (db : Db) : IO Unit := do
   | .ok _ => throw <| IO.userError "expected versionConflict, got ok"
 
   let rowsAfterConflict ← db.query "SELECT count(*) AS cnt FROM \"d_db_orders\""
-  let cnt1 ← IO.ofExcept <| AppFrame.Sql.SqlRow.get rowsAfterConflict[0]! "cnt" (α := Int64)
+  let cnt1 ← IO.ofExcept <| AppFrame.Sql.SqlRow.get b rowsAfterConflict[0]! "cnt" (α := Int64)
   assertEq "both rows preserved after versionConflict rollback" cnt1 2
 
   -- Wrong tenantId → .notFound and rollback
@@ -189,11 +198,10 @@ public def testVersionConflictNotFoundAndRollback (db : Db) : IO Unit := do
   | .ok _ => throw <| IO.userError "expected notFound for missing id, got ok"
 
   let rowsAfterNotFound ← db.query "SELECT count(*) AS cnt FROM \"d_db_orders\""
-  let cnt2 ← IO.ofExcept <| AppFrame.Sql.SqlRow.get rowsAfterNotFound[0]! "cnt" (α := Int64)
+  let cnt2 ← IO.ofExcept <| AppFrame.Sql.SqlRow.get b rowsAfterNotFound[0]! "cnt" (α := Int64)
   assertEq "both rows preserved after notFound rollback" cnt2 2
 
-@[test db "Foreign key violation (23503) returns .foreignKeyViolation and rolls back cleanly, including inside withTx."]
-public def testForeignKeyViolationAndSavepoint (db : Db) : IO Unit := do
+private def runForeignKeyViolationAndSavepoint (db : Db b) : IO Unit := do
   setupTables db
   let orgs ← match ← db.insertReturning (M := DDbOrg) #[
       { name := "OrgFree" },
@@ -216,7 +224,33 @@ public def testForeignKeyViolationAndSavepoint (db : Db) : IO Unit := do
     | .ok _ => throw <| IO.userError "expected foreignKeyViolation, got ok"
     -- Verify savepoint rolled back cleanly and txDb is still usable
     let remaining ← txDb.query "SELECT count(*) AS cnt FROM \"d_db_orgs\""
-    let cnt ← IO.ofExcept <| AppFrame.Sql.SqlRow.get remaining[0]! "cnt" (α := Int64)
+    let cnt ← IO.ofExcept <| AppFrame.Sql.SqlRow.get b remaining[0]! "cnt" (α := Int64)
     assertEq "both orgs preserved after savepoint rollback" cnt 2
+
+@[test db postgres "Single hard delete ignores deletedAt."]
+public def testSingleHardDeleteIgnoresDeletedAtPg (db : Db .postgres) : IO Unit := runSingleHardDeleteIgnoresDeletedAt db
+
+@[test db sqlite "Single hard delete ignores deletedAt."]
+public def testSingleHardDeleteIgnoresDeletedAtSq (db : Db .sqlite) : IO Unit := runSingleHardDeleteIgnoresDeletedAt db
+
+@[test db postgres "Batch delete order and composite PK."]
+public def testBatchDeleteOrderAndCompositePkPg (db : Db .postgres) : IO Unit := runBatchDeleteOrderAndCompositePk db
+
+@[test db sqlite "Batch delete order and composite PK."]
+public def testBatchDeleteOrderAndCompositePkSq (db : Db .sqlite) : IO Unit := runBatchDeleteOrderAndCompositePk db
+
+@[test db postgres "Delete version conflict, notFound, and rollback."]
+public def testVersionConflictNotFoundAndRollbackPg (db : Db .postgres) : IO Unit := runVersionConflictNotFoundAndRollback db
+
+@[test db sqlite "Delete version conflict, notFound, and rollback."]
+public def testVersionConflictNotFoundAndRollbackSq (db : Db .sqlite) : IO Unit := runVersionConflictNotFoundAndRollback db
+
+@[test db postgres "Delete FK violation and savepoint."]
+public def testForeignKeyViolationAndSavepointPg (db : Db .postgres) : IO Unit := runForeignKeyViolationAndSavepoint db
+
+@[test db sqlite "Delete FK violation and savepoint."]
+public def testForeignKeyViolationAndSavepointSq (db : Db .sqlite) : IO Unit := runForeignKeyViolationAndSavepoint db
+
+end
 
 end AppFrameTests.Repository.Deleteable.SQLx

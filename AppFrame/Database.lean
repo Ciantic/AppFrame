@@ -9,22 +9,22 @@ namespace AppFrame
 /-- A physical state field. The slot stays the same when a transaction replaces the pool. -/
 public structure Database (slot : Lean.Name) (backend : Sql.Backend) (schemas : List ServiceSchema) where
   private mk ::
-  db : Db
-  valid : db.target.backend = backend
+  db : Db backend
 
 /-- The only database dependency visible to a service operation. -/
 public structure DbFor (schema : ServiceSchema) (backend : Sql.Backend) where
   private mk ::
-  db : Db
-  valid : db.target.backend = backend
+  db : Db backend
 
 /-- Use one validated schema for DDL, route registration and pool initialization. -/
 public class DatabaseSpec (D : Type) where
-  dialect : Sql.Dialect
+  backend : Sql.Backend
+  dialect : Sql.Dialect backend
   schema : Except String ServiceSchema
 
 public instance {slot b ss} [DatabaseDialect b] : DatabaseSpec (Database slot b ss) where
-  dialect := DatabaseDialect.dialect b
+  backend := b
+  dialect := DatabaseDialect.dialect (backend := b)
   schema := ServiceSchema.combine ss |>.validate (slot := slot)
     (defaultSchema := DatabaseDialect.defaultSchema b)
 
@@ -36,19 +36,16 @@ public def schema (D : Type) [DatabaseSpec D] := DatabaseSpec.schema D
 
 public def tables (D : Type) [DatabaseSpec D] := (schema D).map (·.tables)
 
-public def dialect (D : Type) [DatabaseSpec D] := DatabaseSpec.dialect D
+public def dialect (D : Type) [DatabaseSpec D] := DatabaseSpec.dialect (D := D)
 
-public def ofDb [DatabaseDialect backend] (db : Db) :
+public def ofDb [DatabaseDialect backend] (db : Db backend) :
     Except String (Database slot backend schemas) := do
-  if h : db.target.backend = backend then
-    discard <| schema (Database slot backend schemas)
-    return ⟨db, h⟩
-  else
-    throw s!"Database {slot} requires {backend}, got {db.target.backend}"
+  discard <| schema (Database slot backend schemas)
+  return ⟨db⟩
 
 public def forSchema {schema : ServiceSchema} (self : Database slot backend schemas)
     (_ : schema ∈ schemas) : DbFor schema backend :=
-  ⟨self.db, self.valid⟩
+  ⟨self.db⟩
 
 end Database
 
@@ -87,29 +84,29 @@ public instance {E S : Type} {schema : ServiceSchema} {b : Sql.Backend} [binding
   definition := binding.definition
 
 /-- Route planning and execution share one service selection. -/
-public structure RouteDatabase (S : Type) where
+public structure RouteDatabase (S : Type) (b : Sql.Backend) where
   private mk ::
   key : Lean.Name
-  target : Sql.Dialect
-  get : S → Db
+  target : Sql.Dialect b
+  get : S → Db b
   definition : Option (Except String ServiceSchema)
 
 public def RouteDatabase.service {S : Type} (schema : ServiceSchema) {b : Sql.Backend}
-    [binding : DatabaseBinding S schema b] [DatabaseDialect b] : RouteDatabase S :=
-  ⟨binding.key, DatabaseDialect.dialect b, fun s => (binding.get s).db, some binding.definition⟩
+    [binding : DatabaseBinding S schema b] [DatabaseDialect b] : RouteDatabase S b :=
+  ⟨binding.key, DatabaseDialect.dialect (backend := b), fun s => (binding.get s).db, some binding.definition⟩
 
 /-- Explicit adapter for a single runtime-selected dialect. -/
-public def RouteDatabase.single {S : Type} [State.FromState S Db] (target : Sql.Dialect) :
-    RouteDatabase S :=
+public def RouteDatabase.single {S : Type} {b : Sql.Backend} [State.FromState S (Db b)] (target : Sql.Dialect b) :
+    RouteDatabase S b :=
   ⟨``Db, target, State.FromState.fromState, none⟩
 
-public def RouteDatabase.checkTable {S : Type} (self : RouteDatabase S)
+public def RouteDatabase.checkTable {S : Type} {b : Sql.Backend} (self : RouteDatabase S b)
     (table : Sql.TableSchema) : Except Sql.PlanError Unit := do
   if let some result := self.definition then
     unless (← result.mapError Sql.PlanError.invalidPlan).tables.contains table do
       throw (.invalidPlan s!"Table '{table.name}' is unavailable to {self.key}")
 
-public def RouteDatabase.checkSubquery {S : Type} (self : RouteDatabase S)
+public def RouteDatabase.checkSubquery {S : Type} {b : Sql.Backend} (self : RouteDatabase S b)
     (source : Repository.Queryable.QuerySource) : Except Sql.PlanError Unit := do
   if let some result := self.definition then
     let schema ← result.mapError Sql.PlanError.invalidPlan
@@ -119,20 +116,30 @@ public def RouteDatabase.checkSubquery {S : Type} (self : RouteDatabase S)
     unless declared do
       throw (.invalidPlan s!"Undeclared SQL subquery '{source.name}' for {self.key}")
 
+/-- Type-erased `Db b` for storing heterogeneous backends in `DatabaseSlot`. -/
+public structure AnyDb where
+  backend : Sql.Backend
+  db : Db backend
+
 /-- One transaction owner for every service key on this field. -/
 public structure DatabaseSlot (S : Type) where
   name : Lean.Name
   keys : List Lean.Name
-  get : S → Db
-  replace : S → Db → IO S
+  get : S → AnyDb
+  replace : S → AnyDb → IO S
 
 /-- Derive after State.Stateful to associate service keys with transaction owners. -/
 public class DatabaseState (S : Type) where
   slots : List (DatabaseSlot S)
 
-@[instance_reducible] public def DatabaseState.single (S : Type) [State.FromState S Db] [State.SetState S Db] :
-    DatabaseState S where
-  slots := [⟨``Db, [``Db], State.FromState.fromState, fun s db => pure (State.SetState.setState s db)⟩]
+@[instance_reducible] public def DatabaseState.single {b : Sql.Backend} (S : Type)
+    [State.FromState S (Db b)] [State.SetState S (Db b)] : DatabaseState S where
+  slots := [⟨``Db, [``Db],
+    fun s => ⟨b, State.FromState.fromState s⟩,
+    fun s anyDb => do
+      if h : anyDb.backend = b then
+        return State.SetState.setState s (h ▸ anyDb.db)
+      throw <| IO.userError s!"Wrong transaction backend for Db"⟩]
 
 public instance {E S : Type} [DatabaseState S] : DatabaseState (State.WithCtx E S) where
   slots := (DatabaseState.slots (S := S)).map fun slot =>
@@ -146,10 +153,10 @@ public def DatabaseSlot.ofField (S : Type) (slot : Lean.Name) (b : Sql.Backend)
     DatabaseSlot S where
   name := slot
   keys := keys
-  get s := (State.FromState.fromState s : Database slot b ss).db
-  replace s db := do
-    if h : db.target.backend = b then
-      return State.SetState.setState s (show Database slot b ss from ⟨db, h⟩)
+  get s := ⟨b, (State.FromState.fromState s : Database slot b ss).db⟩
+  replace s anyDb := do
+    if h : anyDb.backend = b then
+      return State.SetState.setState s (show Database slot b ss from ⟨h ▸ anyDb.db⟩)
     throw <| IO.userError s!"Wrong transaction backend for {slot}"
 
 @[instance_reducible] public def DatabaseBinding.ofField (S : Type) (schema : ServiceSchema) (slot : Lean.Name)

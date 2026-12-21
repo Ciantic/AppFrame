@@ -3,6 +3,8 @@ module
 import Lean.Data.Json
 import AppFrame
 import AppFrame.Planning
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
@@ -110,40 +112,40 @@ private structure DefClockItem where
   updatedAt : Primitives.UpdatedAt
   deriving DbTable, DbKeys, DbInsertable, DbPatchable, BEq, Repr
 
-private structure DefHttpState where
-  db : AppFrame.Db
+private structure DefHttpState (b : Sql.Backend) where
+  db : AppFrame.Db b
   deriving State.FromState
 
 @[test "Pure planning, formatting, duplicate key, and empty patch never invoke app generators."]
 public def testZeroGeneratorCallsOffline : IO Unit := do
   resetGenState
-  let item1 : DefItem.Insert := { label := "a" }
-  let item2 : DefItem.Insert := { label := "b" }
+  let item1 : Insertable.Insert .postgres DefItem := { label := "a" }
+  let item2 : Insertable.Insert .postgres DefItem := { label := "b" }
 
-  for target in [Dialect.postgres, Dialect.sqlite] do
-    let plan ← IO.ofExcept <| (Planning.planInsert (M := DefItem) target #[item1, item2]).mapError (IO.userError ∘ toString)
-    match target.backend with
-    | .postgres =>
-      assertEq "PostgreSQL batch uses one statement" plan.statements.length 1
-      assertTrue "PostgreSQL packs rows with UNNEST" (plan.sql.contains "unnest(")
-    | .sqlite =>
-      assertEq "SQLite emits one statement per row" plan.statements.length 2
-      assertTrue "SQLite inserts use scalar binds" (plan.statements.all (·.sql.contains "VALUES"))
-    | _ => throw (IO.userError "unexpected test dialect")
-    let _ := plan.format
-    let _ := plan.statements
-    assertEq s!"zero calls after planInsert on {target.backend}" (← genLogRef.get).size 0
+  let pgPlan ← IO.ofExcept <| (Planning.planInsert (M := DefItem) Dialect.postgres #[item1, item2]).mapError (IO.userError ∘ toString)
+  assertEq "PostgreSQL batch uses one statement" pgPlan.statements.length 1
+  assertTrue "PostgreSQL packs rows with UNNEST" (pgPlan.sql.contains "unnest(")
+  let _ := pgPlan.format
+  let _ := pgPlan.statements
+  assertEq "zero calls after planInsert on postgres" (← genLogRef.get).size 0
+
+  let sqPlan ← IO.ofExcept <| (Planning.planInsert (M := DefItem) Dialect.sqlite #[item1, item2]).mapError (IO.userError ∘ toString)
+  assertEq "SQLite emits one statement per row" sqPlan.statements.length 2
+  assertTrue "SQLite inserts use scalar binds" (sqPlan.statements.all (·.sql.contains "VALUES"))
+  let _ := sqPlan.format
+  let _ := sqPlan.statements
+  assertEq "zero calls after planInsert on sqlite" (← genLogRef.get).size 0
 
   -- Duplicate supplied key rejects before execution with 0 calls
   let fixedId : DefItemId := ⟨⟨"01950000-0000-7000-8000-000000000011"⟩⟩
-  let dupItem : DefItem.Insert := { id := .present fixedId, label := "dup" }
+  let dupItem : Insertable.Insert .sqlite DefItem := { id := .present fixedId, label := "dup" }
   match Planning.planInsert (M := DefItem) .sqlite #[dupItem, dupItem] with
   | .error (.duplicateKey _) => pure ()
   | other => throw <| IO.userError s!"expected duplicateKey, got {other.isOk}"
   assertEq "zero calls on duplicateKey" (← genLogRef.get).size 0
 
   -- Empty patch rejects before execution with 0 calls
-  let emptyPatchItem : DefItem.Patch := { id := fixedId }
+  let emptyPatchItem : Patchable.Patch .sqlite DefItem := { id := fixedId }
   match Planning.planPatch (M := DefItem) .sqlite #[emptyPatchItem] with
   | .error (.emptyPatch _) => pure ()
   | other => throw <| IO.userError s!"expected emptyPatch, got {other.isOk}"
@@ -152,18 +154,18 @@ public def testZeroGeneratorCallsOffline : IO Unit := do
 @[test "Missing backend branch and ON DELETE SET DEFAULT with app-generated default are rejected before execution."]
 public def testMissingBranchAndSetDefaultRejected : IO Unit := do
   -- DefPgOnly has no SQLite branch for `pgOnly`
-  match Planning.emitSchemaStatements .sqlite [Sql.Table.schema DefPgOnly] with
+  match Planning.emitSchemaStatements .sqlite [Sql.Table.schema (b := .sqlite) DefPgOnly] with
   | .error (.missingDefault .sqlite "def_pg_onlies" "pgOnly") => pure ()
   | other => throw <| IO.userError s!"expected missingDefault(sqlite, def_pg_onlies, pgOnly), got {repr other}"
 
-  let pgOnlyItem : DefPgOnly.Insert := {}
+  let pgOnlyItem : Insertable.Insert .sqlite DefPgOnly := {}
   match Planning.planInsert (M := DefPgOnly) .sqlite #[pgOnlyItem] with
   | .error (.planError (.missingDefault .sqlite "DefPgOnly" "pgOnly")) => pure ()
   | other => throw <| IO.userError s!"expected planError missingDefault, got {other.isOk}"
 
   -- ON DELETE SET DEFAULT on SQLite with app-generated default (`parentId` has `DefItemId` which is `uuidV7` = app-gen on SQLite; wait: FK columns don't inherit type defaults, so test an explicit `@[db_default (parentId := uuidV7)]`!)
   -- First verify FK does NOT inherit type default from `DefItemId`!
-  let childSchema := Sql.Table.schema DefChildSetDefault
+  let childSchema := Sql.Table.schema (b := .sqlite) DefChildSetDefault
   let idCol? := childSchema.columns.find? (·.name == "id")
   let parentCol? := childSchema.columns.find? (·.name == "parentId")
   assertEq "PK id inherits uuidV7 default" (idCol?.bind (·.defaultSpec)) (some (.common .uuidV7))
@@ -180,9 +182,16 @@ public def testMissingBranchAndSetDefaultRejected : IO Unit := do
     assertTrue "error mentions column" (detail.contains "parentId")
   | other => throw <| IO.userError s!"expected unsupportedFeature for ON DELETE SET DEFAULT, got {repr other}"
 
-@[test db "Mixed batch invokes app generators only for omitted cells in input/field order, and plan reuse generates fresh values."]
-public def testMixedBatchOrderAndPlanReuse (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema DefItem]
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+
+private def runMixedBatchOrderAndPlanReuse (db : Db b) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := b) DefItem]
   resetGenState
 
   -- Row 0: both token & optToken omitted (2 calls: token, optToken)
@@ -218,9 +227,8 @@ public def testMixedBatchOrderAndPlanReuse (db : Db) : IO Unit := do
   assertEq "reused row 0 got fresh token" r20.token "tok-4"
   assertTrue "reused row 0 got fresh id" (r20.id != r0.id)
 
-@[test db "Failing app generator on row 2 aborts before any write and HTTP 500 leaks no secret."]
-public def testFailingGeneratorNoWriteAndSanitized500 (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema DefItem]
+private def runFailingGeneratorNoWriteAndSanitized500 (db : Db b) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := b) DefItem]
   resetGenState (failAt := some 3) -- fails on row 1's `token`
 
   let batch : Array DefItem.Insert := #[
@@ -235,15 +243,15 @@ public def testFailingGeneratorNoWriteAndSanitized500 (db : Db) : IO Unit := do
   | .ok _ => throw <| IO.userError "expected defaultGenerationFailed, got ok"
 
   let countRows ← db.query "SELECT count(*) AS cnt FROM \"def_items\""
-  expectCol "zero rows written when generator fails" countRows[0]! "cnt" (0 : Int64)
+  expectCol b "zero rows written when generator fails" countRows[0]! "cnt" (0 : Int64)
 
   -- Via HTTP route: must return 500 without leaking exception text or generated value
   resetGenState (failAt := some 3)
-  let route : Api.Route DefHttpState _ ← match Insertable.Api.publicInsertRoute DefItem "/api/def-items" (database := .single db.target) with
+  let route : Api.Route (DefHttpState b) _ ← match Insertable.Api.publicInsertRoute (b := b) DefItem "/api/def-items" (database := .single db.target) with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"route error: {e}"
   let ep := route.toHttpEndpoint?.get!
-  let state : DefHttpState := { db }
+  let state : DefHttpState b := { db }
   let body := Lean.Json.arr #[
     Lean.Json.mkObj [("label", "row0")],
     Lean.Json.mkObj [("label", "row1-boom")]
@@ -253,9 +261,8 @@ public def testFailingGeneratorNoWriteAndSanitized500 (db : Db) : IO Unit := do
   assertTrue "HTTP 500 does not leak exception text" (!(res.body.contains "secret-generator-boom"))
   assertTrue "HTTP 500 does not leak generated token" (!(res.body.contains "tok-1"))
 
-@[test db "Three-row Receipt example: 2 calls on Postgres, 5 calls on SQLite."]
-public def testReceiptByBackendCallCounts (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema DefReceipt]
+private def runReceiptByBackendCallCounts (db : Db b) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := b) DefReceipt]
   resetGenState
 
   let batch : Array DefReceipt.Insert := #[
@@ -281,9 +288,8 @@ public def testReceiptByBackendCallCounts (db : Db) : IO Unit := do
         #[.text "01950000-0000-7000-8000-000000000999", .text "s"]
   | _ => throw (IO.userError "unexpected test dialect")
 
-@[test db "Unversioned merge discards generated insert candidate on update."]
-public def testUnversionedMergeDiscardsGeneratedOnUpdate (db : Db) : IO Unit := do
-  resetTables db [Sql.Table.schema DefItem]
+private def runUnversionedMergeDiscardsGeneratedOnUpdate (db : Db b) : IO Unit := do
+  resetTables db [Sql.Table.schema (b := b) DefItem]
   resetGenState
 
   let fixedId : DefItemId := ⟨⟨"01950000-0000-7000-8000-000000000777"⟩⟩
@@ -311,22 +317,25 @@ public def testUnversionedMergeDiscardsGeneratedOnUpdate (db : Db) : IO Unit := 
   assertEq "optToken preserved (generated candidate discarded)" upd.value.optToken (some "original-opt")
 
 @[test db sqlite "SQLite transaction clock (`now`) is shared across statements and savepoints, resampled on new outer tx."]
-public def testSqliteTransactionClock (_db : Db) : IO Unit := do
+public def testSqliteTransactionClock {b : Sql.Backend} (_db : Db b) : IO Unit := do
   let clockCounter ← IO.mkRef (1000 : Int)
   let deterministicClock : IO Std.Time.Timestamp := do
     let sec ← clockCounter.modifyGet fun s => (s, s + 60)
     return Std.Time.Timestamp.ofSecondsSinceUnixEpoch (Std.Time.Second.Offset.ofInt sec)
 
   SQLx.withPool "sqlite::memory:" (target := .sqlite) (config := { clock := deterministicClock }) fun db => do
-    resetTables db [Sql.Table.schema DefClockItem]
+    resetTables db [Sql.Table.schema (b := .sqlite) DefClockItem]
     -- Outer tx 1: two statements + nested savepoint all share t = 1000
     let (r1, r2, r3) ← db.withTx fun tx => do
-      let a ← match ← tx.insertOneReturning (M := DefClockItem) { label := "a" } with
+      let ia : DefClockItem.Insert := { label := "a" }
+      let a ← match ← tx.insertOneReturning (b := .sqlite) (M := DefClockItem) ia with
         | .ok v => pure v | .error e => throw <| IO.userError s!"insert a: {e}"
-      let b ← match ← tx.insertOneReturning (M := DefClockItem) { label := "b" } with
+      let ib : DefClockItem.Insert := { label := "b" }
+      let b ← match ← tx.insertOneReturning (b := .sqlite) (M := DefClockItem) ib with
         | .ok v => pure v | .error e => throw <| IO.userError s!"insert b: {e}"
       let c ← tx.withTx fun sp => do
-        match ← sp.insertOneReturning (M := DefClockItem) { label := "c" } with
+        let ic : DefClockItem.Insert := { label := "c" }
+        match ← sp.insertOneReturning (b := .sqlite) (M := DefClockItem) ic with
         | .ok v => pure v | .error e => throw <| IO.userError s!"insert c: {e}"
       pure (a, b, c)
     assertEq "r1 and r2 share outer tx clock" r1.createdAt r2.createdAt
@@ -335,8 +344,35 @@ public def testSqliteTransactionClock (_db : Db) : IO Unit := do
 
     -- Outer tx 2: clock is resampled (t = 1060)
     let r4 ← db.withTx fun tx => do
-      match ← tx.insertOneReturning (M := DefClockItem) { label := "d" } with
+      let id_ : DefClockItem.Insert := { label := "d" }
+      match ← tx.insertOneReturning (b := .sqlite) (M := DefClockItem) id_ with
       | .ok v => pure v | .error e => throw <| IO.userError s!"insert d: {e}"
     assertTrue "new outer tx resamples clock" (r4.createdAt != r1.createdAt)
+
+@[test db postgres "Mixed batch invokes app generators only for omitted cells in input/field order, and plan reuse generates fresh values."]
+public def testMixedBatchOrderAndPlanReusePg (db : Db .postgres) : IO Unit := runMixedBatchOrderAndPlanReuse db
+
+@[test db sqlite "Mixed batch invokes app generators only for omitted cells in input/field order, and plan reuse generates fresh values."]
+public def testMixedBatchOrderAndPlanReuseSq (db : Db .sqlite) : IO Unit := runMixedBatchOrderAndPlanReuse db
+
+@[test db postgres "Failing app generator rolls back whole batch without writing and returns sanitized HTTP 500."]
+public def testFailingGeneratorNoWriteAndSanitized500Pg (db : Db .postgres) : IO Unit := runFailingGeneratorNoWriteAndSanitized500 db
+
+@[test db sqlite "Failing app generator rolls back whole batch without writing and returns sanitized HTTP 500."]
+public def testFailingGeneratorNoWriteAndSanitized500Sq (db : Db .sqlite) : IO Unit := runFailingGeneratorNoWriteAndSanitized500 db
+
+@[test db postgres "byBackend mixes SQL expression on PostgreSQL with app generator on SQLite without extra calls."]
+public def testReceiptByBackendCallCountsPg (db : Db .postgres) : IO Unit := runReceiptByBackendCallCounts db
+
+@[test db sqlite "byBackend mixes SQL expression on PostgreSQL with app generator on SQLite without extra calls."]
+public def testReceiptByBackendCallCountsSq (db : Db .sqlite) : IO Unit := runReceiptByBackendCallCounts db
+
+@[test db postgres "Unversioned merge evaluates app generators once per omitted row and discards them on conflict update."]
+public def testUnversionedMergeDiscardsGeneratedOnUpdatePg (db : Db .postgres) : IO Unit := runUnversionedMergeDiscardsGeneratedOnUpdate db
+
+@[test db sqlite "Unversioned merge evaluates app generators once per omitted row and discards them on conflict update."]
+public def testUnversionedMergeDiscardsGeneratedOnUpdateSq (db : Db .sqlite) : IO Unit := runUnversionedMergeDiscardsGeneratedOnUpdate db
+
+end
 
 end AppFrameTests.Defaults

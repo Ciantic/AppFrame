@@ -20,7 +20,7 @@ meta initialize
         let .const key _ ← Lean.Meta.whnf ty.getAppArgs[0]!
           | throwError "expected a named opaque service schema for DbFor"
         keys := key :: keys
-      else if ty.isConstOf ``AppFrame.Db then
+      else if ty.isAppOfArity ``AppFrame.Db 1 then
         keys := ``AppFrame.Db :: keys
     return keys
 
@@ -258,9 +258,9 @@ private def executeOperation {S : Type} (exec : BatchExecutor S)
 private partial def executeTransaction {S : Type} (owner : DatabaseSlot S)
     (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (id? : Option String) (ops : Array BatchEntry) : IO (BatchEntryResult × Bool) := do
-  let db := owner.get state
-  db.withTxIf fun activeTx => do
-    let txState ← owner.replace state activeTx
+  let anyDb := owner.get state
+  anyDb.db.withTxIf fun activeTx => do
+    let txState ← owner.replace state ⟨anyDb.backend, activeTx⟩
     let mut results : Array BatchEntryResult := Array.mkEmpty ops.size
     let mut failed := false
     for child in ops do

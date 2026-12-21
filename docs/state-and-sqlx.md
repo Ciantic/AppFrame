@@ -61,7 +61,7 @@ private structure AppState where
 
 [AppFrame/SQLx/Core.lean](../AppFrame/SQLx/Core.lean) provides `SQLx.withPool` (which opens a PostgreSQL or SQLite connection pool for a given `target : Sql.Dialect` and closes it in a `finally` block). [AppFrame.Db](../AppFrame/Db.lean) provides parameterized `query` / `queryTyped` / `execute` taking `Array AppFrame.Sql.SqlValue`, and typed `Array AppFrame.Sql.SqlRow` results.
 
-Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded using `AppFrame.Sql.ToSqlValue` (which coerces directly to `SqlValue` in parameter arrays like `#[userId, tenantId]`) and decoded from rows using `AppFrame.Sql.FromSqlValue` (`row.get` / `row.getAt`); `deriving AppFrame.Sql.Column` (or `AppFrame.DbColumn`) generates both instances automatically.
+Parameters and result rows cross the Rust FFI boundary directly as Lean constructor objects via `lean_ffi` (with only `JSON`/`JSONB` values serialized as JSON strings). Values are encoded for a specific backend with `AppFrame.Sql.SqlColumn.encode (b := ...)` (or explicit `SqlValue` constructors) and decoded from rows with `AppFrame.Sql.SqlRow.get` / `AppFrame.Sql.SqlRow.getAt`; `deriving AppFrame.Sql.Column` (or `AppFrame.DbColumn`) generates `low`-priority `ColumnMeta` and `SqlColumn b` instances automatically.
 
 `AppFrame.Db` is one type for both roles: a pool-backed handle and an active transaction (or `SAVEPOINT`) on one of its connections. `query` and `execute` behave identically in both cases, so a handler that receives a `Db` does not need to know whether it was reached through `POST /api/batch`.
 

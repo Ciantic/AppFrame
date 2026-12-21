@@ -32,26 +32,17 @@ private def queryRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
   AppFrame.Api.appendUniqueErrors e1 e2
 
 /-- Compute the default `operationId` for a `Queryable` model `M` (e.g. `Invoice` → `"queryInvoice"`). -/
-public def defaultQueryOperationId (M : Type) [Queryable M] : String :=
-  match (Queryable.entityName M).toList with
+public def defaultQueryOperationId (M : Type) [QueryableMeta M] : String :=
+  match (QueryableMeta.entityName M).toList with
   | [] => "query"
   | c :: rest => s!"query{String.ofList (c.toUpper :: rest)}"
 
-/-- Decode the `?q=` wire parameter of an incoming `Api.Request` into a validated `Query M`. -/
-public def decodeRequestQuery (M : Type) [Queryable M] (req : AppFrame.Api.Request)
+/-- Decode the `?q=` wire parameter of an incoming `Api.Request` into a validated `Query M` for backend `b`. -/
+public def decodeRequestQuery {b : AppFrame.Sql.Backend} (M : Type) [Queryable b M] (req : AppFrame.Api.Request)
     (graph : QueryGraph) (limits : QueryLimits := {}) : Except String (Query M) := do
   let rawParam := req.queryParam "q" |>.getD ""
   let json ← decodeQueryWireParam rawParam
-  Query.fromJson? (M := M) json graph limits
-
-/-- Decode a `Query M` from query parameters (`q=...`), enabling `@[query_param]` on
-custom `@[api_route]` / `@[http_route]` handlers. -/
-public instance {M : Type} [Queryable M] [OptQueryGraph M] : AppFrame.Api.FromQuery (Query M) where
-  fromQuery params := do
-    let rawParam :=
-      params.findSome? (fun (k, v) => if k == "q" then some v else none) |>.getD ""
-    let json ← decodeQueryWireParam rawParam
-    Query.fromJson? (M := M) json (OptQueryGraph.graph M)
+  Query.fromJson? b (M := M) json graph limits
 
 /-- `Query M` is validated during `Query.fromJson?` decoding. -/
 public instance {M : Type} : AppFrame.Validation.Validatable (Query M) where
@@ -77,12 +68,12 @@ private def graphTableToEntitySpec (graph : QueryGraph) (gt : GraphTable) : Quer
         cardinality := toQueryRelationCardinality r.cardinality }
   { entityName := gt.entityName, fields, relations }
 
-/-- Build a target-neutral `QueryRouteSpec` for root model `M` and its reachable `include` graph. -/
-public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
+/-- Build a target-neutral `QueryRouteSpec` for root model `M` and its reachable `include` graph on backend `b`. -/
+public def buildQueryRouteSpec {b : AppFrame.Sql.Backend} (M : Type) [Queryable b M] (graph : QueryGraph) :
     QueryRouteSpec := Id.run do
-  let rootTableName := (Queryable.source M).name
-  let rootEntity := Queryable.entityName M
-  let effectiveGraph := graph.addModel M
+  let rootTableName := (Queryable.source b M).name
+  let rootEntity := QueryableMeta.entityName M
+  let effectiveGraph := graph.addModel (b := b) M
   let mut queue : List String := [rootTableName]
   let mut visited : Array String := #[]
   let mut entities : Array QueryEntitySpec := #[]
@@ -102,10 +93,10 @@ public def buildQueryRouteSpec (M : Type) [Queryable M] (graph : QueryGraph) :
   return { rootEntity, entities }
 
 /-- Validate `M` and every reachable `include` target in `graph` against the selected database. -/
-public def validateQueryGraphForTarget {S : Type} (M : Type) [Queryable M] (graph : QueryGraph)
-    (database : RouteDatabase S) : Except PlanError Unit := do
-  let rootTableName := (Queryable.source M).name
-  let effectiveGraph := graph.addModel M
+public def validateQueryGraphForTarget {S : Type} {b : AppFrame.Sql.Backend} (M : Type) [Queryable b M] (graph : QueryGraph)
+    (database : RouteDatabase S b) : Except PlanError Unit := do
+  let rootTableName := (Queryable.source b M).name
+  let effectiveGraph := graph.addModel (b := b) M
   let mut queue : List String := [rootTableName]
   let mut visited : Array String := #[]
   while !queue.isEmpty do
@@ -129,8 +120,8 @@ public def validateQueryGraphForTarget {S : Type} (M : Type) [Queryable M] (grap
 /-- Build an unauthenticated composable `Api.Route` (`GET`) for a `Queryable` model `M` on the selected database.
 Validates `M` and its entire reachable `include` graph against the selected database at construction time. -/
 public def publicQueryRoute (M : Type) (path : String)
-    {S : Type} [Queryable M] [OptQueryGraph M]
-    (database : RouteDatabase S)
+    {S : Type} {b : AppFrame.Sql.Backend} [Queryable b M] [OptQueryGraph b M]
+    (database : RouteDatabase S b)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -153,23 +144,21 @@ public def publicQueryRoute (M : Type) (path : String)
     maxFilterNodes
     maxIncludeDepth
   }
-  let effectiveGraph := graph.getD (OptQueryGraph.graph M)
-  validateQueryGraphForTarget M effectiveGraph database
+  let effectiveGraph := graph.getD (OptQueryGraph.graph b M)
+  validateQueryGraphForTarget (b := b) M effectiveGraph database
   let opId := operationId.getD (defaultQueryOperationId M)
-  let querySpec := buildQueryRouteSpec M effectiveGraph
+  let querySpec := buildQueryRouteSpec (b := b) M effectiveGraph
   let rootSpec? := querySpec.findEntity? querySpec.rootEntity
   let validateMw :
       AppFrame.Api.Middleware S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
     AppFrame.Api.Route.validateExcept fun _ req =>
-      match decodeRequestQuery M req effectiveGraph limits with
+      match decodeRequestQuery (b := b) M req effectiveGraph limits with
       | .ok q => pure (.ok q)
       | .error err => pure (.error (AppFrame.Api.Response.badRequestQuery err))
   let handleFn :
       AppFrame.Api.Handler (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S) :=
     fun w _req => do
-      let db : AppFrame.Db := database.get w.inner
-      if db.target.backend != database.target.backend then
-        return AppFrame.Api.ApiError.toResponse QueryRuntimeApiError.internalError
+      let db : AppFrame.Db b := database.get w.inner
       match w.ctx.val.planProjections (target := db.target) (graph := effectiveGraph) (limits := limits) with
       | .error (.bindBudgetExceeded _ _ _) =>
         return AppFrame.Api.Response.badRequestQuery "Query exceeds maximum filter parameter limit."
@@ -203,9 +192,9 @@ public def publicQueryRoute (M : Type) (path : String)
 /-- Build an authorized composable `Api.Route` (`GET`) for a `Queryable` model `M` on the selected database,
 dispatching authorization to the `QueryAuthorizer S M` instance for state `S`. -/
 public def queryRoute (M : Type) (path : String)
-    {S : Type} [Queryable M] [OptQueryGraph M]
+    {S : Type} {b : AppFrame.Sql.Backend} [Queryable b M] [OptQueryGraph b M]
     [AppFrame.Repository.QueryAuthorizer S M]
-    (database : RouteDatabase S)
+    (database : RouteDatabase S b)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -239,6 +228,6 @@ public def queryRoute (M : Type) (path : String)
     (transactional := transactional)
     (hPath := hPath)
     (hLimits := hLimits)
-  return AppFrame.Repository.withQueryAuthorizer M base (graph? := graph) (limits := limits)
+  return AppFrame.Repository.withQueryAuthorizer (b := b) M base (graph? := graph) (limits := limits)
 
 end AppFrame.Repository.Queryable.Api

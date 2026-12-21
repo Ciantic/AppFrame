@@ -5,6 +5,7 @@ import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
+public import AppFrame.Postgres
 import AppFrame.Repository.Api
 import AppFrame.Repository.Queryable.Db
 import AppFrame.Repository.Insertable.Db
@@ -63,7 +64,7 @@ private structure UserSession where
   deriving BEq, Repr
 
 private structure CustomAppState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   deriving State.Stateful
 
 private def unauthorizedResp : Api.Response :=
@@ -85,17 +86,18 @@ private def authenticateHeader : Api.Middleware CustomAppState (State.WithCtx Us
 private def dedupIds {α : Type} [BEq α] (xs : Array α) : Array α :=
   xs.foldl (fun acc x => if acc.contains x then acc else acc.push x) #[]
 
-private def requireEstateMembers (db : AppFrame.Db) (userId : CpUserId) (estateIds : Array EstateId) :
+private def requireEstateMembers (db : AppFrame.Db .postgres) (userId : CpUserId) (estateIds : Array EstateId) :
     IO (Except Api.Response Unit) := do
   let unique := dedupIds estateIds
   if unique.isEmpty then
     return .ok ()
+  let uniqueVal ← IO.ofExcept <| Sql.SqlColumn.encode (b := .postgres) unique
   let rows ← db.query
     "SELECT \"estateId\" FROM \"cp_estate_members\" WHERE \"userId\" = $1 AND \"estateId\" = ANY($2)"
-    #[userId, unique]
+    #[.uuid userId.value.value, uniqueVal]
   let mut allowed : Array EstateId := #[]
   for row in rows do
-    match (row.get "estateId" : Except String EstateId) with
+    match (Sql.SqlRow.get .postgres row "estateId" : Except String EstateId) with
     | .ok eid => allowed := allowed.push eid
     | .error err => throw <| IO.userError err
   for eid in unique do
@@ -103,33 +105,34 @@ private def requireEstateMembers (db : AppFrame.Db) (userId : CpUserId) (estateI
       return .error (forbiddenResp s!"not a member of estate {eid.value.value}")
   return .ok ()
 
-private def accessibleBuildingIds (db : AppFrame.Db) (userId : CpUserId) : IO (Array BuildingId) := do
+private def accessibleBuildingIds (db : AppFrame.Db .postgres) (userId : CpUserId) : IO (Array BuildingId) := do
   let rows ← db.query
     "SELECT b.\"id\" FROM \"cp_buildings\" b
      WHERE EXISTS (SELECT 1 FROM \"cp_building_members\" bm WHERE bm.\"buildingId\" = b.\"id\" AND bm.\"userId\" = $1)
         OR EXISTS (SELECT 1 FROM \"cp_estate_members\" em WHERE em.\"estateId\" = b.\"estateId\" AND em.\"userId\" = $1)"
-    #[userId]
+    #[.uuid userId.value.value]
   let mut ids : Array BuildingId := #[]
   for row in rows do
-    match (row.get "id" : Except String BuildingId) with
+    match (Sql.SqlRow.get .postgres row "id" : Except String BuildingId) with
     | .ok bid => ids := ids.push bid
     | .error err => throw <| IO.userError err
   return ids
 
-private def requireBuildingAccess (db : AppFrame.Db) (userId : CpUserId) (buildingIds : Array BuildingId) :
+private def requireBuildingAccess (db : AppFrame.Db .postgres) (userId : CpUserId) (buildingIds : Array BuildingId) :
     IO (Except Api.Response Unit) := do
   let unique := dedupIds buildingIds
   if unique.isEmpty then
     return .ok ()
+  let uniqueVal ← IO.ofExcept <| Sql.SqlColumn.encode (b := .postgres) unique
   let rows ← db.query
     "SELECT b.\"id\" FROM \"cp_buildings\" b
      WHERE b.\"id\" = ANY($1)
        AND (EXISTS (SELECT 1 FROM \"cp_building_members\" bm WHERE bm.\"buildingId\" = b.\"id\" AND bm.\"userId\" = $2)
          OR EXISTS (SELECT 1 FROM \"cp_estate_members\" em WHERE em.\"estateId\" = b.\"estateId\" AND em.\"userId\" = $2))"
-    #[unique, userId]
+    #[uniqueVal, .uuid userId.value.value]
   let mut allowed : Array BuildingId := #[]
   for row in rows do
-    match (row.get "id" : Except String BuildingId) with
+    match (Sql.SqlRow.get .postgres row "id" : Except String BuildingId) with
     | .ok bid => allowed := allowed.push bid
     | .error err => throw <| IO.userError err
   for bid in unique do
@@ -140,10 +143,10 @@ private def requireBuildingAccess (db : AppFrame.Db) (userId : CpUserId) (buildi
 -- State-driven QueryAuthorizer for CpBuilding:
 -- 1. If `estateId` filter is present, require estate membership for every named estateId (`403` otherwise, `400` on invalid filter).
 -- 2. Otherwise, scope the query by appending `CpBuilding.cols.id.any allowed`.
-private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
+private instance {S : Type} [State.FromState S (AppFrame.Db .postgres)] [State.FromState S UserSession] :
     QueryAuthorizer S CpBuilding where
   authorize state ctx := do
-    let db : AppFrame.Db := State.FromState.fromState state
+    let db : AppFrame.Db .postgres := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ctx.query.filterValues EstateId "estateId" with
     | .error err => return .error (Api.Response.badRequestQuery err)
@@ -156,17 +159,17 @@ private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S U
       let scopedQuery := ctx.query |>.filter (CpBuilding.cols.id.any allowed.toList)
       return .ok scopedQuery
 
-private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
-    InsertAuthorizer S CpBuilding where
+private instance {S : Type} [State.FromState S (AppFrame.Db .postgres)] [State.FromState S UserSession] :
+    InsertAuthorizer .postgres S CpBuilding where
   authorize state entries := do
-    let db : AppFrame.Db := State.FromState.fromState state
+    let db : AppFrame.Db .postgres := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     requireEstateMembers db session.userId (entries.map (·.estateId))
 
-private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
-    PatchAuthorizer S CpBuilding where
+private instance {S : Type} [State.FromState S (AppFrame.Db .postgres)] [State.FromState S UserSession] :
+    PatchAuthorizer .postgres S CpBuilding where
   authorize state entries := do
-    let db : AppFrame.Db := State.FromState.fromState state
+    let db : AppFrame.Db .postgres := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     match ← requireBuildingAccess db session.userId (entries.map (·.id)) with
     | .error resp => return .error resp
@@ -177,10 +180,10 @@ private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S U
         | .absent => none
       requireEstateMembers db session.userId movedEstateIds
 
-private instance {S : Type} [State.FromState S AppFrame.Db] [State.FromState S UserSession] :
-    DeleteAuthorizer S CpBuilding where
+private instance {S : Type} [State.FromState S (AppFrame.Db .postgres)] [State.FromState S UserSession] :
+    DeleteAuthorizer .postgres S CpBuilding where
   authorize state entries := do
-    let db : AppFrame.Db := State.FromState.fromState state
+    let db : AppFrame.Db .postgres := State.FromState.fromState state
     let session : UserSession := State.FromState.fromState state
     requireBuildingAccess db session.userId (entries.map (·.id))
 
@@ -225,12 +228,12 @@ where
     | .ok _ => false
 
 @[test db postgres "Custom state-driven repository permissions without UserService."]
-public def testCustomPermissionsDb (db : AppFrame.Db) : IO Unit := do
+public def testCustomPermissionsDb (db : AppFrame.Db .postgres) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema CpEstate,
-    Sql.Table.schema CpBuilding,
-    Sql.Table.schema CpEstateMember,
-    Sql.Table.schema CpBuildingMember
+    Sql.Table.schema (b := .postgres) CpEstate,
+    Sql.Table.schema (b := .postgres) CpBuilding,
+    Sql.Table.schema (b := .postgres) CpEstateMember,
+    Sql.Table.schema (b := .postgres) CpBuildingMember
   ]
 
   let aliceId : CpUserId := ⟨mkUuid "0010"⟩
@@ -242,14 +245,14 @@ public def testCustomPermissionsDb (db : AppFrame.Db) : IO Unit := do
   let bldg3 : BuildingId := ⟨mkUuid "0203"⟩
 
   let _ ← db.execute "INSERT INTO \"cp_estates\" (\"id\", \"name\") VALUES ($1, $2), ($3, $4)"
-    #[estate1, "North", estate2, "South"]
+    #[.uuid estate1.value.value, .text "North", .uuid estate2.value.value, .text "South"]
   let _ ← db.execute "INSERT INTO \"cp_buildings\" (\"id\", \"estateId\", \"name\") VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)"
-    #[bldg1, estate1, "N1", bldg2, estate2, "S1", bldg3, estate2, "S2"]
+    #[.uuid bldg1.value.value, .uuid estate1.value.value, .text "N1", .uuid bldg2.value.value, .uuid estate2.value.value, .text "S1", .uuid bldg3.value.value, .uuid estate2.value.value, .text "S2"]
   -- Alice is member of estate1 and only building bldg2 (in estate2).
   let _ ← db.execute "INSERT INTO \"cp_estate_members\" (\"estateId\", \"userId\") VALUES ($1, $2)"
-    #[estate1, aliceId]
+    #[.uuid estate1.value.value, .uuid aliceId.value.value]
   let _ ← db.execute "INSERT INTO \"cp_building_members\" (\"buildingId\", \"userId\") VALUES ($1, $2)"
-    #[bldg2, aliceId]
+    #[.uuid bldg2.value.value, .uuid aliceId.value.value]
 
   let state : CustomAppState := { db }
   let unwrap {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route SOut SIn)) : IO (Api.Route SOut SIn) :=
@@ -260,7 +263,7 @@ public def testCustomPermissionsDb (db : AppFrame.Db) : IO Unit := do
       |>.addRoute (← unwrap (publicInsertRoute CpEstate "/api/estates" (database := .single db.target)))
       -- One-off inline closure via authorizeRows on publicDeleteRoute
       |>.addRoute (authorizeRows (← unwrap (publicDeleteRoute CpEstate "/api/estates" (database := .single db.target))) fun st entries => do
-        let db : AppFrame.Db := State.FromState.fromState st
+        let db : AppFrame.Db .postgres := State.FromState.fromState st
         let sess : UserSession := State.FromState.fromState st
         requireEstateMembers db sess.userId (entries.map (·.id)))
       -- Policy-driven building routes via QueryAuthorizer / InsertAuthorizer / PatchAuthorizer / DeleteAuthorizer

@@ -8,7 +8,15 @@ namespace AppFrame.Postgres.Delete
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Deleteable
-open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent)
+open AppFrame.Postgres (quoteDmlTable quoteIdent)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except DeleteError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .postgres tableName colName err)
+
+private def requireStoragePlan (tableName colName : String) (s : Except String ColumnStorage) :
+    Except PlanError ColumnStorage :=
+  s.mapError fun err => .unsupportedType .postgres tableName colName err
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except DeleteError (Array ResultColumn) := do
@@ -16,7 +24,7 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
 private def buildDiagnostic (input : WriteInput Unit)
@@ -31,8 +39,8 @@ private def buildDiagnostic (input : WriteInput Unit)
   if pkCols.isEmpty then
     return #[]
   let tSelectSql := pkCols.map (fun (c, _) => s!"_t.{quoteIdent c}") |> ", ".intercalate
-  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
-    { alias := c, sqlType := ty, nullable := false }
+  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, _) =>
+    { alias := c, nullable := false }
   if missingItems.size == 1 then
     let some d := missingItems[0]? | return #[]
     let pkVals := d.pk
@@ -69,10 +77,11 @@ private def buildDiagnostic (input : WriteInput Unit)
     let mut joinPreds : Array String := #[]
     let mut colIdx := 0
     for (col, sqlTy) in pkCols do
-      let pgTy := pgTypeSql sqlTy
+      let st ← requireStoragePlan input.entityName col sqlTy
+      let pgTy := st.ddlType
       let alias := s!"k_{colIdx}"
       let colVals := encodedPks.map fun row => row[colIdx]?.getD .null
-      binds := binds.push (.const (.array colVals (some sqlTy)))
+      binds := binds.push (.const (.array colVals (some pgTy)))
       unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
       aliasCols := aliasCols.push (quoteIdent alias)
       if colVals.any (· == .null) then
@@ -82,13 +91,14 @@ private def buildDiagnostic (input : WriteInput Unit)
       colIdx := colIdx + 1
     let mut wgIdx := 0
     for (col, sqlTy) in wgCols do
-      let pgTy := pgTypeSql sqlTy
+      let st ← requireStoragePlan input.entityName col sqlTy
+      let pgTy := st.ddlType
       let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
       if hasPresent then
         let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
         let alias := s!"wg_{wgIdx}"
         let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
-        binds := binds.push (.const (.array colVals (some sqlTy)))
+        binds := binds.push (.const (.array colVals (some pgTy)))
         unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         aliasCols := aliasCols.push (quoteIdent alias)
         if hasAbsent then
@@ -181,10 +191,11 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
       let mut whereClauses : Array String := #[]
       let mut idx := 0
       for (col, sqlTy) in pkCols do
-        let pgTy := pgTypeSql sqlTy
+        let st ← requireStorage entityName col sqlTy
+        let pgTy := st.ddlType
         let alias := s!"k_{idx}"
         let colVals := encodedPks.map fun row => row[idx]?.getD .null
-        binds := binds.push (.const (.array colVals (some sqlTy)))
+        binds := binds.push (.const (.array colVals (some pgTy)))
         unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         valuesCols := valuesCols.push (quoteIdent alias)
         if colVals.any (· == .null) then
@@ -195,13 +206,14 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
 
       let mut wgIdx := 0
       for (col, sqlTy) in wgCols do
-        let pgTy := pgTypeSql sqlTy
+        let st ← requireStorage entityName col sqlTy
+        let pgTy := st.ddlType
         let hasPresent := encodedWgs.any fun row => (row[wgIdx]?.join).isSome
         if hasPresent then
           let hasAbsent := encodedWgs.any fun row => (row[wgIdx]?.join).isNone
           let alias := s!"wg_{wgIdx}"
           let colVals := encodedWgs.map fun row => (row[wgIdx]?.join).getD .null
-          binds := binds.push (.const (.array colVals (some sqlTy)))
+          binds := binds.push (.const (.array colVals (some pgTy)))
           unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
           valuesCols := valuesCols.push (quoteIdent alias)
           if hasAbsent then
@@ -216,7 +228,7 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
           let some verVal := item.version
             | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
           verVals := verVals.push verVal
-        binds := binds.push (.const (.array verVals (some .int64)))
+        binds := binds.push (.const (.array verVals (some "int8")))
         unnestArgs := unnestArgs.push s!"${binds.size}::int8[]"
         valuesCols := valuesCols.push (quoteIdent "ver")
         whereClauses := whereClauses.push s!"_t.{quoteIdent vc} = _v.{quoteIdent "ver"}"

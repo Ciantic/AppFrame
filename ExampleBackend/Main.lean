@@ -31,13 +31,14 @@ private def serve : IO Unit := do
     discard <| pool.execute
       "INSERT INTO \"users\" (\"id\", \"userName\") VALUES ($1, $2), ($3, $4)
        ON CONFLICT (\"id\") DO NOTHING"
-      #[aliceId, "alice", bobId, "bob"]
+      #[.uuid aliceId.value.value, .text "alice", .uuid bobId.value.value, .text "bob"]
 
+    let pArray ← IO.ofExcept <| Sql.SqlColumn.encode (b := .postgres) #[pInvoice, pCustomer, pInvoiceRow]
     discard <| pool.execute
       "INSERT INTO \"memberships\" (\"userId\", \"tenantId\", \"permissions\")
        VALUES ($1, $2, $3)
        ON CONFLICT (\"userId\", \"tenantId\") DO UPDATE SET \"permissions\" = EXCLUDED.\"permissions\""
-      #[bobId, ids.tenantId, #[pInvoice, pCustomer, pInvoiceRow]]
+      #[.uuid bobId.value.value, .uuid ids.tenantId.value.value, pArray]
 
     let alice : UserService.Permissions.Principal := {
       subject := .user aliceId (some "alice")

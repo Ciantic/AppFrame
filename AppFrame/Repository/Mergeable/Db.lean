@@ -21,47 +21,47 @@ private def mapMergeExecError : WriteExecError → MergeError
     | .busy => .busy derr.toString
     | _ => .sqlError derr.toString
 
-/-- Execute a previously planned `MergePlan α` on a `Db` inside a transaction or savepoint. -/
-public def Db.executeMergePlan {α : Type} (self : Db) (plan : MergePlan α) :
+/-- Execute a previously planned `MergePlan α` on a `Db b` inside a transaction or savepoint. -/
+public def Db.executeMergePlan {b : AppFrame.Sql.Backend} {α : Type} (self : Db b) (plan : MergePlan α) :
     IO (Except MergeError (Array (MergeOutcome α))) := do
   match ← self.executeWritePlan plan.plan with
   | .ok rows => return .ok rows
   | .error err => return .error (mapMergeExecError err)
 
-/-- Merge a batch of `Mergeable.Merge M` records and return `MergeOutcome (Mergeable.Result M)`. -/
-public def Db.merge {M : Type} [Mergeable M] (self : Db)
-    (merges : Array (Mergeable.Merge M)) (limits : MergeLimits := {}) :
-    IO (Except MergeError (Array (MergeOutcome (Mergeable.Result M)))) := do
-  match AppFrame.Planning.planMerge (M := M) (target := self.target) merges limits with
+/-- Merge a batch of `Mergeable.Merge b M` records and return `MergeOutcome (Mergeable.Result b M)`. -/
+public def Db.merge {b : AppFrame.Sql.Backend} {M : Type} [Mergeable b M] (self : Db b)
+    (merges : Array (Mergeable.Merge b M)) (limits : MergeLimits := {}) :
+    IO (Except MergeError (Array (MergeOutcome (Mergeable.Result b M)))) := do
+  match AppFrame.Planning.planMerge (b := b) (M := M) (target := self.target) merges limits with
   | .error err => return .error err
   | .ok plan => self.executeMergePlan plan
 
-/-- Merge a single `Mergeable.Merge M` record and return its `MergeOutcome (Mergeable.Result M)`. -/
-public def Db.mergeOne {M : Type} [Mergeable M] (self : Db)
-    (item : Mergeable.Merge M) : IO (Except MergeError (MergeOutcome (Mergeable.Result M))) := do
+/-- Merge a single `Mergeable.Merge b M` record and return its `MergeOutcome (Mergeable.Result b M)`. -/
+public def Db.mergeOne {b : AppFrame.Sql.Backend} {M : Type} [Mergeable b M] (self : Db b)
+    (item : Mergeable.Merge b M) : IO (Except MergeError (MergeOutcome (Mergeable.Result b M))) := do
   match ← self.merge (M := M) #[item] with
   | .error err => return .error err
   | .ok results =>
     match results[0]? with
     | some r => return .ok r
-    | none => return .error (.sqlError s!"mergeOne for '{Mergeable.entityName M}' returned no result")
+    | none => return .error (.sqlError s!"mergeOne for '{Mergeable.entityName b M}' returned no result")
 
-/-- Merge a batch of `Mergeable.Merge M` records and return `MergeOutcome M`. -/
-public def Db.mergeReturning {M : Type} [Mergeable M] (self : Db)
-    (merges : Array (Mergeable.Merge M)) (limits : MergeLimits := {}) :
+/-- Merge a batch of `Mergeable.Merge b M` records and return `MergeOutcome M`. -/
+public def Db.mergeReturning {b : AppFrame.Sql.Backend} {M : Type} [Mergeable b M] (self : Db b)
+    (merges : Array (Mergeable.Merge b M)) (limits : MergeLimits := {}) :
     IO (Except MergeError (Array (MergeOutcome M))) := do
-  match AppFrame.Planning.planMergeReturning (M := M) (target := self.target) merges limits with
+  match AppFrame.Planning.planMergeReturning (b := b) (M := M) (target := self.target) merges limits with
   | .error err => return .error err
   | .ok plan => self.executeMergePlan plan
 
-/-- Merge a single `Mergeable.Merge M` record and return its `MergeOutcome M`. -/
-public def Db.mergeOneReturning {M : Type} [Mergeable M] (self : Db)
-    (item : Mergeable.Merge M) : IO (Except MergeError (MergeOutcome M)) := do
+/-- Merge a single `Mergeable.Merge b M` record and return its `MergeOutcome M`. -/
+public def Db.mergeOneReturning {b : AppFrame.Sql.Backend} {M : Type} [Mergeable b M] (self : Db b)
+    (item : Mergeable.Merge b M) : IO (Except MergeError (MergeOutcome M)) := do
   match ← self.mergeReturning (M := M) #[item] with
   | .error err => return .error err
   | .ok rows =>
     match rows[0]? with
     | some r => return .ok r
-    | none => return .error (.sqlError s!"mergeOneReturning for '{Mergeable.entityName M}' returned no row")
+    | none => return .error (.sqlError s!"mergeOneReturning for '{Mergeable.entityName b M}' returned no row")
 
 end AppFrame

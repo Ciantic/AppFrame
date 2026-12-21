@@ -3,13 +3,14 @@ module
 import AppFrame.State
 import AppFrame.HTTP
 import AppFrame.Payload
+import AppFrame.Postgres
 import AppFrame.SQLx
 import AppFrame.FFI.PgtestServer
 
 open AppFrame
 
 structure AppState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   deriving State.Stateful
 
 structure DbInfo where
@@ -26,19 +27,19 @@ def health : String :=
 -- Demonstrating direct dependency injection from AppState: `db` is either the pool or the
 -- transaction currently bound by `POST /api/batch`, and the handler does not care which.
 @[http_route text get "/example-query"]
-def exampleQuery (db : AppFrame.Db) : IO String := do
+def exampleQuery (db : AppFrame.Db .postgres) : IO String := do
   let rows ← db.query
     "SELECT $1 AS greeting, current_schema()::text AS schema"
-    #["Hello from HTTP + AppFrame.Db!"]
+    #[.text "Hello from HTTP + AppFrame.Db!"]
   return Lean.toJson rows |>.compress
 
 -- Dependency injection and request parameter
 @[http_route get "/db-info"]
-def dbInfo (req : HTTP.Request) (db : AppFrame.Db) : IO DbInfo := do
+def dbInfo (req : HTTP.Request) (db : AppFrame.Db .postgres) : IO DbInfo := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   let schema :=
     match rows[0]? with
-    | some row => (row.get "schema" : Except String String) |>.toOption |>.getD "unknown"
+    | some row => (Sql.SqlRow.get .postgres row "schema" : Except String String) |>.toOption |>.getD "unknown"
     | none => "unknown"
   pure {
     greeting := "Hello from HTTP + SQLx!"
@@ -51,7 +52,7 @@ public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
     | none => FFI.PgtestServer.start
-  SQLx.withPool url fun pool => do
+  SQLx.withPool url (target := .postgres) fun pool => do
     let state : AppState := { db := pool }
     let addr := "127.0.0.1:3000"
     IO.println s!"Listening on http://{addr}"

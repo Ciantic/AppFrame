@@ -17,6 +17,13 @@ private def token : IO String := pure "generated"
 
 private def probe : Backend := ⟨"probe"⟩
 
+private instance : SqlColumn probe String where
+  storage := .ok { ddlType := "TEXT" }
+  encode s := .ok (.text s)
+  decode
+    | .text s => .ok s
+    | other => .error s!"expected text, got {repr other}"
+
 @[db_default (label := byBackend (probe := app token))]
 private structure Note where
   id : String
@@ -38,9 +45,10 @@ private def sourceName : QuerySource → Except PlanError String
     | none => .error (.missingSubqueryVariant probe name)
 
 /-- A tiny command language understood only by this test driver. -/
-private def dialect : Dialect where
-  backend := probe
+private def dialect : Dialect probe where
   bindBudget := 8
+  encodeTimestamp ts := .ok (.timestamp s!"{ts.toSecondsSinceUnixEpoch}")
+  encodeUuid s := .uuid s
   emitSchemaStatements tables := .ok (tables.map fun t => s!"DEFINE {t.name}")
   emitSchema tables := .ok ("\n".intercalate (tables.map fun t => s!"DEFINE {t.name}"))
   validateQuerySource source _ := discard (sourceName source)
@@ -54,7 +62,6 @@ private def dialect : Dialect where
       sqlTemplate := sql
       instantiate := fun keys => .ok #[{ sql, binds := keys.flatten.map Bind.const }]
     }
-  decodeStorage v _ _ := .ok v
   compileInsert _ input rows := do
     let some spec := input.columns[1]? | throw (.sqlError "missing label")
     let some (.value src) := spec.defaultSpec.bind (·.resolveFor probe)
@@ -62,7 +69,7 @@ private def dialect : Dialect where
     let some (some id) := rows[0]?.bind (·.cells[0]?) | throw (.sqlError "missing id")
     return {
       slots := #[{ rowIndex := 0, colIndex := spec.colIndex, modelName := input.entityName,
-                   fieldName := spec.name, sqlType := spec.sqlType, source := src }]
+                   fieldName := spec.name, source := src }]
       steps := #[.statement { sql := "ADD", binds := #[.const id, .slot 0] }]
     }
   compilePatch _ _ rows := .ok { steps := #[.statement { sql := "CHANGE", binds := (rows[0]?.map (·.pk) |>.getD #[]).map Bind.const }] }
@@ -93,25 +100,42 @@ private def makeDriver (events : IO.Ref (Array String)) : Driver :=
         rollbackTo := fun _ => control "undo"
       } }
 
-private instance : DatabaseState Db := .single _
+private def otherBackend : Backend := ⟨"other"⟩
+
+private def otherDialect : Dialect otherBackend where
+  bindBudget := dialect.bindBudget
+  encodeTimestamp := dialect.encodeTimestamp
+  encodeUuid := dialect.encodeUuid
+  emitSchemaStatements := dialect.emitSchemaStatements
+  emitSchema := dialect.emitSchema
+  validateQuerySource := dialect.validateQuerySource
+  renderSelect := dialect.renderSelect
+  childPlanner := dialect.childPlanner
+  compileInsert := dialect.compileInsert
+  compilePatch := dialect.compilePatch
+  compileMerge := dialect.compileMerge
+  compileDelete := dialect.compileDelete
+
+private instance : DatabaseState (Db probe) := .single (b := probe) _
 
 public def main : IO Unit := do
   let events ← IO.mkRef #[]
   let db := Db.ofDriver dialect (makeDriver events)
-  let schema ← IO.ofExcept (Planning.emitSchema dialect [Table.schema Note])
+  let schema ← IO.ofExcept (Planning.emitSchema dialect [Table.schema (b := probe) Note])
   unless schema == "DEFINE notes" do throw (IO.userError schema)
   let q := Note.query |>.includeMany relation Summary.query
-  let plan ← IO.ofExcept (q.planProjections dialect (graph := QueryGraph.empty.addEdge relation))
+  let plan ← IO.ofExcept (q.planProjections dialect (graph := QueryGraph.empty.addEdge (b := probe) relation))
   let projections ← db.executePlan plan
   unless projections.size == 1 && (← events.get) == #["READ notes", "READ notes"] do
     throw (IO.userError "split query failed")
-  let other := Db.ofDriver { dialect with backend := ⟨"other"⟩ } (makeDriver events)
+  let other := Db.ofDriver otherDialect (makeDriver events)
   let rejected ← try
     discard (other.executePlan plan)
     pure false
   catch _ => pure true
   unless rejected && (← events.get).size == 2 do throw (IO.userError "wrong target")
-  let insert ← IO.ofExcept (Planning.planInsert (M := Note) (target := dialect) #[{ id := "a" }])
+  let ins0 : Note.Insert := { id := "a" }
+  let insert ← IO.ofExcept (Planning.planInsert (M := Note) (target := dialect) #[ins0])
   let .error (.planError (.targetMismatch _ _)) ← other.executeInsertPlan insert
     | throw (IO.userError "wrong write target accepted")
   unless (← events.get).size == 2 do throw (IO.userError "driver called on mismatch")
@@ -123,7 +147,7 @@ public def main : IO Unit := do
   unless (← events.get) == #["begin", "ADD", "commit", "begin", "CHANGE", "commit",
       "begin", "UPSERT", "commit", "begin", "REMOVE", "commit"] do
     throw (IO.userError "unexpected write commands")
-  let route ← IO.ofExcept (Repository.Api.publicQueryRoute Note "/notes" (S := Db) (database := .single dialect))
+  let route ← IO.ofExcept (Repository.Api.publicQueryRoute Note "/notes" (S := Db probe) (database := .single dialect))
   let batch ← IO.ofExcept (Batching.BatchExecutor.build #[route.seal])
   events.set #[]
   let result ← IO.ofExcept (← batch.execute (outerReq := {}) (state := db)

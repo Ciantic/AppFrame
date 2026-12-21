@@ -11,18 +11,18 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Patchable
 
-open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Sql (Backend ColumnStorage DefaultResolver DefaultSpec PlanError SqlRow SqlValue TableSchema emptyDefaultResolver)
 open AppFrame.Repository (Statement WritePlan)
 
-/-- Typeclass associating a `DbTable` model `M` with its generated `Patch` contract,
-its `Patchable.Key M` (`M.PK`) and `Patchable.Result M` (`M.PKV` for versioned models,
+/-- Typeclass associating a `DbTable` model `M` on backend `b` with its generated `Patch` contract,
+its `Patchable.Key b M` (`M.PK`) and `Patchable.Result b M` (`M.PKV` for versioned models,
 `M.PK` for unversioned models), JSON/Schema/Validation instances, and SQL encoding/decoding. -/
-public class Patchable (M : Type) where
+public class Patchable (b : Backend) (M : Type) where
   entityName : String
   table : TableSchema
   defaultResolver : DefaultResolver := emptyDefaultResolver
-  pkColumns : List (String × SqlTypeKind)
-  writeGuardColumns : List (String × SqlTypeKind)
+  pkColumns : List (String × Except String ColumnStorage)
+  writeGuardColumns : List (String × Except String ColumnStorage)
   versionColumn : Option String
   patchColumns : List PatchColumnSpec
   Patch : Type
@@ -45,66 +45,66 @@ public class Patchable (M : Type) where
   extractKeyFromResult : Result → Key
   extractKeyFromRow : M → Option Key
   extractWriteGuardJson? : Patch → String → Option Lean.Json
-  encodePk : Patch → Array SqlValue
-  encodeWriteGuards : Patch → Array (Option SqlValue)
-  encodeVersion? : Patch → Option SqlValue
-  encodePatchCells : Patch → Array (Option SqlValue)
+  encodePk : Patch → Except String (Array SqlValue)
+  encodeWriteGuards : Patch → Except String (Array (Option SqlValue))
+  encodeVersion? : Patch → Except String (Option SqlValue)
+  encodePatchCells : Patch → Except String (Array (Option SqlValue))
   decodeResult : SqlRow → Except String Result
   decodeRow : SqlRow → Except String M
 
-public instance {M : Type} [Patchable M] : Lean.FromJson (Patchable.Patch M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : Lean.FromJson (Patchable.Patch b M) :=
   Patchable.patchFromJson
 
-public instance {M : Type} [Patchable M] : Lean.ToJson (Patchable.Patch M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : Lean.ToJson (Patchable.Patch b M) :=
   Patchable.patchToJson
 
-public instance {M : Type} [Patchable M] : AppFrame.Validation.Validatable (Patchable.Patch M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : AppFrame.Validation.Validatable (Patchable.Patch b M) :=
   Patchable.patchValidatable
 
-public instance {M : Type} [Patchable M] : AppFrame.Schema.Schema (Patchable.Patch M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : AppFrame.Schema.Schema (Patchable.Patch b M) :=
   Patchable.patchSchema
 
-public instance {M : Type} [Patchable M] : Lean.ToJson (Patchable.Key M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : Lean.ToJson (Patchable.Key b M) :=
   Patchable.keyToJson
 
-public instance {M : Type} [Patchable M] : Lean.FromJson (Patchable.Key M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : Lean.FromJson (Patchable.Key b M) :=
   Patchable.keyFromJson
 
-public instance {M : Type} [Patchable M] : AppFrame.Schema.Schema (Patchable.Key M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : AppFrame.Schema.Schema (Patchable.Key b M) :=
   Patchable.keySchema
 
-public instance {M : Type} [Patchable M] : BEq (Patchable.Key M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : BEq (Patchable.Key b M) :=
   Patchable.keyBeq
 
-public instance {M : Type} [Patchable M] : Lean.ToJson (Patchable.Result M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : Lean.ToJson (Patchable.Result b M) :=
   Patchable.resultToJson
 
-public instance {M : Type} [Patchable M] : Lean.FromJson (Patchable.Result M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : Lean.FromJson (Patchable.Result b M) :=
   Patchable.resultFromJson
 
-public instance {M : Type} [Patchable M] : AppFrame.Schema.Schema (Patchable.Result M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : AppFrame.Schema.Schema (Patchable.Result b M) :=
   Patchable.resultSchema
 
-public instance {M : Type} [Patchable M] : BEq (Patchable.Result M) :=
+public instance {b : Backend} {M : Type} [Patchable b M] : BEq (Patchable.Result b M) :=
   Patchable.resultBeq
 
 /-- Validate batch preconditions (non-empty, `maxBatchSize`, no duplicate keys, no empty patches). -/
-public def checkBatchPreconditions {M : Type} [Patchable M]
-    (patches : Array (Patchable.Patch M)) (limits : PatchLimits := {}) :
+public def checkBatchPreconditions {b : Backend} {M : Type} [Patchable b M]
+    (patches : Array (Patchable.Patch b M)) (limits : PatchLimits := {}) :
     Except PatchError Unit := do
   if patches.isEmpty then
     throw .emptyBatch
   if patches.size > limits.maxBatchSize then
     throw (.batchTooLarge patches.size limits.maxBatchSize)
-  let mut seen : Array (Patchable.Key M) := #[]
+  let mut seen : Array (Patchable.Key b M) := #[]
   for patch in patches do
-    let k := Patchable.extractKey (M := M) patch
+    let k := Patchable.extractKey (b := b) (M := M) patch
     if seen.contains k then
-      throw (.duplicateKey (Patchable.keyToString (M := M) k))
+      throw (.duplicateKey (Patchable.keyToString (b := b) (M := M) k))
     seen := seen.push k
-    let cells := Patchable.encodePatchCells (M := M) patch
+    let cells ← (Patchable.encodePatchCells (b := b) (M := M) patch).mapError PatchError.sqlError
     if !cells.any Option.isSome then
-      throw (.emptyPatch (Patchable.keyToString (M := M) k))
+      throw (.emptyPatch (Patchable.keyToString (b := b) (M := M) k))
 
 /-- Schema for a nullable patch column (`Present (Option T)` / `Present DeletedAt`):
 renders as `nullable(inner)` inside an optional object field (`isOpt := true`), so Zod emits

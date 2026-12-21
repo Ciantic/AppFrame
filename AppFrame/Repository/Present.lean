@@ -34,13 +34,13 @@ public def ofOption {α : Type} : Option α → Present α
   | none => .absent
   | some v => .present v
 
-/-- Convert to an optional SQL bind cell:
-- `.absent` → `none` (emit SQL `DEFAULT`)
-- `.present v` → `some (toSqlValue v)` (binds `$N`, which is SQL `NULL` for `none` / `{}`) -/
-public def toSqlCell {α : Type} [AppFrame.Sql.ToSqlValue α] :
-    Present α → Option AppFrame.Sql.SqlValue
-  | .absent => none
-  | .present v => some (AppFrame.Sql.toSqlValue v)
+/-- Convert to an optional SQL bind cell for backend `b`:
+- `.absent` → `.ok none` (emit SQL `DEFAULT`)
+- `.present v` → `some <$> SqlColumn.encode (b := b) v` (binds `$N`, which is SQL `NULL` for `none` / `{}`) -/
+public def toSqlCell (b : AppFrame.Sql.Backend) {α : Type} [AppFrame.Sql.SqlColumn b α] :
+    Present α → Except String (Option AppFrame.Sql.SqlValue)
+  | .absent => .ok none
+  | .present v => some <$> AppFrame.Sql.SqlColumn.encode (b := b) v
 
 /-- Encode as zero or one JSON object entry:
 - `.absent` produces `[]` (key absent)

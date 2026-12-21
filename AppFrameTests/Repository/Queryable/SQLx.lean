@@ -5,6 +5,8 @@ import AppFrame.Planning
 import AppFrame.Postgres.Target
 import AppFrame.Sqlite.Target
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Repository.Queryable.Db
 import AppFrame.Repository.Insertable.Db
 public import AppFrameTests.Harness
@@ -108,11 +110,21 @@ private structure QOrderSummary where
   lines : Array QOrderLineSummary
   deriving BEq, Repr
 
-private def setupTables (db : Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Float]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+
+private def setupTables (db : Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema QOrg,
-    Sql.Table.schema QOrder,
-    Sql.Table.schema QOrderLine
+    Sql.Table.schema (b := b) QOrg,
+    Sql.Table.schema (b := b) QOrder,
+    Sql.Table.schema (b := b) QOrderLine
   ]
 
   let org1 : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000011"⟩⟩
@@ -139,8 +151,7 @@ private def setupTables (db : Db) : IO Unit := do
     { id := .present ⟨⟨"01950000-0000-7000-8000-000000001004"⟩⟩, orderId := ord2, label := "Line D", amount := 150 }
   ]
 
-@[test db postgres "Query models and operators."]
-public def testQueryModelsAndOperators (db : Db) : IO Unit := do
+private def runQueryModelsAndOperators (db : Db b) : IO Unit := do
   setupTables db
   let c := QOrder.cols
   let rows ← db.queryModels (
@@ -169,13 +180,12 @@ public def testQueryModelsAndOperators (db : Db) : IO Unit := do
     assertTrue "second is total 300" (r1.total == 300)
   | _, _ => throw <| IO.userError "missing overlap rows"
 
-@[test db "Split query includes and projections."]
-public def testSplitQueryIncludesAndProjections (db : Db) : IO Unit := do
+private def runSplitQueryIncludesAndProjections (db : Db b) : IO Unit := do
   setupTables db
   let graph ← match (do
-    let g := QueryGraph.empty
-    let g ← g.addRelation qOrderOrgRel
-    g.addRelation qOrderLinesRel) with
+    let g : QueryGraph := QueryGraph.empty
+    let g ← g.addRelation (b := b) qOrderOrgRel
+    g.addRelation (b := b) qOrderLinesRel) with
     | .ok g => pure g
     | .error e => throw <| IO.userError e
 
@@ -228,8 +238,7 @@ public def testSplitQueryIncludesAndProjections (db : Db) : IO Unit := do
   assertTrue "p1 has 1 line" (lines1.size == 1)
   assertTrue "p1 line is Line D" ((lines1[0]!.getObjValAs? String "label").toOption == some "Line D")
 
-@[test db "Query into scalar DTO."]
-public def testQueryIntoScalarDto (db : Db) : IO Unit := do
+private def runQueryIntoScalarDto (db : Db b) : IO Unit := do
   setupTables db
   let c := QOrder.cols
   let briefs ← db.queryInto QOrderBrief (
@@ -252,8 +261,7 @@ private def expectThrows {α : Type} (label : String) (act : IO α) : IO Unit :=
     pure true
   assertTrue s!"expected error for {label}" threw
 
-@[test db "Query into nested DTO."]
-public def testQueryIntoNestedDto (db : Db) : IO Unit := do
+private def runQueryIntoNestedDto (db : Db b) : IO Unit := do
   setupTables db
   let c := QOrder.cols
   let lc := QOrderLine.cols
@@ -298,8 +306,7 @@ public def testQueryIntoNestedDto (db : Db) : IO Unit := do
   expectThrows "unknown include on scalar DTO" <|
     db.queryInto QOrderBrief (QOrder.query |>.includeMany qOrderLinesRel QOrderLine.query)
 
-@[test db "Plan and execute separately."]
-public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
+private def runPlanAndExecuteSeparately (db : Db b) : IO Unit := do
   setupTables db
   let c := QOrder.cols
   let lc := QOrderLine.cols
@@ -369,9 +376,9 @@ public def testPlanAndExecuteSeparately (db : Db) : IO Unit := do
 
   -- 4. Plan projections with QueryGraph, inspect root + child split-query SQL, then execute
   let graph ← IO.ofExcept <| (do
-    let g := QueryGraph.empty
-    let g ← g.addRelation qOrderOrgRel
-    g.addRelation qOrderLinesRel) |>.mapError IO.userError
+    let g : QueryGraph := QueryGraph.empty
+    let g ← g.addRelation (b := b) qOrderOrgRel
+    g.addRelation (b := b) qOrderLinesRel) |>.mapError IO.userError
   let projPlan ← IO.ofExcept <|
     ((QOrder.query
       |>.select [QOrder.Field.number]
@@ -444,8 +451,7 @@ private structure QOrgOrderTotalsDto where
   org : Option QOrgSummary
   deriving BEq, Repr
 
-@[test db "SQLx subquery-backed Queryable models, projections, DTOs, and relations."]
-public def testSqlxSubqueryQueryable (db : Db) : IO Unit := do
+private def runSqlxSubqueryQueryable (db : Db b) : IO Unit := do
   setupTables db
   let acmeId : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000201"⟩⟩
   let betaId : QOrgId := ⟨⟨"01950000-0000-7000-8000-000000000202"⟩⟩
@@ -493,9 +499,9 @@ public def testSqlxSubqueryQueryable (db : Db) : IO Unit := do
 
   -- 3. table->subquery include via queryProjections
   let graph ← IO.ofExcept <| (do
-    let g := QueryGraph.empty
-    let g ← g.addRelation qOrgOrderTotalsOrgRel
-    g.addRelation qOrgTotalsRel) |>.mapError IO.userError
+    let g : QueryGraph := QueryGraph.empty
+    let g ← g.addRelation (b := b) qOrgOrderTotalsOrgRel
+    g.addRelation (b := b) qOrgTotalsRel) |>.mapError IO.userError
   let oc := QOrg.cols
   let orgProjs ← db.queryProjections (
     QOrg.query
@@ -508,5 +514,40 @@ public def testSqlxSubqueryQueryable (db : Db) : IO Unit := do
   let acmeTotalsJson := (op0.included.find? (·.1 == "totals")).map (·.2)
   assertTrue "Acme projection includes totals"
     (acmeTotalsJson == some (Lean.Json.mkObj [("orderCount", Lean.toJson (2 : Int64)), ("totalSum", Lean.toJson (500 : Int64))]))
+
+@[test db postgres "Query models and operators."]
+public def testQueryModelsAndOperatorsPg (db : Db .postgres) : IO Unit := runQueryModelsAndOperators db
+
+@[test db postgres "Split query includes and projections."]
+public def testSplitQueryIncludesAndProjectionsPg (db : Db .postgres) : IO Unit := runSplitQueryIncludesAndProjections db
+
+@[test db sqlite "Split query includes and projections."]
+public def testSplitQueryIncludesAndProjectionsSq (db : Db .sqlite) : IO Unit := runSplitQueryIncludesAndProjections db
+
+@[test db postgres "Query into scalar DTO."]
+public def testQueryIntoScalarDtoPg (db : Db .postgres) : IO Unit := runQueryIntoScalarDto db
+
+@[test db sqlite "Query into scalar DTO."]
+public def testQueryIntoScalarDtoSq (db : Db .sqlite) : IO Unit := runQueryIntoScalarDto db
+
+@[test db postgres "Query into nested DTO."]
+public def testQueryIntoNestedDtoPg (db : Db .postgres) : IO Unit := runQueryIntoNestedDto db
+
+@[test db sqlite "Query into nested DTO."]
+public def testQueryIntoNestedDtoSq (db : Db .sqlite) : IO Unit := runQueryIntoNestedDto db
+
+@[test db postgres "Plan and execute query separately."]
+public def testPlanAndExecuteSeparatelyPg (db : Db .postgres) : IO Unit := runPlanAndExecuteSeparately db
+
+@[test db sqlite "Plan and execute query separately."]
+public def testPlanAndExecuteSeparatelySq (db : Db .sqlite) : IO Unit := runPlanAndExecuteSeparately db
+
+@[test db postgres "SQLx subquery queryable."]
+public def testSqlxSubqueryQueryablePg (db : Db .postgres) : IO Unit := runSqlxSubqueryQueryable db
+
+@[test db sqlite "SQLx subquery queryable."]
+public def testSqlxSubqueryQueryableSq (db : Db .sqlite) : IO Unit := runSqlxSubqueryQueryable db
+
+end
 
 end AppFrameTests.Repository.Queryable.SQLx

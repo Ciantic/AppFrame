@@ -53,32 +53,32 @@ public def findRelation? (g : QueryGraph) (srcTable relName : String) : Option G
 public def relationsFrom (g : QueryGraph) (srcTable : String) : List GraphRelation :=
   g.relations.filter fun r => r.srcTable == srcTable
 
-private def addTableIfMissing (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
-  let src := Queryable.source M
+private def addTableIfMissing {b : AppFrame.Sql.Backend} (g : QueryGraph) (M : Type) [Queryable b M] : QueryGraph :=
+  let src := Queryable.source b M
   if (g.findTable? src.name).isSome then
     g
   else
     let gt : GraphTable :=
-      { entityName := Queryable.entityName M
-        queryPermissions := Queryable.queryPermissions M
+      { entityName := QueryableMeta.entityName M
+        queryPermissions := QueryableMeta.queryPermissions M
         source := src
-        columns := Queryable.columns M
+        columns := Queryable.columns b M
         decodeProjectionJson := fun row sel inc => do
-          let proj ← @Queryable.decodeProjection M _ row sel inc
-          pure (@Queryable.projectionToJson M _ proj) }
+          let proj ← @Queryable.decodeProjection b M _ row sel inc
+          pure (@QueryableMeta.projectionToJson M _ proj) }
     { g with tables := g.tables ++ [gt] }
 
 /-- Register a `Queryable` model `M` in the graph. -/
-public def addModel (g : QueryGraph) (M : Type) [Queryable M] : QueryGraph :=
-  g.addTableIfMissing M
+public def addModel {b : AppFrame.Sql.Backend} (g : QueryGraph) (M : Type) [Queryable b M] : QueryGraph :=
+  g.addTableIfMissing (b := b) M
 
 /-- Register an includable `Relation Src Dst` in the graph without re-validating;
 for compile-time-validated callers such as `deriving instance HasQueryGraph`. -/
-public def addEdge (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
+public def addEdge {b : AppFrame.Sql.Backend} (g : QueryGraph) {Src Dst : Type} [Queryable b Src] [Queryable b Dst]
     (rel : AppFrame.Relations.Relation Src Dst) : QueryGraph :=
-  let srcSource := Queryable.source Src
-  let dstSource := Queryable.source Dst
-  let g1 := g.addTableIfMissing Src |>.addTableIfMissing Dst
+  let srcSource := Queryable.source b Src
+  let dstSource := Queryable.source b Dst
+  let g1 := g.addTableIfMissing (b := b) Src |>.addTableIfMissing (b := b) Dst
   let edge : GraphRelation :=
     { srcTable := srcSource.name
       dstTable := dstSource.name
@@ -89,12 +89,12 @@ public def addEdge (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable 
 
 /-- Register an includable `Relation Src Dst` in the graph, validating that `rel.includable`
 is true, `rel.joinColumns` is non-empty, and all referenced join columns exist on both sources. -/
-public def addRelation (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Queryable Dst]
+public def addRelation {b : AppFrame.Sql.Backend} (g : QueryGraph) {Src Dst : Type} [Queryable b Src] [Queryable b Dst]
     (rel : AppFrame.Relations.Relation Src Dst) : Except String QueryGraph := do
-  let srcSource := Queryable.source Src
-  let dstSource := Queryable.source Dst
-  let srcCols := Queryable.columns Src
-  let dstCols := Queryable.columns Dst
+  let srcSource := Queryable.source b Src
+  let dstSource := Queryable.source b Dst
+  let srcCols := Queryable.columns b Src
+  let dstCols := Queryable.columns b Dst
   if !rel.includable then
     .error s!"relation '{rel.name}' on '{srcSource.name}' is not marked includable"
   if rel.joinColumns.isEmpty then
@@ -106,24 +106,25 @@ public def addRelation (g : QueryGraph) {Src Dst : Type} [Queryable Src] [Querya
       .error s!"relation '{rel.name}': unknown target join column '{targetCol}' on '{dstSource.name}'"
   if (g.findRelation? srcSource.name rel.name).isSome then
     .error s!"duplicate relation '{rel.name}' on '{srcSource.name}'"
-  .ok (g.addEdge rel)
+  .ok (g.addEdge (b := b) rel)
 
 end QueryGraph
 
-/-- Service-level default `QueryGraph` for a root `Queryable` model `M`,
-used by `Lean.FromJson (Query M)` to validate `include` clauses. -/
-public class HasQueryGraph (M : Type) where
+/-- Service-level default `QueryGraph` for a root `Queryable` model `M` on backend `b`. -/
+public class HasQueryGraph (b : AppFrame.Sql.Backend) (M : Type) where
   graph : QueryGraph
 
-/-- Optional `QueryGraph` resolver for a `Queryable` model `M`:
-uses `HasQueryGraph.graph M` when available, otherwise falls back to a single-table graph for `M`. -/
-public class OptQueryGraph (M : Type) where
+/-- Optional `QueryGraph` resolver for a `Queryable` model `M` on backend `b`:
+uses `HasQueryGraph.graph b M` when available, otherwise falls back to a single-table graph for `M`. -/
+public class OptQueryGraph (b : AppFrame.Sql.Backend) (M : Type) where
   graph : QueryGraph
 
-public instance (priority := high) {M : Type} [HasQueryGraph M] : OptQueryGraph M where
-  graph := HasQueryGraph.graph M
+public instance (priority := high) {b : AppFrame.Sql.Backend} {M : Type} [HasQueryGraph b M] :
+    OptQueryGraph b M where
+  graph := HasQueryGraph.graph b M
 
-public instance (priority := low) {M : Type} [Queryable M] : OptQueryGraph M where
-  graph := QueryGraph.empty.addModel M
+public instance (priority := low) {b : AppFrame.Sql.Backend} {M : Type} [Queryable b M] :
+    OptQueryGraph b M where
+  graph := QueryGraph.empty.addModel (b := b) M
 
 end AppFrame.Repository.Queryable

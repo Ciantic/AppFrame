@@ -5,6 +5,8 @@ import AppFrame
 import AppFrame.State
 import AppFrame.HTTP
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
 import AppFrame.Postgres
 import AppFrame.SDK
 import AppFrame.Batching
@@ -80,35 +82,35 @@ private structure PHPublicItem where
   label : String
   deriving DbTable, DbKeys, DbPatchable, BEq, Repr
 
-private structure TestState where
-  db : AppFrame.Db
+private structure TestState (b : Sql.Backend) where
+  db : AppFrame.Db b
   principal : Principal
   checker : PermissionChecker
   deriving AppFrame.State.FromState
 
-private structure NoAuthPatchState where
-  db : AppFrame.Db
+private structure NoAuthPatchState (b : Sql.Backend) where
+  db : AppFrame.Db b
   deriving AppFrame.State.FromState
 
-private structure GlobalOnlyPatchState where
-  db : AppFrame.Db
+private structure GlobalOnlyPatchState (b : Sql.Backend) where
+  db : AppFrame.Db b
   principal : Principal
   deriving AppFrame.State.FromState
 
 private def _checkPublicPatchCompiles :
-    Except Sql.PlanError (Api.Route NoAuthPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHPublicItem))) NoAuthPatchState)) :=
+    Except Sql.PlanError (Api.Route (NoAuthPatchState .postgres) (State.WithCtx (Api.Validated (Array (Patchable.Patch .postgres PHPublicItem))) (NoAuthPatchState .postgres))) :=
   publicPatchRoute PHPublicItem "/api/ph-public-items" (database := .single .postgres)
 
 private def _checkGlobalPatchCompiles :
-    Except Sql.PlanError (Api.Route GlobalOnlyPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHGlobalItem))) GlobalOnlyPatchState)) :=
+    Except Sql.PlanError (Api.Route (GlobalOnlyPatchState .postgres) (State.WithCtx (Api.Validated (Array (Patchable.Patch .postgres PHGlobalItem))) (GlobalOnlyPatchState .postgres))) :=
   patchRoute PHGlobalItem "/api/ph-global-items" (database := .single .postgres)
 
 private def _checkExplicitGlobalPatchOnTenantCompiles :
-    Except Sql.PlanError (Api.Route GlobalOnlyPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHOrder))) GlobalOnlyPatchState)) :=
+    Except Sql.PlanError (Api.Route (GlobalOnlyPatchState .postgres) (State.WithCtx (Api.Validated (Array (Patchable.Patch .postgres PHOrder))) (GlobalOnlyPatchState .postgres))) :=
   globalPatchRoute PHOrder "/api/ph-orders-global" (database := .single .postgres)
 
 private def _checkExplicitTenantPatchCompiles :
-    Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHOrder))) TestState)) :=
+    Except Sql.PlanError (Api.Route (TestState .postgres) (State.WithCtx (Api.Validated (Array (Patchable.Patch .postgres PHOrder))) (TestState .postgres))) :=
   tenantPatchRoute PHOrder "/api/ph-orders-tenant" (database := .single .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
@@ -124,23 +126,23 @@ private def mkPrincipal (perms : List String) : Principal :=
   { subject := .user user1 none
     permissions := perms.toArray.map fun p => ⟨p⟩ }
 
-private def mkTestState (db : AppFrame.Db) (principal : Principal)
-    (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState :=
+private def mkTestState {b : Sql.Backend} (db : AppFrame.Db b) (principal : Principal)
+    (tenantPerms : List (AppFrame.UserService.TenantId × List String)) : TestState b :=
   { db := db
     principal
     checker := PermissionChecker.ofTenant fun _ tid perm =>
       pure <| tenantPerms.any fun (t, ps) => t == tid && ps.contains perm.value }
 
-private def patchJson (router : Api.Router TestState) (state : TestState)
+private def patchJson {b : Sql.Backend} (router : Api.Router (TestState b)) (state : TestState b)
     (path : String) (body : String) : IO HTTP.Response :=
   match router.toHttpEndpoints.find? (fun e => e.method == "PATCH" && e.path == path) with
   | some ep => ep.handler state { method := "PATCH", path, body }
   | none => throw <| IO.userError s!"no PATCH route for {path}"
 
-private def setupTables (db : AppFrame.Db) : IO Unit := do
+private def setupTables {b : Sql.Backend} [Sql.Table b PHCustomer] [Sql.Table b PHOrder] (db : AppFrame.Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    Sql.Table.schema PHCustomer,
-    Sql.Table.schema PHOrder
+    Sql.Table.schema (b := b) PHCustomer,
+    Sql.Table.schema (b := b) PHOrder
   ]
   discard <| db.execute "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_ph_orders_number\" ON \"ph_orders\" (\"number\")"
 
@@ -152,7 +154,7 @@ private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route S
 
 @[test "Patch routes expose metadata and emit Zod schemas from the API spec."]
 public def testPatchRouteMetaAndSdk : IO Unit := do
-  let rOrder : Api.Route TestState _ ← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (database := .single .postgres) (maxBatchSize := 2))
+  let rOrder : Api.Route (TestState .postgres) _ ← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (database := .single .postgres) (maxBatchSize := 2))
   assertEq "operationId" rOrder.operationId "patchPHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
@@ -161,11 +163,11 @@ public def testPatchRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : Api.Route TestState _ ← unwrapRoute (patchRoute PHGlobalItem "/api/ph-global-items" (database := .single .postgres))
+  let rGlobal : Api.Route (TestState .postgres) _ ← unwrapRoute (patchRoute PHGlobalItem "/api/ph-global-items" (database := .single .postgres))
   assertTrue "permissions includes phglobalitem:patch"
     (rGlobal.metadata.permissions.contains "phglobalitem:patch")
 
-  let router : Api.Router TestState :=
+  let router : Api.Router (TestState .postgres) :=
     Api.Router.empty
       |>.addRoute rOrder
       |>.addRoute rGlobal
@@ -176,8 +178,16 @@ public def testPatchRouteMetaAndSdk : IO Unit := do
   assertTrue "Zod emits PHOrderPatch" (zod.contains "PHOrderPatchSchema")
   assertTrue "Zod emits PHOrderPKV" (zod.contains "PHOrderPKVSchema")
 
-@[test db "patchRoute enforces tenant/global permissions and maps domain errors to HTTP status codes."]
-public def testPatchRouteHttp (db : AppFrame.Db) : IO Unit := do
+section
+variable {b : Sql.Backend}
+  [Sql.SqlColumn b Primitives.UuidV7]
+  [Sql.SqlColumn b String]
+  [Sql.SqlColumn b Int64]
+  [Sql.SqlColumn b Bool]
+  [Sql.SqlColumn b Std.Time.Timestamp]
+  [Sql.SqlColumn b (List String)]
+
+private def runPatchRouteHttp (db : AppFrame.Db b) : IO Unit := do
   setupTables db
   let o1 ← match ← db.insertOneReturning (M := PHOrder) { tenantId := tenant1, number := some "P-1", total := 10 } with
     | .ok r => pure r
@@ -186,7 +196,7 @@ public def testPatchRouteHttp (db : AppFrame.Db) : IO Unit := do
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"seed o2 failed: {e}"
 
-  let router : Api.Router TestState :=
+  let router : Api.Router (TestState b) :=
     Api.Router.empty
       |>.addRoute (← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (database := .single db.target) (maxBatchSize := 2)))
 
@@ -236,5 +246,13 @@ public def testPatchRouteHttp (db : AppFrame.Db) : IO Unit := do
   -- 8. Invalid JSON -> 400 Bad Request
   let resInvalid ← patchJson router stGlobal "/api/ph-orders" "{not-json"
   assertEq "invalid json status" resInvalid.status 400
+
+@[test db postgres "patchRoute enforces tenant/global permissions and maps domain errors to HTTP status codes."]
+public def testPatchRouteHttpPg (db : AppFrame.Db .postgres) : IO Unit := runPatchRouteHttp db
+
+@[test db sqlite "patchRoute enforces tenant/global permissions and maps domain errors to HTTP status codes."]
+public def testPatchRouteHttpSq (db : AppFrame.Db .sqlite) : IO Unit := runPatchRouteHttp db
+
+end
 
 end AppFrameTests.Repository.Patchable.Api

@@ -10,7 +10,18 @@ namespace AppFrame.Postgres.Select
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Queryable
-open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent)
+open AppFrame.Postgres (quoteDmlTable quoteIdent)
+
+private def requireColStorage (col : ColMeta) : Except PlanError ColumnStorage :=
+  col.storage.mapError fun err => .unsupportedType .postgres "" col.name err
+
+private def decodeFilterJson (col : ColMeta) (j : Lean.Json) : Except PlanError SqlValue :=
+  (col.decodeJson j).mapError fun err => .invalidPlan s!"column '{col.name}': {err}"
+
+private def decodeFilterElemJson (col : ColMeta) (j : Lean.Json) : Except PlanError SqlValue := do
+  let some decElem := col.decodeJsonElem
+    | throw (.invalidPlan s!"operator requires an array column ('{col.name}')")
+  (decElem j).mapError fun err => .invalidPlan s!"column '{col.name}': {err}"
 
 private def orderDirToSql : OrderDir → String
   | .asc => "ASC"
@@ -112,7 +123,7 @@ private def buildResultCols (cols : List ColMeta) (selectCols : List String) :
   for name in selectCols do
     let some col := findCol? cols name
       | throw (.invalidPlan s!"unknown column '{name}' in result projection")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
 private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (params : Array SqlValue) :
@@ -123,87 +134,97 @@ private partial def renderFilterNode (cols : List ColMeta) (f : RawFilter) (para
       | throw (.invalidPlan s!"unknown column '{field}' in filter")
     if !(col.allowedOps.contains op) then
       throw (.invalidPlan s!"operator '{op.toWireName}' is not allowed on column '{field}'")
+    let st ← requireColStorage col
     let qCol := quoteIdent col.name
     match op, val with
-    | .eq, .scalar _ sv =>
+    | .eq, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} = {ph}", p1)
-    | .neq, .scalar _ sv =>
+    | .neq, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} != {ph}", p1)
-    | .gt, .scalar _ sv =>
+    | .gt, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} > {ph}", p1)
-    | .gte, .scalar _ sv =>
+    | .gte, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} >= {ph}", p1)
-    | .lt, .scalar _ sv =>
+    | .lt, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} < {ph}", p1)
-    | .lte, .scalar _ sv =>
+    | .lte, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} <= {ph}", p1)
-    | .between, .range _ _ lo hi =>
+    | .between, .range loJson hiJson =>
+      let lo ← decodeFilterJson col loJson
+      let hi ← decodeFilterJson col hiJson
       let (ph1, p1) := pushParam params lo
       let (ph2, p2) := pushParam p1 hi
       return (s!"{qCol} BETWEEN {ph1} AND {ph2}", p2)
-    | .any, .list _ svs elemType =>
-      if svs.isEmpty then
+    | .any, .list js =>
+      if js.isEmpty then
         throw (.invalidPlan s!"operator 'any' on column '{field}' requires a non-empty list")
-      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.sqlType))
+      let svs ← js.mapM (decodeFilterJson col)
+      let (ph, p1) := pushParam params (.array svs (some st.ddlType))
       return (s!"{qCol} = ANY({ph})", p1)
-    | .notAny, .list _ svs elemType =>
-      if svs.isEmpty then
+    | .notAny, .list js =>
+      if js.isEmpty then
         throw (.invalidPlan s!"operator 'notAny' on column '{field}' requires a non-empty list")
-      let (ph, p1) := pushParam params (.array svs (elemType <|> some col.sqlType))
+      let svs ← js.mapM (decodeFilterJson col)
+      let (ph, p1) := pushParam params (.array svs (some st.ddlType))
       return (s!"NOT ({qCol} = ANY({ph}))", p1)
     | .isNull, .isNull true =>
       return (s!"{qCol} IS NULL", params)
     | .isNull, .isNull false =>
       return (s!"{qCol} IS NOT NULL", params)
-    | .like, .scalar _ sv =>
+    | .like, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} LIKE {ph}", p1)
-    | .iLike, .scalar _ sv =>
+    | .iLike, .scalar j =>
+      let sv ← decodeFilterJson col j
       let (ph, p1) := pushParam params sv
       return (s!"{qCol} ILIKE {ph}", p1)
-    | .startsWith, .scalar _ sv =>
+    | .startsWith, .scalar j =>
+      let sv ← decodeFilterJson col j
       let some s := extractText? sv
         | throw (.invalidPlan s!"operator 'startsWith' on column '{field}' requires a text value")
       let (ph, p1) := pushParam params (.text (escapeLikePattern s ++ "%"))
       return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
-    | .endsWith, .scalar _ sv =>
+    | .endsWith, .scalar j =>
+      let sv ← decodeFilterJson col j
       let some s := extractText? sv
         | throw (.invalidPlan s!"operator 'endsWith' on column '{field}' requires a text value")
       let (ph, p1) := pushParam params (.text ("%" ++ escapeLikePattern s))
       return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
-    | .contains, .scalar _ sv =>
-      match col.sqlType with
-      | .array _ =>
+    | .contains, .scalar j =>
+      if st.isArray then
+        let sv ← decodeFilterElemJson col j
         let (ph, p1) := pushParam params sv
         return (s!"{ph} = ANY({qCol})", p1)
-      | _ =>
+      else
+        let sv ← decodeFilterJson col j
         let some s := extractText? sv
           | throw (.invalidPlan s!"operator 'contains' on text column '{field}' requires a text value")
         let (ph, p1) := pushParam params (.text ("%" ++ escapeLikePattern s ++ "%"))
         return (s!"{qCol} LIKE {ph} ESCAPE '\\'", p1)
-    | .overlaps, .list _ svs elemType =>
-      if svs.isEmpty then
+    | .overlaps, .list js =>
+      if js.isEmpty then
         throw (.invalidPlan s!"operator 'overlaps' on column '{field}' requires a non-empty list")
-      let elem := match elemType, col.sqlType with
-        | some e, _ => some e
-        | none, .array e => some e
-        | none, _ => none
-      let (ph, p1) := pushParam params (.array svs elem)
+      let svs ← js.mapM (decodeFilterElemJson col)
+      let (ph, p1) := pushParam params (.array svs st.arrayElemDdlType?)
       return (s!"{qCol} && {ph}", p1)
-    | .containsAll, .list _ svs elemType =>
-      if svs.isEmpty then
+    | .containsAll, .list js =>
+      if js.isEmpty then
         throw (.invalidPlan s!"operator 'containsAll' on column '{field}' requires a non-empty list")
-      let elem := match elemType, col.sqlType with
-        | some e, _ => some e
-        | none, .array e => some e
-        | none, _ => none
-      let (ph, p1) := pushParam params (.array svs elem)
+      let svs ← js.mapM (decodeFilterElemJson col)
+      let (ph, p1) := pushParam params (.array svs st.arrayElemDdlType?)
       return (s!"{qCol} @> {ph}", p1)
     | _, _ =>
       throw (.invalidPlan s!"invalid value shape for operator '{op.toWireName}' on column '{field}'")
@@ -305,27 +326,29 @@ public def renderSelect (target : Target) (source : QuerySource) (cols : List Co
   return { sql, binds := params.map Bind.const, resultColumns }
 
 private def renderParentKeyPredicateTemplate (cols : List ColMeta) (joinColumns : List (String × String)) :
-    Except PlanError (String × List SqlTypeKind) := do
+    Except PlanError (String × List String) := do
   if joinColumns.isEmpty then
     throw (.invalidPlan "include relation has no joinColumns")
   match joinColumns with
   | [(_, targetCol)] =>
     let some colMeta := findCol? cols targetCol
       | throw (.invalidPlan s!"unknown target join column '{targetCol}'")
-    return (s!"{quoteIdent targetCol} = ANY($1)", [colMeta.sqlType])
+    let st ← requireColStorage colMeta
+    return (s!"{quoteIdent targetCol} = ANY($1)", [st.ddlType])
   | manyCols =>
     let mut targetIdents : List String := []
     let mut unnestExprs : List String := []
-    let mut colTypes : List SqlTypeKind := []
+    let mut colTypes : List String := []
     for idx in [:manyCols.length] do
       let (_, targetCol) := manyCols[idx]!
       let some colMeta := findCol? cols targetCol
         | throw (.invalidPlan s!"unknown target join column '{targetCol}'")
-      let pgTy := pgTypeSql colMeta.sqlType
+      let st ← requireColStorage colMeta
+      let pgTy := st.ddlType
       let ph := s!"${idx + 1}"
       targetIdents := targetIdents ++ [quoteIdent targetCol]
       unnestExprs := unnestExprs ++ [s!"{ph}::{pgTy}[]"]
-      colTypes := colTypes ++ [colMeta.sqlType]
+      colTypes := colTypes ++ [pgTy]
     let lhs := "(" ++ String.intercalate ", " targetIdents ++ ")"
     let rhs := "SELECT * FROM unnest(" ++ String.intercalate ", " unnestExprs ++ ")"
     return (s!"{lhs} IN ({rhs})", colTypes)

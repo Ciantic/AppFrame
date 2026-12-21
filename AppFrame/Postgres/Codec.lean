@@ -7,27 +7,6 @@ namespace AppFrame.Postgres
 
 open AppFrame.Sql
 
-/-- Map a logical `SqlTypeKind` to its physical PostgreSQL column type SQL name. -/
-public def pgTypeSql : SqlTypeKind → String
-  | .int16 => "int2"
-  | .int32 => "int4"
-  | .int64 => "int8"
-  | .float32 => "float4"
-  | .float64 => "float8"
-  | .decimal (some precision) (some scale) => s!"numeric({precision}, {scale})"
-  | .decimal (some precision) none => s!"numeric({precision})"
-  | .decimal none _ => "numeric"
-  | .text => "text"
-  | .bytes => "bytea"
-  | .plainDateTime => "timestamp"
-  | .timestamp => "timestamptz"
-  | .plainDate => "date"
-  | .plainTime => "time"
-  | .boolean => "boolean"
-  | .uuid => "uuid"
-  | .json => "jsonb"
-  | .array elem => s!"{pgTypeSql elem}[]"
-
 /-- Quote a PostgreSQL identifier with double quotes, escaping embedded quotes. -/
 public def quoteIdent (ident : String) : String :=
   "\"" ++ ident.replace "\"" "\"\"" ++ "\""

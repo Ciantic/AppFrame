@@ -9,7 +9,7 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Insertable
 
-open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Sql (ColumnStorage DefaultResolver DefaultSpec PlanError SqlRow SqlValue TableSchema emptyDefaultResolver)
 open AppFrame.Repository (Statement WritePlan)
 
 /-- Safety bounds applied to batch inserts. -/
@@ -93,7 +93,7 @@ public instance : LawfulFunctor InsertPlan where
 /-- Metadata describing a column included in `INSERT` statements for a model. -/
 public structure InsertColumnSpec where
   name : String
-  sqlType : SqlTypeKind
+  storage : Except String ColumnStorage
   colIndex : Nat := 0
   nullable : Bool := false
   primaryKey : Bool := false

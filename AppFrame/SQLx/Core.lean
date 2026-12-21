@@ -41,7 +41,7 @@ public structure PoolConfig where
   /-- Optional UUIDv7 generator override used for SQLite `uuidV7` defaults (defaults to Rust `Uuid::now_v7`). -/
   uuidV7Gen : Option (IO String) := none
 
-private partial def sqlValueToFfiValue (backend : Backend) : SqlValue → AppFrame.FFI.SQLx.FFISqlValue
+private partial def sqlValueToFfiValue : SqlValue → AppFrame.FFI.SQLx.FFISqlValue
   | .null => .null
   | .bool v => .bool v
   | .int16 v => .int16 v
@@ -59,14 +59,11 @@ private partial def sqlValueToFfiValue (backend : Backend) : SqlValue → AppFra
   | .decimal v => .decimal v
   | .json v => .json v.compress
   | .array vs elemType =>
-    let elemName := match backend, elemType with
-      | .postgres, some k => AppFrame.Postgres.pgTypeSql k
-      | _, _ => ""
-    .array elemName (vs.map (sqlValueToFfiValue backend))
+    .array (elemType.getD "") (vs.map sqlValueToFfiValue)
 
-private def encodeParams (backend : Backend) (params : Array SqlValue) :
+private def encodeParams (params : Array SqlValue) :
     Array AppFrame.FFI.SQLx.FFISqlValue :=
-  params.map (sqlValueToFfiValue backend)
+  params.map sqlValueToFfiValue
 
 private partial def ffiValueToSqlValue : AppFrame.FFI.SQLx.FFISqlValue → IO SqlValue
   | .null => pure .null
@@ -102,9 +99,9 @@ private def decodeRawRows (rawRows : Array (Array (String × AppFrame.FFI.SQLx.F
     return { columns := decodedCols }
 
 
-private def session (backend : Backend) (handle : AppFrame.FFI.SQLx.Pool ⊕ AppFrame.FFI.SQLx.Tx) : Session where
+private def session (handle : AppFrame.FFI.SQLx.Pool ⊕ AppFrame.FFI.SQLx.Tx) : Session where
   query sql params := do
-    let binds := encodeParams backend params
+    let binds := encodeParams params
     let res ← match handle with
       | .inl pool => AppFrame.FFI.SQLx.query pool sql binds
       | .inr tx => AppFrame.FFI.SQLx.txQuery tx sql binds
@@ -112,7 +109,7 @@ private def session (backend : Backend) (handle : AppFrame.FFI.SQLx.Pool ⊕ App
     | .error e => return .error (ofFFI e)
     | .ok rows => return .ok (← decodeRawRows rows)
   execute sql params := do
-    let binds := encodeParams backend params
+    let binds := encodeParams params
     let res ← match handle with
       | .inl pool => AppFrame.FFI.SQLx.execute pool sql binds
       | .inr tx => AppFrame.FFI.SQLx.txExecute tx sql binds
@@ -121,8 +118,8 @@ private def session (backend : Backend) (handle : AppFrame.FFI.SQLx.Pool ⊕ App
 private def control (tx : AppFrame.FFI.SQLx.Tx) (sql : String) : IO (Except DriverError Unit) := do
   return ((← AppFrame.FFI.SQLx.txExecute tx sql #[]).mapError ofFFI).map (fun _ => ())
 
-private def driver (pool : AppFrame.FFI.SQLx.Pool) (backend : Backend) (config : PoolConfig) : Driver where
-  toSession := session backend (.inl pool)
+private def driver (pool : AppFrame.FFI.SQLx.Pool) (config : PoolConfig) : Driver where
+  toSession := session (.inl pool)
   clock := config.clock
   uuidV7Gen := config.uuidV7Gen.getD AppFrame.FFI.SQLx.uuidV7
   beginTx := do
@@ -130,7 +127,7 @@ private def driver (pool : AppFrame.FFI.SQLx.Pool) (backend : Backend) (config :
       | .ok tx => pure tx
       | .error err => return .error (ofFFI err)
     return .ok {
-      toSession := session backend (.inr tx)
+      toSession := session (.inr tx)
       commit := do return (← AppFrame.FFI.SQLx.txCommit tx).mapError ofFFI
       rollback := do return (← AppFrame.FFI.SQLx.txRollback tx).mapError ofFFI
       savepoint := fun name => control tx s!"SAVEPOINT {name}"
@@ -138,8 +135,8 @@ private def driver (pool : AppFrame.FFI.SQLx.Pool) (backend : Backend) (config :
       rollbackTo := fun name => control tx s!"ROLLBACK TO SAVEPOINT {name}"
     }
 
-private def validateUrlScheme (target : Dialect) (url : String) : Except String Unit :=
-  match target.backend with
+private def validateUrlScheme {b : Backend} (target : Dialect b) (url : String) : Except String Unit :=
+  match b with
   | .postgres =>
     if url.startsWith "postgres://" || url.startsWith "postgresql://" then .ok ()
     else .error s!"PostgreSQL target requires a 'postgres://' or 'postgresql://' URL (got '{url}')"
@@ -149,11 +146,11 @@ private def validateUrlScheme (target : Dialect) (url : String) : Except String 
   | other => .error s!"Unsupported SQLx backend {other}"
 
 /-- Open a database connection pool for `target`, run `f`, and close the pool even if `f` throws. -/
-public def withPool (databaseUrl : String) (f : Db → IO α)
-    (target : Dialect := .postgres) (config : PoolConfig := {}) : IO α := do
+public def withPool {b : Backend} (databaseUrl : String) (f : Db b → IO α)
+    (target : Dialect b := by exact DatabaseDialect.dialect b) (config : PoolConfig := {}) : IO α := do
   if let .error msg := validateUrlScheme target databaseUrl then
     throw <| IO.userError msg
-  let poolRes ← match target.backend with
+  let poolRes ← match b with
     | .postgres =>
       let maxConn := config.maxConnections.getD 5
       AppFrame.FFI.SQLx.pgConnect databaseUrl maxConn config.minConnections
@@ -167,7 +164,7 @@ public def withPool (databaseUrl : String) (f : Db → IO α)
     | .ok p => pure p
     | .error err => throw <| IO.userError (ofFFI err).toString
   try
-    f (Db.ofDriver target (driver pool target.backend config))
+    f (Db.ofDriver target (driver pool config))
   finally
     AppFrame.FFI.SQLx.poolClose pool
 

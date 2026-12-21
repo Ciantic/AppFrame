@@ -9,7 +9,11 @@ namespace AppFrame.Sqlite.Insert
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
-open AppFrame.Sqlite (encodeStorageValue physicalType quoteIdent quoteTable)
+open AppFrame.Sqlite (quoteIdent quoteTable)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except InsertError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .sqlite tableName colName err)
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except InsertError (Array ResultColumn) := do
@@ -17,14 +21,8 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
-
-private def makeEncodedSlotBind (slotIdx : Nat) (label : String) (sqlType : SqlTypeKind) : Bind :=
-  Bind.computed s!"slot #{slotIdx} ({label})" fun slotVals => do
-    let some v := slotVals[slotIdx]?
-      | throw s!"missing generated slot #{slotIdx} ({label})"
-    encodeStorageValue v (some sqlType)
 
 public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
     (inserts : Array WriteRow) : Except InsertError WriteProgram := do
@@ -42,10 +40,9 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
     | .ok t => pure t
     | .error pe => throw (.planError pe)
 
-  -- Validate all table column types and defaults for SQLite upfront.
+  -- Validate all table column storage definitions for SQLite upfront.
   for tc in table.columns do
-    if let .error pe := physicalType entityName tc.name tc.sqlType then
-      throw (.planError pe)
+    let _ ← requireStorage entityName tc.name tc.storage
 
   let mut resolvedDefaults : Array (Option Defaults.SqliteDefault) := Array.mkEmpty cols.length
   for spec in cols do
@@ -54,7 +51,7 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
       match Defaults.resolve entityName spec.name dspec with
       | .ok sqDef =>
         if let .appGen (.app _) := sqDef then
-          if (resolver .sqlite spec.colIndex).isNone then
+          if (resolver spec.colIndex).isNone then
             throw (.planError (.invalidPlan
               s!"missing runtime default resolver for {entityName}.{spec.name} on SQLite"))
         resolvedDefaults := resolvedDefaults.push (some sqDef)
@@ -82,11 +79,8 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
         | throw (.sqlError "insert column index out of bounds")
       match encoded[colIdx]! with
       | some v =>
-        let enc ← match encodeStorageValue v (some spec.sqlType) with
-          | .ok sv => pure sv
-          | .error err => throw (.sqlError err)
         colNames := colNames.push (quoteIdent spec.name)
-        binds := binds.push (.const enc)
+        binds := binds.push (.const v)
       | none =>
         match resolvedDefaults[colIdx]! with
         | some (.appGen src) =>
@@ -96,11 +90,10 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
             colIndex := spec.colIndex
             modelName := entityName
             fieldName := spec.name
-            sqlType := spec.sqlType
             source := src
           }
           colNames := colNames.push (quoteIdent spec.name)
-          binds := binds.push (makeEncodedSlotBind slotIdx s!"{entityName}.{spec.name}" spec.sqlType)
+          binds := binds.push (.slot slotIdx s!"{entityName}.{spec.name}")
         | _ =>
           -- Omitted so SQLite applies its DDL DEFAULT (or NULL for nullable columns without default).
           pure ()

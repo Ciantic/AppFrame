@@ -56,8 +56,8 @@ public def patchErrorToApiError : PatchError → PatchApiError
   | .sqlError _ => .internalError
 
 /-- Compute the default `operationId` for a `Patchable` model `M` (e.g. `Invoice` → `"patchInvoice"`). -/
-public def defaultPatchOperationId (M : Type) [Patchable M] : String :=
-  match (Patchable.entityName M).toList with
+public def defaultPatchOperationId {b : AppFrame.Sql.Backend} (M : Type) [Patchable b M] : String :=
+  match (Patchable.entityName b M).toList with
   | [] => "patch"
   | c :: rest => s!"patch{String.ofList (c.toUpper :: rest)}"
 
@@ -69,8 +69,8 @@ private def patchRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
 
 /-- Build an unauthenticated composable `Api.Route` (`PATCH`) for a `Patchable` model `M` on the selected database. -/
 public def publicPatchRoute (M : Type) (path : String)
-    {S : Type} [Patchable M]
-    (database : RouteDatabase S)
+    {S : Type} {b : AppFrame.Sql.Backend} [Patchable b M]
+    (database : RouteDatabase S b)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -78,18 +78,18 @@ public def publicPatchRoute (M : Type) (path : String)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
     Except PlanError
-      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S)) := do
+      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch b M))) S)) := do
   let _ := hPath
   let _ := hBatch
-  database.checkTable (Patchable.table M)
-  AppFrame.Planning.validateTableSchema database.target (Patchable.table M)
+  database.checkTable (Patchable.table b M)
+  AppFrame.Planning.validateTableSchema database.target (Patchable.table b M)
   let limits : PatchLimits := { maxBatchSize }
-  let opId := operationId.getD (defaultPatchOperationId M)
+  let opId := operationId.getD (defaultPatchOperationId (b := b) M)
   let validateMw :
       AppFrame.Api.Middleware S
-        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch b M))) S) :=
     AppFrame.Api.Route.validateExcept fun _ req => do
-      match (req.json : Except String (Array (Patchable.Patch M))) with
+      match (req.json : Except String (Array (Patchable.Patch b M))) with
       | .error err =>
         return .error (AppFrame.Api.Response.badRequestJson err)
       | .ok rawItems =>
@@ -97,19 +97,17 @@ public def publicPatchRoute (M : Type) (path : String)
         | .errors errs =>
           return .error (AppFrame.Api.Response.validationError errs)
         | .ok validItems =>
-          match checkBatchPreconditions (M := M) validItems limits with
+          match checkBatchPreconditions (b := b) (M := M) validItems limits with
           | .error err =>
             return .error (AppFrame.Api.ApiError.toResponse (patchErrorToApiError err))
           | .ok () =>
             return .ok validItems
   let handleFn :
       AppFrame.Api.Handler
-        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S) :=
+        (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch b M))) S) :=
     fun w _req => do
-      let db : AppFrame.Db := database.get w.inner
-      if db.target.backend != database.target.backend then
-        return AppFrame.Api.ApiError.toResponse PatchApiError.internalError
-      match ← AppFrame.Db.patch (M := M) db w.ctx.val limits with
+      let db : AppFrame.Db b := database.get w.inner
+      match ← AppFrame.Db.patch (b := b) (M := M) db w.ctx.val limits with
       | .ok results =>
         return AppFrame.Api.Response.json results (status := 200)
       | .error err =>
@@ -123,18 +121,18 @@ public def publicPatchRoute (M : Type) (path : String)
       batchable
       transactional
       databaseKeys := [database.key]
-      bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Patchable.Patch M)))
-      outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Patchable.Result M)))
+      bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Patchable.Patch b M)))
+      outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Patchable.Result b M)))
       errors := patchRouteErrors
     }
   }
 
 /-- Build an authorized composable `Api.Route` (`PATCH`) for a `Patchable` model `M` on the selected database,
-dispatching authorization to the `PatchAuthorizer S M` instance for state `S`. -/
+dispatching authorization to the `PatchAuthorizer b S M` instance for state `S`. -/
 public def patchRoute (M : Type) (path : String)
-    {S : Type} [Patchable M]
-    [AppFrame.Repository.PatchAuthorizer S M]
-    (database : RouteDatabase S)
+    {S : Type} {b : AppFrame.Sql.Backend} [Patchable b M]
+    [AppFrame.Repository.PatchAuthorizer b S M]
+    (database : RouteDatabase S b)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -142,7 +140,7 @@ public def patchRoute (M : Type) (path : String)
     (hPath : path.toList.head? = some '/' := by decide)
     (hBatch : 1 ≤ maxBatchSize := by decide) :
     Except PlanError
-      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S)) := do
+      (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch b M))) S)) := do
   let base ← publicPatchRoute M path
     (database := database)
     (operationId := operationId)
@@ -151,6 +149,6 @@ public def patchRoute (M : Type) (path : String)
     (transactional := transactional)
     (hPath := hPath)
     (hBatch := hBatch)
-  return AppFrame.Repository.withPatchAuthorizer M base
+  return AppFrame.Repository.withPatchAuthorizer (b := b) M base
 
 end AppFrame.Repository.Patchable.Api

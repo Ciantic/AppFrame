@@ -9,16 +9,16 @@ namespace AppFrame.Postgres.Insert
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Insertable
-open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent toPgArrayLiteral)
+open AppFrame.Postgres (quoteDmlTable quoteIdent toPgArrayLiteral)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except InsertError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .postgres tableName colName err)
 
 private inductive CellSource where
   | absent
   | supplied (v : SqlValue)
   | generated (slotIdx : Nat)
-
-private def isArraySqlType : SqlTypeKind → Bool
-  | .array _ => true
-  | _ => false
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except InsertError (Array ResultColumn) := do
@@ -26,14 +26,15 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
-private def packColumnBind (spec : InsertColumnSpec) (cells : Array CellSource) :
+private def packColumnBind (entityName : String) (spec : InsertColumnSpec) (cells : Array CellSource) :
     Except InsertError (String × Bind) := do
-  let pgTy := pgTypeSql spec.sqlType
+  let st ← requireStorage entityName spec.name spec.storage
+  let pgTy := st.ddlType
   let hasSlots := cells.any fun c => match c with | .generated _ => true | _ => false
-  if isArraySqlType spec.sqlType then
+  if st.isArray then
     if !hasSlots then
       let mut textVals : Array SqlValue := Array.mkEmpty cells.size
       for cell in cells do
@@ -43,7 +44,7 @@ private def packColumnBind (spec : InsertColumnSpec) (cells : Array CellSource) 
         | .supplied other =>
           throw (.sqlError s!"expected array SqlValue for column '{spec.name}', got {other.kindName}")
         | .generated _ => unreachable!
-      return ("text", .const (.array textVals (some .text)))
+      return ("text", .const (.array textVals (some "text")))
     else
       let resolveFn : Array SqlValue → Except String SqlValue := fun slotVals => do
         let mut textVals : Array SqlValue := Array.mkEmpty cells.size
@@ -59,7 +60,7 @@ private def packColumnBind (spec : InsertColumnSpec) (cells : Array CellSource) 
           | .null => textVals := textVals.push .null
           | .array elems _ => textVals := textVals.push (.text (toPgArrayLiteral elems))
           | other => throw s!"expected array SqlValue for column '{spec.name}', got {other.kindName}"
-        return .array textVals (some .text)
+        return .array textVals (some "text")
       return ("text", .computed s!"array({spec.name})" resolveFn)
   else
     if !hasSlots then
@@ -67,7 +68,7 @@ private def packColumnBind (spec : InsertColumnSpec) (cells : Array CellSource) 
         | .absent => .null
         | .supplied v => v
         | .generated _ => .null
-      return (pgTy, .const (.array colVals (some spec.sqlType)))
+      return (pgTy, .const (.array colVals (some pgTy)))
     else
       let resolveFn : Array SqlValue → Except String SqlValue := fun slotVals => do
         let mut colVals : Array SqlValue := Array.mkEmpty cells.size
@@ -80,7 +81,7 @@ private def packColumnBind (spec : InsertColumnSpec) (cells : Array CellSource) 
               | some sv => pure sv
               | none => throw s!"missing generated slot #{idx} for column '{spec.name}'"
           colVals := colVals.push v
-        return .array colVals (some spec.sqlType)
+        return .array colVals (some pgTy)
       return (pgTy, .computed s!"array({spec.name})" resolveFn)
 
 public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
@@ -103,7 +104,7 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
       match Defaults.resolve entityName spec.name dspec with
       | .ok pgDef =>
         if let .appGen _ := pgDef then
-          if (resolver .postgres spec.colIndex).isNone then
+          if (resolver spec.colIndex).isNone then
             throw (.planError (.invalidPlan
               s!"missing runtime default resolver for {entityName}.{spec.name} on PostgreSQL"))
         resolvedDefaults := resolvedDefaults.push (some pgDef)
@@ -137,7 +138,6 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
               colIndex := spec.colIndex
               modelName := entityName
               fieldName := spec.name
-              sqlType := spec.sqlType
               source := .app decl
             }
             pure (CellSource.generated slotIdx)
@@ -167,7 +167,8 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
       for colIdx in [:cols.length] do
         let some spec := cols[colIdx]? | throw (.sqlError "insert column index out of bounds")
         let cells := cellMatrix[colIdx]!
-        let pgTy := pgTypeSql spec.sqlType
+        let st ← requireStorage entityName spec.name spec.storage
+        let pgTy := st.ddlType
         let hasPresent := cells.any fun c => match c with | .absent => false | _ => true
         let hasAbsent := cells.any fun c => match c with | .absent => true | _ => false
         if !hasPresent then
@@ -175,12 +176,12 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
           pure ()
         else if !hasAbsent then
           let vAlias := s!"v_{colIdx}"
-          let (bindElemTy, colBind) ← packColumnBind spec cells
+          let (bindElemTy, colBind) ← packColumnBind entityName spec cells
           binds := binds.push colBind
           unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
           valuesCols := valuesCols.push (quoteIdent vAlias)
           let valExpr :=
-            if isArraySqlType spec.sqlType then
+            if st.isArray then
               s!"_v.{quoteIdent vAlias}::{pgTy}"
             else
               s!"_v.{quoteIdent vAlias}"
@@ -191,15 +192,15 @@ public def compileInsert (target : Target) (input : WriteInput InsertColumnSpec)
           let vAlias := s!"v_{colIdx}"
           let maskVals := cells.map fun c =>
             SqlValue.bool (match c with | .absent => false | _ => true)
-          binds := binds.push (.const (.array maskVals (some .boolean)))
+          binds := binds.push (.const (.array maskVals (some "boolean")))
           unnestArgs := unnestArgs.push s!"${binds.size}::boolean[]"
           valuesCols := valuesCols.push (quoteIdent mAlias)
-          let (bindElemTy, colBind) ← packColumnBind spec cells
+          let (bindElemTy, colBind) ← packColumnBind entityName spec cells
           binds := binds.push colBind
           unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
           valuesCols := valuesCols.push (quoteIdent vAlias)
           let valExpr :=
-            if isArraySqlType spec.sqlType then
+            if st.isArray then
               s!"_v.{quoteIdent vAlias}::{pgTy}"
             else
               s!"_v.{quoteIdent vAlias}"

@@ -6,7 +6,7 @@
 
 The repository is a single root Lake package ([lakefile.lean](../lakefile.lean)) with core libraries and one removable example service:
 
-- `AppFrame.Sql` — backend-agnostic SQL abstraction: `Target`, `Backend`, `PlanError`, `SqlType`/`SqlTypeKind`, `SqlValue`, `ToSqlValue`/`FromSqlValue`, `SqlRow`, semantic `@[db_default ...]`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Sql.Column`, and `deriving AppFrame.Sql.Table`
+- `AppFrame.Sql` — backend-agnostic SQL abstraction: `Target`, `Backend`, `PlanError`, `ColumnStorage`, `ColumnMeta`, `SqlColumn`, `SqlValue`, `SqlRow`, semantic `@[db_default ...]`, `ColumnDef`, `TableSchema`, `deriving AppFrame.Sql.Column`, and `deriving AppFrame.Sql.Table`
 - `AppFrame.Postgres` — isolated PostgreSQL backend (codecs, DDL emission, query and write planners)
 - `AppFrame.Sqlite` — isolated SQLite backend (`STRICT` DDL, codecs, query and write planners)
 - `AppFrame.Planning` — typed validation and compilation through a supplied dialect (`emitSchemaStatements`, `renderSelect`, `planInsert`/`planPatch`/`planMerge`/`planDelete`, `Query.planModels`/`planProjections`/`planInto`)
@@ -36,7 +36,7 @@ Documentation uses canonical declaration names; application code typically opens
 - [Validation](validation.md) — `Validate` applicative error accumulation, `ValidateFields` / `Validatable` deriving, and cross-field rules.
 - [Schemas & Zod / TypeScript SDK](zod.md) — `AppFrame.Schema` neutral AST & registry, `AppFrame.SDK.Zod`, `ApiSpec`, and TypeScript SDK emission.
 - [Using SQLite](sqlite.md) — `AppFrame.Sql`, `AppFrame.Sqlite`, `AppFrame.Planning`, semantic `@[db_default ...]`, `@[db_subquery]`, SQLite storage encodings, and `busy` handling.
-- [PostgreSQL Schema & Table Deriving](postgres.md) — `SqlType`, `ToSqlValue`/`FromSqlValue`, `@[db_write_guard]`, `deriving AppFrame.Sql.Table`, guard-scoped FKs, and `AppFrame.Postgres.Ddl`.
+- [PostgreSQL Schema & Table Deriving](postgres.md) — `ColumnMeta`, per-backend `SqlColumn`, `@[db_write_guard]`, `deriving AppFrame.Sql.Table`, guard-scoped FKs, and `AppFrame.Postgres.Ddl`.
 - [Relations and Navigation](relations.md) — `Relation`, `WithIncludes`, import-cycle placement, and current limitations.
 - [Querying, Wire Format, and Includes](querying.md) — `deriving DbQueryable`, `M.cols`, `Query ↔ JSON` wire format, `QueryGraph`, and batched split-query `include` execution.
 - [Inserting, Batch Validation, and HTTP Insert Routes](inserting.md) — `deriving DbKeys` (`M.PK` / `M.PKV`), `deriving DbInsertable`, `M.Insert`, `planInsert`, driver error classification, and `insertRoute`.

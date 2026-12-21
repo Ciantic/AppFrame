@@ -9,7 +9,7 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Patchable
 
-open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Sql (ColumnStorage DefaultResolver DefaultSpec PlanError SqlRow SqlValue TableSchema emptyDefaultResolver)
 open AppFrame.Repository (Statement WritePlan)
 
 /-- Safety bounds applied to batch patches. -/
@@ -99,7 +99,7 @@ public instance : LawfulFunctor PatchPlan where
 /-- Metadata describing a patchable column included in `UPDATE` statements for a model. -/
 public structure PatchColumnSpec where
   name : String
-  sqlType : SqlTypeKind
+  storage : Except String ColumnStorage
   colIndex : Nat := 0
   nullable : Bool := false
   isUpdatedAt : Bool := false

@@ -9,7 +9,6 @@ open AppFrame.Sql
 /-- Expected result column metadata carried by a compiled statement. -/
 public structure ResultColumn where
   alias : String
-  sqlType : SqlTypeKind
   nullable : Bool := false
   deriving Repr, BEq
 
@@ -23,8 +22,6 @@ public structure GenSlot where
   modelName : String
   /-- Field / column name for error reporting. -/
   fieldName : String
-  /-- Logical column type for post-generation validation. -/
-  sqlType : SqlTypeKind
   /-- Whether the value comes from the transaction clock, UUIDv7, or a user `app` action. -/
   source : DefaultValue
   deriving Repr, BEq

@@ -9,32 +9,37 @@ namespace AppFrame.Postgres.Merge
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Mergeable
-open AppFrame.Postgres (pgTypeSql quoteDmlTable quoteIdent toPgArrayLiteral)
+open AppFrame.Postgres (quoteDmlTable quoteIdent toPgArrayLiteral)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except MergeError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .postgres tableName colName err)
+
+private def requireStoragePlan (tableName colName : String) (s : Except String ColumnStorage) :
+    Except PlanError ColumnStorage :=
+  s.mapError fun err => .unsupportedType .postgres tableName colName err
 
 private inductive CellSource where
   | absent
   | supplied (v : SqlValue)
   | generated (slotIdx : Nat)
 
-private def isArraySqlType : SqlTypeKind → Bool
-  | .array _ => true
-  | _ => false
-
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except MergeError (Array ResultColumn) := do
   let mut out : Array ResultColumn := Array.mkEmpty (returningCols.length + 1)
-  out := out.push { alias := mergeActionCol, sqlType := .text, nullable := false }
+  out := out.push { alias := mergeActionCol, nullable := false }
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
-private def packColumnBind (spec : MergeColumnSpec) (cells : Array CellSource) :
+private def packColumnBind (entityName : String) (spec : MergeColumnSpec) (cells : Array CellSource) :
     Except MergeError (String × Bind) := do
-  let pgTy := pgTypeSql spec.sqlType
+  let st ← requireStorage entityName spec.name spec.storage
+  let pgTy := st.ddlType
   let hasSlots := cells.any fun c => match c with | .generated _ => true | _ => false
-  if isArraySqlType spec.sqlType then
+  if st.isArray then
     if !hasSlots then
       let mut textVals : Array SqlValue := Array.mkEmpty cells.size
       for cell in cells do
@@ -44,7 +49,7 @@ private def packColumnBind (spec : MergeColumnSpec) (cells : Array CellSource) :
         | .supplied other =>
           throw (.sqlError s!"expected array SqlValue for column '{spec.name}', got {other.kindName}")
         | .generated _ => unreachable!
-      return ("text", .const (.array textVals (some .text)))
+      return ("text", .const (.array textVals (some "text")))
     else
       let resolveFn : Array SqlValue → Except String SqlValue := fun slotVals => do
         let mut textVals : Array SqlValue := Array.mkEmpty cells.size
@@ -60,7 +65,7 @@ private def packColumnBind (spec : MergeColumnSpec) (cells : Array CellSource) :
           | .null => textVals := textVals.push .null
           | .array elems _ => textVals := textVals.push (.text (toPgArrayLiteral elems))
           | other => throw s!"expected array SqlValue for column '{spec.name}', got {other.kindName}"
-        return .array textVals (some .text)
+        return .array textVals (some "text")
       return ("text", .computed s!"array({spec.name})" resolveFn)
   else
     if !hasSlots then
@@ -68,7 +73,7 @@ private def packColumnBind (spec : MergeColumnSpec) (cells : Array CellSource) :
         | .absent => .null
         | .supplied v => v
         | .generated _ => .null
-      return (pgTy, .const (.array colVals (some spec.sqlType)))
+      return (pgTy, .const (.array colVals (some pgTy)))
     else
       let resolveFn : Array SqlValue → Except String SqlValue := fun slotVals => do
         let mut colVals : Array SqlValue := Array.mkEmpty cells.size
@@ -81,10 +86,10 @@ private def packColumnBind (spec : MergeColumnSpec) (cells : Array CellSource) :
               | some sv => pure sv
               | none => throw s!"missing generated slot #{idx} for column '{spec.name}'"
           colVals := colVals.push v
-        return .array colVals (some spec.sqlType)
+        return .array colVals (some pgTy)
       return (pgTy, .computed s!"array({spec.name})" resolveFn)
 
-private def identityCols (input : WriteInput MergeColumnSpec) : List (String × SqlTypeKind) :=
+private def identityCols (input : WriteInput MergeColumnSpec) : List (String × Except String ColumnStorage) :=
   input.pkColumns ++ input.guardColumns
 
 private def encodeIdentity (item : WriteRow) : Array SqlValue :=
@@ -101,8 +106,8 @@ private def buildDiagnostic (input : WriteInput MergeColumnSpec)
   let idCols := identityCols input
   if pkCols.isEmpty || idCols.isEmpty then
     return #[]
-  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
-    { alias := c, sqlType := ty, nullable := false }
+  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, _) =>
+    { alias := c, nullable := false }
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
   if missingMerges.size == 1 then
     let some m := missingMerges[0]? | return #[]
@@ -128,9 +133,10 @@ private def buildDiagnostic (input : WriteInput MergeColumnSpec)
     let hasNull := encodedIds.any (fun row => row.any (· == .null))
     match idCols with
     | [(col, sqlTy)] =>
-      let pgTy := pgTypeSql sqlTy
+      let st ← requireStoragePlan input.entityName col sqlTy
+      let pgTy := st.ddlType
       let colVals := encodedIds.map fun row => row[0]?.getD .null
-      let binds : Array Bind := #[.const (.array colVals (some sqlTy))]
+      let binds : Array Bind := #[.const (.array colVals (some pgTy))]
       if binds.size > target.bindBudget then
         throw (.bindBudgetExceeded .postgres binds.size target.bindBudget)
       if !hasNull then
@@ -153,10 +159,11 @@ private def buildDiagnostic (input : WriteInput MergeColumnSpec)
       let mut joinPreds : Array String := #[]
       let mut colIdx := 0
       for (col, sqlTy) in many do
-        let pgTy := pgTypeSql sqlTy
+        let st ← requireStoragePlan input.entityName col sqlTy
+        let pgTy := st.ddlType
         let alias := s!"k_{colIdx}"
         let colVals := encodedIds.map fun row => row[colIdx]?.getD .null
-        binds := binds.push (.const (.array colVals (some sqlTy)))
+        binds := binds.push (.const (.array colVals (some pgTy)))
         unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
         aliasCols := aliasCols.push (quoteIdent alias)
         if colVals.any (· == .null) then
@@ -200,7 +207,7 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
       match Defaults.resolve entityName spec.name dspec with
       | .ok pgDef =>
         if let .appGen _ := pgDef then
-          if (resolver .postgres spec.colIndex).isNone then
+          if (resolver spec.colIndex).isNone then
             throw (.planError (.invalidPlan
               s!"missing runtime default resolver for {entityName}.{spec.name} on PostgreSQL"))
         resolvedDefaults := resolvedDefaults.push (some pgDef)
@@ -254,7 +261,6 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
               colIndex := spec.colIndex
               modelName := entityName
               fieldName := spec.name
-              sqlType := spec.sqlType
               source := .app decl
             }
             candidateMatrix := candidateMatrix.modify colIdx (·.push (.generated slotIdx))
@@ -275,10 +281,11 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
   -- Primary keys
   let mut pkIdx := 0
   for (col, sqlTy) in pkCols do
-    let pgTy := pgTypeSql sqlTy
+    let st ← requireStorage entityName col sqlTy
+    let pgTy := st.ddlType
     let alias := s!"k_{pkIdx}"
     let colVals := encodedPks.map (fun row => row[pkIdx]?.getD .null)
-    binds := binds.push (.const (.array colVals (some sqlTy)))
+    binds := binds.push (.const (.array colVals (some pgTy)))
     unnestArgs := unnestArgs.push s!"${binds.size}::{pgTy}[]"
     valuesCols := valuesCols.push (quoteIdent alias)
     onClauses := onClauses.push s!"_t.{quoteIdent col} = _v.{quoteIdent alias}"
@@ -296,10 +303,11 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
       encodedWgs := encodedWgs.push wgVals
     let mut wgIdx := 0
     for (wgCol, wgSqlTy) in separateWgCols do
-      let wgPgTy := pgTypeSql wgSqlTy
+      let wgSt ← requireStorage entityName wgCol wgSqlTy
+      let wgPgTy := wgSt.ddlType
       let alias := s!"wg_{wgIdx}"
       let colVals := encodedWgs.map fun row => row[wgIdx]?.getD .null
-      binds := binds.push (.const (.array colVals (some wgSqlTy)))
+      binds := binds.push (.const (.array colVals (some wgPgTy)))
       unnestArgs := unnestArgs.push s!"${binds.size}::{wgPgTy}[]"
       valuesCols := valuesCols.push (quoteIdent alias)
       if colVals.any (· == .null) then
@@ -314,7 +322,7 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
   if let some vc := versionCol? then
     let verVals := merges.map fun item =>
       (item.version).getD .null
-    binds := binds.push (.const (.array verVals (some .int64)))
+    binds := binds.push (.const (.array verVals (some "int8")))
     unnestArgs := unnestArgs.push s!"${binds.size}::int8[]"
     valuesCols := valuesCols.push (quoteIdent "ver")
     matchedGuards := matchedGuards.push s!"_v.{quoteIdent "ver"} IS NOT NULL"
@@ -325,7 +333,8 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
   -- Value columns
   for colIdx in [:mergeCols.length] do
     let some spec := mergeCols[colIdx]? | throw (.sqlError "merge column index out of bounds")
-    let pgTy := pgTypeSql spec.sqlType
+    let st ← requireStorage entityName spec.name spec.storage
+    let pgTy := st.ddlType
     let origCells := suppliedMatrix[colIdx]!
     let candCells := candidateMatrix[colIdx]!
     let origHasPresent := origCells.any fun c => match c with | .absent => false | _ => true
@@ -341,12 +350,12 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
             setClauses := setClauses.push s!"{quoteIdent spec.name} = {expr}"
       else if !origHasAbsent then
         let vAlias := s!"v_{colIdx}"
-        let (bindElemTy, colBind) ← packColumnBind spec origCells
+        let (bindElemTy, colBind) ← packColumnBind entityName spec origCells
         binds := binds.push colBind
         unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
         valuesCols := valuesCols.push (quoteIdent vAlias)
         let valExpr :=
-          if isArraySqlType spec.sqlType then
+          if st.isArray then
             s!"_v.{quoteIdent vAlias}::{pgTy}"
           else
             s!"_v.{quoteIdent vAlias}"
@@ -359,15 +368,15 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
         let vAlias := s!"v_{colIdx}"
         let maskVals := origCells.map fun c =>
           SqlValue.bool (match c with | .absent => false | _ => true)
-        binds := binds.push (.const (.array maskVals (some .boolean)))
+        binds := binds.push (.const (.array maskVals (some "boolean")))
         unnestArgs := unnestArgs.push s!"${binds.size}::boolean[]"
         valuesCols := valuesCols.push (quoteIdent mAlias)
-        let (bindElemTy, colBind) ← packColumnBind spec origCells
+        let (bindElemTy, colBind) ← packColumnBind entityName spec origCells
         binds := binds.push colBind
         unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
         valuesCols := valuesCols.push (quoteIdent vAlias)
         let valExpr :=
-          if isArraySqlType spec.sqlType then
+          if st.isArray then
             s!"_v.{quoteIdent vAlias}::{pgTy}"
           else
             s!"_v.{quoteIdent vAlias}"
@@ -392,12 +401,12 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
       -- `candCells` has supplied values + generated slots (so INSERT always uses `v_i`).
       -- For UPDATE: if `isUpdatedAt`, use `v_i`; otherwise use original presence mask `m_i` so omitted defaulted cells never overwrite existing values!
       let vAlias := s!"v_{colIdx}"
-      let (bindElemTy, colBind) ← packColumnBind spec candCells
+      let (bindElemTy, colBind) ← packColumnBind entityName spec candCells
       binds := binds.push colBind
       unnestArgs := unnestArgs.push s!"${binds.size}::{bindElemTy}[]"
       valuesCols := valuesCols.push (quoteIdent vAlias)
       let valExpr :=
-        if isArraySqlType spec.sqlType then
+        if st.isArray then
           s!"_v.{quoteIdent vAlias}::{pgTy}"
         else
           s!"_v.{quoteIdent vAlias}"
@@ -410,7 +419,7 @@ public def compileMerge (target : Target) (input : WriteInput MergeColumnSpec)
           let mAlias := s!"m_{colIdx}"
           let maskVals := origCells.map fun c =>
             SqlValue.bool (match c with | .absent => false | _ => true)
-          binds := binds.push (.const (.array maskVals (some .boolean)))
+          binds := binds.push (.const (.array maskVals (some "boolean")))
           unnestArgs := unnestArgs.push s!"${binds.size}::boolean[]"
           valuesCols := valuesCols.push (quoteIdent mAlias)
           setClauses := setClauses.push

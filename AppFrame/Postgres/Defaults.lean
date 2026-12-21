@@ -36,7 +36,7 @@ public def resolve (modelName fieldName : String) (spec : DefaultSpec) :
 
 /-- Resolve the DDL `DEFAULT` SQL expression for a column on PostgreSQL, if any.
 Application-generated defaults have no DDL `DEFAULT`. -/
-public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) :
+public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) (storage : ColumnStorage) :
     Except PlanError (Option String) := do
   match col.defaultSpec with
   | some spec =>
@@ -45,9 +45,7 @@ public def ddlDefaultExpr? (modelName : String) (col : ColumnDef) :
     | .appGen _ => return none
   | none =>
     if col.implicitEmptyCollectionDefault then
-      match col.sqlType with
-      | .array elem => return some ("'{}'::" ++ pgTypeSql elem ++ "[]")
-      | _ => return some "'[]'::jsonb"
+      return some (storage.emptyCollectionDefault?.getD "'[]'::jsonb")
     else
       return none
 

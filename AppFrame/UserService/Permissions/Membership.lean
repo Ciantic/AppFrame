@@ -15,7 +15,8 @@ open AppFrame.Repository.Queryable
 identically on PostgreSQL and SQLite. Deduplicates tenants and chunks against `min(200, bindBudget - 2)`
 so pagination and bind limits cannot silently drop a grant. Keep the result local to this decision
 so each check sees the grants visible to the supplied session. -/
-public def membershipPermissionChecker (db : AppFrame.Db) : PermissionChecker where
+public def membershipPermissionChecker {b : Sql.Backend} [Queryable b Membership]
+    (db : AppFrame.Db b) : PermissionChecker where
   checkAll principal checks := do
     let some userId := principal.userId? | return false
     let mut tenants : Std.HashSet TenantId := {}
@@ -51,7 +52,14 @@ public def membershipPermissionChecker (db : AppFrame.Db) : PermissionChecker wh
 
 /-- Resolve memberships on the same connection as the operation inside a batch. -/
 @[instance_reducible] public def ScopedPermissionChecker.memberships (S : Type) {b : Sql.Backend}
-    [binding : DatabaseBinding S UserService.schema b] : ScopedPermissionChecker S where
+    [Queryable b Membership]
+    [AppFrame.Sql.Table b Tenant]
+    [AppFrame.Sql.Table b User]
+    [AppFrame.Sql.Table b Role]
+    [AppFrame.Sql.Table b Membership]
+    [AppFrame.Sql.Table b UserSession]
+    [AppFrame.Sql.Table b ApiKey]
+    [binding : DatabaseBinding S (UserService.schema b) b] : ScopedPermissionChecker S where
   databaseKeys := [binding.key]
   checkAll state := (membershipPermissionChecker (binding.get state).db).checkAll
 

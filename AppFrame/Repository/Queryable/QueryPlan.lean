@@ -203,30 +203,30 @@ public instance : LawfulFunctor QueryPlan where
     unfold EST.bind EST.pure
     cases decodeRows fetcher rows s <;> simp [Array.map_map]
 
-/-- Plan a `Query M` for full `M` row decoding using the supplied backend `SelectPlanner`. -/
-public def Query.planModels {M : Type} [Queryable M] (q : Query M)
-    (target : AppFrame.Sql.Dialect)
+/-- Plan a `Query M` for full `M` row decoding using the supplied backend `Dialect`. -/
+public def Query.planModels {b : AppFrame.Sql.Backend} {M : Type} [Queryable b M] (q : Query M)
+    (target : AppFrame.Sql.Dialect b)
     (limits : QueryLimits := {}) : Except PlanError (QueryPlan M) := do
   if q.raw.select.isSome then
     .error (.invalidPlan "queryModels does not support partial `select`; use `queryProjections`")
   if !q.raw.includes.isEmpty then
     .error (.invalidPlan "queryModels does not support `include`; use `queryProjections`")
-  let root ← target.selectPlanner (Queryable.source M) (Queryable.columns M) q.raw [] limits
+  let root ← target.selectPlanner (Queryable.source b M) (Queryable.columns b M) q.raw [] limits
   return {
     target := target.toTarget
     root
     decodeRows := fun _ rows =>
-      rows.mapM (fun r => liftPlanExcept (@Queryable.decodeRow M _ r))
+      rows.mapM (fun r => liftPlanExcept (@Queryable.decodeRow b M _ r))
   }
 
-/-- Plan a `Query M` for dynamic `Queryable.Projection M` decoding using the supplied backend planners. -/
-public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
-    (target : AppFrame.Sql.Dialect)
+/-- Plan a `Query M` for dynamic `QueryableMeta.Projection M` decoding using the supplied backend planners. -/
+public def Query.planProjections {b : AppFrame.Sql.Backend} {M : Type} [Queryable b M] (q : Query M)
+    (target : AppFrame.Sql.Dialect b)
     (graph : QueryGraph := QueryGraph.empty) (limits : QueryLimits := {}) :
-    Except PlanError (QueryPlan (Queryable.Projection M)) := do
+    Except PlanError (QueryPlan (QueryableMeta.Projection M)) := do
   let childPlanner := target.childPlanner target.toTarget
-  let src := Queryable.source M
-  let cols := Queryable.columns M
+  let src := Queryable.source b M
+  let cols := Queryable.columns b M
   let extraCols ← collectJoinColsForIncludes src.name graph q.raw.includes
   let root ← target.selectPlanner src cols q.raw extraCols limits
   let includes ← planIncludesForTable childPlanner graph limits 0 [] src.name q.raw.includes
@@ -237,34 +237,34 @@ public def Query.planProjections {M : Type} [Queryable M] (q : Query M)
     includes
     decodeRows := fun fetcher parentRows => do
       let perRowIncludes ← loadIncludesForRows fetcher childPlanner graph limits 0 src.name parentRows q.raw.includes
-      let mut out : Array (Queryable.Projection M) := #[]
+      let mut out : Array (QueryableMeta.Projection M) := #[]
       for i in [:parentRows.size] do
-        let proj ← liftPlanExcept <| @Queryable.decodeProjection M _ parentRows[i]! requestedSelect perRowIncludes[i]!
+        let proj ← liftPlanExcept <| @Queryable.decodeProjection b M _ parentRows[i]! requestedSelect perRowIncludes[i]!
         out := out.push proj
       return out
   }
 
 /-- Plan a `Query M` for static DTO projection (`@[projection_of M]`) using the supplied backend planners. -/
-public def Query.planInto {M : Type} (Dto : Type) [Queryable M] [QueryProjection M Dto]
-    (q : Query M) (target : AppFrame.Sql.Dialect)
+public def Query.planInto {b : AppFrame.Sql.Backend} {M : Type} (Dto : Type) [Queryable b M] [QueryProjection b M Dto]
+    (q : Query M) (target : AppFrame.Sql.Dialect b)
     (limits : QueryLimits := {}) : Except PlanError (QueryPlan Dto) := do
   if q.raw.select.isSome then
     .error (.invalidPlan "queryInto does not support manual `select`; the DTO defines the projected columns")
   let childPlanner := target.childPlanner target.toTarget
-  let allowedRels := QueryProjection.relationNames M Dto
+  let allowedRels := QueryProjection.relationNames b M Dto
   for (relName, _) in q.raw.includes do
     if !(allowedRels.contains relName) then
       .error (.invalidPlan s!"queryInto: include '{relName}' is not a relation field on DTO")
-  let effRaw := q.raw.withSelect (some (QueryProjection.selectCols M Dto))
-  let root ← target.selectPlanner (Queryable.source M) (Queryable.columns M) effRaw
-    (QueryProjection.extraJoinCols M Dto) limits
-  let includes ← QueryProjection.planIncludes (M := M) (Dto := Dto) childPlanner limits 0 [] q.raw.includes
+  let effRaw := q.raw.withSelect (some (QueryProjection.selectCols b M Dto))
+  let root ← target.selectPlanner (Queryable.source b M) (Queryable.columns b M) effRaw
+    (QueryProjection.extraJoinCols b M Dto) limits
+  let includes ← QueryProjection.planIncludes (b := b) (M := M) (Dto := Dto) childPlanner limits 0 [] q.raw.includes
   return {
     target := target.toTarget
     root
     includes
     decodeRows := fun fetcher parentRows =>
-      QueryProjection.loadRows (M := M) (Dto := Dto) fetcher childPlanner limits 0 parentRows q.raw.includes
+      QueryProjection.loadRows (b := b) (M := M) (Dto := Dto) fetcher childPlanner limits 0 parentRows q.raw.includes
   }
 
 end AppFrame.Repository.Queryable

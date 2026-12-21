@@ -4,6 +4,7 @@ import ExampleBackend.Mockdata
 import ExampleBackend.Router
 import AppFrame.Repository.Queryable.Db
 public import AppFrame.Db
+public import AppFrame.Postgres.Target
 public import AppFrameTests.Harness
 
 namespace ExampleBackend.InvoicingServiceTests.Mockdata
@@ -13,7 +14,7 @@ open AppFrame.Repository.Queryable
 open AppFrameTests.Harness
 open InvoicingService
 
-private def testServiceRoutes (db : Db) (ids : ExampleBackend.Mockdata.SeedIds) : IO Unit := do
+private def testServiceRoutes (db : Db .postgres) (ids : ExampleBackend.Mockdata.SeedIds) : IO Unit := do
   let user : UserService.UserId := ⟨⟨"01950000-0000-7000-8000-000000000022"⟩⟩
   let principal : UserService.Permissions.Principal := { subject := .user user }
   let state : ExampleBackend.AppState := {
@@ -39,15 +40,16 @@ private def testServiceRoutes (db : Db) (ids : ExampleBackend.Mockdata.SeedIds) 
   let some slot := (DatabaseState.slots (S := ExampleBackend.AppState)).head?
     | throw <| IO.userError "missing business database"
   db.withTxIf fun tx => do
-    discard <| tx.execute "INSERT INTO users (id, \"userName\") VALUES ($1, $2)" #[user, "test"]
+    discard <| tx.execute "INSERT INTO users (id, \"userName\") VALUES ($1, $2)" #[.uuid user.value.value, .text "test"]
+    let pArray ← IO.ofExcept <| Sql.SqlColumn.encode (b := .postgres) #[perm]
     discard <| tx.execute
       "INSERT INTO memberships (\"userId\", \"tenantId\", permissions) VALUES ($1, $2, $3)"
-      #[user, ids.tenantId, #[perm]]
-    assertTrue "checker sees uncommitted grant" (← allowed (← slot.replace state tx))
+      #[.uuid user.value.value, .uuid ids.tenantId.value.value, pArray]
+    assertTrue "checker sees uncommitted grant" (← allowed (← slot.replace state { backend := .postgres, db := tx }))
     return (false, ())
   assertTrue "grant rolled back" (!(← allowed state))
 
-private def testSeed (db : AppFrame.Db) : IO Unit := do
+private def testSeed (db : AppFrame.Db .postgres) : IO Unit := do
   let ids ← ExampleBackend.Mockdata.setupDb db
   testServiceRoutes db ids
   let invoices ← db.queryModels (Invoice.query |>.filter (Invoice.cols.tenantId.eq ids.tenantId))
@@ -70,7 +72,7 @@ private def testSeed (db : AppFrame.Db) : IO Unit := do
     (Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1768039200)
   assertThrows "seeding existing IDs fails" (ExampleBackend.Mockdata.seedMockdata db)
 
-public def dbSuite (db : AppFrame.Db) : TestSuite :=
+public def dbSuite (db : AppFrame.Db .postgres) : TestSuite :=
   { name := "InvoicingService.Mockdata"
     isDb := true
     cases := [{ name := "seed inserts", run := testSeed db }] }

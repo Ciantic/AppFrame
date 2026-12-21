@@ -2,6 +2,7 @@ module
 
 import AppFrame
 import AppFrame.Planning
+import AppFrame.Sqlite
 import AppFrame.SQLx
 import AppFrame.Repository.Insertable.Db
 import AppFrame.Repository.Patchable.Db
@@ -41,13 +42,13 @@ public def main : IO Unit := do
   SQLx.withPool url (target := .sqlite) (config := { createIfMissing := true }) fun db => do
     -- 1. Emit and apply SQLite STRICT DDL from the backend-agnostic model schema.
     let stmts ← IO.ofExcept <|
-      (Planning.emitSchemaStatements db.target [Sql.Table.schema TaskItem]).mapError (IO.userError ∘ toString)
+      (Planning.emitSchemaStatements db.target [Sql.Table.schema (b := .sqlite) TaskItem]).mapError (IO.userError ∘ toString)
     for stmt in stmts do
       discard <| db.execute stmt
     IO.println "Schema created."
 
     -- 2. Insert a batch with application-generated UUIDv7 keys and shared transaction timestamps.
-    let inserted ← match ← db.insertReturning (M := TaskItem) #[
+    let inserted ← match ← db.insertReturning (b := .sqlite) (M := TaskItem) #[
         { title := "Write SQLite backend", tags := ["core", "sqlite"] },
         { title := "Verify rollback", tags := ["tests"] }
       ] with
@@ -60,7 +61,7 @@ public def main : IO Unit := do
     --    and row 1 with a stale version 99 -> entire batch rolls back.
     let #[t0, t1] := inserted
       | throw <| IO.userError s!"Expected 2 inserted tasks, got {inserted.size}"
-    match ← db.patch (M := TaskItem) #[
+    match ← db.patch (b := .sqlite) (M := TaskItem) #[
         { t0.emptyPatch with done := .present true },
         { id := t1.id, version := { value := 99 }, done := .present true }
       ] with

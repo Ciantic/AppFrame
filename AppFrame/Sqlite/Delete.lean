@@ -8,7 +8,11 @@ namespace AppFrame.Sqlite.Delete
 open AppFrame.Sql
 open AppFrame.Repository
 open AppFrame.Repository.Deleteable
-open AppFrame.Sqlite (encodeStorageValue physicalType quoteIdent quoteTable)
+open AppFrame.Sqlite (quoteIdent quoteTable)
+
+private def requireStorage (tableName colName : String) (s : Except String ColumnStorage) :
+    Except DeleteError ColumnStorage :=
+  s.mapError fun err => .planError (.unsupportedType .sqlite tableName colName err)
 
 private def buildResultCols (table : TableSchema) (returningCols : List String) :
     Except DeleteError (Array ResultColumn) := do
@@ -16,7 +20,7 @@ private def buildResultCols (table : TableSchema) (returningCols : List String) 
   for name in returningCols do
     let some col := table.columns.find? (·.name == name)
       | throw (.sqlError s!"unknown RETURNING column '{name}'")
-    out := out.push { alias := col.name, sqlType := col.sqlType, nullable := col.nullable }
+    out := out.push { alias := col.name, nullable := col.nullable }
   return out
 
 private def buildDiagnostic (input : WriteInput Unit)
@@ -29,8 +33,8 @@ private def buildDiagnostic (input : WriteInput Unit)
   if pkCols.isEmpty then
     return #[]
   let selectSql := pkCols.map (fun (c, _) => quoteIdent c) |> ", ".intercalate
-  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, ty) =>
-    { alias := c, sqlType := ty, nullable := false }
+  let resultCols : Array ResultColumn := pkCols.toArray.map fun (c, _) =>
+    { alias := c, nullable := false }
 
   let mut stmts : Array Statement := #[]
   for idx in missingOrdinals do
@@ -39,24 +43,18 @@ private def buildDiagnostic (input : WriteInput Unit)
       let wgVals := d.guards
       let mut binds : Array Bind := #[]
       let mut whereClauses : Array String := #[]
-      for ((col, ty), v) in pkCols.zip pkVals.toList do
+      for ((col, _), v) in pkCols.zip pkVals.toList do
         if v == .null then
           whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
         else
-          let enc ← match encodeStorageValue v (some ty) with
-            | .ok sv => pure sv
-            | .error err => throw (.invalidPlan err)
-          binds := binds.push (.const enc)
+          binds := binds.push (.const v)
           whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
-      for ((col, ty), vOpt) in wgCols.zip wgVals.toList do
+      for ((col, _), vOpt) in wgCols.zip wgVals.toList do
         if let some v := vOpt then
           if v == .null then
             whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
           else
-            let enc ← match encodeStorageValue v (some ty) with
-              | .ok sv => pure sv
-              | .error err => throw (.invalidPlan err)
-            binds := binds.push (.const enc)
+            binds := binds.push (.const v)
             whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
       if binds.size > target.bindBudget then
         throw (.bindBudgetExceeded .sqlite binds.size target.bindBudget)
@@ -86,8 +84,7 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
     | .error pe => throw (.planError pe)
 
   for tc in table.columns do
-    if let .error pe := physicalType entityName tc.name tc.sqlType then
-      throw (.planError pe)
+    let _ ← requireStorage entityName tc.name tc.storage
 
   let resultColumns ← buildResultCols table returningCols
   let retSql := returningCols.map quoteIdent |> ", ".intercalate
@@ -105,32 +102,23 @@ public def compileDelete (target : Target) (input : WriteInput Unit)
 
     let mut binds : Array Bind := #[]
     let mut whereClauses : Array String := #[]
-    for ((col, ty), v) in pkCols.zip pkVals.toList do
+    for ((col, _), v) in pkCols.zip pkVals.toList do
       if v == .null then
         whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
       else
-        let enc ← match encodeStorageValue v (some ty) with
-          | .ok sv => pure sv
-          | .error err => throw (.sqlError err)
-        binds := binds.push (.const enc)
+        binds := binds.push (.const v)
         whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
-    for ((col, ty), vOpt) in wgCols.zip wgVals.toList do
+    for ((col, _), vOpt) in wgCols.zip wgVals.toList do
       if let some v := vOpt then
         if v == .null then
           whereClauses := whereClauses.push s!"{quoteIdent col} IS NULL"
         else
-          let enc ← match encodeStorageValue v (some ty) with
-            | .ok sv => pure sv
-            | .error err => throw (.sqlError err)
-          binds := binds.push (.const enc)
+          binds := binds.push (.const v)
           whereClauses := whereClauses.push s!"{quoteIdent col} = ?"
     if let some vc := versionCol? then
       let some verVal := item.version
         | throw (.sqlError s!"model '{entityName}' is versioned but encodeVersion? returned none")
-      let enc ← match encodeStorageValue verVal (some .int64) with
-        | .ok sv => pure sv
-        | .error err => throw (.sqlError err)
-      binds := binds.push (.const enc)
+      binds := binds.push (.const verVal)
       whereClauses := whereClauses.push s!"{quoteIdent vc} = ?"
 
     if binds.size > target.bindBudget then

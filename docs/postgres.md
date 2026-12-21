@@ -2,29 +2,56 @@
 
 Derive the logical schema once with `DbTable`. The [PostgreSQL dialect](../AppFrame/Postgres.lean) turns that schema into PostgreSQL types and DDL. This lets you inspect the schema offline and reuse the model with [other dialects](database-design.md).
 
-## Mapping Lean types and declaring write guards
+## Mapping Lean types (`ColumnMeta` and `SqlColumn`) and declaring write guards
 
-[SqlType](../AppFrame/Sql/Type.lean) describes the logical kind and nullability of a field. `SqlTypeKind` is the shared dialect-independent vocabulary and only contains kinds that have a `SqlValue` representation; dialect-only physical types stay out of core. The [PostgreSQL codec](../AppFrame/Postgres/Codec.lean) maps each logical kind to a physical PostgreSQL SQL type string with `pgTypeSql` (for example, logical `.json` maps to physical `jsonb`, `.bytes` to `bytea`, and `.timestamp` to `timestamptz`).
+Database storage is split into two typeclasses in [AppFrame/Sql/Column.lean](../AppFrame/Sql/Column.lean):
 
-- `Option α` automatically inherits `SqlType α` with `nullable := true`.
-- `List α` and `Array α` map to PostgreSQL arrays (`.array (SqlType.sqlType α)`, emitted as `<elem>[]`) whenever `α` has a `SqlType` instance, and fall back to `.json` at `low` priority otherwise.
-- `AppFrame.Sql.Column` ([Sql/Deriving/Column.lean](../AppFrame/Sql/Deriving/Column.lean), also included in `AppFrame.DbColumn`, which pairs single-field structs with `Transparent` and inductives/multi-field structs with `Payload`) derives `SqlType` at `low` priority by forwarding the inner field's mapping for `AppFrame.Transparent` single-field structures, mapping nullary `inductive` enums to `.text`, and mapping tagged unions or non-transparent structures (including multi-field JSON structs) to `.json`. `AppFrame.Primitives.UuidV7` uses `deriving Transparent` and defines custom `SqlType`, `ToSqlValue`, and `FromSqlValue` instances so UUIDs map to `.uuid` rather than `.text`.
+- **`ColumnMeta α`** captures backend-agnostic metadata that compile-time derivers (`deriving DbTable` and `deriving DbQueryable`) inspect without depending on any concrete dialect—nullability, text/int/bool literal default compatibility, `now`/`uuidV7` defaults, and basic operator capabilities.
+- **`SqlColumn (b : Backend) (α : Type)`** defines the physical storage (`ColumnStorage`: DDL type string, optional `CHECK` clause, array/JSON flags, unsupported operators) plus `encode : α → Except String SqlValue` and `decode : SqlValue → Except String α` for a specific backend `b`.
+
+Because `SqlColumn` is indexed by `Backend`, a primitive can override PostgreSQL and SQLite storage independently with regular `instance` declarations (while `deriving DbColumn` / `AppFrame.Sql.Column` provides `low`-priority defaults for both):
+
+```lean
+structure Money where
+  cents : Int64
+  deriving DbColumn, BEq, Repr
+
+instance : AppFrame.Sql.SqlColumn .postgres Money where
+  storage := .ok { ddlType := "numeric(19, 2)" }
+  encode m := .ok (.decimal (formatCents m.cents))
+  decode
+    | .decimal s | .text s => Money.mk <$> parseCents s
+    | other => AppFrame.Sql.expectMismatch "decimal" other
+
+instance : AppFrame.Sql.SqlColumn .sqlite Money where
+  storage := .ok { ddlType := "INTEGER" }
+  encode m := .ok (.int64 m.cents)
+  decode
+    | .int64 n => .ok ⟨n⟩
+    | other => AppFrame.Sql.expectMismatch "int64" other
+```
+
+Default instances in [AppFrame/Postgres/Column.lean](../AppFrame/Postgres/Column.lean) map built-in types to PostgreSQL physical types (for example, `Lean.Json` to `jsonb`, `ByteArray` to `bytea`, `Std.Time.Timestamp` to `timestamptz`, and `Decimal p s` to `numeric(p, s)`).
+
+- `Option α` automatically inherits `SqlColumn b α` with `nullable := true` and maps `none` to `.null`.
+- `List α` and `Array α` map to PostgreSQL arrays (`<elem>[]`) when an array element instance is available, and fall back to `jsonb` at `low` priority otherwise.
+- `AppFrame.Sql.Column` ([Sql/Deriving/Column.lean](../AppFrame/Sql/Deriving/Column.lean), also included in `AppFrame.DbColumn`, which pairs single-field structs with `Transparent` and inductives/multi-field structs with `Payload`) derives `ColumnMeta` and polymorphic `{b : Backend}` `SqlColumn b` instances at `low` priority: `AppFrame.Transparent` single-field structures forward to their inner field, nullary `inductive` enums map to `String` (text), and tagged unions or non-transparent structures (including multi-field JSON structs) map to `Lean.Json` (via `Lean.toJson`/`Lean.fromJson?`).
 
 To support scoped write predicates and guard-scoped foreign keys without coupling `AppFrame.Sql` to `AppFrame.UserService`, models declare their guard columns explicitly with `@[db_write_guard (col1, ...)]` (for example `@[db_write_guard (tenantId)]`, `@[db_write_guard (userId)]`, or `@[db_write_guard (tenantId, userId)]`). `deriving AppFrame.Sql.Table` records those columns on `TableSchema.writeGuards` and emits a `WriteGuards M [...]` typeclass instance that higher-level authorization layers (such as `AppFrame.UserService`) inspect.
 
-## Binding Parameters (`ToSqlValue`) and Decoding Rows (`FromSqlValue`)
+## Binding Parameters and Decoding Rows
 
-HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips. The shared [SqlValue](../AppFrame/Sql/Value.lean) representation has two directional typeclasses.
+HTTP JSON payloads and PostgreSQL wire types have different requirements: a UUID or timestamp is a JSON string over HTTP, whereas PostgreSQL expects typed `uuid` or `timestamptz` binds, binary `bytea`, and exact `int2`/`int4`/`int8`/`decimal` values without manual SQL casts or JSON round-trips.
 
-- **`ToSqlValue α`** encodes Lean values into `SqlValue` for query parameters. A `CoeHead` instance lets any `ToSqlValue` value be passed directly inside parameter arrays, and `Option α` maps `none` to `.null`:
+- Encode explicit parameters for raw SQL using `SqlColumn.encode (b := .postgres)` (or direct `SqlValue` constructors such as `.uuid`, `.text`, `.int32`):
   ```lean
   let rows ← db.query
     "SELECT \"permissions\" FROM \"memberships\" WHERE \"userId\" = $1 AND \"tenantId\" = $2"
-    #[userId, tenantId]
+    #[.uuid userId.value.value, .uuid tenantId.value.value]
   ```
-- **`FromSqlValue α`** decodes typed `SqlValue` cells returned inside `SqlRow`s via `row.get "col"` or `row.getAt idx`.
+- Decode typed `SqlValue` cells returned inside `SqlRow`s using `SqlRow.get .postgres row "col"` or `SqlRow.getAt .postgres row idx` (which delegate to `SqlColumn.decode`).
 
-`AppFrame.Sql.Column` automatically derives both `ToSqlValue` and `FromSqlValue` ([Sql/Deriving/SqlValue.lean](../AppFrame/Sql/Deriving/SqlValue.lean)) at `low` priority: `Transparent` single-field structures forward to their inner field, nullary enums encode/decode constructor names as `.text`, and tagged unions or non-transparent structures encode/decode via `Lean.toJson`/`Lean.fromJson?` as `.json` (picking up any custom `ToJson`/`FromJson` overrides automatically). When a primitive's database representation differs from the derived default—such as `AppFrame.Primitives.UuidV7` storing a `String` in Lean but binding as `.uuid`—derive `Transparent` without `Sql.Column` (or override the `low`-priority derived instances) and define custom instances for `SqlType`, `ToSqlValue`, and `FromSqlValue`.
+See [AppFrameTests/SqlColumnOverride.lean](../AppFrameTests/SqlColumnOverride.lean) for a runnable end-to-end example testing independent PostgreSQL (`numeric(19, 2)`) and SQLite (`INTEGER`) overrides across DDL, insert, query/filter, patch, merge, and delete.
 
 ## Conventions in `deriving AppFrame.Sql.Table`
 

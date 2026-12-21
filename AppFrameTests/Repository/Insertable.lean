@@ -3,6 +3,7 @@ module
 import AppFrame.Postgres
 
 import AppFrame
+import AppFrame.Postgres
 import AppFrame.Planning
 import AppFrame.SDK.Zod
 import AppFrame.UserService
@@ -75,8 +76,8 @@ public def testSinglePkInsertAndJson : IO Unit := do
   assertTrue "default total is 0" (ins.total == 0)
   assertTrue "default tags is empty" (ins.tags == [])
   assertTrue "default id is absent" (ins.id == .absent)
-  assertTrue "extractKey? is none when id omitted" ((Insertable.extractKey? (M := TOrder) ins).isNone)
-  assertTrue "extractWriteGuardJson? present" (Insertable.extractWriteGuardJson? (M := TOrder) ins "tenantId" == some (Lean.toJson tenant1))
+  assertTrue "extractKey? is none when id omitted" ((Insertable.extractKey? (b := .postgres) (M := TOrder) ins).isNone)
+  assertTrue "extractWriteGuardJson? present" (Insertable.extractWriteGuardJson? (b := .postgres) (M := TOrder) ins "tenantId" == some (Lean.toJson tenant1))
 
   -- JSON round-trip with omitted optional/defaulted fields
   let minimalJson := Lean.Json.mkObj [("tenantId", Lean.toJson tenant1)]
@@ -186,9 +187,9 @@ public def testPlanInsertAndPreconditions : IO Unit := do
   -- Active columns: mixed id (m_0, v_0) + all-present tenantId, number, total, tags, deletedAt = 7 column-array params
   assertEq "bound param count" plan.params.size 7
   assertEq "id mask array" plan.params[0]?
-    (some (AppFrame.Sql.SqlValue.array #[.bool false, .bool true] (some .boolean)))
+    (some (AppFrame.Sql.SqlValue.array #[.bool false, .bool true] (some "bool")))
   assertEq "tags array binds PG array literals" plan.params[5]?
-    (some (AppFrame.Sql.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some .text)))
+    (some (AppFrame.Sql.SqlValue.array #[.text "{\"a\",\"b,c\"}", .text "{}"] (some "text")))
 
   -- SQL shape and param count are invariant to batch size when column presence matches
   let singlePlan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TOrder) #[ins1] with
@@ -229,7 +230,7 @@ public def testCompositePkAndNonTenant : IO Unit := do
   let m1 : TMembership.Insert := { userId := userId1, tenantId := tenant1 }
   let m2 : TMembership.Insert := { userId := userId1, tenantId := tenant1, role := "admin" }
   let expectedKey : TMembership.PK := { userId := userId1, tenantId := tenant1 }
-  assertTrue "composite extractKey?" (Insertable.extractKey? (M := TMembership) m1 == some expectedKey)
+  assertTrue "composite extractKey?" (Insertable.extractKey? (b := .postgres) (M := TMembership) m1 == some expectedKey)
 
   let plan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TMembership) #[m1] with
     | .ok p => pure p
@@ -243,18 +244,18 @@ public def testCompositePkAndNonTenant : IO Unit := do
 
   let g1 : TGlobalItem.Insert := { id := .present ⟨⟨"44444444-4444-7444-8444-444444444444"⟩⟩, code := "G1" }
   assertTrue "non-guarded extractWriteGuardJson? is none"
-    (Insertable.extractWriteGuardJson? (M := TGlobalItem) g1 "tenantId" == none)
+    (Insertable.extractWriteGuardJson? (b := .postgres) (M := TGlobalItem) g1 "tenantId" == none)
 
 @[test "Explicit composite PKs feed the table schema and round-trip through RETURNING."]
 public def testExplicitPrimaryKey : IO Unit := do
-  let schema := AppFrame.Sql.Table.schema TTranslation
+  let schema := AppFrame.Sql.Table.schema (b := .postgres) TTranslation
   assertEq "db_primary_key drives TableSchema.primaryKey" schema.primaryKey ["language", "key"]
   assertTrue "db_primary_key flags ColumnDefs"
     ((schema.columns.filter (·.primaryKey)).map (·.name) == ["language", "key"])
 
   let t1 : TTranslation.Insert := { language := ⟨"en"⟩, key := "greeting", value := "Hello" }
   let expectedKey : TTranslation.PK := { language := ⟨"en"⟩, key := "greeting" }
-  assertTrue "explicit composite extractKey?" (Insertable.extractKey? (M := TTranslation) t1 == some expectedKey)
+  assertTrue "explicit composite extractKey?" (Insertable.extractKey? (b := .postgres) (M := TTranslation) t1 == some expectedKey)
 
   let plan ← match AppFrame.Planning.planInsert (target := .postgres) (M := TTranslation) #[t1] with
     | .ok p => pure p
@@ -299,7 +300,7 @@ public def testDerivedKeys : IO Unit := do
 
   let ins : TOrder.Insert := { tenantId := tenant1, id := orderId1 }
   assertTrue "Insertable.Key is M.PK"
-    (Insertable.extractKey? (M := TOrder) ins == some (⟨orderId1⟩ : TOrder.PK))
+    (Insertable.extractKey? (b := .postgres) (M := TOrder) ins == some (⟨orderId1⟩ : TOrder.PK))
 
   -- Full model converts via `M.toInsert` and coerces directly to `M.Insert` (dropping `version`).
   let ts : Std.Time.Timestamp := Std.Time.Timestamp.ofSecondsSinceUnixEpoch 1700000000
@@ -342,7 +343,7 @@ private structure TDefaultedItem where
 @[test "`@[db_default]` drives DbTable defaults and wraps only defaulted fields in `Present`."]
 public def testDbDefaultAttribute : IO Unit := do
   -- `DbTable` picks up both field-level and type-level `@[db_default]`.
-  let table := AppFrame.Sql.Table.schema TDefaultedItem
+  let table := AppFrame.Sql.Table.schema (b := .postgres) TDefaultedItem
   let colDefault (name : String) : Option AppFrame.Sql.DefaultSpec :=
     (table.columns.find? (·.name == name)).bind (·.defaultSpec)
   assertEq "status defaultSpec" (colDefault "status") (some (.common (.text "draft")))
@@ -385,14 +386,14 @@ public def testDbDefaultAttribute : IO Unit := do
     | .error e => throw <| IO.userError s!"nullPlan failed: {e}"
   assertEq "explicit null on nullable DB-defaulted col binds null array" nullPlan.params.size 2
   assertEq "note param binds text array with null" nullPlan.params[0]?
-    (some (AppFrame.Sql.SqlValue.array #[.null] (some .text)))
+    (some (AppFrame.Sql.SqlValue.array #[.null] (some "text")))
 
   -- `PKV` embeds the primary key plus the `version` column.
   assertEq "versionColumn"
     (AppFrame.Repository.Keys.Versioned.versionColumn (M := TOrder)) "version"
   let row : AppFrame.Sql.SqlRow :=
     { columns := #[("id", .uuid "22222222-2222-7222-8222-222222222222"), ("version", .int64 7)] }
-  let pkv ← match AppFrame.Repository.Keys.Versioned.pkvDecodeRow (M := TOrder) row with
+  let pkv ← match AppFrame.Repository.KeysSql.Versioned.pkvDecodeRow (b := .postgres) (M := TOrder) row with
     | .ok v => pure v
     | .error e => throw <| IO.userError s!"PKV decode failed: {e}"
   assertTrue "pkOfPKV"
@@ -408,7 +409,7 @@ private structure TUnsetDefaultItem where
 
 @[test "`@[db_default (field := none)]` unsets type defaults and FKs ignore type defaults."]
 public def testDbDefaultUnsetAndFk : IO Unit := do
-  let table := AppFrame.Sql.Table.schema TUnsetDefaultItem
+  let table := AppFrame.Sql.Table.schema (b := .postgres) TUnsetDefaultItem
   let colDefault (name : String) : Option AppFrame.Sql.DefaultSpec :=
     (table.columns.find? (·.name == name)).bind (·.defaultSpec)
   assertEq "unset id defaultSpec" (colDefault "id") none

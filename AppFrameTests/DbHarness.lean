@@ -26,9 +26,9 @@ public def expectField (label : String) (row : Lean.Json) (key : String) (expect
     if actual != expected then
       throw <| IO.userError s!"FAIL [{label}]: field '{key}' expected {expected.compress}, got {actual.compress}"
 
-public def expectCol [AppFrame.Sql.FromSqlValue α] [BEq α]
+public def expectCol (b : AppFrame.Sql.Backend) [AppFrame.Sql.SqlColumn b α] [BEq α]
     (label : String) (row : AppFrame.Sql.SqlRow) (col : String) (expected : α) : IO Unit := do
-  match (row.get col : Except String α) with
+  match (AppFrame.Sql.SqlRow.get b row col : Except String α) with
   | .error err =>
     throw <| IO.userError s!"FAIL [{label}]: column '{col}' decode error: {err}"
   | .ok actual =>
@@ -36,18 +36,18 @@ public def expectCol [AppFrame.Sql.FromSqlValue α] [BEq α]
       throw <| IO.userError s!"FAIL [{label}]: column '{col}' value mismatch (got {repr (row.getRaw? col)})"
 
 /-- Drop and recreate `tables` on `db` using the backend-appropriate DDL. -/
-public def resetTables (db : AppFrame.Db) (tables : List AppFrame.Sql.TableSchema) : IO Unit := do
-  if db.target.backend == .sqlite then
+public def resetTables {b : AppFrame.Sql.Backend} (db : AppFrame.Db b) (tables : List AppFrame.Sql.TableSchema) : IO Unit := do
+  if b == .sqlite then
     let _ ← db.execute "PRAGMA foreign_keys = OFF"
   try
     for t in tables.reverse do
       let dropSql :=
-        match db.target.backend with
+        match b with
         | .postgres => s!"DROP TABLE IF EXISTS \"{t.name}\" CASCADE"
         | _ => s!"DROP TABLE IF EXISTS \"{t.name}\""
       let _ ← db.execute dropSql
   finally
-    if db.target.backend == .sqlite then
+    if b == .sqlite then
       let _ ← db.execute "PRAGMA foreign_keys = ON"
   let stmts ←
     match AppFrame.Planning.emitSchemaStatements db.target tables with

@@ -11,13 +11,13 @@ public import AppFrame.Validation.Core
 
 namespace AppFrame.Repository.Insertable
 
-open AppFrame.Sql (DefaultResolver DefaultSpec PlanError SqlRow SqlTypeKind SqlValue TableSchema emptyDefaultResolver)
+open AppFrame.Sql (Backend DefaultResolver DefaultSpec PlanError SqlRow SqlValue TableSchema emptyDefaultResolver)
 open AppFrame.Repository (Statement WritePlan)
 
-/-- Typeclass associating a `DbTable` model `M` with its generated `Insert` contract,
+/-- Typeclass associating a `DbTable` model `M` on backend `b` with its generated `Insert` contract,
 its `Insertable.Key M` (the `M.PK` structure derived by `deriving DbKeys`), JSON/Schema/Validation
 instances, and SQL row encoding/decoding. -/
-public class Insertable (M : Type) where
+public class Insertable (b : Backend) (M : Type) where
   entityName : String
   table : TableSchema
   defaultResolver : DefaultResolver := emptyDefaultResolver
@@ -36,50 +36,50 @@ public class Insertable (M : Type) where
   toInsert : M → Insert
   extractKey? : Insert → Option Key
   extractWriteGuardJson? : Insert → String → Option Lean.Json
-  encodeRow : Insert → Array (Option SqlValue)
+  encodeRow : Insert → Except String (Array (Option SqlValue))
   decodeKey : SqlRow → Except String Key
   decodeRow : SqlRow → Except String M
 
-public instance {M : Type} [Insertable M] : Lean.FromJson (Insertable.Insert M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : Lean.FromJson (Insertable.Insert b M) :=
   Insertable.insertFromJson
 
-public instance {M : Type} [Insertable M] : Lean.ToJson (Insertable.Insert M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : Lean.ToJson (Insertable.Insert b M) :=
   Insertable.insertToJson
 
-public instance {M : Type} [Insertable M] : AppFrame.Validation.Validatable (Insertable.Insert M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : AppFrame.Validation.Validatable (Insertable.Insert b M) :=
   Insertable.insertValidatable
 
-public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.Insert M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : AppFrame.Schema.Schema (Insertable.Insert b M) :=
   Insertable.insertSchema
 
-public instance {M : Type} [Insertable M] : Lean.ToJson (Insertable.Key M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : Lean.ToJson (Insertable.Key b M) :=
   Insertable.keyToJson
 
-public instance {M : Type} [Insertable M] : Lean.FromJson (Insertable.Key M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : Lean.FromJson (Insertable.Key b M) :=
   Insertable.keyFromJson
 
-public instance {M : Type} [Insertable M] : AppFrame.Schema.Schema (Insertable.Key M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : AppFrame.Schema.Schema (Insertable.Key b M) :=
   Insertable.keySchema
 
-public instance {M : Type} [Insertable M] : BEq (Insertable.Key M) :=
+public instance {b : Backend} {M : Type} [Insertable b M] : BEq (Insertable.Key b M) :=
   Insertable.keyBeq
 
-public instance (priority := low) {M : Type} [Insertable M] : Coe M (Insertable.Insert M) where
+public instance (priority := low) {b : Backend} {M : Type} [Insertable b M] : Coe M (Insertable.Insert b M) where
   coe := Insertable.toInsert
 
 /-- Validate batch preconditions (non-empty, `maxBatchSize`, and no duplicate supplied keys). -/
-public def checkBatchPreconditions {M : Type} [Insertable M]
-    (rows : Array (Insertable.Insert M)) (limits : InsertLimits := {}) :
+public def checkBatchPreconditions {b : Backend} {M : Type} [Insertable b M]
+    (rows : Array (Insertable.Insert b M)) (limits : InsertLimits := {}) :
     Except InsertError Unit := do
   if rows.isEmpty then
     throw .emptyBatch
   if rows.size > limits.maxBatchSize then
     throw (.batchTooLarge rows.size limits.maxBatchSize)
-  let mut seen : Array (Insertable.Key M) := #[]
+  let mut seen : Array (Insertable.Key b M) := #[]
   for row in rows do
-    if let some k := Insertable.extractKey? (M := M) row then
+    if let some k := Insertable.extractKey? (b := b) (M := M) row then
       if seen.contains k then
-        throw (.duplicateKey (Insertable.keyToString (M := M) k))
+        throw (.duplicateKey (Insertable.keyToString (b := b) (M := M) k))
       seen := seen.push k
 
 /-- Schema for an insert column that accepts `null`: omission requests the default

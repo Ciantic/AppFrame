@@ -5,6 +5,7 @@ import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
 import AppFrame.Payload
+import AppFrame.Postgres
 import AppFrame.SQLx
 import AppFrame.Batching
 import AppFrame.FFI.PgtestServer
@@ -12,10 +13,10 @@ import AppFrame.FFI.PgtestServer
 open AppFrame
 
 private structure AppState where
-  db : AppFrame.Db
+  db : AppFrame.Db .postgres
   deriving State.Stateful
 
-private instance : DatabaseState AppState := .single _
+private instance : DatabaseState AppState := .single (b := .postgres) _
 
 private structure CreateOrderInput where
   id : String
@@ -69,26 +70,26 @@ private def health : String :=
   "ok"
 
 @[http_route get "/server-info", not_transactional]
-private def serverInfo (db : AppFrame.Db) : IO Lean.Json := do
+private def serverInfo (db : AppFrame.Db .postgres) : IO Lean.Json := do
   let rows ← db.query "SELECT current_schema()::text AS schema"
   return Lean.toJson rows
 
 @[http_route post "/orders"]
-private def createOrder (db : AppFrame.Db) (input : CreateOrderInput) : IO OrderResponse := do
+private def createOrder (db : AppFrame.Db .postgres) (input : CreateOrderInput) : IO OrderResponse := do
   let _ ← db.execute
     "INSERT INTO orders (id, customer, status) VALUES ($1, $2, 'DRAFT')"
     #[.text input.id, .text input.customer]
   pure { id := input.id, status := "DRAFT" }
 
 @[http_route post "/order-items"]
-private def addOrderItem (db : AppFrame.Db) (input : AddOrderItemInput) : IO OrderItemResponse := do
+private def addOrderItem (db : AppFrame.Db .postgres) (input : AddOrderItemInput) : IO OrderItemResponse := do
   let _ ← db.execute
     "INSERT INTO order_items (id, order_id, description, amount) VALUES ($1, $2, $3, $4)"
     #[.text input.id, .text input.orderId, .text input.description, .int32 (Int32.ofInt input.amount)]
   pure { id := input.id, orderId := input.orderId, description := input.description, amount := input.amount }
 
 @[http_route post "/orders/finalize"]
-private def finalizeOrder (db : AppFrame.Db) (input : FinalizeOrderInput) : IO OrderResponse :=
+private def finalizeOrder (db : AppFrame.Db .postgres) (input : FinalizeOrderInput) : IO OrderResponse :=
   db.withTx fun inner => do
     let affected ← inner.execute
       "UPDATE orders SET status = 'FINALIZED' WHERE id = $1"
@@ -98,7 +99,7 @@ private def finalizeOrder (db : AppFrame.Db) (input : FinalizeOrderInput) : IO O
     pure { id := input.orderId, status := "FINALIZED" }
 
 @[http_route get "/orders"]
-private def listOrders (db : AppFrame.Db) : IO Lean.Json := do
+private def listOrders (db : AppFrame.Db .postgres) : IO Lean.Json := do
   let rows ← db.query
     "SELECT o.id, o.customer, o.status,
             COALESCE(
@@ -110,7 +111,7 @@ private def listOrders (db : AppFrame.Db) : IO Lean.Json := do
      ORDER BY o.id"
   return Lean.toJson rows
 
-private def ensureSchema (db : AppFrame.Db) : IO Unit := do
+private def ensureSchema (db : AppFrame.Db .postgres) : IO Unit := do
   let _ ← db.execute
     "CREATE TABLE IF NOT EXISTS orders (
        id TEXT PRIMARY KEY,
@@ -129,7 +130,7 @@ public def main : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
     | none => FFI.PgtestServer.start
-  SQLx.withPool url fun pool => do
+  SQLx.withPool url (target := .postgres) fun pool => do
     ensureSchema pool
     let state : AppState := { db := pool }
     let addr := "127.0.0.1:3000"

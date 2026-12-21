@@ -417,9 +417,11 @@ elab "#collectTests" : command => do
   let pgListId := mkIdent `postgresDbListSuites
   let sqListId := mkIdent `sqliteDbListSuites
   let dbTy := mkIdent `AppFrame.Db
+  let pgBackend := mkIdent `AppFrame.Sql.Backend.postgres
+  let sqBackend := mkIdent `AppFrame.Sql.Backend.sqlite
   elabCommand (← `(private def $unitSuitesId : List TestSuite := [$unitCases,*]))
-  elabCommand (← `(private def $pgSuitesId ($dbId : $dbTy) : List TestSuite := [$pgCases,*]))
-  elabCommand (← `(private def $sqSuitesId ($dbId : $dbTy) : List TestSuite := [$sqCases,*]))
+  elabCommand (← `(private def $pgSuitesId ($dbId : $dbTy $pgBackend) : List TestSuite := [$pgCases,*]))
+  elabCommand (← `(private def $sqSuitesId ($dbId : $dbTy $sqBackend) : List TestSuite := [$sqCases,*]))
   elabCommand (← `(private def $pgListId : List TestSuite := [$pgListCases,*]))
   elabCommand (← `(private def $sqListId : List TestSuite := [$sqListCases,*]))
 

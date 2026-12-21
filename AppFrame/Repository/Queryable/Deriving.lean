@@ -26,37 +26,35 @@ private def unwrapArrayElemExpr? (ty : Lean.Expr) : Option Lean.Expr :=
   else
     none
 
-private def validateOpForSqlType (declName fieldName : Lean.Name) (op : QueryOp)
-    (sqlType? : Option AppFrame.Sql.SqlTypeKind) (nullable : Bool) : Lean.Elab.Command.CommandElabM Unit := do
+private def validateOpForColumnMeta (declName fieldName : Lean.Name) (op : QueryOp)
+    (colMeta? : Option AppFrame.Sql.ColumnMetaInfo) (nullable : Bool) : Lean.Elab.Command.CommandElabM Unit := do
   match op with
   | .isNull =>
     if !nullable then
       throwError "DbQueryable: `isNull` on `{declName}.{fieldName}` requires a nullable column"
   | .startsWith | .endsWith | .like | .iLike =>
-    match sqlType? with
-    | some .text => pure ()
-    | some other =>
-      throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires a text column (got `{other}`)"
+    match colMeta? with
+    | some cm =>
+      if !cm.isText then
+        throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires a text column"
     | none => pure ()
   | .contains =>
-    match sqlType? with
-    | some .text | some (.array _) => pure ()
-    | some other =>
-      throwError "DbQueryable: `contains` on `{declName}.{fieldName}` requires a text or array column (got `{other}`)"
+    match colMeta? with
+    | some cm =>
+      if !cm.isText && !cm.isArray then
+        throwError "DbQueryable: `contains` on `{declName}.{fieldName}` requires a text or array column"
     | none => pure ()
   | .overlaps | .containsAll =>
-    match sqlType? with
-    | some (.array _) => pure ()
-    | some other =>
-      throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires an array column (got `{other}`)"
+    match colMeta? with
+    | some cm =>
+      if !cm.isArray then
+        throwError "DbQueryable: `{op.toWireName}` on `{declName}.{fieldName}` requires an array column"
     | none => pure ()
   | .gt | .gte | .lt | .lte | .between =>
-    match sqlType? with
-    | some st =>
-      match st with
-      | .boolean | .bytes | .json | .array _ =>
-        throwError "DbQueryable: `{op.toWireName}` is not supported on `{declName}.{fieldName}` (sqlType `{st}`)"
-      | _ => pure ()
+    match colMeta? with
+    | some cm =>
+      if !cm.isComparable then
+        throwError "DbQueryable: `{op.toWireName}` is not supported on `{declName}.{fieldName}`"
     | none => pure ()
   | .eq | .neq | .any | .notAny => pure ()
 
@@ -103,9 +101,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
   let subquery? := getDbSubquery env declName
   let tiebreaker? := getDbOrderTiebreaker env declName
 
-  let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
-    pure inst.isSome
+  let hasTable := (AppFrame.Sql.getDbTableMeta env declName).isSome
   if subquery?.isSome && hasTable then
     throwError "DbQueryable: `@[db_subquery]` cannot be combined with `AppFrame.Sql.Table` (`deriving DbTable`) on `{declName}`"
   if subquery?.isNone && !hasTable then
@@ -125,7 +121,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let projName := declName ++ fieldName
     let some cinfo := env.find? projName
       | throwError "Could not find projection `{projName}`"
-    let (fieldTyStx, scalarTyStx, elemTyStx?, sqlType?, nullable) ←
+    let (fieldTyStx, scalarTyStx, elemTyStx?, colMeta?, nullable) ←
       Lean.Elab.Command.liftTermElabM do
         Lean.Meta.forallTelescopeReducing cinfo.type fun _ body => do
           let fieldStx ← Lean.PrettyPrinter.delab body
@@ -134,13 +130,10 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
           let elemStx? ← match unwrapArrayElemExpr? innerTy with
             | some elemTy => pure (some (← Lean.PrettyPrinter.delab elemTy))
             | none => pure none
-          let sqlTypeExpr ← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType.sqlType #[body]
-          let sqlType? ← AppFrame.Sql.reduceSqlTypeKind sqlTypeExpr
-          let nullableExpr ← Lean.Meta.mkAppM ``AppFrame.Sql.SqlType.nullable #[body]
-          let nullableVal ← Lean.Meta.whnf nullableExpr
+          let cm? ← AppFrame.Sql.synthColumnMeta body
           let isDeletedAt := innerTy.getAppFn.constName?.map (·.getString!) == some "DeletedAt"
-          let nullable := isOpt || isDeletedAt || (nullableVal.constName? == some ``Bool.true)
-          return (fieldStx, scalarStx, elemStx?, sqlType?, nullable)
+          let nullable := isOpt || isDeletedAt || (cm?.map (·.nullable) |>.getD false)
+          return (fieldStx, scalarStx, elemStx?, cm?, nullable)
 
     let rawStr := fieldName.toString
     let colName := AppFrame.Sql.SchemaNaming.formatColumnName naming rawStr
@@ -149,7 +142,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let isWriteGuard := wgFields.contains fieldName
     let ops := (queryOpsMap.find? (fun (f, _) => f == fieldName)).map (·.2) |>.getD #[]
     for op in ops do
-      validateOpForSqlType declName fieldName op sqlType? nullable
+      validateOpForColumnMeta declName fieldName op colMeta? nullable
     let orderable := orderFields.contains fieldName
     fieldInfos := fieldInfos.push {
       rawName := fieldName
@@ -359,7 +352,42 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     )
   Lean.Elab.Command.elabCommand projCmd
 
-  -- 5. fromSqlRow, decodeProjection, colMetas, Queryable, query
+  -- 5. fromSqlRow, decodeProjection, colMetas, QueryableMeta, Queryable, query
+  let bIdent := Lean.mkIdent `b
+  let mut uniqueTyKeys : Array String := #[]
+  let mut sqlColBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder) := #[]
+  for f in fieldInfos do
+    let colTyStx : Lean.TSyntax `term := match f.fieldTyStx with
+      | `(Option $inner) => inner
+      | stx => stx
+    let key := toString colTyStx.raw
+    if !uniqueTyKeys.contains key then
+      uniqueTyKeys := uniqueTyKeys.push key
+      sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $colTyStx]))
+    let scalarColTyStx : Lean.TSyntax `term := match f.scalarTyStx with
+      | `(Option $inner) => inner
+      | stx => stx
+    let sKey := toString scalarColTyStx.raw
+    if !uniqueTyKeys.contains sKey then
+      uniqueTyKeys := uniqueTyKeys.push sKey
+      sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $scalarColTyStx]))
+    if let some eTy := f.elemTyStx? then
+      let elemColTyStx : Lean.TSyntax `term := match eTy with
+        | `(Option $inner) => inner
+        | stx => stx
+      let eKey := toString elemColTyStx.raw
+      if !uniqueTyKeys.contains eKey then
+        uniqueTyKeys := uniqueTyKeys.push eKey
+        sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $elemColTyStx]))
+
+  let mut tableBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder) := #[]
+  match subquery? with
+  | some spec =>
+    for model in spec.reads do
+      tableBinders := tableBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.Table $bIdent $model:ident]))
+  | none =>
+    tableBinders := tableBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.Table $bIdent $declId]))
+
   let mut rowInitArgs : Array (Lean.TSyntax `term) := #[]
   let mut projInitArgs : Array (Lean.TSyntax `term) := #[]
   let mut colMetaStxs : Array (Lean.TSyntax `term) := #[]
@@ -378,24 +406,24 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let wgIdent := Lean.mkIdent (if f.isWriteGuard then ``true else ``false)
     let elemDecodeStx ← match f.elemTyStx? with
       | some elemTy =>
-        `(some (fun j => (Lean.fromJson? j : Except String $elemTy) |>.map AppFrame.Sql.toSqlValue))
+        `(some (fun j => do let v : $elemTy ← Lean.fromJson? j; AppFrame.Sql.SqlColumn.encode (b := $bIdent) v))
       | none => `(none)
     let elemSchemaStx ← match f.elemTyStx? with
       | some elemTy => `(AppFrame.Schema.OptSchema.schema? $elemTy)
       | none => `(none)
     let cmStx ← `(
       { name := $colLit
-        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
-        nullable := AppFrame.Sql.SqlType.nullable $fTy
+        storage := AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy)
+        nullable := AppFrame.Sql.SqlColumn.nullable (b := $bIdent) (α := $fTy)
         primaryKey := $pkIdent
         isWriteGuard := $wgIdent
         orderable := $ordIdent
         allowedOps := [$[$opStxs],*]
         scalarSchema := (AppFrame.Schema.OptSchema.schema? $scalarTy).getD AppFrame.Schema.SchemaExpr.unknown
         elemSchema := $elemSchemaStx
-        decodeJson := fun j => (Lean.fromJson? j : Except String $scalarTy) |>.map AppFrame.Sql.toSqlValue
+        decodeJson := fun j => do let v : $scalarTy ← Lean.fromJson? j; AppFrame.Sql.SqlColumn.encode (b := $bIdent) v
         decodeJsonElem := $elemDecodeStx
-        decodeSqlToJson := fun sv => (AppFrame.Sql.fromSqlValue sv : Except String $fTy) |>.map Lean.toJson }
+        decodeSqlToJson := fun sv => (AppFrame.Sql.SqlColumn.decode (b := $bIdent) sv : Except String $fTy) |>.map Lean.toJson }
     )
     colMetaStxs := colMetaStxs.push cmStx
 
@@ -409,7 +437,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $bIdent $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let mut projBody : Lean.TSyntax `term ← `(Except.ok ⟨$[$projInitArgs],*⟩)
   for f in fieldInfos.reverse do
@@ -419,7 +447,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
     projBody ← `(
       Except.bind
         (if List.contains $selId $colLit then
-          AppFrame.Repository.Present.present <$> (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy)
+          AppFrame.Repository.Present.present <$> (AppFrame.Sql.SqlRow.get $bIdent $rowId $colLit : Except String $fTy)
         else
           Except.ok AppFrame.Repository.Present.absent)
         fun $fId => $projBody
@@ -450,7 +478,7 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
         | some tbFields => tbFields.map fun f => AppFrame.Sql.SchemaNaming.formatColumnName naming f.toString
         | none => if hasId then #["id"] else #[]
       let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
-      let reads ← spec.reads.mapM fun model => `(AppFrame.Sql.Table.schema $model:ident)
+      let reads ← spec.reads.mapM fun model => `(AppFrame.Sql.Table.schema $bIdent $model:ident)
       let entries ← spec.sql.variants.toArray.mapM fun (id, sql) =>
         `((AppFrame.Sql.Backend.mk $(Lean.Syntax.mkStrLit id.name), $(Lean.Syntax.mkStrLit sql)))
       `(AppFrame.Repository.Queryable.QuerySource.subquery (name := $entityNameLit)
@@ -460,64 +488,79 @@ private def mkDbQueryable (declNames : Array Lean.Name) : Lean.Elab.Command.Comm
       | some tbFields =>
         let tbColNames := tbFields.map fun f => AppFrame.Sql.SchemaNaming.formatColumnName naming f.toString
         let tbLits : Array (Lean.TSyntax `term) := tbColNames.map fun s => ⟨Lean.Syntax.mkStrLit s⟩
-        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Sql.Table.schema $declId) (some [$[$tbLits],*]))
+        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Sql.Table.schema $bIdent $declId) (some [$[$tbLits],*]))
       | none =>
-        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Sql.Table.schema $declId))
+        `(AppFrame.Repository.Queryable.QuerySource.table (AppFrame.Sql.Table.schema $bIdent $declId))
 
+  let queryableMetaInstId := Lean.mkIdent (relDeclName ++ `instQueryableMeta)
   let queryableInstId := Lean.mkIdent (relDeclName ++ `instQueryable)
   let qCmd ← if isPriv then
     `(
-      private def $fromSqlRowId ($rowId : AppFrame.Sql.SqlRow) : Except String $declId :=
+      private def $fromSqlRowId ($bIdent : AppFrame.Sql.Backend) $sqlColBinders:instBinder*
+          ($rowId : AppFrame.Sql.SqlRow) : Except String $declId :=
         $rowBody
 
-      private def $decodeProjId ($rowId : AppFrame.Sql.SqlRow) ($selId : List String)
+      private def $decodeProjId ($bIdent : AppFrame.Sql.Backend) $sqlColBinders:instBinder*
+          ($rowId : AppFrame.Sql.SqlRow) ($selId : List String)
           ($incId : List (String × Lean.Json)) : Except String $projStructId :=
         $projBody
 
-      private def $colMetasId : List AppFrame.Repository.Queryable.ColMeta :=
+      private def $colMetasId ($bIdent : AppFrame.Sql.Backend) $sqlColBinders:instBinder* :
+          List AppFrame.Repository.Queryable.ColMeta :=
         [$[$colMetaStxs],*]
 
-      @[expose] private instance $queryableInstId:ident : AppFrame.Repository.Queryable.Queryable $declId where
+      @[expose] private instance $queryableMetaInstId:ident : AppFrame.Repository.Queryable.QueryableMeta $declId where
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
         entityName := $entityNameLit
         queryPermissions := [$[$queryPermLits],*]
-        source := $sourceStx
-        columns := $colMetasId
         fieldToName := $fieldToNameExpr
         orderFieldToName := $orderToNameExpr
-        decodeRow := $fromSqlRowId
-        decodeProjection := $decodeProjId
         projectionToJson := Lean.toJson
+
+      @[expose] private instance $queryableInstId:ident {$bIdent : AppFrame.Sql.Backend}
+          $tableBinders:instBinder* $sqlColBinders:instBinder* :
+          AppFrame.Repository.Queryable.Queryable $bIdent $declId where
+        source := $sourceStx
+        columns := $colMetasId $bIdent
+        decodeRow := $fromSqlRowId $bIdent
+        decodeProjection := $decodeProjId $bIdent
 
       private def $queryDefId : AppFrame.Repository.Queryable.Query $declId := {}
     )
   else
     `(
-      public def $fromSqlRowId ($rowId : AppFrame.Sql.SqlRow) : Except String $declId :=
+      public def $fromSqlRowId ($bIdent : AppFrame.Sql.Backend) $sqlColBinders:instBinder*
+          ($rowId : AppFrame.Sql.SqlRow) : Except String $declId :=
         $rowBody
 
-      public def $decodeProjId ($rowId : AppFrame.Sql.SqlRow) ($selId : List String)
+      public def $decodeProjId ($bIdent : AppFrame.Sql.Backend) $sqlColBinders:instBinder*
+          ($rowId : AppFrame.Sql.SqlRow) ($selId : List String)
           ($incId : List (String × Lean.Json)) : Except String $projStructId :=
         $projBody
 
-      public def $colMetasId : List AppFrame.Repository.Queryable.ColMeta :=
+      public def $colMetasId ($bIdent : AppFrame.Sql.Backend) $sqlColBinders:instBinder* :
+          List AppFrame.Repository.Queryable.ColMeta :=
         [$[$colMetaStxs],*]
 
-      @[expose] public instance $queryableInstId:ident : AppFrame.Repository.Queryable.Queryable $declId where
+      @[expose] public instance $queryableMetaInstId:ident : AppFrame.Repository.Queryable.QueryableMeta $declId where
         Field := $fieldEnumId
         OrderField := $orderEnumId
         Projection := $projStructId
         entityName := $entityNameLit
         queryPermissions := [$[$queryPermLits],*]
-        source := $sourceStx
-        columns := $colMetasId
         fieldToName := $fieldToNameExpr
         orderFieldToName := $orderToNameExpr
-        decodeRow := $fromSqlRowId
-        decodeProjection := $decodeProjId
         projectionToJson := Lean.toJson
+
+      @[expose] public instance $queryableInstId:ident {$bIdent : AppFrame.Sql.Backend}
+          $tableBinders:instBinder* $sqlColBinders:instBinder* :
+          AppFrame.Repository.Queryable.Queryable $bIdent $declId where
+        source := $sourceStx
+        columns := $colMetasId $bIdent
+        decodeRow := $fromSqlRowId $bIdent
+        decodeProjection := $decodeProjId $bIdent
 
       public def $queryDefId : AppFrame.Repository.Queryable.Query $declId := {}
     )

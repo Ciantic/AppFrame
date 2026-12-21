@@ -10,29 +10,30 @@ public import AppFrame.Repository.Present
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Sql (BackendSql SqlRow SqlType SqlTypeKind SqlValue ToSqlValue TableSchema toSqlValue)
+open AppFrame.Sql (Backend BackendSql SqlRow SqlValue TableSchema)
 
-/-- Typeclass connecting a `DbTable` or `@[db_subquery]` model `M` to its derived query metadata,
-field enums, projection type, and row decoders. -/
-public class Queryable (M : Type) where
+/-- Backend-agnostic metadata for a `Queryable` model `M`:
+field enums, projection type, entity name, and permission overrides. -/
+public class QueryableMeta (M : Type) where
   Field : Type
   OrderField : Type
   Projection : Type
   entityName : String
-  /-- Optional `scope:action` permissions overriding the default `{entity}:query`
-  authorization requirement for this model. Empty means `{entity}:query`.
-  Set by `@[db_query_permission ...]`. -/
   queryPermissions : List String := []
-  source : QuerySource
-  columns : List ColMeta
   fieldToName : Field → String
   orderFieldToName : OrderField → String
-  decodeRow : SqlRow → Except String M
-  decodeProjection : SqlRow → List String → List (String × Lean.Json) → Except String Projection
   projectionToJson : Projection → Lean.Json
 
-public instance {M : Type} [Queryable M] : Lean.ToJson (Queryable.Projection M) where
-  toJson := Queryable.projectionToJson
+/-- Typeclass connecting a `DbTable` or `@[db_subquery]` model `M` on backend `b`
+to its derived query metadata, SQL source, column storage/codecs, and row decoders. -/
+public class Queryable (b : Backend) (M : Type) extends QueryableMeta M where
+  source : QuerySource
+  columns : List ColMeta
+  decodeRow : SqlRow → Except String M
+  decodeProjection : SqlRow → List String → List (String × Lean.Json) → Except String Projection
+
+public instance {M : Type} [QueryableMeta M] : Lean.ToJson (QueryableMeta.Projection M) where
+  toJson := QueryableMeta.projectionToJson
 
 /-- Marker class emitted by `deriving DbQueryable` when every write-guard column on `M`
 allows `eq` or `any` filtering (required for scoped query routes). -/
@@ -62,11 +63,11 @@ public structure OrderTerm (M : Type) where
 
 namespace OrderTerm
 
-public def OrderTerm.asc [Queryable M] (f : Queryable.OrderField M) : OrderTerm M :=
-  { raw := { field := Queryable.orderFieldToName f, dir := .asc } }
+public def OrderTerm.asc [QueryableMeta M] (f : QueryableMeta.OrderField M) : OrderTerm M :=
+  { raw := { field := QueryableMeta.orderFieldToName f, dir := .asc } }
 
-public def OrderTerm.desc [Queryable M] (f : Queryable.OrderField M) : OrderTerm M :=
-  { raw := { field := Queryable.orderFieldToName f, dir := .desc } }
+public def OrderTerm.desc [QueryableMeta M] (f : QueryableMeta.OrderField M) : OrderTerm M :=
+  { raw := { field := QueryableMeta.orderFieldToName f, dir := .desc } }
 
 end OrderTerm
 
@@ -80,8 +81,8 @@ namespace Query
 public def empty {M : Type} : Query M := { raw := default }
 
 @[expose]
-public def select [Queryable M] (q : Query M) (fields : List (Queryable.Field M)) : Query M :=
-  { raw := q.raw.withSelect (some (fields.map Queryable.fieldToName)) }
+public def select [QueryableMeta M] (q : Query M) (fields : List (QueryableMeta.Field M)) : Query M :=
+  { raw := q.raw.withSelect (some (fields.map QueryableMeta.fieldToName)) }
 
 public def filter (q : Query M) (f : Filter M) : Query M :=
   { raw := q.raw.withFilters (q.raw.filters ++ [f.raw]) }
@@ -99,10 +100,10 @@ public def offset (q : Query M) (n : Nat) : Query M :=
   { raw := q.raw.withOffset (some n) }
 
 @[expose]
-public def includeRef [Queryable Dst] (q : Query M) (rel : AppFrame.Relations.Relation M Dst)
-    (select : Option (List (Queryable.Field Dst)) := none)
+public def includeRef [QueryableMeta Dst] (q : Query M) (rel : AppFrame.Relations.Relation M Dst)
+    (select : Option (List (QueryableMeta.Field Dst)) := none)
     (nested : List (String × RawInclude) := []) : Query M :=
-  let selNames := select.map (·.map Queryable.fieldToName)
+  let selNames := select.map (·.map QueryableMeta.fieldToName)
   let inc : RawInclude := .ref selNames nested
   { raw := q.raw.withIncludes (q.raw.includes ++ [(rel.name, inc)]) }
 
@@ -128,13 +129,13 @@ private partial def collectColumnValues (α : Type) [Lean.FromJson α] (column :
     else
       let (_, values) := acc
       match op, value with
-      | .eq, .scalar j _ =>
+      | .eq, .scalar j =>
         match (Lean.fromJson? j : Except String α) with
         | .ok v => .ok (true, values.push v)
         | .error err => .error s!"invalid filter value for `{column}`: {err}"
       | .eq, _ =>
         .error s!"filter on `{column}` has no value"
-      | .any, .list js _ _ =>
+      | .any, .list js =>
         if js.isEmpty then
           .error s!"filter on `{column}` has no value"
         else do
@@ -188,65 +189,63 @@ public instance {β : Type} : ArrayElem (Array β) β where
 compile-time allowed operators `ops`, and `orderable` flag. -/
 public structure ColRef (M : Type) (α : Type) (ops : List QueryOp) (orderable : Bool) where
   fieldName : String
-  elemSqlType : Option SqlTypeKind := none
 
 namespace ColRef
 
 private def scalarLeaf {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (op : QueryOp) (v : α) : Filter M :=
-  { raw := .leaf c.fieldName op (.scalar (Lean.toJson v) (toSqlValue v)) }
+  { raw := .leaf c.fieldName op (.scalar (Lean.toJson v)) }
 
 private def listLeaf {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α] [SqlType α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (op : QueryOp) (vs : List α) : Filter M :=
   let js := vs.toArray.map Lean.toJson
-  let ss := vs.toArray.map toSqlValue
-  { raw := .leaf c.fieldName op (.list js ss (some (SqlType.sqlType α))) }
+  { raw := .leaf c.fieldName op (.list js) }
 
 public def eq {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (v : α) (_h : ops.contains .eq = true := by decide) : Filter M :=
   c.scalarLeaf .eq v
 
 public def neq {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (v : α) (_h : ops.contains .neq = true := by decide) : Filter M :=
   c.scalarLeaf .neq v
 
 public def gt {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (v : α) (_h : ops.contains .gt = true := by decide) : Filter M :=
   c.scalarLeaf .gt v
 
 public def gte {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (v : α) (_h : ops.contains .gte = true := by decide) : Filter M :=
   c.scalarLeaf .gte v
 
 public def lt {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (v : α) (_h : ops.contains .lt = true := by decide) : Filter M :=
   c.scalarLeaf .lt v
 
 public def lte {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (v : α) (_h : ops.contains .lte = true := by decide) : Filter M :=
   c.scalarLeaf .lte v
 
 public def between {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (lo hi : α) (_h : ops.contains .between = true := by decide) : Filter M :=
   { raw := .leaf c.fieldName .between
-      (.range (Lean.toJson lo) (Lean.toJson hi) (toSqlValue lo) (toSqlValue hi)) }
+      (.range (Lean.toJson lo) (Lean.toJson hi)) }
 
 public def any {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α] [SqlType α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (vs : List α) (_h : ops.contains .any = true := by decide) : Filter M :=
   c.listLeaf .any vs
 
 public def notAny {M α : Type} {ops : List QueryOp} {ord : Bool}
-    [Lean.ToJson α] [ToSqlValue α] [SqlType α]
+    [Lean.ToJson α]
     (c : ColRef M α ops ord) (vs : List α) (_h : ops.contains .notAny = true := by decide) : Filter M :=
   c.listLeaf .notAny vs
 
@@ -279,26 +278,24 @@ public def iLike {M : Type} {ops : List QueryOp} {ord : Bool}
   c.scalarLeaf .iLike pattern
 
 public def contains {M α Arg : Type} {ops : List QueryOp} {ord : Bool}
-    [ContainsArg α Arg] [Lean.ToJson Arg] [ToSqlValue Arg]
+    [ContainsArg α Arg] [Lean.ToJson Arg]
     (c : ColRef M α ops ord) (v : Arg)
     (_h : ops.contains .contains = true := by decide) : Filter M :=
-  { raw := .leaf c.fieldName .contains (.scalar (Lean.toJson v) (toSqlValue v)) }
+  { raw := .leaf c.fieldName .contains (.scalar (Lean.toJson v)) }
 
 public def overlaps {M α Elem : Type} {ops : List QueryOp} {ord : Bool}
-    [ArrayElem α Elem] [Lean.ToJson Elem] [ToSqlValue Elem] [SqlType Elem]
+    [ArrayElem α Elem] [Lean.ToJson Elem]
     (c : ColRef M α ops ord) (vs : List Elem)
     (_h : ops.contains .overlaps = true := by decide) : Filter M :=
   let js := vs.toArray.map Lean.toJson
-  let ss := vs.toArray.map toSqlValue
-  { raw := .leaf c.fieldName .overlaps (.list js ss (some (SqlType.sqlType Elem))) }
+  { raw := .leaf c.fieldName .overlaps (.list js) }
 
 public def containsAll {M α Elem : Type} {ops : List QueryOp} {ord : Bool}
-    [ArrayElem α Elem] [Lean.ToJson Elem] [ToSqlValue Elem] [SqlType Elem]
+    [ArrayElem α Elem] [Lean.ToJson Elem]
     (c : ColRef M α ops ord) (vs : List Elem)
     (_h : ops.contains .containsAll = true := by decide) : Filter M :=
   let js := vs.toArray.map Lean.toJson
-  let ss := vs.toArray.map toSqlValue
-  { raw := .leaf c.fieldName .containsAll (.list js ss (some (SqlType.sqlType Elem))) }
+  { raw := .leaf c.fieldName .containsAll (.list js) }
 
 public def asc {M α : Type} {ops : List QueryOp} {ord : Bool}
     (c : ColRef M α ops ord) (_h : ord = true := by decide) : OrderTerm M :=

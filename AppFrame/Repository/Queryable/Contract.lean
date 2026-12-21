@@ -9,7 +9,7 @@ public import AppFrame.Repository.Present
 
 namespace AppFrame.Repository.Queryable
 
-open AppFrame.Sql (BackendSql SqlRow SqlType SqlTypeKind SqlValue ToSqlValue TableSchema toSqlValue)
+open AppFrame.Sql (BackendSql ColumnStorage SqlRow SqlValue TableSchema)
 
 /-- Filter operators supported in both Lean query builders and the JSON wire format. -/
 public inductive QueryOp where
@@ -123,37 +123,33 @@ public structure QueryLimits where
   maxIncludeDepth : Nat := 3
   deriving Repr, BEq
 
-/-- Filter leaf value carrying both canonical JSON and typed `SqlValue` representation. -/
+/-- Filter leaf value carrying canonical JSON representation (encoded to backend `SqlValue` at plan time). -/
 public inductive FilterValue where
-  | scalar (json : Lean.Json) (sql : SqlValue)
-  | list (json : Array Lean.Json) (sql : Array SqlValue) (elemType : Option SqlTypeKind := none)
-  | range (loJson hiJson : Lean.Json) (loSql hiSql : SqlValue)
+  | scalar (json : Lean.Json)
+  | list (json : Array Lean.Json)
+  | range (loJson hiJson : Lean.Json)
   | isNull (flag : Bool)
 
 public def beqJsonArray (a b : Array Lean.Json) : Bool :=
   a.size == b.size && (Array.zip a b |>.all fun (x, y) => x == y)
 
-public def beqSqlArray (a b : Array SqlValue) : Bool :=
-  a.size == b.size && (Array.zip a b |>.all fun (x, y) => x == y)
-
 public instance : BEq FilterValue where
   beq
-    | .scalar j1 s1, .scalar j2 s2 => j1 == j2 && s1 == s2
-    | .list j1 s1 e1, .list j2 s2 e2 => beqJsonArray j1 j2 && beqSqlArray s1 s2 && e1 == e2
-    | .range lj1 hj1 ls1 hs1, .range lj2 hj2 ls2 hs2 =>
-      lj1 == lj2 && hj1 == hj2 && ls1 == ls2 && hs1 == hs2
+    | .scalar j1, .scalar j2 => j1 == j2
+    | .list j1, .list j2 => beqJsonArray j1 j2
+    | .range lj1 hj1, .range lj2 hj2 => lj1 == lj2 && hj1 == hj2
     | .isNull f1, .isNull f2 => f1 == f2
     | _, _ => false
 
 public instance : Repr FilterValue where
   reprPrec v prec :=
     match v with
-    | .scalar j s => Repr.addAppParen (f!"FilterValue.scalar {repr j.compress} {repr s}") prec
-    | .list js ss e =>
+    | .scalar j => Repr.addAppParen (f!"FilterValue.scalar {repr j.compress}") prec
+    | .list js =>
       let jStrs := js.map Lean.Json.compress
-      Repr.addAppParen (f!"FilterValue.list {repr jStrs} {repr ss} {repr e}") prec
-    | .range lj hj ls hs =>
-      Repr.addAppParen (f!"FilterValue.range {repr lj.compress} {repr hj.compress} {repr ls} {repr hs}") prec
+      Repr.addAppParen (f!"FilterValue.list {repr jStrs}") prec
+    | .range lj hj =>
+      Repr.addAppParen (f!"FilterValue.range {repr lj.compress} {repr hj.compress}") prec
     | .isNull b => Repr.addAppParen (f!"FilterValue.isNull {repr b}") prec
 
 /-- Untyped filter AST shared by the typed Lean builder and the JSON wire parser. -/
@@ -294,7 +290,7 @@ public instance : Repr RawQuery where
 /-- Per-column metadata used by the JSON codec, SQL renderer, and projection decoder. -/
 public structure ColMeta where
   name : String
-  sqlType : SqlTypeKind
+  storage : Except String ColumnStorage
   nullable : Bool
   primaryKey : Bool
   isWriteGuard : Bool

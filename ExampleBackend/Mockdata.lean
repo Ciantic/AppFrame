@@ -36,15 +36,15 @@ public def allSchemas : Except String (List TableSchema) :=
   Database.tables BusinessDb
 
 /-- Initialize all database tables, constraints, and indexes idempotently. -/
-public def initSchema (db : Db) : IO Unit := do
+public def initSchema (db : Db .postgres) : IO Unit := do
   let tables ← IO.ofExcept allSchemas
   let stmts ← IO.ofExcept <| (Planning.emitSchemaStatements db.target tables).mapError toString
   db.withTx fun db => do
     for stmt in stmts do
       discard <| db.execute stmt
 
-private def seedBatch {M : Type} [Insertable M]
-    (db : Db) (items : Array (Insertable.Insert M)) : IO Unit := do
+private def seedBatch {M : Type} [Insertable .postgres M]
+    (db : Db .postgres) (items : Array (Insertable.Insert .postgres M)) : IO Unit := do
   match ← db.insert (M := M) items with
   | .ok _ => pure ()
   | .error err => throw <| IO.userError s!"Seed insert failed: {err}"
@@ -55,7 +55,7 @@ private def timestamp (value : String) : IO Std.Time.Timestamp := do
   | .error err => throw <| IO.userError s!"Invalid seed timestamp '{value}': {err}"
 
 /-- Insert deterministic mock data into a database without the seed IDs. -/
-public def seedMockdata (db : Db) : IO SeedIds := do
+public def seedMockdata (db : Db .postgres) : IO SeedIds := do
   let ids := defaultSeedIds
   let customerTime ← timestamp "2026-01-01T00:00:00Z"
   let invoice1Time ← timestamp "2026-01-10T10:00:00Z"
@@ -213,7 +213,7 @@ public def seedMockdata (db : Db) : IO SeedIds := do
   return ids
 
 /-- Initialize schema and seed mock data in one step. -/
-public def setupDb (db : Db) : IO SeedIds := do
+public def setupDb (db : Db .postgres) : IO SeedIds := do
   initSchema db
   seedMockdata db
 

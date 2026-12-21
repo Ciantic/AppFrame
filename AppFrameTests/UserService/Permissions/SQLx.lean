@@ -5,7 +5,15 @@ import AppFrame
 import AppFrame.Validation
 import AppFrame.State
 import AppFrame.HTTP
+import AppFrame
+import AppFrame.UserService
 public import AppFrame.Db
+public import AppFrame.Postgres
+public import AppFrame.Sqlite
+import AppFrame.Repository.Queryable.Db
+import AppFrame.Repository.Insertable.Db
+import AppFrame.Repository.Patchable.Db
+import AppFrame.Repository.Deleteable.Db
 import AppFrame.Postgres
 import AppFrame.UserService
 import AppFrame.UserService.Permissions
@@ -28,10 +36,10 @@ private instance : AppFrame.Validation.Validatable InvoicePatchInput where
     InvoicePatchInput.mk x.tenantId
       <$> AppFrame.Validation.field "note" (AppFrame.Validation.trimmedNonEmpty x.note)
 
-private structure DbPermTestState where
+private structure DbPermTestState (b : AppFrame.Sql.Backend) where
   auth : AppFrame.UserService.Permissions.RequestAuthenticator
   checker : AppFrame.UserService.Permissions.PermissionChecker
-  db : AppFrame.Db
+  db : AppFrame.Db b
   deriving AppFrame.State.FromState
 
 private structure AuthResponse where
@@ -58,8 +66,16 @@ private def mkUserId (suffix : String) : AppFrame.UserService.UserId :=
 private def mkApiKeyId (suffix : String) : AppFrame.UserService.ApiKeyId :=
   ⟨⟨s!"01950000-0000-7000-8000-00000000{suffix}"⟩⟩
 
-@[test db "Membership tenant checker."]
-public def testMembershipTenantChecker (db : AppFrame.Db) : IO Unit := do
+section
+variable {b : AppFrame.Sql.Backend}
+  [AppFrame.Sql.SqlColumn b AppFrame.Primitives.UuidV7]
+  [AppFrame.Sql.SqlColumn b String]
+  [AppFrame.Sql.SqlColumn b Int64]
+  [AppFrame.Sql.SqlColumn b Bool]
+  [AppFrame.Sql.SqlColumn b Std.Time.Timestamp]
+  [AppFrame.Sql.SqlColumn b (List AppFrame.UserService.Permission)]
+
+private def runMembershipTenantChecker (db : AppFrame.Db b) : IO Unit := do
   let pPatch := AppFrame.UserService.Permission.of "invoice" "patch"
   let pQuery := AppFrame.UserService.Permission.of "invoice" "query"
   let t1 := mkTenantId "0001"
@@ -84,9 +100,9 @@ public def testMembershipTenantChecker (db : AppFrame.Db) : IO Unit := do
     | _ => pure none
 
   AppFrameTests.DbHarness.resetTables db [
-    AppFrame.Sql.Table.schema AppFrame.UserService.Tenant,
-    AppFrame.Sql.Table.schema AppFrame.UserService.User,
-    AppFrame.Sql.Table.schema AppFrame.UserService.Membership
+    AppFrame.Sql.Table.schema (b := b) AppFrame.UserService.Tenant,
+    AppFrame.Sql.Table.schema (b := b) AppFrame.UserService.User,
+    AppFrame.Sql.Table.schema (b := b) AppFrame.UserService.Membership
   ]
   let _ ← db.insert (M := AppFrame.UserService.Tenant)
     #[{ id := .present t1, name := "T1" }, { id := .present t2, name := "T2" }]
@@ -95,13 +111,13 @@ public def testMembershipTenantChecker (db : AppFrame.Db) : IO Unit := do
   let _ ← db.insert (M := AppFrame.UserService.Membership)
     #[{ userId := bobId, tenantId := t1, permissions := [pPatch] }]
 
-  let dbState : DbPermTestState := {
+  let dbState : DbPermTestState b := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookupUser
     checker := AppFrame.UserService.Permissions.membershipPermissionChecker db
     db
   }
 
-  let dbRoute : AppFrame.HTTP.Endpoint DbPermTestState :=
+  let dbRoute : AppFrame.HTTP.Endpoint (DbPermTestState b) :=
     (patchDbInvoices.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
   let dbOk ← dbRoute.handler dbState {
     method := "PATCH", path := "/db-perm-invoices",
@@ -124,7 +140,7 @@ public def testMembershipTenantChecker (db : AppFrame.Db) : IO Unit := do
   }
   assertEq "DB membership 401 unknown user" dbDeniedUnknownUser.status 401
 
-  let attrDbRoute : AppFrame.HTTP.Endpoint DbPermTestState :=
+  let attrDbRoute : AppFrame.HTTP.Endpoint (DbPermTestState b) :=
     (attrTenantQuoted.route |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
   assertEq "attr DB 200" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t1.value.value}\",\"note\":\"ok\"}]" }).status 200
   assertEq "attr DB 403" (← attrDbRoute.handler dbState { method := "PATCH", path := "/db-perm-attr-tenant", headers := #[("x-user", "bob")], body := s!"[\{\"tenantId\":\"{t2.value.value}\",\"note\":\"no\"}]" }).status 403
@@ -148,11 +164,10 @@ public def testMembershipTenantChecker (db : AppFrame.Db) : IO Unit := do
   assertTrue "tenant membership does not cover another user's row"
     (!(← check #[.tenantUser t1 (mkUserId "0021") pPatch]))
 
-@[test db "Optional tenant ApiKey CRUD permissions and SQL."]
-public def testOptionalTenantApiKeyCrud (db : AppFrame.Db) : IO Unit := do
+private def runOptionalTenantApiKeyCrud (db : AppFrame.Db b) : IO Unit := do
   AppFrameTests.DbHarness.resetTables db [
-    AppFrame.Sql.Table.schema AppFrame.UserService.Tenant,
-    AppFrame.Sql.Table.schema AppFrame.UserService.ApiKey
+    AppFrame.Sql.Table.schema (b := b) AppFrame.UserService.Tenant,
+    AppFrame.Sql.Table.schema (b := b) AppFrame.UserService.ApiKey
   ]
 
   let t1 := mkTenantId "0001"
@@ -188,7 +203,7 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.Db) : IO Unit := do
     | "t1" => pure (some t1Caller)
     | _ => pure none
 
-  let state : DbPermTestState := {
+  let state : DbPermTestState b := {
     auth := AppFrame.UserService.Permissions.devHeaderAuthenticator lookup
     checker := AppFrame.UserService.Permissions.membershipPermissionChecker db
     db
@@ -196,13 +211,13 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.Db) : IO Unit := do
 
   let withAuth {SIn : Type}
       (r : AppFrame.Api.Route
-        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn) :=
+        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal (DbPermTestState b)) SIn) :=
     (r |>.withMiddleware AppFrame.UserService.Permissions.authenticate |>.toHttpEndpoint?).get!
 
   let unwrapRoute {SIn : Type}
       (r : Except AppFrame.Sql.PlanError (AppFrame.Api.Route
-        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) SIn)) :
-      IO (AppFrame.HTTP.Endpoint DbPermTestState) := do
+        (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal (DbPermTestState b)) SIn)) :
+      IO (AppFrame.HTTP.Endpoint (DbPermTestState b)) := do
     match r with
     | .ok route => pure (withAuth route)
     | .error err => throw <| IO.userError s!"route build failed: {err}"
@@ -308,14 +323,14 @@ private structure HybridOverrideItem where
   deriving DbTable, DbKeys, DbQueryable, BEq, Repr
 
 private instance : AppFrame.Repository.QueryAuthorizer
-    (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState)
+    (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal (DbPermTestState .postgres))
     HybridOverrideItem where
   authorize _ ctx := return .ok ctx.query
 
 @[test "Custom QueryAuthorizer overrides UserService low-priority default."]
 public def testHybridOverride : IO Unit := do
   let route : AppFrame.Api.Route
-      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) _ ←
+      (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal (DbPermTestState .postgres)) _ ←
     match AppFrame.Repository.Api.queryRoute HybridOverrideItem "/api/hybrid-items" (database := .single .postgres) with
     | .ok r => pure r
     | .error err => throw <| IO.userError s!"route build failed: {err}"
@@ -323,5 +338,19 @@ public def testHybridOverride : IO Unit := do
   assertEq "custom override clears default permissions" route.metadata.permissions []
 
 end HybridOverride
+
+@[test db postgres "Membership tenant checker."]
+public def testMembershipTenantCheckerPg (db : AppFrame.Db .postgres) : IO Unit := runMembershipTenantChecker db
+
+@[test db sqlite "Membership tenant checker."]
+public def testMembershipTenantCheckerSq (db : AppFrame.Db .sqlite) : IO Unit := runMembershipTenantChecker db
+
+@[test db postgres "Optional tenant ApiKey CRUD permissions and SQL."]
+public def testOptionalTenantApiKeyCrudPg (db : AppFrame.Db .postgres) : IO Unit := runOptionalTenantApiKeyCrud db
+
+@[test db sqlite "Optional tenant ApiKey CRUD permissions and SQL."]
+public def testOptionalTenantApiKeyCrudSq (db : AppFrame.Db .sqlite) : IO Unit := runOptionalTenantApiKeyCrud db
+
+end
 
 end AppFrameTests.UserService.Permissions.SQLx

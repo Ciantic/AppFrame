@@ -1,6 +1,7 @@
 module
 
 import ExampleBackend.InvoicingService
+import AppFrame.Postgres
 import AppFrame.SDK.Zod
 public import AppFrameTests.Harness
 
@@ -171,6 +172,7 @@ private def testInvoiceSentValidation : IO Unit := do
        errs[1]!.field != some "dueDate" || errs[1]!.code != "invalid_due_date" then
       throw <| IO.userError s!"FAIL [InvoiceSent invalid]: unexpected errors: {repr errs}"
 
+set_option synthInstance.maxSize 256 in
 private def testInvoiceQueryJsonRoundTrip : IO Unit := do
   let tenantId : UserService.TenantId := ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
   let c := InvoicingService.Invoice.cols
@@ -205,7 +207,7 @@ private def testInvoiceQueryJsonRoundTrip : IO Unit := do
       |>.orderBy [c.totalAmount.desc]
       |>.limit 20
   let json := Lean.toJson q
-  let parsed : AppFrame.Repository.Queryable.Query InvoicingService.Invoice ← match Lean.fromJson? json with
+  let parsed : AppFrame.Repository.Queryable.Query InvoicingService.Invoice ← match AppFrame.Repository.Queryable.Query.fromJson? .postgres json (graph := AppFrame.Repository.Queryable.HasQueryGraph.graph (b := .postgres) InvoicingService.Invoice) with
     | .ok p => pure p
     | .error e => throw <| IO.userError s!"Lean.fromJson? failed: {e}\njson: {json.pretty}"
   assertTrue "Invoice query JSON round-trip is idempotent" (parsed.toJson == json)

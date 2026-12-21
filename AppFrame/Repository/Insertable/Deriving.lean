@@ -78,9 +78,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       throwError "DbInsertable does not support generic structures (`{declName}`)"
   | _ => pure ()
 
-  let hasTable ← Lean.Elab.Command.liftTermElabM do
-    let inst ← Lean.Meta.synthInstance? (← Lean.Meta.mkAppM ``AppFrame.Sql.Table #[Lean.mkConst declName])
-    pure inst.isSome
+  let hasTable := (AppFrame.Sql.getDbTableMeta env declName).isSome
   if !hasTable then
     throwError "DbInsertable requires `AppFrame.Sql.Table` instance on `{declName}` (add `deriving DbTable`)"
 
@@ -417,6 +415,18 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
       alts := alts.push (← `(Lean.Parser.Term.matchAltExpr| | _ => (none : Option Lean.Json)))
       `(fun (x : $insertStructId) (col : String) => match col with $alts:matchAlt*)
 
+  let bIdent := Lean.mkIdent `b
+  let mut uniqueTyKeys : Array String := #[]
+  let mut sqlColBinders : Array (Lean.TSyntax ``Lean.Parser.Term.instBinder) := #[]
+  for f in fieldInfos do
+    let colTyStx : Lean.TSyntax `term := match f.fieldTyStx with
+      | `(Option $inner) => inner
+      | stx => stx
+    let key := toString colTyStx.raw
+    if !uniqueTyKeys.contains key then
+      uniqueTyKeys := uniqueTyKeys.push key
+      sqlColBinders := sqlColBinders.push (← `(Lean.Parser.Term.instBinder| [AppFrame.Sql.SqlColumn $bIdent $colTyStx]))
+
   let mut encodeCells : Array (Lean.TSyntax `term) := #[]
   let mut insertColSpecs : Array (Lean.TSyntax `term) := #[]
   for f in activeFields do
@@ -429,9 +439,9 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let defaultSpecStx ← AppFrame.Sql.optDefaultSpecToStx f.defaultSpec?
     let specStx ← `(
       { name := $colLit
-        sqlType := AppFrame.Sql.SqlType.sqlType $fTy
+        storage := AppFrame.Sql.SqlColumn.storage (b := $bIdent) (α := $fTy)
         colIndex := $colIdxLit
-        nullable := AppFrame.Sql.SqlType.nullable $fTy
+        nullable := AppFrame.Sql.SqlColumn.nullable (b := $bIdent) (α := $fTy)
         primaryKey := $pkIdent
         isWriteGuard := $wgIdent
         defaultSpec := $defaultSpecStx }
@@ -440,14 +450,14 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
 
     let cellStx ← match f.kind with
       | .dbDefaultOpt | .nullableDbDefault =>
-        `(AppFrame.Repository.Present.toSqlCell x.$fId)
+        `(← AppFrame.Repository.Present.toSqlCell $bIdent x.$fId)
       | .nullableOpt | .defaultedRequired _ | .required =>
-        `(some (AppFrame.Sql.toSqlValue x.$fId))
+        `(some (← AppFrame.Sql.SqlColumn.encode (b := $bIdent) x.$fId))
       | .excluded => unreachable!
     encodeCells := encodeCells.push cellStx
 
   let rowId := Lean.mkIdent `row
-  let decodeKeyExpr ← `(AppFrame.Repository.Keys.pkDecodeRow (M := $declId))
+  let decodeKeyExpr ← `(AppFrame.Repository.KeysSql.pkDecodeRow (b := $bIdent) (M := $declId))
 
   let mut rowInitArgs : Array (Lean.TSyntax `term) := #[]
   for f in fieldInfos do
@@ -457,14 +467,17 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
     let fId := Lean.mkIdent f.rawName
     let colLit := Lean.Syntax.mkStrLit f.colName
     let fTy := f.fieldTyStx
-    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
+    rowBody ← `(Except.bind (AppFrame.Sql.SqlRow.get $bIdent $rowId $colLit : Except String $fTy) fun $fId => $rowBody)
 
   let instCmd ← if isPriv then
     `(
-      @[expose] private instance : AppFrame.Repository.Insertable.Insertable $declId where
+      @[expose] private instance {$bIdent : AppFrame.Sql.Backend}
+          [AppFrame.Sql.Table $bIdent $declId] [AppFrame.Repository.KeysSql $bIdent $declId]
+          $sqlColBinders:instBinder* :
+          AppFrame.Repository.Insertable.Insertable $bIdent $declId where
         entityName := $entityNameLit
-        table := AppFrame.Sql.Table.schema $declId
-        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
+        table := AppFrame.Sql.Table.schema $bIdent $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $bIdent $declId
         insertColumns := [$[$insertColSpecs],*]
         Insert := $insertAbbrevId
         Key := $keyAbbrevId
@@ -480,16 +493,19 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         toInsert := $toInsertId
         extractKey? := $extractKeyExpr
         extractWriteGuardJson? := $extractWriteGuardExpr
-        encodeRow x := #[$[$encodeCells],*]
+        encodeRow x := do return #[$[$encodeCells],*]
         decodeKey := $decodeKeyExpr
         decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
   else
     `(
-      @[expose] public instance : AppFrame.Repository.Insertable.Insertable $declId where
+      @[expose] public instance {$bIdent : AppFrame.Sql.Backend}
+          [AppFrame.Sql.Table $bIdent $declId] [AppFrame.Repository.KeysSql $bIdent $declId]
+          $sqlColBinders:instBinder* :
+          AppFrame.Repository.Insertable.Insertable $bIdent $declId where
         entityName := $entityNameLit
-        table := AppFrame.Sql.Table.schema $declId
-        defaultResolver := AppFrame.Sql.Table.defaultResolver $declId
+        table := AppFrame.Sql.Table.schema $bIdent $declId
+        defaultResolver := AppFrame.Sql.Table.defaultResolver $bIdent $declId
         insertColumns := [$[$insertColSpecs],*]
         Insert := $insertAbbrevId
         Key := $keyAbbrevId
@@ -505,7 +521,7 @@ private def mkDbInsertable (declNames : Array Lean.Name) : Lean.Elab.Command.Com
         toInsert := $toInsertId
         extractKey? := $extractKeyExpr
         extractWriteGuardJson? := $extractWriteGuardExpr
-        encodeRow x := #[$[$encodeCells],*]
+        encodeRow x := do return #[$[$encodeCells],*]
         decodeKey := $decodeKeyExpr
         decodeRow := fun $rowId : AppFrame.Sql.SqlRow => $rowBody
     )
