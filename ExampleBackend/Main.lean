@@ -13,15 +13,13 @@ import ExampleBackend.Router
 
 open AppFrame
 
-private def allSchemas : List Sql.TableSchema :=
-  UserService.tables ++ InvoicingService.tables
-
 private def serve : IO Unit := do
   let url ← match (← IO.getEnv "DATABASE_URL") with
     | some envUrl => pure envUrl
     | none => FFI.PgtestServer.start
-  SQLx.withPool url fun pool => do
-    let ids ← ExampleBackend.Mockdata.setupDb pool
+  SQLx.withPool url (target := Database.dialect ExampleBackend.BusinessDb) fun pool => do
+    let business : ExampleBackend.BusinessDb ← IO.ofExcept (Database.ofDb pool)
+    let ids ← ExampleBackend.Mockdata.setupDb business.db
 
     let aliceId : UserService.UserId := { value := { value := "01950000-0000-7000-8000-000000000010" } }
     let bobId : UserService.UserId := { value := { value := "01950000-0000-7000-8000-000000000020" } }
@@ -55,9 +53,8 @@ private def serve : IO Unit := do
       | _ => pure none
 
     let state : ExampleBackend.AppState := {
-      db := pool
+      business
       auth := UserService.Permissions.devHeaderAuthenticator lookupUser
-      checker := UserService.Permissions.membershipPermissionChecker pool
     }
 
     let router ← ExampleBackend.buildRouter
@@ -76,7 +73,8 @@ private def serve : IO Unit := do
 public def main (args : List String) : IO Unit := do
   match args with
   | ["--schema"] =>
-    match Planning.emitSchema .postgres allSchemas with
+    let tables ← IO.ofExcept ExampleBackend.Mockdata.allSchemas
+    match Planning.emitSchema (Database.dialect ExampleBackend.BusinessDb) tables with
     | .ok ddl => IO.println ddl
     | .error err =>
       IO.eprintln (toString err)

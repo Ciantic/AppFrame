@@ -6,21 +6,23 @@ public import Std.Data.HashMap
 public import Std.Data.HashSet
 public import AppFrame.State.Core
 public import AppFrame.Api
-public import AppFrame.Db
+public import AppFrame.Database.Deriving
 meta import AppFrame.Api.Attributes
 
 namespace AppFrame.Batching
 
 meta initialize
-  -- A handler that takes a `Db` can read and write through the active transaction, so it is
-  -- safe inside a batch transaction block. Opt out explicitly with `@[not_transactional]`
-  -- for routes that perform externally visible side effects.
   AppFrame.Api.registerTransactionalCheck fun argTys => do
-    let mut hasDb := false
+    let mut keys := []
     for argTy in argTys do
-      if ← Lean.Meta.isDefEq argTy (Lean.mkConst ``AppFrame.Db) then
-        hasDb := true
-    return hasDb
+      let ty ← Lean.Meta.whnf argTy
+      if ty.isAppOfArity ``AppFrame.DbFor 2 then
+        let .const key _ ← Lean.Meta.whnf ty.getAppArgs[0]!
+          | throwError "expected a named service marker for DbFor"
+        keys := key :: keys
+      else if ty.isConstOf ``AppFrame.Db then
+        keys := ``AppFrame.Db :: keys
+    return keys
 
 /-- Configuration for batch execution limits. -/
 public structure BatchOptions where
@@ -147,12 +149,14 @@ public def BatchExecutor.build {S : Type} (routes : Array (AppFrame.Api.Route S 
     map := map.insert opId route
   return { routesByOpId := map, options }
 
-private structure ValidateState where
+private structure ValidateState (S : Type) where
+  current : Option (DatabaseSlot S) := none
+  owners : Array (DatabaseSlot S) := #[]
   seenIds : Std.HashSet String := {}
   leafCount : Nat := 0
 
-private partial def validateEntries {S : Type} (exec : BatchExecutor S)
-    (entries : Array BatchEntry) (depth : Nat) (st : ValidateState) : Except String ValidateState := do
+private partial def validateEntries {S : Type} [DatabaseState S] (exec : BatchExecutor S)
+    (entries : Array BatchEntry) (depth : Nat) (st : ValidateState S) : Except String (ValidateState S) := do
   let mut cur := st
   for entry in entries do
     match entry with
@@ -172,6 +176,14 @@ private partial def validateEntries {S : Type} (exec : BatchExecutor S)
         throw s!"Operation '{opId}' cannot be called inside a batch."
       if depth > 0 && !route.metadata.transactional then
         throw s!"Operation '{opId}' is not transactional and cannot be called inside a transaction block."
+      if depth > 0 then
+        for key in route.metadata.databaseKeys do
+          let some slot := (DatabaseState.slots (S := S)).find? (·.keys.contains key)
+            | throw s!"Operation '{opId}' has no database binding for {key}."
+          if let some prev := cur.current then
+            unless prev.name == slot.name do
+              throw s!"Transaction spans databases '{prev.name}' and '{slot.name}' at '{opId}'."
+          cur := { cur with current := some slot }
     | .transaction id? _ ops =>
       if let some id := id? then
         if !id.trimAscii.toString.isEmpty then
@@ -184,15 +196,21 @@ private partial def validateEntries {S : Type} (exec : BatchExecutor S)
       if nextDepth > exec.options.maxTransactionDepth then
         throw s!"Transaction nesting depth exceeds the maximum of {exec.options.maxTransactionDepth}."
       cur ← validateEntries exec ops nextDepth cur
+      if depth == 0 then
+        let some owner := cur.current | throw "Transaction has no database dependency."
+        cur := { cur with current := none, owners := cur.owners.push owner }
   return cur
 
-/-- Validate a batch request array against `BatchExecutor` rules and limits. -/
-public def BatchExecutor.validate {S : Type} (exec : BatchExecutor S)
-    (entries : Array BatchEntry) : Except String Unit := do
+/-- Resolve all outer blocks before executing even the first standalone request. -/
+private def plan {S : Type} [DatabaseState S] (exec : BatchExecutor S)
+    (entries : Array BatchEntry) : Except String (Array (DatabaseSlot S)) := do
   if entries.isEmpty then
     throw "At least one batch entry is required."
-  let _ ← validateEntries exec entries 0 {}
-  return ()
+  return (← validateEntries exec entries 0 {}).owners
+
+public def BatchExecutor.validate {S : Type} [DatabaseState S] (exec : BatchExecutor S)
+    (entries : Array BatchEntry) : Except String Unit := do
+  discard <| plan exec entries
 
 private def excludedSubRequestHeader (name : String) : Bool :=
   let lower := name.toLower
@@ -237,20 +255,18 @@ private def executeOperation {S : Type} (exec : BatchExecutor S)
     let errJson := AppFrame.Api.JsonErrorResponse.mk "internal_error" (toString e) |> Lean.toJson
     return .request id? 500 (some errJson)
 
-private partial def executeTransaction {S : Type}
-    [AppFrame.State.FromState S AppFrame.Db]
-    [AppFrame.State.SetState S AppFrame.Db]
+private partial def executeTransaction {S : Type} (owner : DatabaseSlot S)
     (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (id? : Option String) (ops : Array BatchEntry) : IO (BatchEntryResult × Bool) := do
-  let db : AppFrame.Db := AppFrame.State.FromState.fromState state
+  let db := owner.get state
   db.withTxIf fun activeTx => do
-    let txState := AppFrame.State.SetState.setState state activeTx
+    let txState ← owner.replace state activeTx
     let mut results : Array BatchEntryResult := Array.mkEmpty ops.size
     let mut failed := false
     for child in ops do
       match child with
       | .transaction childId? abortParentOnFailure childOps =>
-        let (nestedRes, nestedFailed) ← executeTransaction exec outerReq txState childId? childOps
+        let (nestedRes, nestedFailed) ← executeTransaction owner exec outerReq txState childId? childOps
         results := results.push nestedRes
         if nestedFailed && abortParentOnFailure then
           failed := true
@@ -269,17 +285,20 @@ private partial def executeTransaction {S : Type}
 
 /-- Validate and execute a batch of entries sequentially against `state`. -/
 public def BatchExecutor.execute {S : Type}
-    [AppFrame.State.FromState S AppFrame.Db]
-    [AppFrame.State.SetState S AppFrame.Db]
+    [DatabaseState S]
     (exec : BatchExecutor S) (outerReq : AppFrame.Api.Request) (state : S)
     (entries : Array BatchEntry) : IO (Except String (Array BatchEntryResult)) := do
-  if let .error err := exec.validate entries then
-    return .error err
+  let owners ← match plan exec entries with
+    | .error err => return .error err
+    | .ok owners => pure owners
+  let mut remaining := owners.toList
   let mut results : Array BatchEntryResult := Array.mkEmpty entries.size
   for entry in entries do
     match entry with
     | .transaction id? _ ops =>
-      let (txRes, _) ← executeTransaction exec outerReq state id? ops
+      let owner :: rest := remaining | unreachable!
+      remaining := rest
+      let (txRes, _) ← executeTransaction owner exec outerReq state id? ops
       results := results.push txRes
     | .request id? opId query body? =>
       let res ← executeOperation exec outerReq state id? opId query body?
@@ -288,8 +307,7 @@ public def BatchExecutor.execute {S : Type}
 
 /-- Build the `POST <path>` `Api.Route S S` (marked non-batchable and non-transactional). -/
 public def BatchExecutor.toRoute {S : Type}
-    [AppFrame.State.FromState S AppFrame.Db]
-    [AppFrame.State.SetState S AppFrame.Db]
+    [DatabaseState S]
     (exec : BatchExecutor S) (path : String) : AppFrame.Api.Route S S :=
   { operationId := "batch"
     http? := some { method := "POST", path }
@@ -313,8 +331,7 @@ public def BatchExecutor.toRoute {S : Type}
 /-- Register a `POST <path>` batch endpoint on `router` for all currently registered routes.
 Throws if any registered routes have duplicate `operationId`s. -/
 public def _root_.AppFrame.Api.Router.withBatching {S : Type}
-    [AppFrame.State.FromState S AppFrame.Db]
-    [AppFrame.State.SetState S AppFrame.Db]
+    [DatabaseState S]
     (router : AppFrame.Api.Router S)
     (path : String)
     (options : BatchOptions := {}) : IO (AppFrame.Api.Router S) := do

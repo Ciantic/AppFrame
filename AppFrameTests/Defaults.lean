@@ -239,7 +239,7 @@ public def testFailingGeneratorNoWriteAndSanitized500 (db : Db) : IO Unit := do
 
   -- Via HTTP route: must return 500 without leaking exception text or generated value
   resetGenState (failAt := some 3)
-  let route : Api.Route DefHttpState _ ← match Insertable.Api.publicInsertRoute DefItem "/api/def-items" (target := db.target) with
+  let route : Api.Route DefHttpState _ ← match Insertable.Api.publicInsertRoute DefItem "/api/def-items" (database := .single db.target) with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"route error: {e}"
   let ep := route.toHttpEndpoint?.get!

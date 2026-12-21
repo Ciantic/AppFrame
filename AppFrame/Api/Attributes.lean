@@ -27,9 +27,8 @@ public abbrev RouteGuard :=
 private initialize routeGuardExt : Lean.EnvExtension (Lean.NameMap (Array RouteGuard)) ←
   Lean.registerEnvExtension (pure {})
 
-/-- Compile-time predicate checking whether a route handler's parameter types
-make it eligible to run inside batch transactions. -/
-public abbrev TransactionalCheck := Array Lean.Expr → Lean.MetaM Bool
+/-- Collect the database requirements of a handler at elaboration. -/
+public abbrev TransactionalCheck := Array Lean.Expr → Lean.MetaM (List Lean.Name)
 
 private initialize transactionalChecksRef : IO.Ref (Array TransactionalCheck) ←
   IO.mkRef #[]
@@ -196,12 +195,10 @@ public def buildDerivedRoute (decl : Lean.Name) (attrName : String)
             | none => defaultExtractClass
           extractClasses := extractClasses.push cls
         let wrappedFn ← wrapParamSources fnExpr xs argTys sources
-        let mut isTransactional := false
-        if !isNotTransactional then
-          for check in txChecks do
-            if ← check argTys then
-              isTransactional := true
-              break
+        let mut databaseKeys := []
+        for check in txChecks do
+          databaseKeys := databaseKeys ++ (← check argTys)
+        let isTransactional := !isNotTransactional && !databaseKeys.isEmpty
         let httpExpr ← mkOptHttpBindingExpr http?
         withExtractorInstances extractClasses sFVar argTys 0 #[] fun instFVars => do
           let baseRoute ← Lean.Meta.mkAppOptM ``Route.fromFn
@@ -223,6 +220,9 @@ public def buildDerivedRoute (decl : Lean.Name) (attrName : String)
                 if !isBatchable then
                   routeBody ← Lean.Meta.mkAppM ``Route.withBatchable
                     #[routeBody, Lean.mkConst ``Bool.false]
+                if !databaseKeys.isEmpty then
+                  routeBody ← Lean.Meta.mkAppM ``Route.withDatabaseKeys
+                    #[routeBody, Lean.toExpr databaseKeys]
                 if isTransactional then
                   routeBody ← Lean.Meta.mkAppM ``Route.withTransactional
                     #[routeBody, Lean.mkConst ``Bool.true]

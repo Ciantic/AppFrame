@@ -61,6 +61,9 @@ lean_lib AppFrame.Batching
 lean_lib ExampleBackend.InvoicingService
 
 @[default_target]
+lean_lib ExampleBackend.Database
+
+@[default_target]
 lean_lib ExampleBackend.Mockdata
 
 @[default_target]

@@ -150,10 +150,10 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (queryRoute)
 
-public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (queryRoute Invoice "/api/invoices" (target := target))
-  let r ← r.addRouteE (queryRoute Customer "/api/customers" (target := target) (defaultLimit := 25) (maxLimit := 100))
+  let r ← r.addRouteE (queryRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
+  let r ← r.addRouteE (queryRoute Customer "/api/customers" (database := .service InvoicingService.Schema) (defaultLimit := 25) (maxLimit := 100))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 
@@ -165,17 +165,16 @@ When you *do* want a reusable named route, bind the result in your own `def`: th
 
 ```lean
 public def invoiceQueryRoute {S : Type}
-    [State.FromState S AppFrame.Db]
     [State.FromState S UserService.Permissions.Principal]
-    [UserService.Permissions.ScopedPermissionChecker S] (target : Sql.Dialect) :
+    [UserService.Permissions.ScopedPermissionChecker S] (database : RouteDatabase S) :
     Except Sql.PlanError (Api.Route S (State.WithCtx (Api.Validated (Query Invoice)) S)) :=
-  queryRoute Invoice "/api/invoices" (target := target)
+  queryRoute Invoice "/api/invoices" (database := database)
 
 -- Inside buildRouter, with an authenticated router r
-let r ← r.addRouteE (invoiceQueryRoute target)
+let r ← r.addRouteE (invoiceQueryRoute (.service InvoicingService.Schema))
 ```
 
-The binders are exactly the ones the route requires (see the authorization rules below): `[FromState S Db]` always, plus `[FromState S Principal]` when auth is enabled, plus `[ScopedPermissionChecker S]` for write-guarded models.
+The [database binding](service-databases.md) supplies the dialect and session. The default policy uses `[FromState S Principal]` for authentication and `[ScopedPermissionChecker S]` for write-guarded models.
 
 ### Authorization Defaults and Explicit Modes
 
@@ -187,7 +186,7 @@ Authentication and permissions are dispatched by `QueryAuthorizer S M` based on 
 - **Explicit modes and opt-out**:
   - `globalQueryRoute` (`AppFrame.UserService.Permissions`) forces global `{entity}:query` authorization even on a tenant-scoped model (only `[FromState S Principal]` is required).
   - `tenantQueryRoute` (`AppFrame.UserService.Permissions`) explicitly requires `WriteGuards M ["tenantId"]` and `WriteGuardsFilterable M`.
-  - `publicQueryRoute` (`AppFrame.Repository.Api`) creates an unauthenticated route (requires only `[FromState S AppFrame.Db]`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
+  - `publicQueryRoute` (`AppFrame.Repository.Api`) creates an unauthenticated route (takes the same `RouteDatabase S`), which you can also wrap with `AppFrame.Repository.authorizeQuery` for a one-off closure.
 - **Options**: pass `(operationId := some "...")` / `(graph := some customGraph)` / `(batchable := false)` / `(transactional := false)` to customize route metadata, or use `globalQueryRoute` / `tenantQueryRoute` with `(permission := some (Permission.of "billing" "query"))` to override the root permission.
 - **Model-level override**: `@[db_query_permission billing:query]` on the structure replaces `{entity}:query` for that model everywhere — its own route *and* every `include` relation that targets it. You can combine multiple permissions with `and` (or repeated `@[db_query_permission ...]` attributes) when a summary or join model spans multiple domains, since a route-level `(permission := ...)` only renames that one endpoint:
 
@@ -232,6 +231,8 @@ public structure CustomerInvoiceSummary where
   totalAmount : Money := { amount := 0 }
   deriving AppFrame.Payload, DbQueryable
 ```
+
+For [service databases](service-databases.md), declare the subquery name and its source tables in `ServiceSchema.subqueries` so route registration can check placement.
 
 At runtime, `renderSelect` wraps the subquery as `FROM (<sql>) AS "__appframe_src"` and applies outer `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, and `OFFSET` clauses on top. Subquery-backed models compose identically with `Query M`, `QueryPlan`, `Relations.Relation` / `QueryGraph` (as both source and target of `include`s), `@[projection_of M]`, `queryRoute`, tenant-scoped `Permissions`, and SDK schema generation.
 

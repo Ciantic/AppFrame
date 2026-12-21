@@ -87,7 +87,7 @@ Use `PermissionChecker.ofTenant` for a tenant lookup, or implement `PermissionCh
 ## Practical Caveats
 
 - If `OwnerTenantIds` extracts an empty `OwnerTenantSet` and the caller does not hold the permission globally, `@[tenant_permission]` returns `403 Forbidden`.
-- The pool-backed membership checker reads committed data. It cannot see membership changes made earlier in the same transaction block. Concurrent commits can become visible between checks. A batch has no single permission snapshot. Allow pool capacity for membership lookups while transactions hold their connections.
+- With [service databases](service-databases.md), use `instance : ScopedPermissionChecker AppState := .memberships AppState` as in the [example router](../ExampleBackend/Router.lean). It declares the UserService dependency and reads grants through the current session, including uncommitted changes. A checker built with a captured pool only sees committed changes. Custom checkers that query a database should declare the service marker names in `ScopedPermissionChecker.databaseKeys` and resolve their handles from request state.
 - A query can inherit scoped grants through an include only when every join preserves the same guard columns. A target's custom route authorizer runs only on its own route. If it enforces extra restrictions, keep that relation out of the query graph or enforce them in the root authorizer. See [query authorization](querying.md).
 - Row permissions alone cannot express which fields may be returned or changed. For credentials and membership grants, use purpose-specific operations that restrict the fields and actions available to the caller.
 

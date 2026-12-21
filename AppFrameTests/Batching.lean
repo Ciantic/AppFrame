@@ -18,6 +18,8 @@ private structure TestBatchState where
   db : AppFrame.Db
   deriving AppFrame.State.Stateful
 
+private instance : AppFrame.DatabaseState TestBatchState := .single _
+
 private structure TestQueryInput where
   q : String
   tag : Option String := none

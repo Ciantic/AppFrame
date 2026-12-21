@@ -97,19 +97,19 @@ private structure GlobalOnlyPatchState where
 
 private def _checkPublicPatchCompiles :
     Except Sql.PlanError (Api.Route NoAuthPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHPublicItem))) NoAuthPatchState)) :=
-  publicPatchRoute PHPublicItem "/api/ph-public-items" (target := .postgres)
+  publicPatchRoute PHPublicItem "/api/ph-public-items" (database := .single .postgres)
 
 private def _checkGlobalPatchCompiles :
     Except Sql.PlanError (Api.Route GlobalOnlyPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHGlobalItem))) GlobalOnlyPatchState)) :=
-  patchRoute PHGlobalItem "/api/ph-global-items" (target := .postgres)
+  patchRoute PHGlobalItem "/api/ph-global-items" (database := .single .postgres)
 
 private def _checkExplicitGlobalPatchOnTenantCompiles :
     Except Sql.PlanError (Api.Route GlobalOnlyPatchState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHOrder))) GlobalOnlyPatchState)) :=
-  globalPatchRoute PHOrder "/api/ph-orders-global" (target := .postgres)
+  globalPatchRoute PHOrder "/api/ph-orders-global" (database := .single .postgres)
 
 private def _checkExplicitTenantPatchCompiles :
     Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Patchable.Patch PHOrder))) TestState)) :=
-  tenantPatchRoute PHOrder "/api/ph-orders-tenant" (target := .postgres)
+  tenantPatchRoute PHOrder "/api/ph-orders-tenant" (database := .single .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -152,7 +152,7 @@ private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route S
 
 @[test "Patch routes expose metadata and emit Zod schemas from the API spec."]
 public def testPatchRouteMetaAndSdk : IO Unit := do
-  let rOrder : Api.Route TestState _ ← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (target := .postgres) (maxBatchSize := 2))
+  let rOrder : Api.Route TestState _ ← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (database := .single .postgres) (maxBatchSize := 2))
   assertEq "operationId" rOrder.operationId "patchPHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
   assertTrue "transactional" rOrder.metadata.transactional
@@ -161,7 +161,7 @@ public def testPatchRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : Api.Route TestState _ ← unwrapRoute (patchRoute PHGlobalItem "/api/ph-global-items" (target := .postgres))
+  let rGlobal : Api.Route TestState _ ← unwrapRoute (patchRoute PHGlobalItem "/api/ph-global-items" (database := .single .postgres))
   assertTrue "permissions includes phglobalitem:patch"
     (rGlobal.metadata.permissions.contains "phglobalitem:patch")
 
@@ -188,7 +188,7 @@ public def testPatchRouteHttp (db : AppFrame.Db) : IO Unit := do
 
   let router : Api.Router TestState :=
     Api.Router.empty
-      |>.addRoute (← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (target := db.target) (maxBatchSize := 2)))
+      |>.addRoute (← unwrapRoute (patchRoute PHOrder "/api/ph-orders" (database := .single db.target) (maxBatchSize := 2)))
 
   -- 1. Authorized tenant1 patch -> 200 OK with incremented version
   let stTenant1 := mkTestState db (mkPrincipal []) [(tenant1, ["phorder:patch"])]

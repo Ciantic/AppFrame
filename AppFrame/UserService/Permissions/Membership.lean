@@ -2,7 +2,7 @@ module
 
 import Std.Data.HashMap
 import Std.Data.HashSet
-public import AppFrame.UserService.Models
+public import AppFrame.UserService
 public import AppFrame.UserService.Permissions.Core
 public import AppFrame.Repository.Queryable.Db
 public import AppFrame.Db
@@ -14,7 +14,7 @@ open AppFrame.Repository.Queryable
 /-- Fetch all required memberships using the shared `Membership` query planner so it works
 identically on PostgreSQL and SQLite. Deduplicates tenants and chunks against `min(200, bindBudget - 2)`
 so pagination and bind limits cannot silently drop a grant. Keep the result local to this decision
-so subsequent requests and batch entries observe committed permission changes. -/
+so each check sees the grants visible to the supplied session. -/
 public def membershipPermissionChecker (db : AppFrame.Db) : PermissionChecker where
   checkAll principal checks := do
     let some userId := principal.userId? | return false
@@ -48,5 +48,11 @@ public def membershipPermissionChecker (db : AppFrame.Db) : PermissionChecker wh
       match sp with
       | .tenant tid perm | .tenantUser tid _ perm => (grants.getD tid #[]).contains perm
       | _ => false
+
+/-- Resolve memberships on the same connection as the operation inside a batch. -/
+@[instance_reducible] public def ScopedPermissionChecker.memberships (S : Type) {b : Sql.Backend}
+    [binding : DatabaseBinding S UserService.Schema b] : ScopedPermissionChecker S where
+  databaseKeys := [binding.key]
+  checkAll state := (membershipPermissionChecker (binding.get state).db).checkAll
 
 end AppFrame.UserService.Permissions

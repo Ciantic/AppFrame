@@ -257,17 +257,17 @@ public def testCustomPermissionsDb (db : AppFrame.Db) : IO Unit := do
   let router : Api.Router CustomAppState :=
     (Api.Router.empty : Api.Router (State.WithCtx UserSession CustomAppState))
       -- Authenticated-only estate creation via publicInsertRoute
-      |>.addRoute (← unwrap (publicInsertRoute CpEstate "/api/estates" (target := db.target)))
+      |>.addRoute (← unwrap (publicInsertRoute CpEstate "/api/estates" (database := .single db.target)))
       -- One-off inline closure via authorizeRows on publicDeleteRoute
-      |>.addRoute (authorizeRows (← unwrap (publicDeleteRoute CpEstate "/api/estates" (target := db.target))) fun st entries => do
+      |>.addRoute (authorizeRows (← unwrap (publicDeleteRoute CpEstate "/api/estates" (database := .single db.target))) fun st entries => do
         let db : AppFrame.Db := State.FromState.fromState st
         let sess : UserSession := State.FromState.fromState st
         requireEstateMembers db sess.userId (entries.map (·.id)))
       -- Policy-driven building routes via QueryAuthorizer / InsertAuthorizer / PatchAuthorizer / DeleteAuthorizer
-      |>.addRoute (← unwrap (queryRoute CpBuilding "/api/buildings" (target := db.target)))
-      |>.addRoute (← unwrap (insertRoute CpBuilding "/api/buildings" (target := db.target)))
-      |>.addRoute (← unwrap (patchRoute CpBuilding "/api/buildings" (target := db.target)))
-      |>.addRoute (← unwrap (deleteRoute CpBuilding "/api/buildings" (target := db.target)))
+      |>.addRoute (← unwrap (queryRoute CpBuilding "/api/buildings" (database := .single db.target)))
+      |>.addRoute (← unwrap (insertRoute CpBuilding "/api/buildings" (database := .single db.target)))
+      |>.addRoute (← unwrap (patchRoute CpBuilding "/api/buildings" (database := .single db.target)))
+      |>.addRoute (← unwrap (deleteRoute CpBuilding "/api/buildings" (database := .single db.target)))
       |>.withMiddleware authenticateHeader
 
   let findEp (m p : String) :=

@@ -16,6 +16,7 @@ public structure HttpBinding where
 public structure RouteMeta where
   batchable : Bool := true
   transactional : Bool := false
+  databaseKeys : List Lean.Name := []
   permissions : List String := []
   scopedPermissions : List String := []
   requireAuth : Bool := false
@@ -217,6 +218,11 @@ public def Route.withBatchable {SOut SIn : Type} (route : Route SOut SIn) (batch
 public def Route.withTransactional {SOut SIn : Type} (route : Route SOut SIn) (transactional : Bool) : Route SOut SIn :=
   { route with metadata := { route.metadata with transactional } }
 
+/-- Database requirements are internal to dispatch and never supplied by clients. -/
+public def Route.withDatabaseKeys {SOut SIn : Type} (route : Route SOut SIn)
+    (keys : List Lean.Name) : Route SOut SIn :=
+  { route with metadata := { route.metadata with databaseKeys := keys ++ route.metadata.databaseKeys } }
+
 /-- Set the `querySchema` on a `Route`. -/
 public def Route.withQuerySchema {SOut SIn : Type} (route : Route SOut SIn)
     (querySchema : AppFrame.Schema.SchemaExpr) : Route SOut SIn :=
@@ -276,6 +282,7 @@ public class ExtractParam (Mode : Type) (S : Type) (P : Type) (V : outParam Type
   toParam : V → P
   querySchema? : Option AppFrame.Schema.SchemaExpr := none
   bodySchema? : Option AppFrame.Schema.SchemaExpr := none
+  databaseKeys : List Lean.Name := []
   errors : Array RouteErrorSpec := #[]
 
 public instance {S I : Type} [FromRequestQuery S I] :
@@ -296,6 +303,7 @@ public instance {S I : Type} [FromRequestBody S I] :
     ExtractParam TextMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
+  databaseKeys := FromRequestBody.databaseKeys S I
   bodySchema? := FromRequestBody.bodySchema? S I
   errors := FromRequestBody.errors S I
 
@@ -303,6 +311,7 @@ public instance {S I : Type} [FromRequestBody S I] :
     ExtractParam JsonMode S (Body I) I where
   withExtracted := FromRequestBody.withExtracted
   toParam := Body.mk
+  databaseKeys := FromRequestBody.databaseKeys S I
   bodySchema? := FromRequestBody.bodySchema? S I
   errors := FromRequestBody.errors S I
 
@@ -316,6 +325,7 @@ public instance (priority := low) {S I : Type} [FromRequestBody S I] :
     ExtractParam JsonMode S I I where
   withExtracted := FromRequestBody.withExtracted
   toParam := id
+  databaseKeys := FromRequestBody.databaseKeys S I
   bodySchema? := FromRequestBody.bodySchema? S I
   errors := FromRequestBody.errors S I
 
@@ -327,6 +337,7 @@ public class ToRoute (Mode : Type) (S : Type) (F : Type) (I : outParam Type) whe
   querySchema? : Option AppFrame.Schema.SchemaExpr := none
   bodySchema? : Option AppFrame.Schema.SchemaExpr := none
   outputSchema? : Option AppFrame.Schema.SchemaExpr := none
+  databaseKeys : List Lean.Name := []
   errors : Array RouteErrorSpec := #[]
 
 public instance (priority := high) {Mode S A B Rest V I : Type}
@@ -342,6 +353,7 @@ public instance (priority := high) {Mode S A B Rest V I : Type}
     ExtractParam.querySchema? Mode S A |>.orElse fun _ => ToRoute.querySchema? Mode S (B → Rest)
   bodySchema? :=
     ExtractParam.bodySchema? Mode S A |>.orElse fun _ => ToRoute.bodySchema? Mode S (B → Rest)
+  databaseKeys := ExtractParam.databaseKeys Mode S A ++ ToRoute.databaseKeys Mode S (B → Rest)
   outputSchema? := ToRoute.outputSchema? Mode S (B → Rest)
   errors := appendUniqueErrors (ExtractParam.errors Mode S A) (ToRoute.errors Mode S (B → Rest))
 
@@ -353,6 +365,7 @@ public instance {Mode S A R V : Type}
   handle f _ _ v :=
     IntoResponse.intoResponse (Mode := Mode) (f (ExtractParam.toParam (Mode := Mode) (S := S) v))
   querySchema? := ExtractParam.querySchema? Mode S A
+  databaseKeys := ExtractParam.databaseKeys Mode S A
   bodySchema? := ExtractParam.bodySchema? Mode S A
   outputSchema? := IntoResponse.outputSchema? Mode R
   errors := appendUniqueErrors (ExtractParam.errors Mode S A) (IntoResponse.errors Mode R)
@@ -377,6 +390,7 @@ public def Route.fromFn (Mode : Type) {S F I : Type} [ToRoute Mode S F I]
       querySchema := ToRoute.querySchema? Mode S F
       bodySchema := ToRoute.bodySchema? Mode S F
       outputSchema := ToRoute.outputSchema? Mode S F
+      databaseKeys := ToRoute.databaseKeys Mode S F
       errors := ToRoute.errors Mode S F
     } }
 

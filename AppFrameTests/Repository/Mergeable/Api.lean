@@ -95,19 +95,19 @@ private structure GlobalOnlyMergeState where
 
 private def _checkPublicMergeCompiles :
     Except Sql.PlanError (Api.Route NoAuthMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHPublicItem))) NoAuthMergeState)) :=
-  publicMergeRoute MHPublicItem "/api/mh-public-items" (target := .postgres)
+  publicMergeRoute MHPublicItem "/api/mh-public-items" (database := .single .postgres)
 
 private def _checkGlobalMergeCompiles :
     Except Sql.PlanError (Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHGlobalItem))) GlobalOnlyMergeState)) :=
-  mergeRoute MHGlobalItem "/api/mh-global-items" (target := .postgres)
+  mergeRoute MHGlobalItem "/api/mh-global-items" (database := .single .postgres)
 
 private def _checkExplicitGlobalMergeOnTenantCompiles :
     Except Sql.PlanError (Api.Route GlobalOnlyMergeState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) GlobalOnlyMergeState)) :=
-  globalMergeRoute MHOrder "/api/mh-orders-global" (target := .postgres)
+  globalMergeRoute MHOrder "/api/mh-orders-global" (database := .single .postgres)
 
 private def _checkExplicitTenantMergeCompiles :
     Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Mergeable.Merge MHOrder))) TestState)) :=
-  tenantMergeRoute MHOrder "/api/mh-orders-tenant" (target := .postgres)
+  tenantMergeRoute MHOrder "/api/mh-orders-tenant" (database := .single .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -162,7 +162,7 @@ private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route S
 
 @[test "Merge routes expose metadata and emit Zod schemas from the API spec."]
 public def testMergeRouteMetaAndSdk : IO Unit := do
-  let rOrder : Api.Route TestState _ ← unwrapRoute (mergeRoute MHOrder "/api/mh-orders" (target := .postgres) (maxBatchSize := 2))
+  let rOrder : Api.Route TestState _ ← unwrapRoute (mergeRoute MHOrder "/api/mh-orders" (database := .single .postgres) (maxBatchSize := 2))
   assertEq "method" (rOrder.http?.map (·.method)) (some "PUT")
   assertEq "operationId" rOrder.operationId "mergeMHOrder"
   assertTrue "batchable" rOrder.metadata.batchable
@@ -172,7 +172,7 @@ public def testMergeRouteMetaAndSdk : IO Unit := do
   assertTrue "bodySchema is set" rOrder.metadata.bodySchema.isSome
   assertTrue "outputSchema is set" rOrder.metadata.outputSchema.isSome
 
-  let rGlobal : Api.Route TestState _ ← unwrapRoute (mergeRoute MHGlobalItem "/api/mh-global-items" (target := .postgres))
+  let rGlobal : Api.Route TestState _ ← unwrapRoute (mergeRoute MHGlobalItem "/api/mh-global-items" (database := .single .postgres))
   assertTrue "permissions includes mhglobalitem:merge"
     (rGlobal.metadata.permissions.contains "mhglobalitem:merge")
 
@@ -193,7 +193,7 @@ public def testMergeRouteHttp (db : AppFrame.Db) : IO Unit := do
   setupTables db
   let router : Api.Router TestState :=
     Api.Router.empty
-      |>.addRoute (← unwrapRoute (mergeRoute MHOrder "/api/mh-orders" (target := db.target) (maxBatchSize := 2)))
+      |>.addRoute (← unwrapRoute (mergeRoute MHOrder "/api/mh-orders" (database := .single db.target) (maxBatchSize := 2)))
 
   let stTenant1 := mkTestState db (mkPrincipal []) [(tenant1, ["mhorder:merge"])]
   let stNoPerm := mkTestState db (mkPrincipal []) []

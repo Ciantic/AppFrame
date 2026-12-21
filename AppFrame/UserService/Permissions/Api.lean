@@ -139,7 +139,8 @@ public def afterTenantPermWith {S I : Type}
       next state req
     else
       return forbiddenResponse)
-    |>.withMeta (addTenantPermissions [perm])
+    |>.withMeta (fun m => addTenantPermissions [perm]
+      { m with databaseKeys := ScopedPermissionChecker.databaseKeys (S := S) ++ m.databaseKeys })
     |>.withErrors ForbiddenError
 
 /-- Post-validation `Middleware` checking `perm` globally or in every owner tenant of `I`.
@@ -201,6 +202,7 @@ public instance {S I : Type} {perm : AppFrame.UserService.Permission}
         k { principal, value := val }
       else
         pure forbiddenResponse
+  databaseKeys := ScopedPermissionChecker.databaseKeys (S := S)
   bodySchema? := AppFrame.Schema.OptSchema.schema? I
   errors := AppFrame.Api.appendUniqueErrors
     (AppFrame.Api.appendUniqueErrors
@@ -227,6 +229,7 @@ public instance {S I : Type} {perms : List AppFrame.UserService.Permission}
         k { principal, value := val }
       else
         pure forbiddenResponse
+  databaseKeys := ScopedPermissionChecker.databaseKeys (S := S)
   bodySchema? := AppFrame.Schema.OptSchema.schema? I
   errors := AppFrame.Api.appendUniqueErrors
     (AppFrame.Api.appendUniqueErrors

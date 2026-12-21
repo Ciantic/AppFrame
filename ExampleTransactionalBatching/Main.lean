@@ -15,6 +15,8 @@ private structure AppState where
   db : AppFrame.Db
   deriving State.Stateful
 
+private instance : DatabaseState AppState := .single _
+
 private structure CreateOrderInput where
   id : String
   customer : String

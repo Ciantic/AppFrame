@@ -63,10 +63,10 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (deleteRoute)
 
-public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (deleteRoute Invoice "/api/invoices" (target := target))
-  let r ← r.addRouteE (deleteRoute Customer "/api/customers" (target := target) (maxBatchSize := 500))
+  let r ← r.addRouteE (deleteRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
+  let r ← r.addRouteE (deleteRoute Customer "/api/customers" (database := .service InvoicingService.Schema) (maxBatchSize := 500))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 

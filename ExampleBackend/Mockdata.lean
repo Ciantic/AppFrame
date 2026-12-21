@@ -6,6 +6,7 @@ public import AppFrame.Db
 import AppFrame.Repository.Insertable.Db
 public import AppFrame.UserService
 public import ExampleBackend.InvoicingService
+public import ExampleBackend.Database
 
 namespace ExampleBackend.Mockdata
 
@@ -31,12 +32,13 @@ private def defaultSeedIds : SeedIds :=
     invoice3Id := ⟨⟨"01950000-0000-7000-8000-000000000103"⟩⟩ }
 
 /-- Combined table schema for `UserService` and `InvoicingService`. -/
-public def allSchemas : List TableSchema :=
-  UserService.tables ++ InvoicingService.tables
+public def allSchemas : Except String (List TableSchema) :=
+  Database.tables BusinessDb
 
 /-- Initialize all database tables, constraints, and indexes idempotently. -/
 public def initSchema (db : Db) : IO Unit := do
-  let stmts ← IO.ofExcept <| (AppFrame.Planning.emitSchemaStatements db.target allSchemas).mapError (IO.userError ∘ toString)
+  let tables ← IO.ofExcept allSchemas
+  let stmts ← IO.ofExcept <| (Planning.emitSchemaStatements db.target tables).mapError toString
   db.withTx fun db => do
     for stmt in stmts do
       discard <| db.execute stmt

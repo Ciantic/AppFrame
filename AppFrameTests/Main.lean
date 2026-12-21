@@ -33,6 +33,7 @@ import AppFrameTests.State
 import AppFrameTests.HTTP
 import AppFrameTests.SQLx
 import AppFrameTests.Batching
+import AppFrameTests.Database
 import AppFrameTests.UserService.Models
 import AppFrameTests.UserService.Permissions
 import AppFrameTests.UserService.Permissions.SQLx

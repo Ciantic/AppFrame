@@ -75,6 +75,7 @@ public instance (priority := low) {S I : Type} [AppFrame.State.FromState S I] : 
 /-- Typeclass for scoped extraction of a request body handler parameter `I`. -/
 public class FromRequestBody (S : Type) (I : Type) where
   withExtracted : S → Request → (I → IO Response) → IO Response
+  databaseKeys : List Lean.Name := []
   bodySchema? : Option AppFrame.Schema.SchemaExpr := none
   errors : Array RouteErrorSpec := #[]
 

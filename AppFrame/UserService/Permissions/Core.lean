@@ -156,6 +156,7 @@ public def PermissionChecker.ofTenant
     | _ => pure false
 
 public class ScopedPermissionChecker (S : Type) where
+  databaseKeys : List Lean.Name := []
   checkAll : S → Principal → Array ScopedPermission → IO Bool
 
 public instance (priority := low) {S : Type} [AppFrame.State.FromState S PermissionChecker] :
@@ -164,6 +165,7 @@ public instance (priority := low) {S : Type} [AppFrame.State.FromState S Permiss
 
 public instance (priority := 5) {E S : Type} [ScopedPermissionChecker S] :
     ScopedPermissionChecker (AppFrame.State.WithCtx E S) where
+  databaseKeys := ScopedPermissionChecker.databaseKeys (S := S)
   checkAll w := ScopedPermissionChecker.checkAll w.inner
 
 /-- Global grants are authoritative. Resolve each distinct remaining scoped requirement once. -/

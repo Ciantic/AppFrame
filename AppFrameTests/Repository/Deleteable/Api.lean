@@ -97,19 +97,19 @@ private structure GlobalOnlyDeleteState where
 
 private def _checkPublicDeleteCompiles :
     Except Sql.PlanError (Api.Route NoAuthDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHPublicItem))) NoAuthDeleteState)) :=
-  publicDeleteRoute DHPublicItem "/api/dh-public-items" (target := .postgres)
+  publicDeleteRoute DHPublicItem "/api/dh-public-items" (database := .single .postgres)
 
 private def _checkGlobalDeleteCompiles :
     Except Sql.PlanError (Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHGlobalItem))) GlobalOnlyDeleteState)) :=
-  deleteRoute DHGlobalItem "/api/dh-global-items" (target := .postgres)
+  deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single .postgres)
 
 private def _checkExplicitGlobalDeleteOnTenantCompiles :
     Except Sql.PlanError (Api.Route GlobalOnlyDeleteState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) GlobalOnlyDeleteState)) :=
-  globalDeleteRoute DHOrder "/api/dh-orders-global" (target := .postgres)
+  globalDeleteRoute DHOrder "/api/dh-orders-global" (database := .single .postgres)
 
 private def _checkExplicitTenantDeleteCompiles :
     Except Sql.PlanError (Api.Route TestState (State.WithCtx (Api.Validated (Array (Deleteable.Delete DHOrder))) TestState)) :=
-  tenantDeleteRoute DHOrder "/api/dh-orders-tenant" (target := .postgres)
+  tenantDeleteRoute DHOrder "/api/dh-orders-tenant" (database := .single .postgres)
 
 private def tenant1 : AppFrame.UserService.TenantId :=
   ⟨⟨"01950000-0000-7000-8000-000000000001"⟩⟩
@@ -152,15 +152,15 @@ private def unwrapRoute {SOut SIn : Type} (r : Except Sql.PlanError (Api.Route S
 
 private def buildTestRouter (target : Sql.Dialect) : IO (Api.Router TestState) := do
   let mut r : Api.Router TestState := Api.Router.empty
-  r := r |>.addRoute (← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (target := target)))
-  r := r |>.addRoute (← unwrapRoute (deleteRoute DHCustomer "/api/dh-customers" (target := target)))
-  r := r |>.addRoute (← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (target := target)))
-  r := r |>.addRoute (← unwrapRoute (publicDeleteRoute DHGlobalItem "/api/public/dh-global-items" (target := target)))
+  r := r |>.addRoute (← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (database := .single target)))
+  r := r |>.addRoute (← unwrapRoute (deleteRoute DHCustomer "/api/dh-customers" (database := .single target)))
+  r := r |>.addRoute (← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single target)))
+  r := r |>.addRoute (← unwrapRoute (publicDeleteRoute DHGlobalItem "/api/public/dh-global-items" (database := .single target)))
   pure r
 
 @[test "deleteRoute populates RouteMeta with DELETE method, operationId, schemas, errors, and permissions."]
 public def testDeleteRouteMetadata : IO Unit := do
-  let rOrder : Api.Route TestState _ ← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (target := .postgres) (maxBatchSize := 2))
+  let rOrder : Api.Route TestState _ ← unwrapRoute (deleteRoute DHOrder "/api/dh-orders" (database := .single .postgres) (maxBatchSize := 2))
   assertEq "method" (rOrder.http?.map (·.method)) (some "DELETE")
   assertEq "operationId" rOrder.operationId "deleteDHOrder"
   assertEq "batchable" rOrder.metadata.batchable true
@@ -172,7 +172,7 @@ public def testDeleteRouteMetadata : IO Unit := do
   assertTrue "has versionConflict error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "versionConflict")))
   assertTrue "has foreignKeyViolation error" (rOrder.metadata.errors.any (fun e => e.variants.any (·.code == "foreignKeyViolation")))
 
-  let rGlobal : Api.Route TestState _ ← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (target := .postgres))
+  let rGlobal : Api.Route TestState _ ← unwrapRoute (deleteRoute DHGlobalItem "/api/dh-global-items" (database := .single .postgres))
   assertEq "global permissions" rGlobal.metadata.permissions ["dhglobalitem:delete"]
 
   let router : Api.Router TestState :=

@@ -116,4 +116,4 @@ Attempting to emit DDL, plan a query, or register a route for any of these on `.
 
 ## Mixing PostgreSQL and SQLite in One App
 
-Because every `Db` handle carries its own `target : Sql.Dialect` and every repository route declares `(target := ...)`, an application can hold both a PostgreSQL pool and a SQLite pool (or multiple PostgreSQL pools) in its state, mounting routes bound to each target on the same `Api.Router`. Use `Router.addRouteE` to ergonomically thread `Except PlanError` route registration.
+Give each pool its own typed field and derive `State.Stateful, DatabaseState`. Mount a repository route with `(database := .service Cache.Schema)` to use the dialect and current session for that service. See [Choosing a database for a service](service-databases.md) for a layout with SQLite and two PostgreSQL pools.

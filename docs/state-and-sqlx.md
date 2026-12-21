@@ -72,7 +72,7 @@ The representation is private, so both pool and transaction lifecycles are alway
 - Calling the same combinators on that transactional handle opens a nested `SAVEPOINT` / `RELEASE SAVEPOINT` / `ROLLBACK TO SAVEPOINT` instead.
 
 > [!WARNING]
-> Don't store a `Db` anywhere except the `AppState` field that `SetState` swaps. Take it as a handler or function argument instead. A `Db` captured in a closure or a service object built at startup stays on the pool during a batch transaction. Its reads miss the transaction's uncommitted writes, its writes commit even if the batch rolls back, and a write to a row the transaction has locked waits on that lock until a timeout fires. The types can't catch this, because both cases are `Db`. Permission checks are the one intentional exception (see [Permissions](permissions.md#practical-caveats)).
+> Don't store a `Db` anywhere except the `AppState` field that `SetState` swaps. Take it as a handler or function argument instead. A `Db` captured in a closure or a service object built at startup stays on the pool during a batch transaction. Its reads miss the transaction's uncommitted writes, its writes commit even if the batch rolls back, and a write to a row the transaction has locked waits on that lock until a timeout fires. The types can't catch this, because both cases are `Db`. Use [service database bindings](service-databases.md) for request-time access, including [permission checks](permissions.md#practical-caveats).
 
 ## Isolated Test Databases (`AppFrame.FFI.PgtestServer`)
 

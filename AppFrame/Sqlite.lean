@@ -27,4 +27,7 @@ public def Dialect.sqlite : Dialect where
   compileDelete := Sqlite.Delete.compileDelete
   compileMerge := Sqlite.Merge.compileMerge
 
+public instance : AppFrame.DatabaseDialect .sqlite where
+  dialect := .sqlite
+
 end AppFrame.Sql

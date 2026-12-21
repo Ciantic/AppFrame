@@ -91,10 +91,10 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (insertRoute)
 
-public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (insertRoute Invoice "/api/invoices" (target := target))
-  let r ← r.addRouteE (insertRoute Customer "/api/customers" (target := target) (maxBatchSize := 500))
+  let r ← r.addRouteE (insertRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
+  let r ← r.addRouteE (insertRoute Customer "/api/customers" (database := .service InvoicingService.Schema) (maxBatchSize := 500))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 
@@ -104,11 +104,10 @@ To give a route a name, bind the result in your own `def`; the signature supplie
 
 ```lean
 public def invoiceInsertRoute {S : Type}
-    [State.FromState S AppFrame.Db]
     [State.FromState S UserService.Permissions.Principal]
-    [UserService.Permissions.ScopedPermissionChecker S] (target : Sql.Dialect) :
+    [UserService.Permissions.ScopedPermissionChecker S] (database : RouteDatabase S) :
     Except Sql.PlanError (Api.Route S (State.WithCtx (Api.Validated (Array (Insertable.Insert Invoice))) S)) :=
-  insertRoute Invoice "/api/invoices" (target := target)
+  insertRoute Invoice "/api/invoices" (database := database)
 ```
 
 The route then provides:

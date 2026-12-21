@@ -61,3 +61,12 @@ public def Dialect.selectPlanner (d : Dialect) : SelectPlanner :=
   fun source cols q extra limits => d.renderSelect d.toTarget source cols q extra limits true
 
 end AppFrame.Sql
+
+namespace AppFrame
+
+/-- Select the planning dialect without importing concrete adapters into core. -/
+public class DatabaseDialect (backend : Sql.Backend) where
+  dialect : Sql.Dialect
+  defaultSchema : Option String := none
+
+end AppFrame

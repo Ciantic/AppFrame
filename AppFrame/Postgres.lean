@@ -28,4 +28,8 @@ public def Dialect.postgres : Dialect where
   compileDelete := Postgres.Delete.compileDelete
   compileMerge := Postgres.Merge.compileMerge
 
+public instance : AppFrame.DatabaseDialect .postgres where
+  dialect := .postgres
+  defaultSchema := some "public"
+
 end AppFrame.Sql

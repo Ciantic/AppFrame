@@ -18,6 +18,7 @@ The repository is a single root Lake package ([lakefile.lean](../lakefile.lean))
 - `AppFrame.HTTP` — `hyper`-backed HTTP server, `@[http_route]`, and HTTP ↔ `Api` wire adapter (`toHttpEndpoint?`, `toHttpEndpoints`)
 - `AppFrame.SDK` — `ApiSpec` route extraction, Zod v4 (`AppFrame.SDK.Zod`), Draft 2020-12 JSON Schema (`AppFrame.SDK.JsonSchema`), and TypeScript SDK generation (`AppFrame.SDK.TypeScript`)
 - `AppFrame.Dialect` — pure schema, query and write compilation contracts
+- `AppFrame.Database` — service schemas, typed database handles and route bindings
 - `AppFrame.Db` — shared driver interface, transactions, result decoding and write execution
 - `AppFrame.SQLx` — PostgreSQL and SQLite connection pools and SQLx driver adapter
 - `AppFrame.Batching` — transactional `POST /api/batch` executor bridging `Api`, `Db`, and `State`
@@ -28,6 +29,7 @@ Documentation uses canonical declaration names; application code typically opens
 
 ## Contents
 
+- [Choosing a database for a service](service-databases.md) — typed dependencies, schema placement and shared transactions.
 - [Why each dialect builds its own SQL](database-design.md) — how a batch crosses the repository, dialect and driver boundaries.
 - [Adding a database dialect](dialects.md) — pure compilers, drivers and a standalone test package.
 - [Deriving and JSON](deriving-and-json.md) — `AppFrame.Payload`, `AppFrame.Transparent`, `AppFrame.DbTable` / `AppFrame.DbColumn`, transparent JSON, `tryDerive`, and scalar JSON instances.

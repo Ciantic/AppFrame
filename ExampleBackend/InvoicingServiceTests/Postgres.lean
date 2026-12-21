@@ -1,6 +1,7 @@
 module
 
-import AppFrame.Postgres
+import AppFrame.Planning
+import ExampleBackend.Database
 import ExampleBackend.InvoicingService
 public import AppFrameTests.Harness
 
@@ -65,10 +66,19 @@ private def testTableSchemasAndDdl : IO Unit := do
      rowSentSchema.foreignKeys.length == 2 &&
      hasRowSentCascadeFk)
 
+private def testBusinessSchema : IO Unit := do
+  let tables ← IO.ofExcept (Database.tables BusinessDb)
+  let expected ← IO.ofExcept (Planning.emitSchema .postgres (UserService.tables ++ InvoicingService.tables))
+  let ddl ← IO.ofExcept (Planning.emitSchema (Database.dialect BusinessDb) tables)
+  assertEq "combined service DDL" ddl expected
+  assertTrue "invoicing requires tenants"
+    (Database.tables (Database `isolated .postgres [InvoicingService.Schema])).toOption.isNone
+
 public def suite : TestSuite := {
   name := "InvoicingService.Postgres"
   cases := [
-    { name := "tableSchemasAndDdl", run := testTableSchemasAndDdl }
+    { name := "tableSchemasAndDdl", run := testTableSchemasAndDdl },
+    { name := "businessSchema", run := testBusinessSchema }
   ]
 }
 

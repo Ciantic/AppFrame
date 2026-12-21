@@ -157,7 +157,7 @@ export function queryInvoice<...>(...): HttpOperation<...> {
 
 The JSDoc block is emitted for every operation, including those produced by a `TsExtension` such as `AppFrame.Repository.Queryable.SDK`—the wrapper inserts it directly above the `export function` line, so it attaches to the function even when local schema `const`s come first. Descriptor fields (`requireAuth`, `permissions`, `scopedPermissions`) are emitted only when non-default, and the matching `HttpOperation` members are optional; that keeps public routes free of noise and lets hand-written descriptors in tests omit them.
 
-Treat these as documentation and UI hints, not as a security boundary: the server decides access, and permissions are checked against committed data (see [Permissions](permissions.md)). Extensions that emit their own object literals should call `AppFrame.SDK.permissionDescriptorFields` to stay consistent.
+Treat these as documentation and UI hints, not as a security boundary: the server decides access, and permission checks use the configured checker and its database session (see [Permissions](permissions.md)). Extensions that emit their own object literals should call `AppFrame.SDK.permissionDescriptorFields` to stay consistent.
 
 ### How an SDK Client Uses the Emitted Schemas
 

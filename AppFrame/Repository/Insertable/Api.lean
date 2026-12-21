@@ -9,7 +9,7 @@ public import AppFrame.Repository.Insertable
 public import AppFrame.Repository.Insertable.Db
 public import AppFrame.Repository.Authorization
 public import AppFrame.Api
-public import AppFrame.Db
+public import AppFrame.Database
 
 namespace AppFrame.Repository.Insertable.Api
 
@@ -58,11 +58,10 @@ private def insertRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
   let e3 := AppFrame.Api.ApiError.errorSpecs InsertApiError
   AppFrame.Api.appendUniqueErrors (AppFrame.Api.appendUniqueErrors e1 e2) e3
 
-/-- Build an unauthenticated composable `Api.Route` (`POST`) for an `Insertable` model `M` targeting `target`. -/
+/-- Build an unauthenticated composable `Api.Route` (`POST`) for an `Insertable` model `M` on the selected database. -/
 public def publicInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
-    [AppFrame.State.FromState S AppFrame.Db]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -73,7 +72,8 @@ public def publicInsertRoute (M : Type) (path : String)
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S)) := do
   let _ := hPath
   let _ := hBatch
-  AppFrame.Planning.validateTableSchema target (Insertable.table M)
+  database.checkTable (Insertable.table M)
+  AppFrame.Planning.validateTableSchema database.target (Insertable.table M)
   let limits : InsertLimits := { maxBatchSize }
   let opId := operationId.getD (defaultInsertOperationId M)
   let validateMw :
@@ -97,8 +97,8 @@ public def publicInsertRoute (M : Type) (path : String)
       AppFrame.Api.Handler
         (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S) :=
     fun w _req => do
-      let db : AppFrame.Db := AppFrame.State.FromState.fromState w.inner
-      if db.target.backend != target.backend then
+      let db : AppFrame.Db := database.get w.inner
+      if db.target.backend != database.target.backend then
         return AppFrame.Api.ApiError.toResponse InsertApiError.internalError
       match ← AppFrame.Db.insert (M := M) db w.ctx.val limits with
       | .ok keys =>
@@ -113,19 +113,19 @@ public def publicInsertRoute (M : Type) (path : String)
     metadata := {
       batchable
       transactional
+      databaseKeys := [database.key]
       bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Insertable.Insert M)))
       outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Insertable.Key M)))
       errors := insertRouteErrors
     }
   }
 
-/-- Build an authorized composable `Api.Route` (`POST`) for an `Insertable` model `M` targeting `target`,
+/-- Build an authorized composable `Api.Route` (`POST`) for an `Insertable` model `M` on the selected database,
 dispatching authorization to the `InsertAuthorizer S M` instance for state `S`. -/
 public def insertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.Repository.InsertAuthorizer S M]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -135,7 +135,7 @@ public def insertRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S)) := do
   let base ← publicInsertRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)

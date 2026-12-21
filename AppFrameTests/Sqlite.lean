@@ -124,7 +124,7 @@ public def testSqliteCapabilityRejections : IO Unit := do
   | other => throw <| IO.userError s!"expected unsupportedFeature for RLS, got {repr other}"
 
   -- `like` operator rejected at route registration on SQLite
-  match Queryable.Api.publicQueryRoute (S := SqRouteState) SqLikeModel "/api/sq-like" (target := .sqlite) with
+  match Queryable.Api.publicQueryRoute (S := SqRouteState) SqLikeModel "/api/sq-like" (database := .single .sqlite) with
   | .error (.unsupportedOperator .sqlite "sq_like_models" "label" "like") => pure ()
   | .error e => throw <| IO.userError s!"expected unsupportedOperator like, got {e}"
   | .ok _ => throw <| IO.userError "expected SQLite route registration to reject `like` operator"
@@ -360,7 +360,7 @@ public def testNestedTxStaleVersionRecovery (db : Db) : IO Unit := do
 public def testRouteTargetMismatch (db : Db) : IO Unit := do
   resetTables db [Sql.Table.schema SqVersioned]
   -- Build a Postgres-targeted insert route, then invoke it against a SQLite Db!
-  let pgRoute : Api.Route SqRouteState _ ← match Insertable.Api.publicInsertRoute SqVersioned "/api/pg-only" (target := .postgres) with
+  let pgRoute : Api.Route SqRouteState _ ← match Insertable.Api.publicInsertRoute SqVersioned "/api/pg-only" (database := .single .postgres) with
     | .ok r => pure r
     | .error e => throw <| IO.userError s!"route build failed: {e}"
   let ep := pgRoute.toHttpEndpoint?.get!
@@ -384,7 +384,7 @@ public def testSqliteBusy503AndRecovery (_db : Db) : IO Unit := do
     SQLx.withPool url (target := .sqlite) (config := { maxConnections := some 1, busyTimeoutMs := 50, createIfMissing := true }) fun poolA => do
       resetTables poolA [Sql.Table.schema SqVersioned]
       SQLx.withPool url (target := .sqlite) (config := { maxConnections := some 1, busyTimeoutMs := 50 }) fun poolB => do
-        let route : Api.Route SqRouteState _ ← match Insertable.Api.publicInsertRoute SqVersioned "/api/sq-v" (target := .sqlite) with
+        let route : Api.Route SqRouteState _ ← match Insertable.Api.publicInsertRoute SqVersioned "/api/sq-v" (database := .single .sqlite) with
           | .ok r => pure r
           | .error e => throw <| IO.userError s!"route build failed: {e}"
         let ep := route.toHttpEndpoint?.get!

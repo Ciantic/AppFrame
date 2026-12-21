@@ -93,6 +93,8 @@ private def makeDriver (events : IO.Ref (Array String)) : Driver :=
         rollbackTo := fun _ => control "undo"
       } }
 
+private instance : DatabaseState Db := .single _
+
 public def main : IO Unit := do
   let events ← IO.mkRef #[]
   let db := Db.ofDriver dialect (makeDriver events)
@@ -121,7 +123,7 @@ public def main : IO Unit := do
   unless (← events.get) == #["begin", "ADD", "commit", "begin", "CHANGE", "commit",
       "begin", "UPSERT", "commit", "begin", "REMOVE", "commit"] do
     throw (IO.userError "unexpected write commands")
-  let route ← IO.ofExcept (Repository.Api.publicQueryRoute Note "/notes" (S := Db) (target := dialect))
+  let route ← IO.ofExcept (Repository.Api.publicQueryRoute Note "/notes" (S := Db) (database := .single dialect))
   let batch ← IO.ofExcept (Batching.BatchExecutor.build #[route.seal])
   events.set #[]
   let result ← IO.ofExcept (← batch.execute (outerReq := {}) (state := db)

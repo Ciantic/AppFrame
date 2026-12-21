@@ -207,11 +207,11 @@ public def testOptionalTenantApiKeyCrud (db : AppFrame.Db) : IO Unit := do
     | .ok route => pure (withAuth route)
     | .error err => throw <| IO.userError s!"route build failed: {err}"
 
-  let insEp ← unwrapRoute (AppFrame.Repository.Api.insertRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
-  let patEp ← unwrapRoute (AppFrame.Repository.Api.patchRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
-  let mrgEp ← unwrapRoute (AppFrame.Repository.Api.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
-  let delEp ← unwrapRoute (AppFrame.Repository.Api.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
-  let qryEp ← unwrapRoute (AppFrame.Repository.Api.queryRoute AppFrame.UserService.ApiKey "/api/api-keys" (target := db.target))
+  let insEp ← unwrapRoute (AppFrame.Repository.Api.insertRoute AppFrame.UserService.ApiKey "/api/api-keys" (database := .single db.target))
+  let patEp ← unwrapRoute (AppFrame.Repository.Api.patchRoute AppFrame.UserService.ApiKey "/api/api-keys" (database := .single db.target))
+  let mrgEp ← unwrapRoute (AppFrame.Repository.Api.mergeRoute AppFrame.UserService.ApiKey "/api/api-keys" (database := .single db.target))
+  let delEp ← unwrapRoute (AppFrame.Repository.Api.deleteRoute AppFrame.UserService.ApiKey "/api/api-keys" (database := .single db.target))
+  let qryEp ← unwrapRoute (AppFrame.Repository.Api.queryRoute AppFrame.UserService.ApiKey "/api/api-keys" (database := .single db.target))
 
   let globalKeyBody := s!"[\{\"id\":\"{kGlobalId}\",\"name\":\"global-k\",\"keyHash\":\"h1\"}]"
   let tenantKeyBody := s!"[\{\"id\":\"{kTenantId}\",\"tenantId\":\"{t1.value.value}\",\"name\":\"tenant-k\",\"keyHash\":\"h2\"}]"
@@ -316,7 +316,7 @@ private instance : AppFrame.Repository.QueryAuthorizer
 public def testHybridOverride : IO Unit := do
   let route : AppFrame.Api.Route
       (AppFrame.State.WithCtx AppFrame.UserService.Permissions.Principal DbPermTestState) _ ←
-    match AppFrame.Repository.Api.queryRoute HybridOverrideItem "/api/hybrid-items" (target := .postgres) with
+    match AppFrame.Repository.Api.queryRoute HybridOverrideItem "/api/hybrid-items" (database := .single .postgres) with
     | .ok r => pure r
     | .error err => throw <| IO.userError s!"route build failed: {err}"
   -- Custom instance leaves `permissions` empty (instead of UserService's `hybridoverrideitem:query`)

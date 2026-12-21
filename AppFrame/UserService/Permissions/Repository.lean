@@ -39,8 +39,9 @@ public def withGlobalMeta (perms : List AppFrame.UserService.Permission)
   let next := perms.foldl (fun acc p => { acc with permissions := addPermValue p acc.permissions }) m
   next.addErrors (AppFrame.Api.ApiError.errorSpecs ForbiddenError)
 
-public def withScopedMeta (perms : List AppFrame.UserService.Permission)
+public def withScopedMeta (keys : List Lean.Name) (perms : List AppFrame.UserService.Permission)
     (m : AppFrame.Api.RouteMeta) : AppFrame.Api.RouteMeta :=
+  let m := { m with databaseKeys := keys ++ m.databaseKeys }
   let next := perms.foldl (fun acc p => { acc with scopedPermissions := addPermValue p acc.scopedPermissions }) m
   next.addErrors (AppFrame.Api.ApiError.errorSpecs ForbiddenError)
 
@@ -82,6 +83,7 @@ public def checkScopedRows {S R : Type}
 
 /-- All four mutation types supply a guard extractor. Only scoped models need a checker. -/
 public class RowAuth (S : Type) (scope : GuardScope) where
+  databaseKeys : List Lean.Name := []
   authorize : {R : Type} → Permission → (R → String → Option Lean.Json) → S → Array R →
     IO (Except AppFrame.Api.Response Unit)
 
@@ -90,14 +92,17 @@ public instance {S : Type} [AppFrame.State.FromState S Principal] : RowAuth S .g
 
 public instance {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     RowAuth S .tenant where
+  databaseKeys := ScopedPermissionChecker.databaseKeys (S := S)
   authorize := checkScopedRows .tenant
 
 public instance {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     RowAuth S .user where
+  databaseKeys := ScopedPermissionChecker.databaseKeys (S := S)
   authorize := checkScopedRows .user
 
 public instance {S : Type} [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     RowAuth S .tenantUser where
+  databaseKeys := ScopedPermissionChecker.databaseKeys (S := S)
   authorize := checkScopedRows .tenantUser
 
 /-! ### Queryable Permissions -/
@@ -227,7 +232,7 @@ public def withTenantQueryAuth (M : Type) [Queryable M] [OptQueryGraph M]
     | none => defaultQueryPermissions M
   authorizeQuery route
     (fun state q => authorizeScopedQuery M .tenant effectiveGraph rootPerms state q)
-    (updateMeta := withScopedMeta rootPerms)
+    (updateMeta := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) rootPerms)
 
 /-- Typeclass dispatching `UserService` query route authorization based on `GuardScope`. -/
 public class AutoQueryAuth (M : Type) [Queryable M] (S : Type) (scope : GuardScope) where
@@ -246,21 +251,21 @@ public instance {M S : Type} [Queryable M] [WriteGuardsFilterable M]
     AutoQueryAuth M S .tenant where
   authorize state ctx :=
     authorizeScopedQuery M .tenant ctx.graph (defaultQueryPermissions M) state ctx.query
-  updateMeta _ := withScopedMeta (defaultQueryPermissions M)
+  updateMeta _ := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) (defaultQueryPermissions M)
 
 public instance {M S : Type} [Queryable M] [WriteGuardsFilterable M]
     [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoQueryAuth M S .user where
   authorize state ctx :=
     authorizeScopedQuery M .user ctx.graph (defaultQueryPermissions M) state ctx.query
-  updateMeta _ := withScopedMeta (defaultQueryPermissions M)
+  updateMeta _ := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) (defaultQueryPermissions M)
 
 public instance {M S : Type} [Queryable M] [WriteGuardsFilterable M]
     [AppFrame.State.FromState S Principal] [ScopedPermissionChecker S] :
     AutoQueryAuth M S .tenantUser where
   authorize state ctx :=
     authorizeScopedQuery M .tenantUser ctx.graph (defaultQueryPermissions M) state ctx.query
-  updateMeta _ := withScopedMeta (defaultQueryPermissions M)
+  updateMeta _ := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) (defaultQueryPermissions M)
 
 public instance (priority := low) {S M : Type} {guards : List String} {scope : GuardScope}
     [Queryable M] [WriteGuards M guards] [GuardScopeOf guards scope] [AutoQueryAuth M S scope] :
@@ -271,9 +276,8 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
 /-- Build a globally-authenticated composable `GET` `HTTP.Route` for a `Queryable` model `M`. -/
 public def globalQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -289,7 +293,7 @@ public def globalQueryRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S)) := do
   let base ← publicQueryRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (defaultLimit := defaultLimit)
     (maxLimit := maxLimit)
@@ -307,10 +311,9 @@ public def globalQueryRoute (M : Type) (path : String)
 public def tenantQueryRoute (M : Type) (path : String)
     {S : Type} [Queryable M] [OptQueryGraph M]
     [WriteGuards M ["tenantId"]] [WriteGuardsFilterable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (defaultLimit : Nat := 50)
     (maxLimit : Nat := 200)
@@ -326,7 +329,7 @@ public def tenantQueryRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Query M)) S)) := do
   let base ← publicQueryRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (defaultLimit := defaultLimit)
     (maxLimit := maxLimit)
@@ -351,14 +354,13 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
     InsertAuthorizer S M where
   authorize := RowAuth.authorize (scope := scope) (defaultInsertPermission M)
     (Insertable.extractWriteGuardJson? (M := M))
-  updateMeta := (if scope.isScoped then withScopedMeta else withGlobalMeta) [defaultInsertPermission M]
+  updateMeta := (if scope.isScoped then withScopedMeta (RowAuth.databaseKeys (S := S) (scope := scope)) else withGlobalMeta) [defaultInsertPermission M]
 
 /-- Build a globally-authenticated composable `POST` `HTTP.Route` for an `Insertable` model `M`. -/
 public def globalInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -369,7 +371,7 @@ public def globalInsertRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S)) := do
   let base ← publicInsertRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -383,10 +385,9 @@ public def globalInsertRoute (M : Type) (path : String)
 public def tenantInsertRoute (M : Type) (path : String)
     {S : Type} [Insertable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -397,7 +398,7 @@ public def tenantInsertRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Insertable.Insert M))) S)) := do
   let base ← publicInsertRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -407,7 +408,7 @@ public def tenantInsertRoute (M : Type) (path : String)
   let perm := permission.getD (defaultInsertPermission M)
   return authorizeRows base
     (checkScopedRows (scope := .tenant) (perm := perm) (extract := Insertable.extractWriteGuardJson? (M := M)))
-    (updateMeta := withScopedMeta [perm])
+    (updateMeta := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) [perm])
 
 /-! ### Patchable Permissions -/
 
@@ -420,14 +421,13 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
     PatchAuthorizer S M where
   authorize := RowAuth.authorize (scope := scope) (defaultPatchPermission M)
     (Patchable.extractWriteGuardJson? (M := M))
-  updateMeta := (if scope.isScoped then withScopedMeta else withGlobalMeta) [defaultPatchPermission M]
+  updateMeta := (if scope.isScoped then withScopedMeta (RowAuth.databaseKeys (S := S) (scope := scope)) else withGlobalMeta) [defaultPatchPermission M]
 
 /-- Build a globally-authenticated composable `PATCH` `HTTP.Route` for a `Patchable` model `M`. -/
 public def globalPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -438,7 +438,7 @@ public def globalPatchRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S)) := do
   let base ← publicPatchRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -452,10 +452,9 @@ public def globalPatchRoute (M : Type) (path : String)
 public def tenantPatchRoute (M : Type) (path : String)
     {S : Type} [Patchable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -466,7 +465,7 @@ public def tenantPatchRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Patchable.Patch M))) S)) := do
   let base ← publicPatchRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -476,7 +475,7 @@ public def tenantPatchRoute (M : Type) (path : String)
   let perm := permission.getD (defaultPatchPermission M)
   return authorizeRows base
     (checkScopedRows (scope := .tenant) (perm := perm) (extract := Patchable.extractWriteGuardJson? (M := M)))
-    (updateMeta := withScopedMeta [perm])
+    (updateMeta := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) [perm])
 
 /-! ### Mergeable Permissions -/
 
@@ -489,14 +488,13 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
     MergeAuthorizer S M where
   authorize := RowAuth.authorize (scope := scope) (defaultMergePermission M)
     (Mergeable.extractWriteGuardJson? (M := M))
-  updateMeta := (if scope.isScoped then withScopedMeta else withGlobalMeta) [defaultMergePermission M]
+  updateMeta := (if scope.isScoped then withScopedMeta (RowAuth.databaseKeys (S := S) (scope := scope)) else withGlobalMeta) [defaultMergePermission M]
 
 /-- Build a globally-authenticated composable `PUT` `HTTP.Route` for a `Mergeable` model `M`. -/
 public def globalMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -507,7 +505,7 @@ public def globalMergeRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S)) := do
   let base ← publicMergeRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -521,10 +519,9 @@ public def globalMergeRoute (M : Type) (path : String)
 public def tenantMergeRoute (M : Type) (path : String)
     {S : Type} [Mergeable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -535,7 +532,7 @@ public def tenantMergeRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Mergeable.Merge M))) S)) := do
   let base ← publicMergeRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -545,7 +542,7 @@ public def tenantMergeRoute (M : Type) (path : String)
   let perm := permission.getD (defaultMergePermission M)
   return authorizeRows base
     (checkScopedRows (scope := .tenant) (perm := perm) (extract := Mergeable.extractWriteGuardJson? (M := M)))
-    (updateMeta := withScopedMeta [perm])
+    (updateMeta := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) [perm])
 
 /-! ### Deleteable Permissions -/
 
@@ -558,14 +555,13 @@ public instance (priority := low) {S M : Type} {guards : List String} {scope : G
     DeleteAuthorizer S M where
   authorize := RowAuth.authorize (scope := scope) (defaultDeletePermission M)
     (Deleteable.extractWriteGuardJson? (M := M))
-  updateMeta := (if scope.isScoped then withScopedMeta else withGlobalMeta) [defaultDeletePermission M]
+  updateMeta := (if scope.isScoped then withScopedMeta (RowAuth.databaseKeys (S := S) (scope := scope)) else withGlobalMeta) [defaultDeletePermission M]
 
 /-- Build a globally-authenticated composable `DELETE` `HTTP.Route` for a `Deleteable` model `M`. -/
 public def globalDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -576,7 +572,7 @@ public def globalDeleteRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S)) := do
   let base ← publicDeleteRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -590,10 +586,9 @@ public def globalDeleteRoute (M : Type) (path : String)
 public def tenantDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
     [WriteGuards M ["tenantId"]]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.State.FromState S Principal]
     [ScopedPermissionChecker S]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -604,7 +599,7 @@ public def tenantDeleteRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S)) := do
   let base ← publicDeleteRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)
@@ -614,6 +609,6 @@ public def tenantDeleteRoute (M : Type) (path : String)
   let perm := permission.getD (defaultDeletePermission M)
   return authorizeRows base
     (checkScopedRows (scope := .tenant) (perm := perm) (extract := Deleteable.extractWriteGuardJson? (M := M)))
-    (updateMeta := withScopedMeta [perm])
+    (updateMeta := withScopedMeta (ScopedPermissionChecker.databaseKeys (S := S)) [perm])
 
 end AppFrame.UserService.Permissions

@@ -9,7 +9,7 @@ public import AppFrame.Repository.Deleteable
 public import AppFrame.Repository.Deleteable.Db
 public import AppFrame.Repository.Authorization
 public import AppFrame.Api
-public import AppFrame.Db
+public import AppFrame.Database
 
 namespace AppFrame.Repository.Deleteable.Api
 
@@ -60,11 +60,10 @@ private def deleteRouteErrors : Array AppFrame.Api.RouteErrorSpec :=
   let e3 := AppFrame.Api.ApiError.errorSpecs DeleteApiError
   AppFrame.Api.appendUniqueErrors (AppFrame.Api.appendUniqueErrors e1 e2) e3
 
-/-- Build an unauthenticated composable `Api.Route` (`DELETE`) for a `Deleteable` model `M` targeting `target`. -/
+/-- Build an unauthenticated composable `Api.Route` (`DELETE`) for a `Deleteable` model `M` on the selected database. -/
 public def publicDeleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
-    [AppFrame.State.FromState S AppFrame.Db]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -75,7 +74,8 @@ public def publicDeleteRoute (M : Type) (path : String)
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S)) := do
   let _ := hPath
   let _ := hBatch
-  AppFrame.Planning.validateTableSchema target (Deleteable.table M)
+  database.checkTable (Deleteable.table M)
+  AppFrame.Planning.validateTableSchema database.target (Deleteable.table M)
   let limits : DeleteLimits := { maxBatchSize }
   let opId := operationId.getD (defaultDeleteOperationId M)
   let validateMw :
@@ -99,8 +99,8 @@ public def publicDeleteRoute (M : Type) (path : String)
       AppFrame.Api.Handler
         (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S) :=
     fun w _req => do
-      let db : AppFrame.Db := AppFrame.State.FromState.fromState w.inner
-      if db.target.backend != target.backend then
+      let db : AppFrame.Db := database.get w.inner
+      if db.target.backend != database.target.backend then
         return AppFrame.Api.ApiError.toResponse DeleteApiError.internalError
       match ← AppFrame.Db.delete (M := M) db w.ctx.val limits with
       | .ok keys =>
@@ -115,19 +115,19 @@ public def publicDeleteRoute (M : Type) (path : String)
     metadata := {
       batchable
       transactional
+      databaseKeys := [database.key]
       bodySchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Deleteable.Delete M)))
       outputSchema := some (AppFrame.Schema.SchemaExpr.array (AppFrame.Schema.Schema.schema (Deleteable.Key M)))
       errors := deleteRouteErrors
     }
   }
 
-/-- Build an authorized composable `Api.Route` (`DELETE`) for a `Deleteable` model `M` targeting `target`,
+/-- Build an authorized composable `Api.Route` (`DELETE`) for a `Deleteable` model `M` on the selected database,
 dispatching authorization to the `DeleteAuthorizer S M` instance for state `S`. -/
 public def deleteRoute (M : Type) (path : String)
     {S : Type} [Deleteable M]
-    [AppFrame.State.FromState S AppFrame.Db]
     [AppFrame.Repository.DeleteAuthorizer S M]
-    (target : Dialect)
+    (database : RouteDatabase S)
     (operationId : Option String := none)
     (maxBatchSize : Nat := 1000)
     (batchable : Bool := true)
@@ -137,7 +137,7 @@ public def deleteRoute (M : Type) (path : String)
     Except PlanError
       (AppFrame.Api.Route S (AppFrame.State.WithCtx (AppFrame.Api.Validated (Array (Deleteable.Delete M))) S)) := do
   let base ← publicDeleteRoute M path
-    (target := target)
+    (database := database)
     (operationId := operationId)
     (maxBatchSize := maxBatchSize)
     (batchable := batchable)

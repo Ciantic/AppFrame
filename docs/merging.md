@@ -67,10 +67,10 @@ import AppFrame.Repository.Api
 
 open AppFrame.Repository.Api (mergeRoute)
 
-public def buildRouter (target : Sql.Dialect) : IO (Api.Router AppState) := do
+public def buildRouter : IO (Api.Router AppState) := do
   let r : Api.Router (State.WithCtx UserService.Permissions.Principal AppState) := Api.Router.empty
-  let r ← r.addRouteE (mergeRoute Invoice "/api/invoices" (target := target))
-  let r ← r.addRouteE (mergeRoute Translation "/api/translations" (target := target))
+  let r ← r.addRouteE (mergeRoute Invoice "/api/invoices" (database := .service InvoicingService.Schema))
+  let r ← r.addRouteE (mergeRoute Translation "/api/translations" (database := .service InvoicingService.Schema))
   return r.withMiddleware UserService.Permissions.authenticate
 ```
 
